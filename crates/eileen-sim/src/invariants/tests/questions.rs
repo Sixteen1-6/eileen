@@ -11,7 +11,7 @@ use eileen_contracts::ids::{
     Envelope, MonoTime, Personal, ToolName, TraceCtx, TurnId, Untrusted, WallTime,
 };
 use eileen_contracts::jobs::{CallOrigin, Cost, JobKind, JobStatus, TurnAuthority};
-use eileen_contracts::speech::SpeechCmd;
+use eileen_contracts::speech::{Judgement, SpeechCmd, VoiceEvent};
 use serde_json::Value;
 
 use super::jobs::{report, saved};
@@ -493,6 +493,34 @@ fn a_question_that_is_taken_gives_a_sign_in_that_step() {
         vec![route()],
     ] {
         broken(History::default().step(&other(), effects), "nothing said so");
+    }
+}
+
+/// The judge of unnamed speech was not sure of the words, so they may be talk in the room.
+#[test]
+fn a_question_that_the_judge_is_not_sure_of_gets_no_sign_and_one_that_it_is_does() {
+    let ask =
+        SpeechCmd::Judge { turn: turn(1), said: Personal::new(String::new()), before: vec![] };
+    let earcon = (in_turn(turn(1)), Effect::Audio(AudioCmd::Earcon(Earcon::Routed)));
+    for (verdict, sign, found) in [
+        (Judgement::Unsure, false, None),
+        (Judgement::Unsure, true, Some("she beeps")),
+        (Judgement::Yes, false, Some("nothing said so")),
+        (Judgement::Yes, true, None),
+    ] {
+        let mut history = History::default();
+        let asked = vec![(in_turn(turn(1)), Effect::Speech(ask.clone()))];
+        assert_eq!(history.step(&other(), asked), Ok(()));
+        let mut effects = vec![routed(1, TurnRoute::Brain, "addressee_unsure"), sent(1)];
+        if sign {
+            effects.push(earcon.clone());
+        }
+        let judged = Input::Voice(VoiceEvent::Judged { turn: turn(1), verdict });
+        let step = history.step(&judged, effects);
+        match found {
+            Some(says) => broken(step, says),
+            None => assert_eq!(step, Ok(()), "{verdict:?}"),
+        }
     }
 }
 

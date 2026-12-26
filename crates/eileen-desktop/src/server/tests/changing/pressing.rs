@@ -1,4 +1,4 @@
-//! What is pressed, what is not, and what comes of it.
+//! What is pressed, and what is not.
 
 use eileen_contracts::jobs::Tier;
 use eileen_contracts::tools::desktop::{ClickElementOutput, TreeOutput};
@@ -8,10 +8,7 @@ use super::leave::{callers, company};
 use super::*;
 use crate::tiers::Reason;
 
-mod front;
 mod judged;
-mod setting;
-mod shown;
 
 /// Somebody other than the user, who may control both apps.
 const SOMEBODY: CallOrigin = CallOrigin::Session;
@@ -26,10 +23,7 @@ fn film(hwnd: i64, process: &str, reel: &str) -> (WindowInfo, [ElementInfo; 4]) 
 
 /// A text in front and a film wholly behind it, with the same buttons in both.
 fn with_buttons() -> Desktop {
-    buttons_on(at_work())
-}
-
-fn buttons_on(desktop: Desktop) -> Desktop {
+    let desktop = at_work();
     *lock(&desktop.screen.inside.verification) = Some(found("answered", Value::Null));
     for hwnd in [1, 2] {
         let (window, inside) = film(hwnd, "film.exe", "Reel 1");
@@ -90,10 +84,19 @@ async fn a_button_is_pressed_where_it_stands_and_the_answer_says_so() {
         (Some(Rung::Uia), Some(ObservedSource::Tree))
     );
     let ClickElementOutput { selector, foreground_changed } = output(answer);
-    assert_eq!(
-        (selector.unwrap().name.unwrap().get().as_str(), foreground_changed),
-        ("Play", false)
-    );
+    assert_eq!(selector.unwrap().name.unwrap().get(), "Play");
+    assert!(!foreground_changed);
+
+    // One that brings another window to the front says that much.
+    let args = desktop.aim(&SOMEBODY, 2, "Play").await;
+    let (notes, film) = (window(1, "notepad.exe", "Notes"), window(2, "film.exe", "Film"));
+    desktop.screen.always(move |screen, _| {
+        if lock(&screen.asked).last() == Some(&"press") {
+            screen.show(&[window(3, "film.exe", "Save as"), notes.clone(), film.clone()]);
+        }
+    });
+    let answer = desktop.press(&SOMEBODY, &args, None).await;
+    assert!(output::<ClickElementOutput>(answer).foreground_changed);
 }
 
 #[tokio::test(start_paused = true)]
@@ -164,7 +167,6 @@ async fn a_call_that_names_nothing_to_press_is_told_so() {
 /// What stands in the film by then, and why nothing is pressed then, if so.
 type Later<'a> = ([(&'a str, &'a str); 4], Option<&'a str>);
 
-/// The window goes on while its caller thinks, and while the user is shown what comes.
 #[tokio::test(start_paused = true)]
 async fn what_reads_differently_by_the_last_look_is_not_pressed() {
     let differs = "that element, or what stands around it, reads differently now";
@@ -176,27 +178,17 @@ async fn what_reads_differently_by_the_last_look_is_not_pressed() {
         ([("Text", "Reel 1"), ("Text", "Play"), send, end], Some(differs)),
     ];
     for (now, why) in cases {
-        for (is_shown, is_read_whole) in
-            [(false, false), (false, true), (true, false), (true, true)]
-        {
+        for is_read_whole in [false, true] {
             let desktop = with_buttons();
             if is_read_whole {
                 let refusal = PlatformError::Unavailable { what: "reading an element again" };
                 desktop.screen.fail("a second look", refusal);
             }
             let args = desktop.aim(&SOMEBODY, 1, "Play").await;
-            let goes_on = async {
-                sleep(Duration::from_millis(if is_shown { 200 } else { 0 })).await;
-                let film = window(1, "film.exe", "Film");
-                desktop.screen.fill(&film, &now.map(|(kind, name)| element(&film, kind, name)));
-            };
-            let answer = if is_shown {
-                tokio::join!(desktop.press(&SOMEBODY, &args, None), goes_on).0
-            } else {
-                goes_on.await;
-                desktop.press(&SOMEBODY, &args, None).await
-            };
-            let case = format!("{now:?} {is_shown} {is_read_whole}: {}", text(&answer));
+            let film = window(1, "film.exe", "Film");
+            desktop.screen.fill(&film, &now.map(|(kind, name)| element(&film, kind, name)));
+            let answer = desktop.press(&SOMEBODY, &args, None).await;
+            let case = format!("{now:?} {is_read_whole}: {}", text(&answer));
             let Some(why) = why else {
                 assert_eq!(desktop.pressed(), [(1, 2)], "{case}");
                 continue;

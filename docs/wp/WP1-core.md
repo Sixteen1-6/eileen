@@ -319,8 +319,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   deep fan-out is refused before any worker starts. With anticipation enabled, the latest
   requested answer permits one extra lookup when the five-hour usage from the latest rate
   limit event is known and below the configured limit (50 percent by default); the core keeps
-  that usage in the snapshot. Its hint uses a HUD suggestion so a reply streaming on the
-  fallback line stays whole. The simulator exercises these cases in
+  that usage in the snapshot. Its hint has a field of its own in the HUD's state, so a reply
+  streaming on the fallback line stays whole. The simulator exercises these cases in
   `eileen-sim::it::jobs::deep_answer`, with `World::with_config` for opt-in. The answers cache
   and refinements from it belong to acceptance 12.
 - `amend/wp1-speech-reload` again (#188), from review of #146's merged text.
@@ -862,10 +862,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   For the same reason a reply's part for the screen is gone once a deep answer lands after its end,
   whatever that one is about. She counts as having told of a deep answer as she begins to, though the
   next question can cut her off. A lookup that she started herself, or that found nothing, is still
-  told of with a hint, which the HUD draws in quotes as something to say, and which the next deep
-  answer clears. While the device still has to report where she stopped, the check cannot
-  know whether "go on" will have anything to play, and takes it for a command that does something;
-  the core's own tests cover that.
+  told of with a hint, which the next deep answer clears. While the device still has to report where
+  she stopped, the check cannot know whether "go on" will have anything to play, and takes it for a
+  command that does something; the core's own tests cover that.
   Tests: `eileen-sim::invariants::tests::questions::*` (each rule kept, and broken by hand),
   `eileen-sim::world::tests::invariant_19_catches_a_question_that_nobody_ends`,
   `eileen-sim::parts::tests::an_empty_answer_ends_well_after_its_calls_with_no_words`,
@@ -1036,9 +1035,34 @@ Every pull request also meets the rules section 6.1 sets for every package.
     the brain, which may ignore it, and not a request.
   - Not covered: the brake while the user's bypass mode is on, which the core is not told of and which
     must come before the judge does. The level that a quiet voice is measured against without a
-    calibration. And an answer to a command that still waits to be said is lost when an unsure turn
-    comes within the 100 ms that a stop may take, as before.
+    calibration.
   - Tests: `eileen-core::tests::unnamed::*`.
+- The simulator has a judge (`wp1/judge-sim`): `parts::judge` answers no, not sure or yes from the
+  seed's fifth stream, and is quick or slow for as long as the speech process runs. A slow one is
+  often late, and at times says nothing. Invariant 20
+  (`invariants/unnamed.rs`) has section 4.7's rules about speech without the name, but not when only
+  a yes goes on, nor the judge's rest: those stay with the core's own tests. Invariant 19 forbids the
+  sign at a question that the judge was not sure of. The profile
+  `room-talk` is a room that talks: no other audio and no call, so most of what is said there goes to
+  the judge, and turns often end while one still waits. It is not one of section 4.7's eight.
+  With it a run of every profile takes 68 minutes at 30 minutes each, so `simulator.yml` gives that
+  run 120 minutes and a profile at most 120 instead of 150, or the longest would not end before
+  GitHub's limit.
+  About 5,000 random runs of it found nothing wrong with the judge itself, and three older faults in
+  what the HUD shows when the speakers' device is lost, the first and the last kept as the
+  regressions `no-speaker-rest-after-command` and `no-speaker-news-left`:
+  - A command was given in the 100 ms before the core knew where she had stopped, and somebody
+    talked in that moment too. The rest of her older answer came to the HUD, and the answer to the
+    command came nowhere. Now the HUD has that answer: talk in the room takes none away.
+  - The same with "stop" and "cancel": what the user had stopped was shown.
+  - News left the HUD at the answer to a question that was asked while a speaker still worked, when
+    no news was there for the user to read.
+  Tests: `eileen-sim::invariants::tests::unnamed::*`, `eileen-sim::it::unnamed::*`,
+  `eileen-sim::it::pr_seeds::room_talk::*`,
+  `eileen-sim::it::pr_seeds::the_seeds_reach_every_answer_of_the_judge`,
+  `eileen-core::tests::no_speaker::a_command_right_after_the_loss_takes_the_place_of_the_rest`,
+  `eileen-core::tests::no_speaker::a_reply_that_the_user_stops_right_after_the_loss_is_not_shown` and
+  `eileen-core::tests::no_speaker::a_question_asked_while_a_speaker_worked_leaves_the_news_on_the_hud`.
 - What no speaker plays is on the HUD (`wp1/no-speaker`). The audio component reports
   `PlaybackEvent::Stalled` when the speakers' device took no samples for 2 s, as when the only
   headset is gone, and then at the first samples of each utterance until a device works again. A PC
@@ -1254,6 +1278,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - More of a question that a pause cut (#1425) joins the part that waits, and stops her so that she
     says why the whole of it does. Other talk without her name, and words that only sound like it, are
     greyed meanwhile: the brain would say whether they are for her, and it is not asked.
+  - She names a time only when each limit that the calls wait for has told its reset, since a yes
+    holds for all of them. If one has not, her question says "Your Claude plan's limits are used up,
+    and answers cost usage credits until they reset": the reset that nobody told can be days after
+    the one that somebody did.
+  - Her question asked again takes no words off the HUD that the user has not had yet. "Go on", said
+    before playback has reported where she stopped, leaves what that report brings on the line. A
+    yes that was dropped beside other audio no longer brings her question back once she has said
+    something newer, nor while she may not speak. Random runs of `flaky-sidecars` led to both (seeds
+    2001233 and 2001275 at 3c83bf2), and `regressions/` keeps three short ones. In the first of the
+    two she was right, which invariant 19 knows now: "go on" may bring her question in the place of
+    what the user could read by then.
   - There are two new timers: the question's deadline and the seconds left for an answer aloud.
   - The simulator has a brain whose answers begin to cost extra (`sim.brain.paid`), in four ways, and
     a user who answers aloud, with the key and with a click. Invariant 19 has the rule: from the step

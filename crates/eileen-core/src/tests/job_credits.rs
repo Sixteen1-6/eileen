@@ -13,12 +13,13 @@ use eileen_contracts::speech::VoiceEvent;
 use serde_json::json;
 
 use super::credits::{
-    MINUTE_US, RESET, answered, at_the_pause, on_credits, open, paid, row as asks,
+    MINUTE_US, RESET, answered, at_the_pause, click, on_credits, open, paid, row as asks,
 };
 use super::fan_out::launch;
 use super::jobs::{BRAIN, addressed, dispatch_from, finished, init, tool_reply, worker_ready};
 use super::no_answer::looked_up_unasked;
-use super::screen::at_a_pause;
+use super::no_speaker::lose;
+use super::screen::{at_a_pause, hint};
 use super::steering::{
     accepted_all, announcements, commands, control, job_args, replies, row, start, starts,
 };
@@ -29,18 +30,18 @@ const GO_ON: &str = "You were stopped because the user's plan had reached its li
                      anything you did. Go on with the task from where you stopped.";
 
 /// The end of a turn that was interrupted.
-fn interrupted() -> WorkerEvent {
+pub(super) fn interrupted() -> WorkerEvent {
     let summary = Untrusted::new(String::new());
     WorkerEvent::TurnDone { cost: Cost::default(), is_error: true, summary }
 }
 
 /// A session hears that credits pay for its calls, from a limit of all models or of its own alone.
-fn paid_in(session: WorkerSessionId, model_only: bool) -> Input {
+pub(super) fn paid_in(session: WorkerSessionId, model_only: bool) -> Input {
     Input::Worker(session, WorkerEvent::RateLimit(on_credits(model_only, RESET)))
 }
 
 /// A job called "the report" at work, and its session.
-fn report(h: &mut Harness) -> (JobId, WorkerSessionId) {
+pub(super) fn report(h: &mut Harness) -> (JobId, WorkerSessionId) {
     let (job, session) = start(h, "general", "the report");
     h.step(Input::Worker(session, worker_ready()));
     h.step(Input::Worker(session, init()));
@@ -309,6 +310,58 @@ fn a_limit_of_a_jobs_model_stops_that_job_alone() {
     let text = format!("{GO_ON}\n\nThe user added: Add a chart.");
     assert_eq!(commands(&effects), [prompt(session, &text)]);
     assert_eq!(row(&h, report).status, JobStatus::Running);
+}
+
+/// On a Mac no click passes for the user's own yet. A yes with her name would go to the brain, or
+/// bring back the question about its limit that the user has said no to.
+#[test]
+fn a_refused_click_on_a_jobs_question_has_the_user_get_it_asked_again() {
+    for declined in [false, true] {
+        let mut h = Harness::new();
+        let (job, session) = report(&mut h);
+        if declined {
+            let turn = ask_brain(&mut h, "Eileen, how far is the sea?");
+            h.step(Input::Brain(BrainEvent::RateLimit(on_credits(true, RESET))));
+            let effects = h.step(done(turn));
+            h.hear(&effects);
+            at_the_pause(&mut h);
+            no(&mut h);
+        }
+        h.step(paid_in(session, true));
+        h.step(Input::Worker(session, interrupted()));
+        assert!(at_the_pause(&mut h).contains("the report"), "about the job");
+        h.wait(21_000);
+        let id = open(&h);
+        h.step(click(id, true, false));
+        let why = "I can't tell that this click was yours, so it answers nothing.";
+        let again = "Say \"go on\" with my name, and I'll ask again.";
+        assert_eq!(hint(&h), Some(format!("{why} {again}").as_str()), "declined: {declined}");
+        let effects = h.say("Eileen, go on");
+        assert!(idle(&effects), "{effects:?}");
+        h.hear(&effects);
+        assert_eq!(hint(&h), Some(format!("{why} Say yes or no.").as_str()));
+        h.wait(1_000);
+        assert_eq!(commands(&h.say("Yes.")), [prompt(session, GO_ON)]);
+        assert_eq!(row(&h, job).status, JobStatus::Running);
+    }
+}
+
+/// Without a speaker no answer is ever heard, so the last one would come before her question each
+/// time.
+#[test]
+fn without_a_speaker_go_on_brings_the_question_and_not_the_unheard_answer() {
+    let mut h = Harness::new();
+    let (_, session) = report(&mut h);
+    h.step(paid_in(session, true));
+    lose(&mut h);
+    let turn = ask_brain(&mut h, "Eileen, how deep is it?");
+    h.step(delta(turn, "Two miles."));
+    h.step(done(turn));
+    lose(&mut h);
+    assert_eq!(h.hud_line(), Some("Two miles."));
+    let effects = h.say("Eileen, go on");
+    let (_, clauses) = spoken(&effects).remove(0);
+    assert!(clauses.concat().contains("the report"), "{clauses:?}");
 }
 
 /// The settings and the user can call it by its short name, or as the vendor does in full.

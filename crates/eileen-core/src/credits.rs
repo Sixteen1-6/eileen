@@ -29,7 +29,6 @@ use eileen_contracts::hud::HudApproval;
 use eileen_contracts::ids::{ApprovalId, JobId, MonoTime, TraceCtx, TurnId, WallTime};
 use eileen_contracts::jobs::{PaidCredits, PlanUsage, Tier, TurnSource};
 
-use crate::clock::spoken_end;
 use crate::route::{Routed, emit_routed};
 use crate::speech::{AfterStop, Owner};
 use crate::{Core, Cx, TimerKind, job_ctx, turn_ctx};
@@ -204,6 +203,11 @@ impl Credits {
         !self.limits.is_empty()
     }
 
+    /// Whether a question of hers waits for its answer.
+    pub(crate) const fn asks(&self) -> bool {
+        self.open.is_some()
+    }
+
     /// Speech of `turn` begins, at `at` if that is known. A start after a pause is no new beginning.
     pub(crate) fn hears(&mut self, turn: TurnId, at: Option<MonoTime>) {
         if self.began.is_none_or(|(heard, _)| heard != turn) {
@@ -233,9 +237,11 @@ impl Credits {
     }
 
     /// A yes from here on can be to what she says now, so she listens no longer for one to her
-    /// question.
+    /// question, nor asks it again for one that was dropped.
     pub(crate) fn says_something_else(&mut self, now: MonoTime) {
-        if let Some((_, closes)) = self.open.as_mut().and_then(|open| open.voice.as_mut()) {
+        let Some(open) = &mut self.open else { return };
+        open.dropped = None;
+        if let Some((_, closes)) = &mut open.voice {
             *closes = now.min(*closes);
         }
     }
@@ -413,7 +419,8 @@ impl Core {
     fn credits_question(&self, model: &str, now: WallTime) -> Option<String> {
         let limit = self.credits.holds(model)?;
         let waits = Waits { brain: model == self.brain_model(), jobs: self.jobs_that_wait(model) };
-        Some(limit.question(&waits, self.credits.that_answer, now, &self.config.local_time))
+        let end = self.credits.end(model, now, &self.config.local_time);
+        Some(limit.question(&waits, self.credits.that_answer, &end))
     }
 
     /// The same of the open question.
@@ -592,10 +599,11 @@ impl Core {
     }
 
     /// The user may have paused what played to answer her, and the news of that comes a moment after:
-    /// she asks again after a yes or a no that was dropped just before.
+    /// she asks again after a yes or a no that was dropped just before. While she may not speak the
+    /// HUD's line can have something newer, and nobody can answer her aloud.
     pub(crate) fn answers_can_count(&mut self, cx: &mut Cx<'_>) {
         let dropped = self.credits.open.as_mut().and_then(|open| open.dropped.take());
-        if let Some((turn, at)) = dropped
+        if let Some((turn, at)) = dropped.filter(|_| self.can_speak())
             && cx.now.0.saturating_sub(at.0) < DROPPED_NS
         {
             self.ask_again_aloud(cx, turn, false);
@@ -655,16 +663,15 @@ impl Core {
         self.spans.router(turn, if sends { "brain" } else { "fast_path" }, "paid credits");
         let word = if yes { "yes" } else { "no" };
         let by = ApprovalSource::Voice { action_word: word.to_owned(), speaker_match: None };
-        let open = self.credits.open.as_ref().and_then(|open| self.credits.holds(&open.model));
-        let until = open.and_then(|limit| limit.resets_at);
+        let open = self.credits.open.as_ref();
+        let end = open.map(|open| self.credits.end(&open.model, cx.at, &self.config.local_time));
         self.credits_answered(cx, yes, by);
         if sends {
             self.send_waiting(cx, turn);
         } else {
-            let words = match until.map(|at| spoken_end(at, cx.at, &self.config.local_time)) {
-                _ if yes => GOING_ON.to_owned(),
-                Some(end) => format!("Okay, I'll wait until {end}."),
-                None => "Okay, I'll wait until it resets.".to_owned(),
+            let words = match end {
+                Some(end) if !yes => format!("Okay, I'll wait until {end}."),
+                _ => GOING_ON.to_owned(),
             };
             self.say(cx, Owner::turn(turn), SpeakCause::Reply, &words);
         }

@@ -20,6 +20,7 @@ use eileen_contracts::jobs::{JobStatus, Tier};
 
 use super::bypass::{self, Bypass};
 use super::first_run::{self, FirstRun};
+use super::overlay;
 use super::pager::Pager;
 use super::panel::{self as hud_panel, Panel};
 use super::room::{Intro, Part, Waiting};
@@ -262,7 +263,8 @@ impl Row<'_> {
 /// line that a click runs: they come and go without a question asked, so they neither move an
 /// answer nor take its room. An open panel takes the room it needs before the heard words and the
 /// thumbnail, which show only in what it leaves. The caller leaves out of `room` what the overlay
-/// must keep, such as the indicators.
+/// must keep, which is the indicators. The two notices that it has room for as well give way only to
+/// what the user can answer ([`Waiting::share`]).
 pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<'a>> {
     let mut rows = vec![Row::Mic(state)];
     if let Some(mode) = &state.indicators.bypass {
@@ -280,7 +282,8 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
         intro: first_run.as_ref().map(FirstRun::height),
         panel: panel.as_ref().map(|panel| panel.heights),
     };
-    let shown = waiting.share(strip.left, ctx);
+    let notices = overlay::notices_room(state, ctx);
+    let shown = waiting.share(strip.left, notices, ctx);
     let line = waiting.line(&shown);
     if let Some(first_run) = first_run.filter(|_| shown.intro == Intro::Row) {
         strip.push(Row::FirstRun(first_run), 0, ctx);
@@ -311,21 +314,21 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
     }
     let kept = if shown.panel > 0 { tall(shown.panel, ctx) } else { 0 };
     for job in state.jobs.iter().filter(|job| job.status == JobStatus::Queued) {
-        strip.push(Row::Queued(job), kept, ctx);
+        strip.push(Row::Queued(job), kept.saturating_add(notices), ctx);
     }
     if let Some(panel) = panel.filter(|_| shown.panel > 0) {
-        let room = ctx.dips(strip.left.saturating_sub(ctx.px(GAP)));
-        strip.push(Row::Panel(panel.fit(room, ctx)), 0, ctx);
+        let room = ctx.dips(strip.left.saturating_sub(notices).saturating_sub(ctx.px(GAP)));
+        strip.push(Row::Panel(panel.fit(room.max(shown.panel), ctx)), 0, ctx);
     }
     let (back, save) = (state.indicators.go_back, state.indicators.save_test);
     if back.is_some() || save.is_some() {
-        strip.push(Row::Actions { back, save }, 0, ctx);
+        strip.push(Row::Actions { back, save }, notices, ctx);
     }
     if let Some(heard) = state.heard.as_ref().filter(|_| state.layout.show_transcript) {
-        strip.push(Row::Heard(Heard::new(heard, ctx)), 0, ctx);
+        strip.push(Row::Heard(Heard::new(heard, ctx)), notices, ctx);
     }
     if let Some(watch) = &state.watch {
-        strip.push(Row::Watch(watch), 0, ctx);
+        strip.push(Row::Watch(watch), notices, ctx);
     }
     strip.rows
 }

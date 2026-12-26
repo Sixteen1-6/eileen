@@ -7,7 +7,7 @@ use crate::sim::{LOGS, REPORT, SEED_LIMIT};
 const SIMULATOR: &str = include_str!("../../../../.github/workflows/simulator.yml");
 
 /// The most minutes a profile gets on GitHub.
-const MOST: u64 = 150;
+const MOST: u64 = 120;
 
 #[test]
 fn the_job_runs_what_it_is_given_and_keeps_what_a_failure_leaves() {
@@ -35,11 +35,11 @@ fn the_job_runs_what_it_is_given_and_keeps_what_a_failure_leaves() {
 /// leaves a report, with time for the build: this fails once there are too many profiles for that.
 #[test]
 fn the_longest_run_ends_before_its_time_limit() {
-    let limits = "    timeout-minutes: ${{ inputs.minutes > 30 && 345 || 100 }}\n";
+    let limits = "    timeout-minutes: ${{ inputs.minutes > 30 && 345 || 120 }}\n";
     assert!(SIMULATOR.contains(limits), "{limits}");
     let profiles = crate::sim::profiles(&crate::repo_root()).unwrap().len();
     let profiles = u64::try_from(profiles).unwrap();
-    for (minutes, limit) in [(30, 100), (MOST, 345)] {
+    for (minutes, limit) in [(30, 120), (MOST, 345)] {
         let run = (profiles * minutes).div_ceil(4) + SEED_LIMIT.as_secs() / 60;
         assert!(run + 30 <= limit, "{profiles} profiles at {minutes} minutes: {run} of {limit}");
     }
@@ -63,8 +63,8 @@ fn the_profiles_and_the_minutes_reach_xtask_and_its_exit_code_the_job() {
     for (profiles, minutes, passed) in [
         ("every", "30", "30"),
         ("low-memory", "1", "1 --profile low-memory"),
-        ("default  low-memory\nmany-jobs\n", "150", {
-            "150 --profile default --profile low-memory --profile many-jobs"
+        ("default  low-memory\nmany-jobs\n", "120", {
+            "120 --profile default --profile low-memory --profile many-jobs"
         }),
     ] {
         let expected = format!("cargo --locked xtask sim --minutes {passed}\n");

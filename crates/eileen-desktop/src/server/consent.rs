@@ -22,22 +22,20 @@
 //!   that its time is up, or the user has said stop. One that has begun goes on, and a caller whose
 //!   time is up is told so.
 
-use std::collections::BTreeMap;
 use std::mem;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eileen_contracts::desktop::{PresentationState, WindowInfo, WindowRef};
-use eileen_contracts::ids::{MonoTime, Untrusted};
+use eileen_contracts::ids::Untrusted;
 use eileen_contracts::jobs::{CallOrigin, Tier, TurnAuthority};
 use eileen_contracts::tools::desktop::ElementRef;
 
 use super::desk::front;
 use super::words::one_line;
-use super::{Failure, LATE, Shared, lock, nanos};
+use super::{Failure, LATE, Shared, lock};
 use crate::guard::{Delivery, Event, Refusal};
 use crate::show::{ShowConditions, decide, decide_behind};
-use crate::specs::LONGEST;
 use crate::state::reference_to;
 use crate::tiers::Reason;
 
@@ -48,17 +46,10 @@ pub enum Deed {
     Close,
     /// It presses this in the window.
     Press(Control),
-    /// It puts a text into this.
-    Set {
-        /// The field, which holds that text then and nothing else.
-        field: Control,
-        /// All of the text, as it goes there, without what cannot be read.
-        text: Untrusted<String>,
-    },
 }
 
-/// What a call would press, or put a text into, as its caller has seen it. Each text is on one line
-/// and without what cannot be read.
+/// What a call would press, as its caller has seen it. Each text is on one line and without what
+/// cannot be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Control {
     /// How the call names it. A yes counts for no other read, and for nothing else in this one.
@@ -152,8 +143,6 @@ pub(super) enum Touch<'a> {
     Presses {
         /// Whether the user has just said yes to it.
         is_wanted: bool,
-        /// Whether this has brought a window forward before.
-        raises: bool,
     },
 }
 
@@ -173,54 +162,6 @@ pub(super) struct Asker {
     caller: CallOrigin,
     yes: Option<Yes>,
     stage: Arc<Mutex<Stage>>,
-    /// The change once it has begun.
-    change: OnceLock<Change>,
-}
-
-/// The changes of windows, and the presses in them, whoever makes them.
-#[derive(Debug, Default)]
-pub(super) struct Changes(Mutex<Begun>);
-
-#[derive(Debug, Default)]
-struct Begun {
-    /// How many have begun.
-    count: u64,
-    /// Those that are not over, with when each began.
-    under_way: BTreeMap<u64, MonoTime>,
-}
-
-/// A change that has begun. It is over when this is gone.
-struct Change {
-    all: Arc<Changes>,
-    number: u64,
-    /// Whether no other was under way when it began.
-    is_alone: bool,
-}
-
-impl Changes {
-    fn begin(self: &Arc<Self>, now: MonoTime) -> Change {
-        let mut begun = lock(&self.0);
-        // A platform that hangs may never be done with one.
-        begun.under_way.retain(|_, since| now.0.saturating_sub(since.0) < nanos(LONGEST));
-        let is_alone = begun.under_way.is_empty();
-        begun.count += 1;
-        let number = begun.count;
-        begun.under_way.insert(number, now);
-        drop(begun);
-        Change { all: Arc::clone(self), number, is_alone }
-    }
-}
-
-impl Change {
-    fn is_alone(&self) -> bool {
-        self.is_alone && lock(&self.all.0).count == self.number
-    }
-}
-
-impl Drop for Change {
-    fn drop(&mut self) {
-        lock(&self.all.0).under_way.remove(&self.number);
-    }
 }
 
 /// Whether the user is in a call, and whether they present.
@@ -255,9 +196,8 @@ impl Drop for Waits {
 
 impl Asker {
     pub(super) fn new(caller: CallOrigin, yes: Option<Yes>) -> (Self, Waits) {
-        let waits = Arc::new(Mutex::new(Stage::Waits));
-        let stage = Arc::clone(&waits);
-        (Self { caller, yes, stage, change: OnceLock::new() }, Waits(waits))
+        let stage = Arc::new(Mutex::new(Stage::Waits));
+        (Self { caller, yes, stage: Arc::clone(&stage) }, Waits(stage))
     }
 
     /// Who asks.
@@ -293,12 +233,6 @@ impl Asker {
             Some(_) => Err(Failure::AsksAgain(Box::new(question))),
             None => Err(Failure::Asks(Box::new(question))),
         }
-    }
-
-    /// Whether nothing else that Eileen has changed can have led to what is there now: no other
-    /// change was under way when this one began, and none has begun since.
-    pub(super) fn is_alone(&self) -> bool {
-        self.change.get().is_some_and(Change::is_alone)
     }
 
     /// That somebody still waits. A change begins now.
@@ -339,16 +273,8 @@ impl Shared {
         touch: Touch<'_>,
     ) -> Result<Option<WindowRef>, Failure> {
         let windows = self.leave(named, by, touch)?;
-        self.begin(by)?;
-        Ok(front(&windows).map(reference_to))
-    }
-
-    /// A change begins, when somebody still waits for it. It is under way until the call is done
-    /// with.
-    pub(super) fn begin(&self, by: &Asker) -> Result<(), Failure> {
         by.begin()?;
-        by.change.get_or_init(|| self.changes.begin(self.now()));
-        Ok(())
+        Ok(front(&windows).map(reference_to))
     }
 
     /// The windows as they are now, when the one that was judged is still there and the user does
@@ -382,7 +308,7 @@ impl Shared {
             // A window comes out of being minimized over the others.
             Touch::Stays => window.is_minimized,
             Touch::Raises | Touch::Shows | Touch::Closes { .. } => true,
-            Touch::Presses { raises, .. } => raises,
+            Touch::Presses { .. } => false,
         };
         let is_press = matches!(touch, Touch::Presses { .. });
         if is_raised && is_asked || is_press && self.asks_for_the_person(&windows) {
@@ -436,30 +362,5 @@ impl Shared {
     pub(super) fn asks_for_the_person(&self, windows: &[WindowInfo]) -> bool {
         let mut shown = windows.iter().filter(|it| !it.is_minimized && !it.is_cloaked);
         shown.any(|window| self.desk.protects(window) == Some(Refusal::PersonCheck))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use eileen_contracts::ids::MonoTime;
-    use eileen_contracts::jobs::CallOrigin;
-
-    use super::{Asker, Changes};
-
-    #[test]
-    fn a_change_is_alone_when_no_other_is_under_way_and_none_has_begun_since() {
-        let all = Arc::new(Changes::default());
-        let first = all.begin(MonoTime(0));
-        assert!(first.is_alone());
-        let second = all.begin(MonoTime(1));
-        assert!(!first.is_alone() && !second.is_alone());
-        drop(first);
-        assert!(!second.is_alone(), "the first was under way when it began");
-        drop(second);
-        assert!(all.begin(MonoTime(2)).is_alone());
-        let (asker, _waits) = Asker::new(CallOrigin::Core, None);
-        assert!(!asker.is_alone(), "it has not begun, so nothing is its doing");
     }
 }

@@ -17,21 +17,16 @@
 //!   text ends in an ellipsis.
 //! - **What could lose work, send something or delete it waits for a yes.** Such a call does
 //!   nothing and brings back what to ask the user (`consent`).
-//! - **The user can stop what they are shown.** What is about to be pressed is shown first, and the
-//!   core says when they speak ([`Server::hold`]).
 //!
 //! What is in a window is read for one caller and kept for its next calls (`inside`).
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
-use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::{Content, Rung, ToolResult, Verification};
 use eileen_contracts::desktop::{WindowInfo, sanitize};
-use eileen_contracts::ids::{MonoTime, ToolName, TurnId, Untrusted};
+use eileen_contracts::ids::{MonoTime, ToolName, Untrusted};
 use eileen_contracts::jobs::{CallOrigin, ObservedSource};
-use eileen_contracts::tools::desktop::{DesktopClickElement, DesktopSetValue};
 use eileen_platform::{Automation, Grounding, Input, PlatformError, SystemVolume, WindowControl};
 use eileen_rt::task;
 use eileen_stdx::clock::Clock;
@@ -52,7 +47,7 @@ use crate::send_like::{SendLikeWords, WordsError};
 use crate::show::ShowRefusal;
 use crate::snapshots::{SnapshotError, Snapshots};
 use crate::specs::LONGEST;
-use crate::tiers::{Reason, TierRules};
+use crate::tiers::TierRules;
 use crate::tree::{self, TreeError};
 use crate::wait::{Cannot, WaitError};
 
@@ -60,27 +55,19 @@ mod consent;
 mod desk;
 mod inside;
 mod look;
-mod notice;
 mod press;
-mod value;
 mod volume;
 mod waiting;
 mod window;
 mod words;
 
-use consent::{Asker, Changes};
+use consent::Asker;
 pub use consent::{Control, Deed, Question, Yes};
 use desk::Desk;
-use notice::Notices;
-use press::Raisers;
-use value::LONGEST_TEXT;
 
 /// How much of why a call has no answer the model reads, in characters. It can repeat an argument,
 /// or what the system says.
 const LONGEST_REASON: usize = 300;
-
-/// Where the server says what the user is to see.
-pub type Events = Arc<dyn Fn(BusEvent) + Send + Sync>;
 
 /// What the server works with.
 pub struct Setup {
@@ -102,10 +89,6 @@ pub struct Setup {
     pub private_apps: Vec<String>,
     /// The apps in `permissions.desktop_apps`, which others than the user may control too.
     pub desktop_apps: Vec<String>,
-    /// Who shows the user what is about to be pressed ([`crate::intent`]).
-    pub events: Events,
-    /// How long that is shown first, in milliseconds (`desktop.visible_intent_ms`).
-    pub visible_intent_ms: u16,
     /// A random number, from which states and reads are counted, so that a number from before a
     /// restart does not come to mean another one.
     pub first: u32,
@@ -226,21 +209,8 @@ enum Failure {
     Stale(#[from] Stale),
     #[error("that element cannot be pressed, at least not now: those with \"click\" can")]
     NotPressable,
-    #[error("that element cannot be set, at least not now: those with \"set\" can")]
-    NotSettable,
-    #[error("{}, so nothing was done: ask the user to type it themselves", .0.why())]
-    TheirsToType(Reason),
-    #[error("at most {LONGEST_TEXT} characters go into a field at once")]
-    TooLong,
     #[error("{}", .0.text)]
     LookAgain(Box<Again>),
-    #[error("the user said stop when they saw it, so nothing was done: ask them what they want")]
-    Stopped,
-    #[error(
-        "somebody spoke just then, and nobody knew in time whether that was a no, so nothing was \
-         done: try again"
-    )]
-    Unheard,
     #[error("the volume goes from 0 to 100, not to {0}")]
     TooLoud(u8),
     #[error("the computer is muted, and only the user has it sound again: ask them")]
@@ -380,11 +350,6 @@ struct Shared {
     /// The apps that others than the user may control, by process.
     desktop_apps: Vec<String>,
     snapshots: Mutex<Snapshots>,
-    /// What the user is being shown before it is pressed.
-    notices: Arc<Notices>,
-    /// What has brought a window forward when it was pressed.
-    raisers: Mutex<Raisers>,
-    changes: Arc<Changes>,
 }
 
 impl Server {
@@ -395,8 +360,7 @@ impl Server {
     /// [`SetupError`], which this crate's tests rule out.
     pub fn new(setup: Setup) -> Result<Self, SetupError> {
         let Setup { grounding, automation, control, volume, input, .. } = setup;
-        let Setup { clock, redactor, private_apps, desktop_apps, .. } = setup;
-        let Setup { events, visible_intent_ms, first, .. } = setup;
+        let Setup { clock, redactor, private_apps, desktop_apps, first, .. } = setup;
         let guard = Guard::new(&private_apps);
         let desk = Desk::new(grounding, Arc::clone(&clock), Arc::clone(&redactor), guard, first);
         // No tool sends keys yet, so nobody asks for the hotkeys in the settings.
@@ -409,9 +373,6 @@ impl Server {
             deciding: DecidingWords::builtin()?,
             desktop_apps: desktop_apps.iter().map(|app| process_key(app)).collect(),
             snapshots: Mutex::new(Snapshots::new(first)),
-            notices: Arc::new(Notices::new(Arc::clone(&clock), events, visible_intent_ms)),
-            raisers: Mutex::default(),
-            changes: Arc::default(),
             automation,
             control,
             volume,
@@ -458,24 +419,6 @@ impl Server {
         }
     }
 
-    /// Somebody began to speak, and `turn` is what the core has to judge. Whatever the user is being
-    /// shown before it is done waits for that, a second at most, and then it is not done.
-    pub fn hold(&self, turn: TurnId) {
-        self.0.notices.hold(turn);
-    }
-
-    /// `turn` was not meant for Eileen, so what waited for that goes on.
-    pub fn release(&self, turn: TurnId) {
-        self.0.notices.release(turn);
-    }
-
-    /// The user said stop. Of what they are being shown nothing is done that has not begun. Says
-    /// whether there was anything.
-    #[must_use]
-    pub fn stop(&self) -> bool {
-        self.0.notices.cancel()
-    }
-
     async fn answer(&self, call: Call) -> Result<Reply, Failure> {
         let Call { caller, tool, args, yes } = call;
         let args = args.into_inner();
@@ -497,14 +440,7 @@ impl Server {
                 self.0.apart(move |shared| shared.selection(args)).await
             }
             "desktop_wait_for" => self.0.wait_for(caller, read(args)?).await,
-            "desktop_click_element" => {
-                let args: DesktopClickElement = read(args)?;
-                self.0.act_on(caller, yes, args.into()).await
-            }
-            "desktop_set_value" => {
-                let args: DesktopSetValue = read(args)?;
-                self.0.act_on(caller, yes, args.try_into()?).await
-            }
+            "desktop_click_element" => self.0.press(caller, yes, read(args)?).await,
             "desktop_window" => {
                 let args = read(args)?;
                 self.0.act(caller, yes, move |shared, by| shared.window(args, by)).await
@@ -580,10 +516,6 @@ const NOTHING: Seen = (None, Rung::AppApi);
 /// A lock whose holder panicked still guards whole values: each change here is made at once.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn nanos(time: Duration) -> u64 {
-    u64::try_from(time.as_nanos()).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]

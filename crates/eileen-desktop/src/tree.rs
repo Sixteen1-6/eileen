@@ -613,11 +613,6 @@ pub(crate) fn is_pressable(info: &ElementInfo) -> bool {
     tools(info).contains(&"click")
 }
 
-/// Whether a text or a number can be put into an element, as its line says.
-pub(crate) fn is_settable(info: &ElementInfo) -> bool {
-    tools(info).contains(&"set")
-}
-
 /// The tools an element answers to, by the patterns it supports.
 fn tools(info: &ElementInfo) -> Vec<&'static str> {
     const TOOLS: [(&str, &[&str]); 3] = [

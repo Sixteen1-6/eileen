@@ -21,9 +21,6 @@ pub const MAX_PER_CALLER: usize = 4;
 /// The most reads kept.
 pub const MAX_KEPT: usize = 32;
 
-/// The most fields that are remembered of one read for having been written into.
-const MAX_TYPED: usize = 64;
-
 /// Why a snapshot cannot be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SnapshotError {
@@ -135,28 +132,6 @@ impl Snapshots {
             return Err(SnapshotError::OtherWindow { id, hwnd: kept.hwnd });
         }
         Ok(&kept.read)
-    }
-
-    /// Notes that `caller` has written into a field of its read `id`, so that what stands there from
-    /// now on is no reason to refuse it something. The field has another handle than in that read
-    /// when its app has built it anew, and then both are given.
-    pub fn typed(
-        &mut self,
-        caller: &CallOrigin,
-        id: SnapshotId,
-        field: impl IntoIterator<Item = ElementHandle>,
-    ) {
-        let mut kept = self.kept.iter_mut();
-        let Some(kept) = kept.find(|kept| kept.id == id && kept.caller == *caller) else { return };
-        let typed = &mut kept.read.typed;
-        for handle in field {
-            if !typed.contains(&handle) {
-                if typed.len() >= MAX_TYPED {
-                    typed.remove(0);
-                }
-                typed.push(handle);
-            }
-        }
     }
 
     /// Forgets the reads of a job that ended.

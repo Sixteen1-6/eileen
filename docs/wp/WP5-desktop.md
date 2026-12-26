@@ -236,19 +236,19 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `Automation::refresh` reads a few elements again, and `desktop_click_element` goes by all this.
 - `eileen_desktop::server` answers calls over the platform's traits, and `eileen_desktop::specs`
   lists the tools it has. Five only look: `desktop_state`, `desktop_windows`, `desktop_tree`,
-  `desktop_selection` and `desktop_wait_for`. Four act: `desktop_window`, `desktop_volume`,
-  `desktop_click_element` and `desktop_set_value`. An answer is text for the model, within the
-  tool's budget, and the tool's result struct. Each call reads the desktop anew, and what it tells
-  was so at one moment. A private window shows its app and its place alone, and what could not be
-  read is named. A property test compares it with a user who turns to other windows, pages and
-  fields while it reads. A state has a number, and a caller who gives it back learns whether
-  anything has changed. What was read of a window is kept for its caller, and an app that hangs is
-  left alone for a while. A wait goes on listing the windows meanwhile. A window that is moved,
-  snapped, brought forward or closed is read back, and the answer says what came of it. A control is
-  pressed, and a text put into a field, only while that still reads as its caller saw it. Closing a
-  window whose work could be lost, and pressing what sends or deletes, bring back what to ask the
-  user, and are done with their yes. Next come opening an app and the sidecar's wire. Until then the
-  binary answers one call at a time: `eileen-desktop call`, on a Mac so far.
+  `desktop_selection` and `desktop_wait_for`. Three act: `desktop_window`, `desktop_volume` and
+  `desktop_click_element`. An answer is text for the model, within the tool's budget, and the tool's
+  result struct. Each call reads the desktop anew, and what it tells was so at one moment. A private
+  window shows its app and its place alone, and what could not be read is named. A property test
+  compares it with a user who turns to other windows, pages and fields while it reads. A state has a
+  number, and a caller who gives it back learns whether anything has changed. What was read of a
+  window is kept for its caller, and an app that hangs is left alone for a while. A wait goes on
+  listing the windows meanwhile. A window that is moved, snapped, brought forward or closed is read
+  back, and the answer says what came of it. A control is pressed only while it still reads as its
+  caller saw it. Closing a window whose work could be lost, and pressing what sends or deletes,
+  bring back what to ask the user, and are done with their yes. Next come opening an app and filling
+  in a field, and the sidecar's wire. Until then the binary answers one call at a time:
+  `eileen-desktop call`, on a Mac so far.
 
 ## Surprises
 
@@ -1208,8 +1208,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
     ([whether a control is greyed out, asked right before the press](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/input/ax_actions.rs#L300-L311),
     [errors that apps report for a press that they made](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs#L708-L723),
     [by what it decides whether a person has to agree](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/authorization.rs#L4-L9),
-    [the user's app put back after another one came to the front](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/focus_steal.rs#L83-L124),
-    [but not when they have just clicked](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/focus_guard.rs#L163-L176),
     MIT) and Peekaboo
     ([errors after which a press may have been made](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ActionInputDriver.swift#L480-L487),
     [a model that is told to ask first](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooCore/Sources/PeekabooAgentRuntime/Agent/Tools/AgentSystemPrompt.swift#L183-L184),
@@ -1244,31 +1242,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **The last look is at most 50 ms old.** An app can take a second to say what the control is, and
     the user can turn to it meanwhile. So when it took longer, the windows are looked at once more,
     and when that took long as well, the control is too.
-  - **The user sees it first** (`wp5/intent`), when they can see the window: a frame around the
-    control and its name, for as long as `desktop.visible_intent_ms` says, and 5 s at most. What
-    will be refused anyway is not shown, so a press is judged before that, and once more after it.
-  - **A word stops it.** The core tells the server when somebody begins to speak (`Server::hold`),
-    when that was not meant for Eileen (`release`) and when the user said stop (`stop`). All that is
-    being shown waits, stops or goes on together, because a "no" does not say to what. What comes up
-    while somebody speaks waits as well. When nobody has judged the words within a second, nothing
-    is pressed. A word counts until the press begins, also while the app says once more what the
-    control is after the wait.
-  - **They keep the window that they are at.** An app can bring a window forward for a press all the
-    same. For 300 ms after it the server looks which window is in front, and puts the user's back.
-    The idea is cua's, which watches which app comes to the front. Here it is their very window that
-    comes back and not only its app, and the answer says whether it did, or that nobody knows. What
-    stays in front: in the app that the user is at, a window of that app, and any other when they
-    asked for the press or said yes to it; a question for their finger or password; and what they
-    can have turned to themselves, a window that was open before or a new one of the app that they
-    are at, when their last key or click is no older than the last look before the press. The window
-    of the press itself goes back even then, because a user who goes on typing looks the same as one
-    who has clicked on it.
-  - **Such a press needs the screen from then on.** The control is remembered by its app, type, name
-    and id, and the next press on it by anybody but the user waits for a pause of theirs, like all
-    that comes forward.
-  - **What has begun is seen through,** whether anybody waits for the answer or not, and whether the
-    app gives one. So neither a stop in that moment nor an app that has just hung leaves another
-    window in front.
   - **How it stands since.** The answer says what the platform saw of the control after the press:
     that it is on, off or chosen, that it is gone, or that its app is not done with the press, as
     when it asks the user something first. A recipe takes that as the check of its step (section
@@ -1279,61 +1252,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
     where there is one, `gone` or `answered`. The docs of `Automation::invoke` are to say so, which
     is an amendment.
   - For the core: a `Question` now says what the call would do (`Deed`): close a window, or press
-    this control. `Setup` takes the apps of `permissions.desktop_apps`. What is to be shown goes to
-    `Setup::events`, which has to come back at once. After a stop, the next things that the user can
-    have meant (`intent::alternatives`) go to the job with their words, which the core does not ask
-    for yet.
+    this control. `Setup` takes the apps of `permissions.desktop_apps`.
   - **Stays open.** A recorded step names its control by a selector, which no call can press yet.
     Which page of the system's settings shows is not read, so each press there counts as one on a
     page about security. A server that lives for one call has no read to name a control in, and
-    nobody can say yes to it. A window that comes forward later than 300 ms after the press stays
-    there, and so does one that came while another change of Eileen's was under way or had begun
-    since. What a press has brought forward is forgotten with the sidecar.
-
-- How the server puts a text into a field (`wp5/server-set`), after reading how the same two
-  projects do it:
-  - **Read.** cua
-    ([what a program does not hear of a value that is only set](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs#L17-L20),
-    [numbers compared as such in a control that has numbers, and nowhere else](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs#L1541-L1560),
-    [a page's own word for a value not taken](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs#L1119-L1128),
-    MIT) and Peekaboo
-    ([no value for a password field](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ActionInputDriver.swift#L434-L447),
-    [a value that cannot be read back is an error](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ActionInputDriver.swift#L872-L880),
-    MIT). Ideas only; no code was copied.
-  - **Taken.** From both, that the field is read again after the write and that the answer goes by
-    what it holds then. From cua, that `50` and `50.0` are the same for a slider, while `02134` and
-    `2134` are not for a field.
-  - **Better here.** Both put any text into any field but one for a password. Here a text that holds
-    a secret or a card number goes nowhere, whoever asks and whatever they have said yes to: the
-    answer has the model ask the user to type it. A text that can send something, because it has a
-    line break and the app sends messages, needs the user's yes, and so do the first one in an app,
-    and each one in a terminal or in the system's settings. The yes is for that text in that field.
-  - **All else is as for a press** (`wp5/server-press`), in the same code: the field has to be the
-    one that the caller saw, the user sees which one it is and can stop it, and the window that they
-    are at stays in front. What they are shown does not say the text.
-  - **A text goes in as it can be shown,** without the characters that nobody sees, since the user
-    could not have agreed to those. It has at most 10,000 characters.
-  - **What the answer says.** That the field holds the text now, or what it holds instead, such as
-    `1,934` where `1934` was asked for. `verified` is true for the text itself alone. What the field
-    held before is the user's, so a field that did not take the text is said to hold what it held
-    before and no more, and a text that is much longer than the one that was put there is not shown.
-  - **What a caller has written is no reason to refuse its next call.** The field is remembered with
-    the read that it was named in, so a form can be filled in and sent by one read, also when an app
-    calls a field by what stands in it. The field itself can be filled in again by that read,
-    whatever its app calls it by then, as long as it is the same element.
-  - **A model is not offered what only a replay may give.** A recorded step knows its element by a
-    selector, and a model never may. So the list of tools leaves that out where a tool acts on an
-    element, and asks for the element. The whole list is an eighth shorter for it.
-  - For the backend: `set_value` has 2 s, and refuses before it writes. What it says is a
-    `Verification` of the kind `holds`, with the text that is there now, or a number where the
-    control has numbers; `kept` when that is what was there before and not what was asked for; or
-    `gone`, `begun` or `answered` as after a press. A field of several lines that holds a text which
-    Eileen has not put there is refused, because all of that would be gone, and only the backend can
-    see it. The docs of `Automation::set_value` are to say so, which is an amendment. On Windows it
-    marks the window first (`wp5/unsaved`), and the server has to learn of the mark before it closes
-    one. On a Mac no app says that all is saved, so that needs none.
-  - **Stays open.** A line break asks for a yes in a mail or chat app, as typed text does, though no
-    app that was tried on a Mac sent anything by it.
+    nobody can say yes to it.
 
 - A command that asks one tool (`eileen-desktop call desktop_state '{"detail":"full"}'`):
   - **Read.** cua

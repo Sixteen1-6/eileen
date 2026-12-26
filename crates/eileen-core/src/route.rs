@@ -457,7 +457,8 @@ impl Core {
         self.window.addressed(now);
         self.credits.goes_on();
         if matches!(authority, TurnAuthority::Addressed) {
-            if self.no_speaker {
+            // With none on the HUD at the time, the question was not asked beside any.
+            if self.no_speaker && news > 0 {
                 self.announcements.asked(self.hud.answered(), news);
             }
             self.hud.asked(turn, now);
@@ -518,6 +519,9 @@ impl Core {
         if !keeps_reply {
             self.drop_reply(cx);
         }
+        if matches!(fast, Fast::Stop | Fast::Cancel(_)) {
+            self.give_up_rest();
+        }
         match fast {
             Fast::Mute => self.set_mute(cx, true, routed.during_call),
             Fast::Unmute => self.set_mute(cx, false, routed.during_call),
@@ -573,14 +577,16 @@ impl Core {
     /// hear of a reply that was stopped. While nobody can hear Eileen it has nothing to add when
     /// the reply in flight has begun on the HUD, nor, while she may not speak, when the HUD has that
     /// part already, where a mute or a call puts it with the end of its reply after it. With no
-    /// speaker she tries, since one may be back unreported, and with none it comes back there.
+    /// speaker she tries, since one may be back unreported, and with none it comes back there. While
+    /// a question of hers is open she tries with that instead, or she would never come to it.
     fn has_rest_to_play(&self, during_call: bool) -> bool {
         let rest = self.turns.rest();
         let silent = during_call || !self.can_speak();
         let on_hud = if self.brain.reply_begun() {
             silent || self.no_speaker
         } else {
-            silent && rest.is_some_and(|rest| self.hud.line_has(rest))
+            (silent || self.no_speaker && self.credits.asks())
+                && rest.is_some_and(|rest| self.hud.line_has(rest))
         };
         !on_hud && (self.turns.waiting_for_stop() || rest.is_some())
     }
@@ -588,11 +594,12 @@ impl Core {
     /// "Go on" after a stop: the part the user did not hear is spoken again. Asked during a call,
     /// the part goes to the HUD even when the stop report arrives after the call has ended. A part
     /// that was only shown is still to be said, once Eileen can speak, and so is the end of the
-    /// reply that came on the HUD after it. With no such part, her open question comes again.
+    /// reply that came on the HUD after it. With no such part, her open question comes again. It
+    /// does not take the place of one that the stop report has just brought on the HUD.
     pub(crate) fn go_on(&mut self, cx: &mut Cx<'_>, turn: TurnId, during_call: bool) {
         if self.turns.waiting_for_stop() {
             self.after_stop = Some(AfterStop::GoOn { turn, during_call });
-        } else if !self.says_rest(cx, turn, during_call) {
+        } else if !self.says_rest(cx, turn, during_call) && self.turns.rest().is_none() {
             self.ask_again_aloud(cx, turn, during_call);
         }
     }

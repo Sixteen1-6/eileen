@@ -79,11 +79,50 @@ fn an_earcon_is_a_sign_only_while_a_speaker_plays_it() {
     assert_eq!(waits.step(&other(), effects), Ok(()), "the device still has to report");
     let asked = vec![stopped(), sent(1), shows(Some("It rains. A lot."), None)];
     assert_eq!(waits.step(&other(), asked), Ok(()));
+    // The line may say no more than how many jobs ended in a call.
+    let mut after_a_call = History::default();
+    let ended = shows(Some("During the call, 2 jobs completed."), None);
+    assert_eq!(after_a_call.step(&LOST, vec![ended]), Ok(()));
+    let mut effects = asks(1);
+    effects[0] = routed(1, TurnRoute::Brain, "addressee_unsure");
+    assert_eq!(after_a_call.step(&other(), effects), Ok(()));
     // Without an earcon there is no such question: Eileen is muted, in a call or not listening.
     let mut deaf = History::default();
     assert_eq!(deaf.step(&LOST, vec![shows(older, None)]), Ok(()));
     let route = routed(1, TurnRoute::Brain, "addressee_unsure");
     broken(deaf.step(&other(), vec![route, sent(1)]), "nothing said so");
+}
+
+/// A command came in the moment before the device reported, so its answer was still to be said when
+/// somebody talked. The HUD has that answer, and none of what she was saying before.
+#[test]
+fn the_answer_to_a_command_that_she_had_yet_to_say_may_come_with_other_talk() {
+    let answer = "It's 3:05 pm.";
+    for (stops_first, commanded, line, fine) in [
+        (true, true, answer, true),
+        (true, true, "They carry water.", false),
+        (true, false, answer, false),
+        (false, true, answer, false),
+    ] {
+        let mut history = History::default();
+        let talk = vec![says_text(9, "Rivers are long. They carry water.")];
+        assert_eq!(history.step(&other(), talk), Ok(()));
+        let lost = if stops_first { vec![stops()] } else { vec![] };
+        assert_eq!(history.step(&LOST, lost), Ok(()));
+        if commanded {
+            let command = routed(2, TurnRoute::FastPath, "what_time");
+            assert_eq!(history.step(&other(), vec![command]), Ok(()));
+        }
+        let mut effects = takes(1);
+        effects[0] = routed(1, TurnRoute::Brain, "addressee_unsure");
+        effects.push(shows(Some(line), None));
+        let found = history.step(&other(), effects);
+        if fine {
+            assert_eq!(found, Ok(()));
+        } else {
+            broken(found, "nothing said so");
+        }
+    }
 }
 
 /// What comes, and what the core does about each.
@@ -369,6 +408,40 @@ fn her_question_about_credits_is_said_again_in_other_words() {
             broken(again, "no speaker took");
         }
     }
+}
+
+/// With nothing else to go on with, "go on" is for her question about paid credits. By then the user
+/// could read what was on the line.
+#[test]
+fn go_on_brings_her_question_about_credits_in_the_place_of_the_line() {
+    let question = "Shall I go on with usage credits?";
+    let go_on = || routed(2, TurnRoute::FastPath, "go_on");
+    let line = |text: &str| shows(Some(text), None);
+    let aloud = |text: &str| [says_text(2, text), shows(None, None)];
+    for (steps, may_go) in [
+        (vec![vec![go_on(), line(question)]], true),
+        (vec![[vec![go_on()], aloud(question).into()].concat()], true),
+        // Neither is anything else, nor is her question without a "go on" or after another step.
+        (vec![vec![go_on(), line("It is noon.")]], false),
+        (vec![[vec![go_on()], aloud("It is noon.").into()].concat()], false),
+        (vec![vec![line(question)]], false),
+        (vec![aloud(question).into()], false),
+        (vec![vec![go_on()], vec![line(question)]], false),
+        // It leaves what it says again itself.
+        (
+            vec![vec![go_on(), line(&format!("rs carry water. {question}"))], vec![line("Hm.")]],
+            false,
+        ),
+    ] {
+        let steps = steps.into_iter().map(|effects| (other(), effects)).collect();
+        judge(cut_off(), &steps, (!may_go).then_some("no speaker took \"rs carry water.\""));
+    }
+    // Before the device has said where she stopped, the line does not have it yet.
+    let mut early = History::asked();
+    assert_eq!(early.step(&answers(turn(1)), vec![says(1)]), Ok(()), "she begins");
+    let over = vec![stopped_reply(1), line(question)];
+    let steps = vec![(LOST, vec![stops_reply(1)]), (other(), vec![go_on()]), (other(), over)];
+    judge(early, &steps, Some("no speaker took \"rs carry water.\""));
 }
 
 /// A device can be back with nothing to say so. Only her voice finds that out.
