@@ -166,12 +166,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   backend.
 - `eileen_desktop::wait` judges what `desktop_wait_for` waits for: a window that is open, closed or
   in front, and an element that is there or gone, up to four of them at once, of which the first
-  that holds ends the wait. Windows are judged from the changes the platform reports, without a
-  look at the screen. For an element it says when to read the window: at once, then further and
-  further apart, sooner after a change to the window, and once more when the time is up. A property
-  test runs it on windows that answer fast and slowly: it leaves a window three quarters of the time
-  to itself and finds what is there when the time is up. Reading the window and the handler need the
-  backend.
+  that holds ends the wait. It says what it needs next. That is the list of the windows, soon after
+  the start and then four times a second, or a read of the window whose elements are waited for: at
+  once, then further and further apart, and sooner after a new title. When the time is up it looks
+  once more. A property test runs it on windows that answer fast and slowly: it leaves a window
+  three quarters of the time to itself and finds what is there when the time is up.
 - `eileen_desktop::intent` says where input is about to land and names it (`Click "Send"`, `Type 42
   characters into "Subject"`) for the HUD to show, and runs the wait in which the user can stop it.
   A window the user cannot see shows nothing and does not wait, and what is typed never shows.
@@ -212,15 +211,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   Reading a few elements again needs a port method, which the amendment proposes, and calling all
   this needs the server.
 - `eileen_desktop::server` answers calls over the platform's traits, and `eileen_desktop::specs`
-  lists the tools it has: `desktop_state`, `desktop_windows`, `desktop_tree` and
-  `desktop_selection` so far. An answer is text for the model, within the tool's budget, and the
-  tool's result struct. Each call reads the desktop anew, and what it tells was so at one moment. A
-  private window shows its app and its place alone, and what could not be read is named. A property
-  test compares it with a user who turns to other windows, pages and fields while it reads. A state
-  has a number, and a caller who gives it back learns whether anything has changed. What was read of
-  a window is kept for its caller, and an app that hangs is left alone for a while. Next come
-  `desktop_wait_for`, the actions, and the sidecar's wire. Until then the binary says that it is not
-  built yet.
+  lists the tools it has, the five that only look: `desktop_state`, `desktop_windows`,
+  `desktop_tree`, `desktop_selection` and `desktop_wait_for`. An answer is text for the model,
+  within the tool's budget, and the tool's result struct. Each call reads the desktop anew, and what
+  it tells was so at one moment. A private window shows its app and its place alone, and what could
+  not be read is named. A property test compares it with a user who turns to other windows, pages
+  and fields while it reads. A state has a number, and a caller who gives it back learns whether
+  anything has changed. What was read of a window is kept for its caller, and an app that hangs is
+  left alone for a while. A wait goes on listing the windows meanwhile. Next come the actions, and
+  the sidecar's wire. Until then the binary says that it is not built yet.
 
 ## Surprises
 
@@ -533,10 +532,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Better here.** The five that read other apps' windows look again every 90 to 250 ms for as
     long as they wait. An app answers on the thread that draws its window, so that slows down the
     work that is waited for. In 30 seconds without a change this reads the window 34 times, where a
-    gap of 100 ms makes up to 300, and a change to the window's title or focus still brings a read
-    at once. A condition about a window needs none. No call of the others can name both a window and
-    an element, so a wait for a finished export sits out its whole time while the window of an error
-    is on the screen. Playwright's `hidden` also holds before the thing has appeared. Here an element
+    gap of 100 ms makes up to 300, and a new title of the window still brings a read soon. A
+    condition about a window needs none. No call of the others can name both a window and an
+    element, so a wait for a finished export sits out its whole time while the window of an error is
+    on the screen. Playwright's `hidden` also holds before the thing has appeared. Here an element
     that was there has to stay away for 100 ms, because a window can be empty for a moment while it
     is drawn anew, and one that never was gets 500 ms to appear. The answer says which it was. A
     window on another virtual desktop is cloaked like one that was started ahead of time, so it is
@@ -552,12 +551,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **What stays open.** `ElementInfo` does not say whether an element is greyed out, so a wait
     cannot be for a button to become usable. A structure-changed event for the window that is
     waited on would replace most of the reads.
-  - For the backend: before the first check, ask the system whether each window the call names is
-    there, and report a missing one as closed. Keep the last tree in `Snapshots`, and give the
-    outline of what matched as the text of the answer. Read with
-    `tree::MAX_READ` elements for `ElementGone`, because a read cut short does not show that
-    something is gone. A Chromium window shows only its frame until its page has been asked for, so
-    mark such a read `truncated`.
+  - For the backend: a read cut short does not show that something is gone. A Chromium window shows
+    only its frame until its page has been asked for, so mark such a read `truncated`.
 - What the user sees before input (`wp5/intent`), after reading how six projects show what they do:
   - **Read.** cua
     ([when an action waits for its cursor](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs#L443-L449),
@@ -912,6 +907,46 @@ Every pull request also meets the rules section 6.1 sets for every package.
     then, a user who turns to a private window and back within one question can have its marked text
     told as that of the window in front. So this one comes before any backend is connected. Both are
     for the amendment that comes with the backend.
+- How the server waits (`wp5/server-wait`), after reading how the same two projects do it:
+  - **Read.** cua
+    ([one look at what is waited for](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/batch_tools/locate.rs#L824-L889),
+    [the pause after it](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/batch_tools/locate.rs#L932-L950),
+    [what ends the pause](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/desktop_state/background/mod.rs#L285-L293),
+    MIT) and Peekaboo
+    ([its loop](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/UIAutomationService%2BElementLookup.swift#L201-L236),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From cua, that the first looks are close together, because what an action does is
+    mostly there within a moment, and that a pause grows with the time that the look before it took.
+  - **Better here.** Both wait for an element alone and read one window after the other, so while an
+    app does not answer, nobody sees the window of its error. Here the windows are listed beside the
+    read. cua gives up before its time when another read would not end in time, and Peekaboo does
+    not look again once the time is up. Here a last list and a last read begin then. cua's pause
+    grows to 100 ms at most, so a window whose read takes a second has about a tenth of the time to
+    itself. Here it has three quarters.
+  - **Lists, and no reports.** As with the state, what the system reports can miss a change, so a
+    wait would have to ask anyway. One that only asks has a single rule, and it finds a window
+    within about a quarter of a second. A report could bring the next list forward once a backend
+    has them.
+  - **What the caller learns.** Which condition holds, and of an element 20 lines of the outline, so
+    that the next call can press the button that came. A condition that held at the first look is
+    told as such, since an old window of the same app also is "open". Only the last read is kept for
+    the caller, under its `snapshot_id`, because a wait takes up to 34 and a caller has room for
+    four. Eileen's own windows are not told.
+  - **When the time is up,** the answer says that nothing happened only when somebody could tell. An
+    element that was not found while the window holds more than was read may be there all the same,
+    and a window that closed can bring nothing more. The answer names the condition for each, and
+    says why the last look failed, if it did.
+  - **A look that fails is made again,** because an app that hangs may come back, and so may a window
+    that is on another desktop. A refusal ends the wait at once, and so does a platform that hangs:
+    each further question would cost one more of the 16 threads that all calls share.
+  - **A read is searched whole,** before its long texts are cut to be kept: a terminal gives all of
+    its lines as one text. The search runs on the thread of the read, and the lists go on meanwhile.
+  - For the backend: 30 seconds take 123 lists, so a list must not wait for an app. A title that
+    does not come in time stays the one that was known.
+  - For the sidecar: a wait can take 54 s, the 30 s of the call and three reads. It has a thread
+    only while it looks. When the wire drops a call, its wait ends with it, and a read under way
+    ends by its own deadline. The gap between two reads is each wait's own, so four waits for one
+    app read it four times as often: how many calls run at once has to be limited there.
 
 ## Outcome
 

@@ -59,6 +59,11 @@ pub const MAX_READ: u32 = 2_000;
 /// page starts about ten levels down.
 const READ_DEPTH: u16 = 64;
 
+/// A read of all that there is to a window, for a wait: one that was cut short does not show that
+/// something is gone.
+pub(crate) const WHOLE_WINDOW: TreeLimits =
+    TreeLimits { max_depth: READ_DEPTH, max_nodes: MAX_READ };
+
 /// How many elements side by side count as one level.
 const SIDE_BY_SIDE: usize = 10;
 
@@ -157,6 +162,39 @@ pub fn answer(id: SnapshotId, tree: &ElementTree, call: &DesktopTree) -> Result<
         truncated: page.left_out > 0 || tree.truncated,
     };
     Ok(Answer { text, output })
+}
+
+/// An element of a window's read and the first of what it holds, `most` elements in all, for an
+/// answer of another tool. There is no call to repeat, so it names a whole one for the rest.
+///
+/// # Errors
+///
+/// [`TreeError::UnknownElement`] when the read has no such element.
+pub(crate) fn excerpt(
+    (hwnd, id): (i64, SnapshotId),
+    tree: &ElementTree,
+    element: u32,
+    most: u16,
+) -> Result<String, TreeError> {
+    let call = DesktopTree {
+        hwnd,
+        query: None,
+        max_depth: None,
+        max_elements: Some(most),
+        snapshot_id: Some(id),
+        subtree: Some(element),
+        page: None,
+    };
+    let outline = Outline::new(id, tree, &call)?;
+    let page = outline.page(1)?;
+    let rest = match page.left_out {
+        0 => String::new(),
+        left_out => format!(
+            "{left_out} more elements in it are not listed. Call desktop_tree with hwnd {hwnd}, \
+             snapshot_id {id} and subtree {element} for them.\n"
+        ),
+    };
+    Ok(Lines(&page).to_string() + &rest)
 }
 
 /// An element of the read, in reading order: each one is followed by what it holds.
@@ -466,21 +504,32 @@ impl<'a> Page<'a> {
 
 impl fmt::Display for Page<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "snapshot_id {}", self.outline.id)?;
+        write!(f, "{}", Lines(self))?;
+        self.explain(f)
+    }
+}
+
+/// The number of the read, and the lines of a page.
+struct Lines<'a>(&'a Page<'a>);
+
+impl fmt::Display for Lines<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(page) = self;
+        writeln!(f, "snapshot_id {}", page.outline.id)?;
         let mut indents: BTreeMap<usize, usize> = BTreeMap::new();
-        for (at, above) in &self.listed {
+        for (at, above) in &page.listed {
             let above = above.and_then(|above| indents.get(&above));
             let indent = above.map_or(0, |above| above + 1);
             indents.insert(*at, indent);
-            let index = self.outline.elements.get(*at).map_or(0, |element| element.index);
+            let index = page.outline.elements.get(*at).map_or(0, |element| element.index);
             write!(f, "{:indent$}{index}", "")?;
-            self.describe(f, *at)?;
-            if let Some(more) = self.more.get(at).filter(|_| self.outline.query.is_none()) {
+            page.describe(f, *at)?;
+            if let Some(more) = page.more.get(at).filter(|_| page.outline.query.is_none()) {
                 write!(f, " ({more} more)")?;
             }
             f.write_char('\n')?;
         }
-        self.explain(f)
+        Ok(())
     }
 }
 

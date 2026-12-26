@@ -1,4 +1,4 @@
-//! The tools that look inside a window: `desktop_tree` and `desktop_selection`.
+//! What looks inside a window: `desktop_tree` and `desktop_selection`, and the reads of a wait.
 //!
 //! - **Only a window that may be read is asked.** Eileen's own, the Claude app's and private ones
 //!   are not, nor is one that is hidden or on another desktop, which would look empty. What came of
@@ -16,7 +16,7 @@ use eileen_contracts::tools::desktop::{DesktopSelection, DesktopTree};
 use eileen_platform::{Deadline, ElementNode, ElementTree, TreeLimits};
 
 use super::desk::{Gap, Inside, PATIENT, front};
-use super::{Failure, Reply, Shared, lock, words};
+use super::{Failure, Reply, Seen, Shared, lock, words};
 use crate::categories::Category;
 use crate::selection::{Focus, selection};
 use crate::snapshots::Read;
@@ -28,31 +28,40 @@ impl Shared {
         let (id, read) = if let Some(id) = call.snapshot_id {
             (id, lock(&self.snapshots).get(caller, call.hwnd, id).cloned()?)
         } else {
-            let read = self.read(call.hwnd, tree::read_limits(call)?)?;
+            let (window, tree) = self.read(call.hwnd, tree::read_limits(call)?)?;
+            let read = self.to_keep(&window, tree);
             (lock(&self.snapshots).keep(caller, call.hwnd, read.clone()), read)
         };
         let tree::Answer { text, output } = tree::answer(id, &read.tree, call)?;
-        let is_page = read.source == ObservedSource::Web && holds_page(&read.tree);
-        Reply::new(text, &output, (read.source, if is_page { Rung::Dom } else { Rung::Uia }))
+        Reply::new(text, &output, seen_in(&read))
     }
 
-    /// What is in a window now.
-    fn read(&self, hwnd: i64, limits: TreeLimits) -> Result<Read, Failure> {
+    /// What is in a window now, with the window. Its texts are whole.
+    pub(super) fn read(
+        &self,
+        hwnd: i64,
+        limits: TreeLimits,
+    ) -> Result<(WindowInfo, ElementTree), Failure> {
         let named = reference_to(&self.desk.readable(hwnd)?);
         let ask = |patience| self.automation.tree(hwnd, limits, patience);
-        let mut tree = self.desk.ask(named, Deadline::UIA, ask)?;
+        let tree = self.desk.ask(named, Deadline::UIA, ask)?;
         let window = self.desk.readable(hwnd)?;
         // A handle can name another window by now, and a window always holds itself.
         let is_its = |node: &ElementNode| node.info.window == named;
         if reference_to(&window) != named || !tree.nodes.first().is_some_and(is_its) {
             return Err(Failure::Unsettled);
         }
+        Ok((window, tree))
+    }
+
+    /// What is kept of a read, with what it counts as having seen.
+    pub(super) fn to_keep(&self, window: &WindowInfo, mut tree: ElementTree) -> Read {
         tree::cut(&mut tree);
-        let category = self.category(&window, self.desk.app_id(&window).as_deref());
+        let category = self.category(window, self.desk.app_id(window).as_deref());
         let is_from_others = category.is_some_and(Category::sends_messages)
             || category == Some(Category::Browser) && holds_page(&tree);
         let source = if is_from_others { ObservedSource::Web } else { ObservedSource::Tree };
-        Ok(Read::new(Arc::new(tree), source))
+        Read::new(Arc::new(tree), source)
     }
 
     /// The marked text. Only the window in front has some that the user sees as marked.
@@ -92,6 +101,12 @@ fn known<T: Default>(read: Result<T, Gap>) -> Result<T, Failure> {
         Err(Gap::Elsewhere) => Err(Failure::Elsewhere),
         Err(Gap::Failed(failure)) => Err(failure),
     }
+}
+
+/// What an answer from a read counts as having seen.
+pub(super) fn seen_in(read: &Read) -> Seen {
+    let is_page = read.source == ObservedSource::Web && holds_page(&read.tree);
+    (read.source, if is_page { Rung::Dom } else { Rung::Uia })
 }
 
 /// Whether a tree has the content of a page, and not only the bars around it.
