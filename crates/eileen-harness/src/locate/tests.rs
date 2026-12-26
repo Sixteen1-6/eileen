@@ -391,9 +391,7 @@ fn an_error_names_the_copies_that_were_passed_over() {
     let why = "(not an npm or native-installer copy)";
     assert_eq!(
         unusable(true, &["/a", "/b", "/c", "/d", "/e"]),
-        format!(
-            "no usable claude CLI was found: passed over /a {why}, /b {why}, /c {why}, 2 more"
-        ),
+        format!("no usable claude CLI was found: passed over /a {why}, /b {why}, /c {why}, 2 more"),
         "the first three, so the line stays short"
     );
 }
