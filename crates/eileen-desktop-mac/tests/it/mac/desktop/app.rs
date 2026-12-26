@@ -81,7 +81,8 @@ impl App {
         let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/it/mac/desktop/app.m");
         // The program is not called what the app is, as in many an app of the user's.
         let program = bundle.join("Contents/MacOS/program");
-        let line = ["-fobjc-arc", "-framework", "Cocoa", "-o", program.to_str().unwrap(), source];
+        let line = ["-fobjc-arc", "-framework", "Cocoa", "-framework", "AudioToolbox", "-o"];
+        let line = line.into_iter().chain([program.to_str().unwrap(), source]);
         ended(ChildSpec::new("cc", "/usr/bin/cc").args(line)).await;
         // It starts as a click in the Dock starts one: macOS lets no other app come to the front by
         // itself.
@@ -121,8 +122,9 @@ impl App {
         until(|| self.folder.join("asks").exists().then_some(())).await;
     }
 
-    /// Has a hand hold a key down ("hold"), or a program send one ("send"). It is a child of the test, which
-    /// may do that where the test may ask other apps for their windows. The app itself may do neither.
+    /// Has a hand hold a key down ("hold"), a program send one ("send") or an ear at the microphone
+    /// ("listen"). It is a child of the test, which may do that where the test may ask other apps for
+    /// their windows. The app itself may do neither.
     pub(super) fn hold(&self, what: &str) -> Held {
         let folder = self.folder.join(what);
         std::fs::create_dir_all(&folder).unwrap();
