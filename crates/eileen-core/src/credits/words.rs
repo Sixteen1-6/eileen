@@ -2,9 +2,10 @@
 
 use std::fmt;
 
-use eileen_contracts::ids::WallTime;
+use eileen_contracts::ids::{MonoTime, WallTime};
 
 use super::{Credits, Limit};
+use crate::Core;
 use crate::addressee::words;
 use crate::announce::capitalised;
 use crate::clock::{LocalTime, spoken_end};
@@ -179,5 +180,26 @@ impl Limit {
             }
         };
         format!("Your Claude plan's {is} used up{until}, and {cost}. {ask}")
+    }
+}
+
+impl Core {
+    /// What the user can do about the open question just now, when no click of theirs counts. "Go
+    /// on" has her ask it again, but while she listens for the answer it is a yes.
+    pub(crate) fn what_answers(&self, now: MonoTime) -> &'static str {
+        if self.turns.mic_in_use_elsewhere() {
+            "No spoken answer counts either while another app uses the microphone."
+        } else if self.beside.playing() {
+            "No spoken answer counts either while something else plays, so pause it first."
+        } else if self.credits.listens(now) {
+            "Say yes or no."
+        } else if self.asks_aloud() || (!self.no_speaker && self.announcements.is_to_ask()) {
+            "Say yes or no once I have asked."
+        } else if self.credits.open.as_ref().is_some_and(|open| open.model == self.brain_model()) {
+            // Nothing goes to the brain meanwhile, so she takes it for an answer, and asks again.
+            "Say yes or no with my name."
+        } else {
+            "Say \"go on\" with my name, and I'll ask again."
+        }
     }
 }

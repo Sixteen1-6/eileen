@@ -203,6 +203,11 @@ impl Credits {
         !self.limits.is_empty()
     }
 
+    /// Whether a question of hers waits for its answer.
+    pub(crate) const fn asks(&self) -> bool {
+        self.open.is_some()
+    }
+
     /// Speech of `turn` begins, at `at` if that is known. A start after a pause is no new beginning.
     pub(crate) fn hears(&mut self, turn: TurnId, at: Option<MonoTime>) {
         if self.began.is_none_or(|(heard, _)| heard != turn) {

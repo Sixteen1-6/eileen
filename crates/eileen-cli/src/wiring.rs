@@ -37,7 +37,7 @@ use std::sync::Arc;
 
 use eileen_audio::AudioConfig;
 use eileen_contracts::config::RoutingConfig;
-use eileen_core::{CoreConfig, CorePorts, LocalTime};
+use eileen_core::{CoreConfig, CorePorts, LocalTime, MuteKey};
 use eileen_harness::Doing;
 use eileen_learn::LearnConfig;
 use eileen_runtime::Component;
@@ -153,10 +153,10 @@ pub const fn platform(_data_dir: &Path) -> Result<Platform, CliError> {
 }
 
 /// The core's configuration: the defaults until settings load, in the PC's time zone, which
-/// needs no part of the machine but the zone reader.
+/// needs no part of the machine but the zone reader, with the mute key that the shell has here.
 #[must_use]
 pub fn core_config() -> CoreConfig {
-    CoreConfig { local_time: local_time(), ..CoreConfig::default() }
+    CoreConfig { local_time: local_time(), mute_key: SHELLS_KEY, ..CoreConfig::default() }
 }
 
 /// The core with `config`, its ports and the components of [`components`] around `models`,
@@ -202,6 +202,10 @@ pub fn components(
     components.extend(platform_components(platform));
     components
 }
+
+/// The mute hotkey of the shell that [`platform_components`] has, where there is one.
+const SHELLS_KEY: Option<MuteKey> =
+    if cfg!(any(windows, target_os = "linux")) { Some(MuteKey::Hotkey) } else { None };
 
 /// The shell: the tray, hotkeys, Raw Input and toasts.
 #[cfg(windows)]

@@ -1,13 +1,21 @@
 //! A mute press that names what it saw, through `Core::step`: the core unmutes only the mute
 //! whose number the press names, every other press mutes, and the HUD state names each press
 //! taken, whether or not it changed the mute. And the clicks on the HUD's mic button, of which one
-//! mutes whoever made it, and the other ends the mute it names for the person's own hand alone.
+//! mutes whoever made it, and the other ends the mute it names for the person's own hand alone,
+//! and says so for any other.
 
 use eileen_contracts::core_io::{AudioCmd, Effect, Input, UserInput};
 use eileen_contracts::hud::{HudInput, MicState, MuteMark, MuteSeen};
 use eileen_contracts::ids::PressId;
 
-use super::Harness;
+use super::ignored::talking;
+use super::screen::hint;
+use super::{Harness, ask_brain, delta, done};
+use crate::{CoreConfig, MuteKey};
+
+/// What the HUD says of a click on "Muted" that may be a program's, in a run with no mute key.
+const NOT_YOURS: &str = "I can't tell that this click was yours, so my microphone stays off. Stop \
+                         me and start me again to turn it on.";
 
 /// The press numbered `press`, which saw the mute numbered `epoch`, or nothing.
 fn press(h: &mut Harness, press: u64, epoch: Option<u64>) -> Vec<Effect> {
@@ -104,6 +112,80 @@ fn a_click_on_muted_ends_that_mute_only_when_a_hand_made_it() {
     assert!(capture_on(&by_a_hand), "{by_a_hand:?}");
     assert_eq!(h.mic(), Some(&MicState::Listening));
     assert_eq!(mark(&h).epoch, epoch + 1);
+}
+
+/// The button does nothing for such a click, so the HUD says why there, and no longer than that
+/// very mute shows.
+#[test]
+fn a_click_on_muted_that_may_be_a_programs_says_why_nothing_happens() {
+    let mut h = Harness::new();
+    click(&mut h, HudInput::Mute, true);
+    assert_eq!(hint(&h), None);
+    let first = HudInput::Unmute { epoch: mark(&h).epoch };
+    click(&mut h, first.clone(), false);
+    assert_eq!(hint(&h), Some(NOT_YOURS));
+    let sent = h.hud_sent;
+    click(&mut h, first.clone(), false);
+    assert_eq!((hint(&h), h.hud_sent), (Some(NOT_YOURS), sent), "the same click again is no news");
+
+    h.step(Input::User(UserInput::SetMute(false)));
+    assert_eq!(hint(&h), None, "her microphone is on again");
+    let epoch = mark(&h).epoch;
+    click(&mut h, HudInput::Unmute { epoch }, false);
+    assert_eq!(hint(&h), None, "a program that asks for what is so gets no answer");
+    h.step(Input::User(UserInput::SetMute(true)));
+    assert_eq!(hint(&h), None, "nobody has clicked on this mute");
+    click(&mut h, first, false);
+    assert_eq!(hint(&h), None, "a click that saw the first one says nothing of this one");
+}
+
+/// A run on a Mac has no hotkey yet, and the terminal's key only when `--console` can read it.
+#[test]
+fn a_refused_click_sends_the_user_to_the_key_that_this_run_has() {
+    for (mute_key, instead) in [
+        (Some(MuteKey::Hotkey), "The mute key turns it on."),
+        (Some(MuteKey::Terminal), "Press m in my terminal to turn it on."),
+        (None, "Stop me and start me again to turn it on."),
+    ] {
+        let mut h = Harness::with(CoreConfig { mute_key, ..CoreConfig::default() }, Vec::new());
+        click(&mut h, HudInput::Mute, true);
+        let muted = HudInput::Unmute { epoch: mark(&h).epoch };
+        click(&mut h, muted, false);
+        let why = "I can't tell that this click was yours, so my microphone stays off.";
+        assert_eq!(hint(&h), Some(format!("{why} {instead}").as_str()), "{mute_key:?}");
+    }
+}
+
+/// She would not hear the words that it tells the user to say.
+#[test]
+fn while_she_is_muted_a_refused_click_on_greyed_words_says_what_has_her_hear() {
+    let mut h = talking();
+    let turn = ask_brain(&mut h, "and streams");
+    h.step(delta(turn, "---ignore---\n"));
+    h.step(done(turn));
+    click(&mut h, HudInput::Mute, true);
+    click(&mut h, HudInput::RunHeardLine { turn }, false);
+    let why = "I can't tell that this click was yours, so I leave those words alone.";
+    let deaf = "I can't hear you either while my microphone is off. Stop me and start me again to \
+                turn it on.";
+    assert_eq!(hint(&h), Some(format!("{why} {deaf}").as_str()));
+    h.step(Input::User(UserInput::SetMute(false)));
+    let again = "If they were for me, say them again with my name.";
+    assert_eq!(hint(&h), Some(format!("{why} {again}").as_str()));
+}
+
+/// What it was on is before the user's eyes, and the lookup's note waits until that has changed.
+#[test]
+fn why_a_click_did_nothing_goes_before_what_a_lookup_found() {
+    let mut h = Harness::new();
+    h.core.hud.lookup_hint("lunch prices", true);
+    click(&mut h, HudInput::Mute, true);
+    assert_eq!(hint(&h), Some("Also looked up lunch prices."));
+    let muted = HudInput::Unmute { epoch: mark(&h).epoch };
+    click(&mut h, muted.clone(), false);
+    assert_eq!(hint(&h), Some(NOT_YOURS));
+    click(&mut h, muted, true);
+    assert_eq!(hint(&h), Some("Also looked up lunch prices."));
 }
 
 #[test]

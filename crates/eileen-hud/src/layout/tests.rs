@@ -23,6 +23,7 @@ mod intent;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod mac;
 mod machine;
+mod notices;
 mod pages;
 mod panels;
 mod parts;
@@ -145,7 +146,8 @@ fn watched() -> HudWatch {
 
 /// Everything at once: eight jobs, two of them queued, four approvals (more than the strip
 /// shows), a greyed heard line, an open conversation window, a long reply, the user's takeover,
-/// the input lock, a watched window, three suggestions, the machine panel and the chip.
+/// the input lock, a watched window, a short note, three suggestions, the machine panel and the
+/// chip.
 fn crowded(corner: Corner) -> HudState {
     let mut state = state(corner);
     state.conversation = Some(30);
@@ -153,6 +155,7 @@ fn crowded(corner: Corner) -> HudState {
     state.speaking = Some("I started the render. ".repeat(8));
     state.input_lock = Some("a job".to_owned());
     state.watch = Some(watched());
+    state.hint = Some("Also looked up lunch prices.".to_owned());
     state.suggestions = ["pause", "go to 3:20", "what can you do here"].map(str::to_owned).into();
     state.approvals = (1..=4).map(|n| approval(n, "Send the email to Sam")).collect();
     state.jobs = (1..=8)
