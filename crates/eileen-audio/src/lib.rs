@@ -16,7 +16,9 @@
 //!   that keeps a stream open on whichever device is the default; and [`WavSource`],
 //!   [`CaptureSink`] and [`RoomMixer`] on paced virtual time ([`Pace`]), and the in-memory speech
 //!   transport (`fake`), so the end-to-end tests run without a sound card.
-//! - Samples-played accounting, the energy barge-in fallback and the audio heartbeat.
+//! - Samples-played accounting, the energy barge-in fallback and the audio heartbeat; and a second
+//!   component, [`elsewhere`], which tells the core when another program uses a microphone or
+//!   plays, from looks that the operating system gives (macOS today).
 //!
 //! # Does not own
 //!
@@ -56,6 +58,9 @@
 //!   utterance until one is back, and `DeviceChanged` when another device has taken the sink's
 //!   buffers; nothing of a stopped reply plays on it, a reply that was not stopped plays on, and
 //!   one whose first PCM comes once a device is back plays whole (`tests/it/lost_device.rs`).
+//! - While looks at other programs work, one that takes a microphone reaches the core within half a
+//!   second, and a short alert sound does not count as playing. When they do not for five seconds,
+//!   something counts as playing and the log tells the person so (`tests/it/elsewhere.rs`).
 //! - Every accept, read and write on a speech connection has a deadline, and every queue of the
 //!   memory transport a maximum (tests in `fake::tests`). A shipped binary never enables `fake`.
 //! - On each new speech connection the component sends the latest `SetMode` and `SetHotwords`
@@ -128,6 +133,7 @@
 //!   [`AudioStream`] with its [`StreamHealth`] and [`Refusal`], `microphone` and `speakers`
 //!   (Windows, Linux and macOS), `loopback` (Windows and Linux), Linux's `AudioThreads` for the
 //!   three, [`AudioConfig`] with its [`SharedSource`] and [`SharedSink`], [`SetupError`], and the
+//!   component of [`elsewhere`] with its `Look` and `Uses`, and on macOS its `programs`, the
 //!   test audio `eileen run --audio-source wav:<file> --audio-sink capture:<file>` selects and
 //!   other crates' tests use: [`WavClip`], [`WavSource`], [`CaptureSink`], [`RoomMixer`] with its
 //!   speaker, microphone and loopback, [`RoomConfig`], [`Bed`] and [`BedSource`], [`Pace`], and
@@ -362,6 +368,7 @@ mod capture;
 )]
 mod device;
 mod echo;
+pub mod elsewhere;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the component wires the energy fallback in a later part")

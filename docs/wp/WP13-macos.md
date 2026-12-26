@@ -458,11 +458,11 @@ pixels a point (`every_sample_can_be_drawn`).
 ### Which programs use the microphone
 
 `eileen-audio-mac` reads which processes capture or play at this moment, by process id and bundle
-identifier, and `eileen doctor audio` prints it on a Mac beside the microphone's permission. The
-core knows what to do when another program uses the microphone (section 2.8: stay silent, and answer
-only to the name), but nothing on a Mac tells it so yet. That follows once the list has been read on
-a real Mac in a call, with a paused video, with dictation and with "Hey Siri" on: a listener of
-macOS' own must not count as a call, and which of them show up is not written anywhere.
+identifier, and `eileen doctor audio` prints it on a Mac beside the microphone's permission.
+`eileen_audio::elsewhere` looks at it four times a second in a run with the real microphone and
+tells the core when another program starts or stops using a microphone (`MicInUseElsewhere`: section
+2.8 keeps Eileen silent then, and has her answer only to her name) or starts or stops playing
+(`OtherAudio`, which the core does not use yet).
 
 Core Audio keeps an object for each process that uses audio since macOS 14.2
 (`kAudioHardwarePropertyProcessObjectList`), with whether it runs input and output. Read for it:
@@ -472,6 +472,40 @@ own process. Taken from both: the process list and not "the device runs somewher
 true while Eileen keeps the microphone open herself. Different here: one plain read that says who,
 with an error when the list cannot be read, so that not known never passes for nobody. The caller
 leaves out Eileen's own processes, since the core and the desktop process both read it.
+
+**What counts as another program.** macOS' own listeners are on the list too. Read for it:
+donethat-electron's #18 (merged 2026-11-03), a time tracker that recorded two hours by mistake:
+`corespeechd`, which listens for "Hey Siri", captures while the speakers play, and after a crash it
+came back with no bundle identifier, so a rule on identifiers alone let it through. Sapphire's issue
+176: `historicalaudiod` captures all the time and has no identifier either. Taken from the first: a
+program without an identifier is told by the folder of its file, and Safari's `com.apple.WebKit.GPU`
+counts, since web pages capture through it. Different here: the file decides for every process, and
+not only for those without an identifier; it comes from the kernel (`proc_pidpath`) and not from
+`ps`; Apple's own apps, such as Music and Voice Memos, count as apps; and so does `avconferenced`,
+which carries FaceTime's and Phone's calls (others keep it on their lists of call apps, such as
+stenoai). A command line tool that captures counts, as in both.
+
+**What counts as a microphone.** Sound tools, such as equalizers, capture all the time what the
+computer plays, from a device that they make themselves. That would keep Eileen silent for good, so
+a process counts only when one of the devices it captures from is not a virtual one, or is put
+together from others of which one is a microphone. macOS can name a device that the process plays on
+instead of its microphone (seen with FaceTime after a change of microphone,
+developer.apple.com/forums/thread/748257), so a device that the process also plays on counts.
+
+**When it counts.** Side-huddle and Mac Note Taker take each change as it comes. Here a microphone
+counts at the first look, since what is said in a call must not reach a model: the core allows for
+512 ms (`TAKE_GUARD`), and four looks a second stay below it. Playing counts after a second and a
+half, so that a short alert is no film; both are over after as long without them, so that a call that
+moves to a headset stays one. A look asks `coreaudiod` and may hang, so one is out at a time, off the
+async threads. After five seconds of misses something counts as playing, and the terminal says that
+a call cannot be told.
+
+**Not verified yet:** the list on the owner's Mac with nothing on, in a call and with dictation on;
+what four looks a second cost there; and the rule for sound tools, with one of them. A program that
+keeps a microphone open for good, as some dictation apps may, keeps Eileen silent; the terminal says
+so once, and that `eileen doctor audio` names it. An app that keeps a silent stream open counts as
+playing. What an iPhone plays through the Mac (AirPlay) and what VoiceOver says do not count, since
+macOS' own services play them.
 
 The bundle identifier comes as a `CFString`. Section 4.1 lets this crate link no Core Foundation, so
 it is read as the `NSString` that it is too, through the Objective-C runtime the crate links already.

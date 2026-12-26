@@ -8,14 +8,17 @@
 //! - `Microphone` and `Speakers`: the default device, a `Stream` on it through an AUHAL unit, and a
 //!   `Change` when that stream is to be opened again.
 //! - `microphone_access` and `ask_for_microphone`: the state `AVFoundation` keeps, and the dialog;
-//!   and `audio_processes`: who captures or plays now, by process id and bundle identifier.
+//!   and `audio_processes`: who uses a microphone or plays now, and whether it serves macOS itself;
+//!   `elsewhere`: whether a program that is neither Eileen nor one of those does, by which the core
+//!   tells a call and `Grounding` is to.
 //! - The private `ffi` module: every Core Audio, Audio Toolbox and Objective-C call.
 //!
 //! # Does not own
 //!
 //! - When a stream opens, closes and opens again, the conversion to 16 kHz, or what a refusal
 //!   means to the user (`eileen-audio`'s `device`); when to ask for the microphone (`eileen-cli`);
-//!   which of the processes are Eileen's own, and what another one that captures or plays means.
+//!   which of the processes are Eileen's own, how often they are read, and what another one that
+//!   captures or plays means.
 //!
 //! # Invariants
 //!
@@ -63,6 +66,7 @@
 //!   buffer list whose byte count is exactly what the frames take.
 //! - The device is the one that was the default at the open, named by its id. The unit that follows
 //!   the default by itself (`kAudioUnitSubType_DefaultOutput`) plays only, and says nothing.
+//! - macOS' own listeners are processes like any other, some with no identifier (`processes`).
 //! - The callbacks run on the device's own real-time thread, in its audio workgroup already. A
 //!   thread of Eileen's that has to keep pace with it would join that.
 //!
@@ -85,7 +89,7 @@ mod processes;
 mod stream;
 
 pub use access::{MicrophoneAccess, ask_for_microphone, microphone_access};
-pub use processes::{AudioProcess, audio_processes};
+pub use processes::{AudioProcess, Elsewhere, audio_processes, elsewhere};
 pub use stream::{Change, Microphone, Speakers, Stream};
 
 /// A device's or a stream's rate and channels. Samples are interleaved `f32`.
