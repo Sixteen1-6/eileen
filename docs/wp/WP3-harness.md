@@ -1385,8 +1385,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     after the call came, and then ran into them. When those began with the marker for the screen, it
     no longer stood at the start of a line, and she read the table aloud. An answer without such
     words was lost ("Sorry, I could not get an answer to that."): the CLI asks again without
-    streaming when a stream breaks before a block is complete ([errors][claude-errors]), and some
-    gateways never stream.
+    streaming when an event of the stream was lost or damaged, or when the stream ended with nothing
+    in it ([errors][claude-errors]), and some gateways never stream.
   - **Now** `stream::streamed` compares each whole block with the words before it. It adds an empty
     line after a text, before that what is missing of it, and another answer whole when the CLI
     asked again and got one. The core needs no change: its cutter ends a sentence and a line there.
@@ -1399,7 +1399,13 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     once the call has started. Here the words need not wait for the call.
   - The parser gives a text as it was written, so the split into narration moved to `worker_events`,
     and what the CLI writes in place of the model is a block of its own, which is no answer.
-  - Not covered: words that follow a marker for the screen in the same turn, after a tool call too,
+  - Not covered: an answer that starts over is heard twice as far as it had come. After a connection
+    that drops early the CLI asks for all of it again and streams it. One that broke off later goes
+    on from there, and when that is in the middle of a word or a row, the empty line parts the two
+    halves. A message that replaces another one (`supersedes` in the Agent SDK's types) is told as
+    well as the first. After an answer that broke off and came whole but shorter, a second one
+    without streaming can lose its first letters. A brain has no subagents, so nothing looks at whose
+    a whole text is. Words that follow a marker for the screen in the same turn, after a tool call too,
     go to the screen alone, as before. On newer models a note between tool calls can come as a
     thinking block ([progress updates][claude-updates]), which Eileen drops. No run with partial
     messages is recorded yet.

@@ -341,7 +341,7 @@ async fn what_she_says_before_a_tool_call_ends_while_the_tool_runs() {
     finish_answer(&mut brain, TURN_ONE, &text).await;
 }
 
-/// The CLI asks again without streaming when a stream breaks, and some gateways never stream.
+/// The CLI can ask again without streaming after a damaged stream, and some gateways never stream.
 #[tokio::test]
 async fn an_answer_that_did_not_stream_is_told_whole() {
     let dir = Scratch::new();

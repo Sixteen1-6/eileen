@@ -6,14 +6,15 @@
 //! The words alone do not say where a text ends. "Let me check that." would wait for what the model
 //! says after its tool call and then run into it, and a marker for the screen there would not stand
 //! at the start of its line, so she would read a table aloud. And an answer that comes without
-//! streaming, as it does when the CLI asks again after a broken stream, has no such words. So
+//! streaming, as it can when the CLI asks again after a damaged stream, has no such words. So
 //! [`Streamed`] compares the two forms and adds what the first leaves out.
 //!
 //! A `content_block_stop` could not say that a text is complete: the CLI writes one for a block
 //! that was cut off too. The comparison is by content, since the lines of one message need not
 //! share an id behind a gateway. The CLI can also change a block after it streamed, by a
 //! `MessageDisplay` hook or to take its memory tags out. A brain's session has neither, and such a
-//! block would be told twice.
+//! block would be told twice. So would one that takes the place of an earlier message, which the
+//! Agent SDK's types allow for (`supersedes`).
 
 use eileen_contracts::ids::Untrusted;
 
@@ -37,7 +38,8 @@ impl Streamed {
                 self.keep(words.get());
                 return None;
             }
-            // The one before it broke off, and the CLI asked again.
+            // The one before it broke off. This one starts the answer over or goes on with it, and
+            // nothing says which, so no word of the two is joined.
             Line::MessageStart => {
                 let broke_off = std::mem::take(&mut self.0);
                 if broke_off.trim().is_empty() { String::new() } else { END.to_owned() }
