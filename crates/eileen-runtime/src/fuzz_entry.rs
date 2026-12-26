@@ -2,15 +2,16 @@
 //! (the incident reader's directory names, manifests and diagnostic lanes), `windows_path` (the
 //! two path rules every probe applies, and over the same bytes, in Windows' form and in
 //! Linux's, the class rule and placing them as a tool's path argument),
-//! `worker_hook_payload` (hook bodies, routes and the guard's replies) and `http_request`
-//! (the loopback HTTP parser, which fails closed). A rejected input is ordinary: an entry
+//! `worker_hook_payload` (hook bodies, routes and the guard's replies), `http_request`
+//! (the loopback HTTP parser, which fails closed) and `shell_facts` (a worker's shell line with
+//! the files of git's that its commands meet). A rejected input is ordinary: an entry
 //! returns `Err` only for a broken invariant, naming it, and its seed corpus replays as a test
 //! in `it::fuzz_corpus`.
 
 use eileen_contracts::core_io::PathClass;
 use eileen_contracts::harness::{HookDecision, HookRequest};
 use eileen_contracts::ids::{IncidentId, WorkerSessionId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -23,8 +24,10 @@ use serde_json::Value;
 use crate::cli::incident;
 use crate::loopback::hooks::{self, HookEvent};
 use crate::loopback::http;
-use crate::paths::place::{Place, place};
-use crate::paths::{Located, PathForm, PathScope, classify};
+use crate::paths::place::{Grounds, place};
+use crate::paths::{Located, PathForm, PathScope, classify, separator};
+
+mod lines;
 
 /// Try the bytes as a directory name, a manifest and a diagnostic lane independently.
 /// A malformed name must never let a path separator or terminal control into the report.
@@ -90,30 +93,47 @@ pub fn windows_path(data: &[u8]) -> Result<(), &'static str> {
 /// Placing the bytes as a tool's path argument gives at least one name and never asks the probe
 /// to open a path off the allow-list.
 fn path_placed(path: &str, form: PathForm) -> Result<(), &'static str> {
+    let (grounds, probe) = (grounds(form), Echo::new(form, Vec::new()));
+    if place(path, grounds.place(), &probe, DEADLINE).is_empty() {
+        return Err("a path argument was placed nowhere");
+    }
+    probe.kept_to_its_list()
+}
+
+const DEADLINE: Deadline = Deadline::after(Duration::from_secs(1));
+
+/// A session in the job's folder of its form's scope.
+fn grounds(form: PathForm) -> Grounds {
     let (scope, cwd, home) = match form {
         PathForm::Windows => (path_scope(), r"C:\work\job", ("USERPROFILE", r"C:\Users\u")),
         PathForm::Linux => (linux_scope(), "/home/u/job", ("HOME", "/home/u")),
     };
-    let probe = Echo { form, opened_off_list: Mutex::new(false) };
     let env = BTreeMap::from([(home.0.to_owned(), home.1.to_owned())]);
-    let at = Place { form, cwd, env: &env, scope: &scope };
-    if place(path, at, &probe, Deadline::after(Duration::from_secs(1))).is_empty() {
-        return Err("a path argument was placed nowhere");
-    }
-    if *probe.opened_off_list.lock().map_err(|_| "the probe's lock was poisoned")? {
-        return Err("placing asked the probe to open a path off the allow-list");
-    }
-    Ok(())
+    Grounds { form, cwd: cwd.to_owned(), env, scope }
 }
 
-/// A probe of `form` in which every allow-listed path exists as its own final path, `C$` is
-/// this machine's drive share, and an open of any other path is noted.
+/// A probe of `form` in which every allow-listed path exists as its own final path, but for the
+/// names in `missing`; `C$` is this machine's drive share, and an open of any other path is noted.
 struct Echo {
     form: PathForm,
+    missing: Vec<&'static str>,
+    found: Mutex<BTreeSet<String>>,
     opened_off_list: Mutex<bool>,
 }
 
 impl Echo {
+    const fn new(form: PathForm, missing: Vec<&'static str>) -> Self {
+        let found = Mutex::new(BTreeSet::new());
+        Self { form, missing, found, opened_off_list: Mutex::new(false) }
+    }
+
+    fn kept_to_its_list(&self) -> Result<(), &'static str> {
+        if *self.opened_off_list.lock().map_err(|_| "the probe's lock was poisoned")? {
+            return Err("placing asked the probe to open a path off the allow-list");
+        }
+        Ok(())
+    }
+
     fn open(&self, path: &str) -> Result<(), PlatformError> {
         let checked = self.form.allow_listed(path);
         if checked.is_err()
@@ -133,6 +153,14 @@ impl PathProbe for Echo {
 
     fn final_path(&self, path: &str, _deadline: Deadline) -> Result<FinalPath, PlatformError> {
         self.open(path)?;
+        if let Some((folder, name)) = path.rsplit_once(separator(self.form))
+            && self.missing.contains(&name)
+        {
+            return Ok(FinalPath { existing: folder.to_owned(), missing: vec![name.to_owned()] });
+        }
+        if let Ok(mut found) = self.found.lock() {
+            found.insert(path.to_owned());
+        }
         Ok(FinalPath { existing: path.to_owned(), missing: Vec::new() })
     }
 
@@ -175,6 +203,18 @@ impl PathProbe for Echo {
     ) -> Result<Option<FileHandler>, PlatformError> {
         Ok(None)
     }
+}
+
+/// A worker's shell line and, each after a byte that no text holds, the `.git` file, the `HEAD`,
+/// the `commondir` and the configuration that its git commands meet in every folder, in Windows'
+/// form and in Linux's. Every path of a line that can be read has a fact, and nothing else has one.
+/// Whatever the line and the files say, nothing is opened off the allow-list, no file is read that
+/// the probe has not settled, no other repository is taken for the job's, and a configuration that
+/// may name hooks has some.
+pub fn shell_facts(data: &[u8]) -> Result<(), &'static str> {
+    lines::looked_up(data, PathForm::Windows)?;
+    lines::looked_up(data, PathForm::Linux)?;
+    Ok(())
 }
 
 /// The class rule's invariants, with the bytes as both the path as written and its final path.
