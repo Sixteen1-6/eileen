@@ -42,6 +42,9 @@ commands:
              log of a job on GitHub or of a test run
   nightly-report
              tell in issues what failed in a nightly run and in CI on main
+  weekly-plan
+             of the changes to the code that `cargo mutants --list --json` prints, read from
+             standard input, name those to what is compiled on this system
   weekly-report
              tell in issues what failed in a weekly run, which changes to the code no test
              notices, and when pull requests wait too long for their checks
@@ -128,6 +131,7 @@ pub(crate) const COMMANDS: &[&str] = &[
     "lock",
     "failures",
     "nightly-report",
+    "weekly-plan",
     "weekly-report",
     "deps-age",
     "symbolicate",
@@ -198,6 +202,8 @@ pub(crate) enum Command {
     },
     /// Issues on what failed at night.
     NightlyReport(RunReport),
+    /// The changes on standard input to what this system compiles.
+    WeeklyPlan,
     /// Issues on what a weekly run found.
     WeeklyReport(RunReport),
     /// The cooling-off period of the crate versions the lock gains since `base`.
@@ -441,6 +447,7 @@ where
             _ => Err("failures takes the file that holds the log".to_owned()),
         },
         "nightly-report" => parse_run_report(&command, rest).map(Command::NightlyReport),
+        "weekly-plan" => no_options(&command, &rest).map(|()| Command::WeeklyPlan),
         "weekly-report" => parse_run_report(&command, rest).map(Command::WeeklyReport),
         "deps-age" => parse_base(&command, rest).map(|base| Command::DepsAge { base }),
         "tidy" => parse_tidy(&rest),

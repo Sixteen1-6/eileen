@@ -8,6 +8,7 @@
 //!   that is added takes a little more of everybody's time, and nobody sees it grow.
 
 pub(crate) mod mutants;
+pub(crate) mod plan;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
