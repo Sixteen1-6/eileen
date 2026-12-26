@@ -469,7 +469,9 @@ impl Core {
     }
 
     /// The turn ended: the last clause is spoken, then what is left to say about it
-    /// ([`Self::left_to_say`]), and the reply is closed, unless the turn was not for Eileen.
+    /// ([`Self::left_to_say`]), and the reply is closed, unless the turn was not for Eileen. When
+    /// she says nothing to it, she says the rest of the answer that it cut
+    /// ([`Self::finish_answer`]).
     fn brain_done(&mut self, cx: &mut Cx<'_>, turn: TurnId, failed: Option<Why>) {
         if failed.is_none() {
             self.brain_served(cx);
@@ -500,6 +502,7 @@ impl Core {
         self.credits.answered(turn, told);
         self.turns.thought(turn);
         self.spans.close_brain(turn);
+        self.finish_answer(cx, turn);
     }
 
     /// What Eileen has yet to say for the turn in flight as it ends. When nothing of it was said or

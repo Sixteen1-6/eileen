@@ -211,6 +211,57 @@ fn a_request_that_a_pause_cut_is_answered_whole() {
     assert_eq!(said_since(&world, from), "Rivers carry water to the sea.");
 }
 
+/// The user goes on just as she begins to answer the first part, and hears no more of that.
+#[test]
+fn a_request_goes_on_over_the_answer_to_its_first_part() {
+    let mut world = World::new(Profile::default_profile().unwrap(), 1);
+    step(&mut world, Input::User(UserInput::SetMute(false)));
+    settle(&mut world, LOAD_MS);
+    let from = world.effects().len();
+    world.script_brain(BrainReply::text(&["About what? ", "I know of rivers and of lakes. "]));
+    say(&mut world, 1, "Eileen, tell me about");
+    until_she_speaks(&mut world, from);
+    world.script_brain(BrainReply::text(&["Mountains are high."]));
+    say(&mut world, 2, "the highest mountains");
+    settle(&mut world, 8_000);
+    let asked = asked_since(&world, from);
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    for part in ["the highest mountains", "they heard: \"About", "[addressee: unsure]"] {
+        assert!(asked[1].contains(part), "{part}: {asked:?}");
+    }
+    assert!(said_since(&world, from).ends_with("Mountains are high."));
+}
+
+/// The same talk was for somebody else in the room, and the user still gets the answer.
+#[test]
+fn an_answer_that_room_talk_cut_is_finished() {
+    let mut world = World::new(Profile::default_profile().unwrap(), 1);
+    step(&mut world, Input::User(UserInput::SetMute(false)));
+    settle(&mut world, LOAD_MS);
+    let from = world.effects().len();
+    world.script_brain(BrainReply::text(&["Rivers carry water to the sea. "]));
+    say(&mut world, 1, "Eileen, tell me about rivers");
+    until_she_speaks(&mut world, from);
+    let answered = world.effects().len();
+    world.script_brain(BrainReply::text(&["---ignore---"]));
+    say(&mut world, 2, "want some coffee");
+    settle(&mut world, 8_000);
+    assert_eq!(asked_since(&world, from).len(), 2, "the brain says for whom it was");
+    let rest = said_since(&world, answered);
+    assert!("Rivers carry water to the sea.".ends_with(&rest) && !rest.is_empty(), "{rest:?}");
+}
+
+/// Runs until she has begun to speak since effect `from`.
+fn until_she_speaks(world: &mut World, from: usize) {
+    for _ in 0..100 {
+        if !said_since(world, from).is_empty() {
+            return;
+        }
+        settle(world, 20);
+    }
+    panic!("she never spoke");
+}
+
 /// She is called, and asked after a pause as long as people make to see that she listens.
 #[test]
 fn a_question_after_the_name_said_alone_is_answered() {

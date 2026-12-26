@@ -1,8 +1,8 @@
 use eileen_contracts::ids::MonoTime;
 
 use super::{
-    Called, Decision, Facts, GoesOn, Window, content_words, decide, is_backchannel, levenshtein,
-    soundex, sounds_like, strip_name, words,
+    Called, Decision, Facts, GoesOn, Window, content_words, decide, is_backchannel, is_echo,
+    levenshtein, soundex, sounds_like, strip_name, words,
 };
 
 fn names() -> Vec<String> {
@@ -185,8 +185,9 @@ fn the_gate_applies_rules_one_three_and_four_in_order() {
         after: Some(after),
     };
     assert_eq!(decide(after(GoesOn::Call, false, true), || false), Decision::Called, "called");
-    assert_eq!(decide(after(GoesOn::Request, false, false), || false), Decision::GoesOn, "more");
-    assert_eq!(decide(after(GoesOn::Request, false, true), || false), Decision::Command, "rule 4");
+    let more = GoesOn::Request;
+    assert_eq!(decide(after(more, false, false), || false), Decision::GoesOn, "more");
+    assert_eq!(decide(after(more, false, true), || false), Decision::Command, "rule 4");
     assert!(!Decision::Called.unsure(), "she was called for it");
     assert!(Decision::GoesOn.unsure(), "talk in the room can come right after a request");
     let near = |in_window, command| Facts { called: Called::Near, in_window, command, after: None };
@@ -197,6 +198,31 @@ fn the_gate_applies_rules_one_three_and_four_in_order() {
     assert!(!Decision::Named.unsure(), "the name leaves nothing to decide");
     assert!(!Decision::Greyed.addressed(), "greyed is not addressed");
     assert!(Decision::Typed.addressed(), "typing is addressed");
+}
+
+#[test]
+fn her_own_words_are_told_from_what_the_user_says_over_them() {
+    let hers = "I can tell you the time, the weather or what is next. Which one?";
+    for echo in [
+        "I can tell you the time",
+        "the weather or what is next which one",
+        "I can",
+        "I",
+        // As a recognizer writes a quiet copy of her.
+        "I can tell you the dime the whether or what is next",
+    ] {
+        assert!(is_echo(echo, hers), "{echo}");
+    }
+    for more in [
+        "what the weather is like tomorrow",
+        "which one is next to the station",
+        "in Tokyo",
+        "tomorrow",
+        "",
+    ] {
+        assert!(!is_echo(more, hers), "{more}");
+    }
+    assert!(!is_echo("tell you the time", ""), "she said nothing yet");
 }
 
 #[test]

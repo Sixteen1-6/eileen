@@ -329,6 +329,13 @@ impl Turns {
         self.stopping.as_ref().map(Utterance::text)
     }
 
+    /// What was said so far of the utterance holding the floor, or of the one that is stopping, and
+    /// the next two words, since the device's last report may be a word old.
+    pub(crate) fn said_so_far(&self) -> Option<String> {
+        let (heard, rest) = self.utterance.as_ref().or(self.stopping.as_ref())?.split_heard();
+        Some(join([heard.as_str()].into_iter().chain(rest.split_whitespace().take(2))))
+    }
+
     /// The utterance holding the floor.
     #[must_use]
     pub fn speaking(&self) -> Option<SpeakId> {

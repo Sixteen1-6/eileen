@@ -920,9 +920,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
     the unheard reply back. Better here: only the name said alone opens the longer time; what goes on
     with a request joins it in one message, and counts as unsure where it cannot, so the brain may
     still say that it was for somebody else.
-  - Accepted: talk in the room that starts within 2 s of a request, and goes on as she begins to
-    answer, stops that answer, as `brain/unsure.rs` accepts for a follow-up. Holding her first
-    clause back while somebody still talks would save it, and is the better design once a reply can
+  - Accepted: talk in the room that starts within 2 s of a request stops the answer that she has
+    begun, until the brain says that it was not for her (`wp1/talk-over`). Holding her first clause
+    back while somebody still talks would save the stop, and is the better design once a reply can
     wait after its brain turn has ended.
   - Not covered: "I mean" for the name, a name lost because it was spoken quietly (under about -50
     dBFS, where the gate's 0.3 s before speech starts too late), and a pause of more than about 2 s
@@ -933,6 +933,40 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `eileen-sim::it::addressee::a_request_that_a_pause_cut_is_answered_whole` and
     `eileen-sim::it::addressee::a_question_after_the_name_said_alone_is_answered`. The simulator's
     user says the name alone and a near miss too, and invariant 19 knows the call by name.
+- `wp1/talk-over`: the rest of a request that comes once she has begun to answer the first part.
+  Found in a rehearsal with the real voice and recognizer: "Eileen, can you tell me", 0.9 s of pause,
+  "what the weather is like tomorrow?". Her answer to the first part began 0.6 s into the pause, and
+  the rest was "without her name", since `wp1/name-kept` ended a request as soon as she spoke.
+  - **Now** an answer leaves the request open for the same 2 s, so its rest goes to the brain as an
+    unsure turn, with the words of hers that were heard before she stopped. Anything else she says
+    (an announcement, an error) still ends it, and so does any speech after a call by name.
+  - **Her own voice.** Once she has begun to answer, the microphone may pick her up. So what is heard
+    does not go on with the request when at least two in three of its words are among those she has
+    said so far, in her order (`addressee::is_echo`).
+  - **Talk that was not for her.** When the brain ignores an unsure turn that cut her answer, or ends
+    it with nothing said, or when she stopped for first words that came to nothing, she says the rest
+    of that answer (`Core::finish_answer`), once nobody talks. She does not after anything else was
+    said or typed to her, "stop" and her name alone among it, nor after a mute or a call. That holds
+    for a follow-up in the conversation window too, where the user had to say "go on". What comes
+    after ignored words goes on with nothing.
+  - **Prior art read.** voiceloop 0.1.44 (MIT), `src/tuning.js`: words heard while the agent speaks
+    are its echo when 70 percent of them occur in the reply so far, and only new words interrupt it. In its
+    makers' benchmark with no echo cancellation it never interrupted itself in 30 turns, where
+    Pipecat 1.8.1 did in 20 and OpenAI's realtime voice in 17 (`voice-agent-bench`,
+    `results/RESULTS.md`). `LiveKit` Agents, turn handling options: `resume_false_interruption` goes on
+    from where the agent stopped when no words came within 2 s. Taken: both ideas. Better here: the
+    order of the words counts, so a request that shares common words with her answer is kept ("what
+    the weather is like tomorrow" over "I can tell you the time, the weather or what is next"), and
+    she also goes on when words did come and the brain says that they were for somebody else.
+  - Not covered: with a reply cut while the brain still writes it, the rest is what had come by then.
+    A user who says her own words back to her within those 2 s is taken for her echo, unless they say
+    the name, and so is a turn that holds more of her voice than of the user's. The spoken part of a
+    deep answer is not finished; the panel has all of it.
+  - Tests: `eileen-core::tests::talk_over::*`,
+    `eileen-core::addressee::tests::her_own_words_are_told_from_what_the_user_says_over_them`,
+    `eileen-core::tests::ignored::the_rest_of_a_reply_cut_by_words_not_for_eileen_is_said_after_all`,
+    `eileen-sim::it::addressee::a_request_goes_on_over_the_answer_to_its_first_part` and
+    `eileen-sim::it::addressee::an_answer_that_room_talk_cut_is_finished`.
 - What no speaker plays is on the HUD (`wp1/no-speaker`). The audio component reports
   `PlaybackEvent::Stalled` when the speakers' device took no samples for 2 s, as when the only
   headset is gone, and then at the first samples of each utterance until a device works again. A PC
@@ -1456,7 +1490,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   lets the app's own hook drop a finished user turn, cancelling any reply begun early and leaving
   the words out of the conversation; it is the app that decides there, not the model. LiveKit also
   resumes speech a false interruption paused; here the plan decides a barge-in within 600 ms, before
-  the brain can answer, so the user says "go on".
+  the brain can answer, so she says the rest after it did (`wp1/talk-over`).
   Not here: greying words the gate itself turned away (rule 6), "that was for you" by voice, and
   the rest of rule 5's score, all with the full gate of item 4 above. The recorder keeps the brain's
   own text about such a turn (`TextDelta`), which may repeat the words: before anything writes its

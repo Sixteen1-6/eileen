@@ -1,5 +1,5 @@
 //! Core Foundation, whose objects the system answers with: one reference to an object, and what
-//! texts, numbers, arrays and dictionaries hold.
+//! texts, numbers, flags, arrays and dictionaries hold.
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -26,11 +26,18 @@ unsafe extern "C" {
     fn CFStringCreateWithCharacters(allocator: Ref, units: *const u16, count: isize) -> Ref;
     fn CFNumberGetTypeID() -> usize;
     fn CFNumberGetValue(number: Ref, kind: isize, value: *mut c_void) -> u8;
+    fn CFBooleanGetTypeID() -> usize;
+    fn CFBooleanGetValue(flag: Ref) -> u8;
     fn CFArrayGetTypeID() -> usize;
+    fn CFArrayCreate(allocator: Ref, values: *const Ref, count: isize, calls: *const c_void)
+    -> Ref;
     fn CFArrayGetCount(array: Ref) -> isize;
     fn CFArrayGetValueAtIndex(array: Ref, index: isize) -> Ref;
     fn CFDictionaryGetTypeID() -> usize;
     fn CFDictionaryGetValue(dictionary: Ref, key: Ref) -> Ref;
+
+    /// A `CFArrayCallBacks`, for an array that keeps its objects.
+    static kCFTypeArrayCallBacks: c_void;
 }
 
 /// One reference to an object, given back when this goes.
@@ -114,6 +121,13 @@ impl<'a> Value<'a> {
         unsafe { self.read(DOUBLE, (&raw mut number).cast()) }.then_some(number)
     }
 
+    pub(super) fn flag(self) -> Option<bool> {
+        // SAFETY: it takes nothing.
+        let is_flag = self.kind() == unsafe { CFBooleanGetTypeID() };
+        // SAFETY: a flag.
+        is_flag.then(|| unsafe { CFBooleanGetValue(self.as_ptr()) } != 0)
+    }
+
     /// Writes the number, if it is one that this type can hold, and answers whether it did.
     ///
     /// # Safety
@@ -152,7 +166,8 @@ impl<'a> Value<'a> {
         self.inside(unsafe { CFDictionaryGetValue(self.as_ptr(), name.value().as_ptr()) })
     }
 
-    fn kind(self) -> usize {
+    /// The number of the kind of object that it is, as `CFStringGetTypeID` gives it for a text.
+    pub(super) fn kind(self) -> usize {
         // SAFETY: an object.
         unsafe { CFGetTypeID(self.as_ptr()) }
     }
@@ -173,9 +188,19 @@ fn string(text: &str) -> Option<Owned> {
     Owned::new(unsafe { CFStringCreateWithCharacters(ptr::null(), units.as_ptr(), count) })
 }
 
+/// An array of these texts.
+pub(super) fn strings(texts: &[&str]) -> Option<Owned> {
+    let texts = texts.iter().map(|text| string(text)).collect::<Option<Vec<_>>>()?;
+    let values: Vec<Ref> = texts.iter().map(|text| text.value().as_ptr()).collect();
+    let count = isize::try_from(values.len()).ok()?;
+    let calls = &raw const kCFTypeArrayCallBacks;
+    // SAFETY: `count` objects, each of which the array keeps by the calls that are made for that.
+    Owned::new(unsafe { CFArrayCreate(ptr::null(), values.as_ptr(), count, calls) })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Owned, string};
+    use super::{Owned, string, strings};
 
     fn text_of(text: &str) -> Owned {
         string(text).unwrap()
@@ -197,5 +222,13 @@ mod tests {
         let text = text.value();
         assert_eq!((text.integer(), text.number()), (None, None));
         assert!(text.get("X").is_none() && text.items().next().is_none());
+        assert!(text.flag().is_none());
+    }
+
+    #[test]
+    fn an_array_keeps_its_texts() {
+        let array = strings(&["AXTitle", "AXWindows"]).unwrap();
+        let texts: Vec<_> = array.value().items().filter_map(super::Value::text).collect();
+        assert_eq!(texts, ["AXTitle", "AXWindows"]);
     }
 }
