@@ -180,6 +180,17 @@ fn a_page_that_a_browser_installed_as_an_app_is_a_page_of_that_browser() {
     }
 }
 
+#[test]
+fn a_window_is_a_browser_s_whatever_page_it_shows() {
+    let categories = builtin();
+    let mail = page("Inbox - Google Chrome", Some("mail.google.com"));
+    assert_eq!(categories.classify(&mail), Some(Category::Mail));
+    let (news, letter) = (page("News - Google Chrome", None), app("OUTLOOK.EXE"));
+    for (window, is_browser) in [(mail, true), (news, true), (letter, false), (app(""), false)] {
+        assert_eq!(categories.is_browser(&window), is_browser, "{window:?}");
+    }
+}
+
 /// The first entry that matches wins, so a name that a later one has too would never count there.
 #[test]
 fn no_entry_names_what_another_one_does() {

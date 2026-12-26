@@ -44,6 +44,8 @@ pub struct Read {
     pub tree: Arc<ElementTree>,
     /// What an answer from it counts as having seen.
     pub source: ObservedSource,
+    /// Whether it is of a browser's window and has nothing of the page there.
+    pub lacks_page: bool,
     /// What had changed when a call was refused, if this read was made for that
     /// ([`crate::recheck::Refused::moving`]).
     pub moving: Moving,
@@ -69,7 +71,7 @@ impl Read {
     /// A read as it was made.
     #[must_use]
     pub const fn new(tree: Arc<ElementTree>, source: ObservedSource) -> Self {
-        Self { tree, source, moving: Moving::NONE, typed: Vec::new() }
+        Self { tree, source, lacks_page: false, moving: Moving::NONE, typed: Vec::new() }
     }
 }
 

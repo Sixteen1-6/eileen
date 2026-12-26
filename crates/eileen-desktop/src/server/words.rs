@@ -147,7 +147,12 @@ pub(super) fn windows(windows: &[WindowInfo], minimized: usize, are_screens_know
 }
 
 /// Which of the conditions of a wait holds, and what it found. What the first look shows can be old.
-pub(super) fn happened(condition: u8, found: &WaitMatch, at_first: bool) -> String {
+pub(super) fn happened(
+    condition: u8,
+    found: &WaitMatch,
+    at_first: bool,
+    can_be_hidden: bool,
+) -> String {
     let what = match found {
         WaitMatch::Window(window) => Line { window, with_place: true }.to_string(),
         WaitMatch::WindowClosed { hwnd } if at_first => format!("no window has the hwnd {hwnd}"),
@@ -161,7 +166,9 @@ pub(super) fn happened(condition: u8, found: &WaitMatch, at_first: bool) -> Stri
         }
     };
     let holds = if at_first { "held at the first look already" } else { "holds" };
-    format!("conditions[{condition}] {holds}: {what}\n")
+    let is_gone = matches!(found, WaitMatch::ElementGone { .. });
+    let but = if is_gone && can_be_hidden { ", unless it is in a row out of sight" } else { "" };
+    format!("conditions[{condition}] {holds}: {what}{but}\n")
 }
 
 /// That the time of a wait is up, with what nobody could tell by then: `failed` names the looks
@@ -188,6 +195,11 @@ pub(super) fn nothing_happened(
     );
     lines.join("\n") + "\n"
 }
+
+/// Why an outline of a browser's window has no page.
+pub(super) const NO_PAGE: &str = "Nothing on this browser's page was read: it is blank, or the \
+                                  browser has not said yet what is there. Read the window again in \
+                                  a few seconds.\n";
 
 /// Under which number the last read of a wait is kept.
 pub(super) fn kept(hwnd: i64, id: SnapshotId) -> String {
