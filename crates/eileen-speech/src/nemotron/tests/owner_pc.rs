@@ -58,11 +58,12 @@ const QUIET_BAR: f64 = 0.0539;
 const QUIETER_BAR: f64 = 0.5404;
 
 /// The longest a settle may take at p50: section 2.8 has the final words about 0.4 s after
-/// speech ends, and the settle starts at the third quiet window, 96 ms in. Linux under WSL2 misses
-/// that, so there the bar holds what it reaches: 395 to 401 ms, against 472 or more when the encoder
-/// packs its weights in every run.
+/// speech ends, and the settle starts at the third quiet window, 96 ms in. Linux under WSL2 does
+/// not reach that in every run, so there the bar holds what it does: 298 to 348 ms, against 395 or
+/// more when the encoder's threads sleep inside a run, and 472 or more when it also packs its
+/// weights in each.
 const SETTLE_BAR: Duration =
-    Duration::from_millis(if cfg!(target_os = "linux") { 440 } else { 400 - 96 });
+    Duration::from_millis(if cfg!(target_os = "linux") { 360 } else { 400 - 96 });
 
 /// The longest one chunk may take: its own 560 ms of sound, past which the recognizer falls
 /// behind the speaker.

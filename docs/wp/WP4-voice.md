@@ -815,7 +815,7 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     after load and warm-up: 0.99 to 1.01 GB.
   - **Bars the owner's tests hold.** A chunk under its own 560 ms; a settle at p50 under 304 ms,
     section 2.8's final words about 0.4 s after speech ends less the 96 ms after which the settle
-    starts (440 ms on Linux, which misses that under WSL2); memory after load under 814 MB
+    starts (360 ms on Linux, where WSL2 does not always reach that); memory after load under 814 MB
     on Windows (section 2.8's 740 MB and a tenth, inside the 1.25 GB of the whole process), read as
     the working set through PowerShell, and elsewhere under 1.1 GB, a tenth over the Mac's reading
     and a guard against a change, not a budget.
@@ -1901,7 +1901,7 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     and `onnx_model.py` (Apache-2.0). Ideas only; no code was copied.
   - **The same.** Windows of 512 samples behind 64 of context, one thread, and the thresholds
     already in `listen`. From Pipecat, that the memory needs clearing and that clearing waits for
-    5 windows in a row under 0.1; from LiveKit, that the runtime's threads must not spin.
+    5 windows in a row under 0.1; from LiveKit, that this model's threads must not spin.
   - **Where they differ.** Silero, sherpa-onnx and LiveKit clear the memory only when told to;
     Pipecat does every 2 s. LiveKit also smooths the score, which delays an onset, so Eileen does
     not. All four start from an empty memory.
