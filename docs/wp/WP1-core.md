@@ -1055,13 +1055,18 @@ Every pull request also meets the rules section 6.1 sets for every package.
   (e509dd3f) and hello-halo (7214f228) show a retry with a countdown for as long as it takes. Taken:
   the retry is shown at once and goes with the first sign that a call got through. Codex (f8cc658d)
   names the time of a limit's reset, with the day when it is not today. Taken.
+  Runs in which a quarter of the calls fail found two older mistakes. The name above a deep answer
+  that came back on the panel stayed when another answer had the same words, and news of a job left
+  the HUD one question too early when it came while the brain decided whom an earlier one was for.
   A network that takes everything and answers nothing gives the first such event after ten seconds
   (`wp3/no-answer`), and the question ends ten later. Not covered: she does not come back to the
   question by herself once Claude can be reached.
   Tests: `eileen-core::tests::service::*`, `eileen-core::tests::starts_over::*`,
   `eileen-core::clock::tests::*`, `eileen-core::user_error::tests::*`, `eileen-sim::invariants::tests::questions::service::*`,
   `parts::outage::tests::*`, `parts::tests::an_answer_waits_for_a_call_that_gets_through` and
-  `it::world::a_question_ends_soon_while_claude_cannot_be_reached_and_the_brain_stays`. The file
+  `it::world::a_question_ends_soon_while_claude_cannot_be_reached_and_the_brain_stays`, and for the
+  older mistakes `tests::screen::the_same_words_from_another_answer_lose_the_name_above_them` and
+  `tests::no_speaker::news_that_came_after_a_question_is_there_beside_the_next`. The file
   `no-answer-go-on.toml` keeps a run that is right: "go on" plays the rest of an older reply in place
   of a question whose calls fail.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
