@@ -7,12 +7,14 @@
 //!   the shim into a folder of its own and runs there again, with nothing of the user's in its
 //!   environment.
 //! - **What the stub does not do.** It starts no MCP server and asks no hook. The test does both in
-//!   its stead, from the session's own job, as the files and the environment of the session say.
+//!   its stead, from the session's own job, as the files and the environment of the session say. So
+//!   no tool of a script may have run, or its agent is ended ([`hello`]).
 //! - **No test waits for a length of time.** Each wait ends with what it waits for, or with
 //!   [`HANG`].
 
 mod e2e;
 mod pairing;
+mod permits;
 
 use std::env::{consts::EXE_SUFFIX, current_exe, temp_dir, var, var_os};
 use std::fs;
@@ -69,6 +71,9 @@ const HOLD: &str = include_str!("../../../../tests/harness-scripts/driver-hold.n
 const PENDING: &str = include_str!("../../../../tests/harness-scripts/driver-pending.ndjson");
 /// How [`HELLO`]'s one turn ends.
 const HELLO_ENDS: &str = "Created hello.txt containing hi.";
+/// How its one tool does, and how it does in [`hello`].
+const RAN: &str = r#""content":"(Bash completed with no output)","is_error":false"#;
+const FAILED: &str = r#""content":"The disk is full","is_error":true"#;
 /// The CLI does nothing for longer than any test runs.
 const STAYS: &str = r#"{"kind": "delay", "ms": 600000}"#;
 /// The model in every script.
@@ -192,7 +197,8 @@ impl Node {
         let (session, jobs) = (SessionId::from_parts(1, id().into()), Jobs::new());
         let redactor = &Arc::new(Redactor::new());
         let root = Root { data_dir: &data, session, redactor, clock: &clock, jobs: &jobs };
-        let (hub, starter) = make(&root, routing, pipe("test"), Some(door()), routes.stub).unwrap();
+        let (hub, starter) =
+            make(&root, &data, routing, pipe("test"), Some(door()), routes.stub).unwrap();
         let shutdown = Shutdown::new();
         let stop = shutdown.clone();
         let run = task::spawn("test.hub", async move { hub.run(&data, session, stop).await });
@@ -296,8 +302,9 @@ impl Node {
         Shim { stdin, lines, _child: child }
     }
 
-    /// Whether a tool may run, by the hook that the session's settings have the CLI ask before.
-    async fn passes(&self, tool: &str, input: Value) -> bool {
+    /// What the CLI is told before it uses a tool, by the hook that the session's settings have it
+    /// ask: `ask`, `deny`, or `none` when nothing is in the way.
+    async fn decides(&self, tool: &str, input: &Value, used: &str) -> String {
         let mut hook = self.file(SETTINGS_FILE)["hooks"]["PreToolUse"][0]["hooks"][0].take();
         let headers = std::mem::take(hook["headers"].as_object_mut().unwrap());
         let line = |(name, value): (&String, &Value)| {
@@ -306,7 +313,7 @@ impl Node {
         let headers = headers.iter().map(line).collect::<Vec<_>>().concat();
         let body = json!({"session_id": "a3b57c79-73b3-485d-8511-c5ae9b1cdac5",
             "hook_event_name": "PreToolUse", "permission_mode": "dontAsk", "tool_name": tool,
-            "tool_input": input, "tool_use_id": USE});
+            "tool_input": input, "tool_use_id": used});
         let asks = format!("{}\t{headers}\t{body}", hook["url"].as_str().unwrap());
         let mut child = self.in_its_job(current_exe().unwrap(), |spec| {
             spec.args(["mesh::as_the_cli", "--exact", "--nocapture"]).envs([(HOOK, asks)])
@@ -317,9 +324,12 @@ impl Node {
         let answer = said.lines().find_map(|line| line.strip_prefix("answer "));
         let answer = answer.unwrap_or_else(|| panic!("no answer: {said}"));
         let answer: Value = serde_json::from_str(answer).unwrap();
-        let denied = answer["hookSpecificOutput"]["permissionDecision"] == "deny";
-        assert!(denied || answer == json!({}), "never an allow: {answer}");
-        !denied
+        if answer == json!({}) {
+            return "none".to_owned();
+        }
+        let decides = answer["hookSpecificOutput"]["permissionDecision"].as_str().unwrap();
+        assert!(["ask", "deny"].contains(&decides), "never an allow: {answer}");
+        decides.to_owned()
     }
 
     /// Closes it, which leaves no process of an agent.
@@ -355,6 +365,13 @@ impl Shim {
         let line = timeout(HANG, self.lines.next_line()).await.expect("a hang").unwrap();
         let mut answer: Value = serde_json::from_str(&line.expect("the shim ended")).unwrap();
         answer["result"].take()
+    }
+
+    /// What the CLI reads as the answer to its last request for a permission.
+    async fn permission(&mut self) -> Value {
+        let answer = self.result().await;
+        assert_eq!(answer["isError"], false, "an error would be a broken tool to it: {answer}");
+        serde_json::from_str(answer["content"][0]["text"].as_str().unwrap()).unwrap()
     }
 }
 
@@ -404,14 +421,20 @@ fn ended(reason: &str) -> Value {
     json!({"kind": "ended", "reason": reason})
 }
 
-/// [`HELLO`]'s turn as its home reads it, ending with `answer`.
-fn hello(answer: &str) -> [Value; 5] {
+/// [`HELLO`], ending with `answer`, where its tool fails. One that ran has to have asked its hook.
+fn hello(answer: &str) -> String {
+    assert!(HELLO.contains(RAN) && HELLO.contains(HELLO_ENDS), "{HELLO}");
+    HELLO.replace(RAN, FAILED).replace(HELLO_ENDS, answer)
+}
+
+/// The turn of [`hello`] as its home reads it.
+fn reads_hello(answer: &str) -> [Value; 5] {
     let id = "toolu_01HelloTxtWriteScript01";
     let input = json!({"command": "echo hi > hello.txt", "description": "Write hi to hello.txt"});
     [
         said("Creating hello.txt in the scratch repository"),
         json!({"kind": "tool_used", "id": id, "tool": "Bash", "input": input}),
-        json!({"kind": "tool_done", "id": id, "ok": true}),
+        json!({"kind": "tool_done", "id": id, "ok": false}),
         said(answer),
         json!({"kind": "turn_ended", "failed": false, "summary": answer}),
     ]
@@ -421,13 +444,13 @@ fn hello(answer: &str) -> [Value; 5] {
 async fn an_agent_answers_each_message_and_is_gone_once_it_is_stopped() {
     let name = "an_agent_answers_each_message_and_is_gone_once_it_is_stopped";
     let Some(place) = place(name).await else { return };
-    let node = Node::new(place, &[HELLO, &HELLO.replace(HELLO_ENDS, "It does.")].concat());
+    let node = Node::new(place, &[hello(HELLO_ENDS), hello("It does.")].concat());
     // The model is the node's own choice, so its CLI is asked what that name means there.
     node.start(None, "Write hi to hello.txt.");
     let did = node.until("turn_ended", 1).await;
     let folder = &did[1]["folder"];
     let mut all = vec![told(None, "Write hi to hello.txt."), started(folder)];
-    all.extend(hello(HELLO_ENDS));
+    all.extend(reads_hello(HELLO_ENDS));
     assert_eq!(did, all);
     let own = node.place.join("data").join("run").join(node.session().to_string()).join("cwd");
     assert!(own.is_dir(), "it works in a new folder of its own");
@@ -437,7 +460,7 @@ async fn an_agent_answers_each_message_and_is_gone_once_it_is_stopped() {
     let input = AgentInputId::from_parts(1, 1);
     node.ask(name::TELL, json!({"agent": agent(), "input": input, "text": "Does it say hi?"}));
     all.push(told(Some(input), "Does it say hi?"));
-    all.extend(hello("It does."));
+    all.extend(reads_hello("It does."));
     assert_eq!(node.until("turn_ended", 2).await, all, "the same session, another turn");
 
     node.ask(name::STOP, json!({"agent": agent()}));
@@ -458,16 +481,27 @@ async fn an_agent_asks_its_home_through_its_own_shim_and_uses_no_tool_unchecked(
 
     let write = |folder: &Path| json!({"file_path": folder.join("a.txt"), "content": "hi"});
     let own = Path::new(did[1]["folder"].as_str().unwrap());
-    // Where a path really leads is not known on macOS yet, so nothing passes there.
+    // Where a path really leads is not known on macOS yet, so a person is asked about each there.
     let known = cfg!(any(windows, target_os = "linux"));
-    assert_eq!(node.passes("Write", write(own)).await, known, "in its own folder");
-    assert!(!node.passes("Write", write(&node.place)).await, "outside of it");
-    assert!(!node.passes("Bash", json!({"command": "cargo build"})).await);
+    let in_its_own = node.decides("Write", &write(own), "toolu_03MeshTest").await;
+    assert_eq!(in_its_own, if known { "none" } else { "ask" });
+    let outside = write(&node.place);
+    assert_eq!(node.decides("Write", &outside, "toolu_04MeshTest").await, "ask");
+    let build = json!({"command": "cargo build"});
+    assert_eq!(node.decides("Bash", &build, "toolu_05MeshTest").await, "ask");
+    // Nothing opens this one, not even the bypass mode of its home.
+    let other = node.decides("mcp__eileen__settings", &json!({}), "toolu_06MeshTest").await;
+    assert_eq!(other, "deny");
     let question = json!({"question": "Which build?", "options": ["Debug", "Release"]});
-    assert!(node.passes("mcp__eileen__ask_user", question.clone()).await);
+    assert_eq!(node.decides("mcp__eileen__ask_user", &question, USE).await, "none");
+    // The CLI asks about every tool, Eileen's own too, since the hook does not say for which it is.
+    let hooks = node.file(SETTINGS_FILE)["hooks"]["PreToolUse"].take();
+    assert_eq!((hooks.as_array().unwrap().len(), hooks[0].get("matcher")), (1, None), "{hooks}");
 
-    // An answer may take half a day, and the CLI ends no call before that.
     let env = node.env();
+    // Else a `cd` stays, and the next line starts in another folder than its request says.
+    assert_eq!(env["CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"], "1");
+    // An answer may take half a day, and the CLI ends no call before that.
     assert_eq!(env["MCP_TOOL_TIMEOUT"], (12 * 60 * 60 * 1_000 + 30_000).to_string());
     assert_eq!(env["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"], "0");
     let mut shim = node.shim();
@@ -499,23 +533,23 @@ fn waits() -> String {
 }
 
 #[tokio::test]
-async fn a_permission_its_cli_asks_for_is_denied_at_once_and_the_agent_works_on() {
-    let name = "a_permission_its_cli_asks_for_is_denied_at_once_and_the_agent_works_on";
+async fn an_agent_that_can_ask_nobody_is_denied_at_once_and_works_on() {
+    let name = "an_agent_that_can_ask_nobody_is_denied_at_once_and_works_on";
     let Some(place) = place(name).await else { return };
     let node = Node::new(place, &waits());
     node.start(Some(MODEL), "Push the fix.");
     node.until("started", 1).await;
 
-    // What the CLI does once the guard answers `ask`. It would end here if it found no such tool.
+    // The test gives this node its orders itself, so no computer is the agent's home.
     let push = json!({"command": "git push"});
+    assert_eq!(node.decides("Bash", &push, USE).await, "ask");
     let asks = json!({"tool_name": "Bash", "input": push, "tool_use_id": USE});
     let mut shim = node.shim();
-    let answer = shim.calls("approve", &asks, USE).await;
-    assert_eq!(answer["isError"], false, "an error would be a broken tool to it: {answer}");
-    let reply = answer["content"][0]["text"].as_str().unwrap();
-    let reply: Value = serde_json::from_str(reply).unwrap();
+    shim.asks("tools/call", called("approve", &asks, USE)).await;
+    let reply = shim.permission().await;
     assert_eq!(reply["behavior"], "deny");
     let why = reply["message"].as_str().unwrap();
+    assert!(why.starts_with("This needs a person's yes, and nobody can give one now."), "{why}");
     assert!(why.contains("Go on without it, or ask with ask_user"), "{why}");
     drop(shim);
 
@@ -569,7 +603,7 @@ async fn no_two_nodes_have_one_pipe_whether_they_have_a_door_or_not() {
         let session = SessionId::from_parts(number, id().into());
         let root =
             Root { data_dir: &data, session, redactor: &redactor, clock: &clock, jobs: &jobs };
-        make(&root, &RoutingConfig::default(), pipe(name), door, None)
+        make(&root, &data, &RoutingConfig::default(), pipe(name), door, None)
     };
     for door in [Some(door()), None] {
         let Err(same) = another(2, "test", door) else { panic!("one for both") };
@@ -601,6 +635,20 @@ async fn an_agent_whose_program_ends_in_its_turn_says_so() {
     let why = "Claude ended in the middle of its turn (exit code 3).";
     let last = [json!({"kind": "turn_ended", "failed": true, "summary": why}), ended("exited")];
     assert_eq!(did[2..], last, "after its tool");
+}
+
+/// A policy on a computer can switch the CLI's hooks off. Then it asks none, as the stub does.
+#[tokio::test]
+async fn an_agent_whose_tool_ran_without_a_hook_is_ended() {
+    let name = "an_agent_whose_tool_ran_without_a_hook_is_ended";
+    let Some(place) = place(name).await else { return };
+    let did = gone(place, HELLO).await;
+    let [.., done, turn_ended, last] = did.as_slice() else { panic!("{did:?}") };
+    assert_eq!((&done["kind"], &done["ok"]), (&json!("tool_done"), &json!(true)));
+    assert_eq!((&turn_ended["failed"], last), (&json!(true), &ended("stopped")));
+    let why = turn_ended["summary"].as_str().unwrap();
+    assert!(why.starts_with("Claude ran a tool that Eileen had not allowed"), "{why}");
+    assert!(why.contains("disableAllHooks"), "{why}");
 }
 
 /// The end of a turn whose call to the model failed because nobody is signed in.
