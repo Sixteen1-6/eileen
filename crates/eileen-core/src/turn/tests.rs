@@ -184,6 +184,19 @@ fn a_stop_maps_the_samples_played_to_the_heard_prefix() {
     assert_eq!(turns.take_heard(), None, "the heard prefix is given once");
 }
 
+/// A stall is no interruption: the stop is reported with what was heard, but the next brain turn
+/// is not told of it and "go on" has nothing to go on with.
+#[test]
+fn only_an_interruption_leaves_the_heard_prefix_for_the_next_turn() {
+    let mut turns = speaking(&["The weather today", "is sunny and warm."]);
+    let mut out = Vec::new();
+    turns.played(speak(1), 1, 500);
+    turns.stalled(&mut out);
+    assert_eq!(stopped(&out), Some((26, false, false)), "26 characters heard, not interrupted");
+    assert_eq!(turns.take_heard(), None, "nothing for the next turn");
+    assert_eq!(turns.rest(), None, "nothing for go on");
+}
+
 #[test]
 fn a_mute_mid_sentence_counts_through_the_stopped_sample() {
     let mut turns = speaking(&["Café noir."]);
