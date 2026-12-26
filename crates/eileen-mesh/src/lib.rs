@@ -88,6 +88,7 @@ pub mod elapsed;
 pub mod fuzz_entry;
 pub mod host;
 pub mod link;
+mod mode;
 pub mod node;
 pub mod ops;
 pub mod permit;
