@@ -1,0 +1,101 @@
+control.rs
+==
+        if !has_place(took, to) {
+            place()?;
+        }
+==
+--
+control.rs
+==
+        if !has_size(took, to) {
+            size()?;
+        }
+==
+--
+control.rs
+==
+        if self.stand()?.is_minimized == is_minimized {
+            let is_there = || Ok(self.shown()?.is_some() != is_minimized);
+            until(&Patience::until(system(), SETTLED), is_there)?;
+        }
+==
+--
+control.rs
+==
+            Ok(stand.is_some_and(|stand| !stand.is_full_screen) && shown.is_some() && shown != full)
+==
+            let _shown = (shown, full);
+            Ok(stand.is_some_and(|stand| !stand.is_full_screen))
+--
+control.rs
+==
+            let _is_above = Target::find(call, front.hwnd, &patience).and_then(|it| it.raise());
+==
+            let _is_above = Target::find(call, front.hwnd, &patience);
+--
+control.rs
+==
+        if wanted == Some(now.state) {
+            return Ok(now);
+        }
+==
+        let _ = wanted;
+--
+control.rs
+==
+            if now.was_maximized {
+                return Ok(());
+            }
+==
+--
+control.rs
+==
+        if !is_near(took, area) && has_size(took, from) {
+==
+        if false && !is_near(took, area) && has_size(took, from) {
+--
+control.rs
+==
+        ffi::activate(target.pid);
+==
+--
+control.rs
+==
+        target.raise()?;
+        ffi::activate(target.pid);
+==
+        ffi::activate(target.pid);
+--
+control.rs
+==
+        if target.stand()?.is_minimized {
+            target.set_minimized(false)?;
+        }
+        target.raise()?;
+==
+        target.raise()?;
+--
+control.rs
+==
+            if is_filled { target.go(now.normal_frame).map(drop) } else { Ok(()) }
+==
+            let _ = is_filled;
+            Ok(())
+--
+control.rs
+==
+            Ok(window) => Ok(window.is_none() && self.shown()?.is_none()),
+==
+            Ok(window) => Ok(window.is_none()),
+--
+control.rs
+==
+        let _is_pressed = button.press(&Patience::new(system()));
+==
+        let _is_pressed = button.press(&patience);
+--
+patience.rs
+==
+        Self { clock, from: clock.mono(), each: None, all }
+==
+        Self { clock, from: clock.mono(), each: Some(EACH), all }

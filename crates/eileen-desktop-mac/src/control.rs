@@ -1,0 +1,320 @@
+//! What Eileen does to a window, for `eileen-platform`'s `WindowControl`.
+//!
+//! Accessibility asks the window's own app for each change. The app can refuse it, or make something
+//! else of it, so every answer is what the window is afterwards. Its main thread does the work, and is
+//! busy for about half a second while a window minimizes or comes back, so a change waits for it for as
+//! long as the caller does.
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use eileen_contracts::desktop::{Monitor, Rect};
+use eileen_contracts::tools::desktop::WindowState;
+use eileen_platform::{Deadline, Grounding as _, PlatformError, WindowControl, WindowPlacement};
+use eileen_stdx::clock::system;
+
+use crate::ffi::{self, Described, Numbered, Silence, Stand, Window};
+use crate::grounding::{MacGrounding, NOT_ALLOWED};
+use crate::listing::{App, rect};
+use crate::patience::Patience;
+use crate::screens;
+use crate::standing::{self, Filled, free_area, has_place, has_size, is_near};
+
+/// How long the window server may take to show what an app has done to a window.
+const SETTLED: Duration = Duration::from_millis(250);
+
+const GONE: PlatformError = PlatformError::NotFound { what: "the window" };
+
+/// This Mac's windows, changed through their own apps, with neither the pointer nor the keyboard.
+///
+/// It takes the permission for Accessibility. Eileen's own windows, and those in which macOS asks for
+/// the user's finger or password, are left alone.
+#[derive(Debug)]
+pub struct MacWindowControl {
+    screens: fn() -> Result<Vec<Monitor>, PlatformError>,
+    grounding: MacGrounding,
+    /// The windows that Eileen maximized, by their numbers.
+    filled: Mutex<BTreeMap<u32, Filled>>,
+}
+
+impl MacWindowControl {
+    /// The windows of the user that this process runs for.
+    #[must_use]
+    pub const fn system() -> Self {
+        Self::with_screens(screens::system)
+    }
+
+    /// The same windows, on screens that the caller knows. A process whose first thread does not
+    /// listen cannot ask macOS for them (see [`beside_the_screens`](crate::beside_the_screens)).
+    #[must_use]
+    pub const fn with_screens(screens: fn() -> Result<Vec<Monitor>, PlatformError>) -> Self {
+        Self { screens, grounding: MacGrounding::system(), filled: Mutex::new(BTreeMap::new()) }
+    }
+
+    /// Changes a window, unless it stands as it is wanted, and reads what came of it. One that is
+    /// minimized or in full-screen mode joins the others for it, behind the one in front.
+    fn change(
+        &self,
+        call: &'static str,
+        (hwnd, deadline): (i64, Deadline),
+        wanted: Option<WindowState>,
+        change: impl FnOnce(&Target<'_>, WindowPlacement, &[Monitor]) -> Result<(), PlatformError>,
+    ) -> Result<WindowPlacement, PlatformError> {
+        let patience = Patience::until(system(), deadline.budget());
+        let screens = (self.screens)()?;
+        let target = Target::find(call, hwnd, &patience)?;
+        let stand = target.stand()?;
+        let now = self.placed(&target, stand, &screens);
+        if wanted == Some(now.state) {
+            return Ok(now);
+        }
+        let is_away = stand.is_minimized || stand.is_full_screen;
+        let front = if is_away { self.grounding.foreground()? } else { None };
+        if stand.is_full_screen {
+            target.leave_full_screen()?;
+        }
+        change(&target, now, &screens)?;
+        if stand.is_minimized {
+            target.set_minimized(false)?;
+        }
+        let after = self.placed(&target, target.stand()?, &screens);
+        // It came above every other window, and within the app in front it took the typing too.
+        if let Some(front) = front.filter(|front| front.hwnd != hwnd) {
+            let patience = Patience::new(system());
+            let _is_above = Target::find(call, front.hwnd, &patience).and_then(|it| it.raise());
+        }
+        Ok(after)
+    }
+
+    /// Has a window fill an area, and remembers where it was.
+    fn fill(&self, target: &Target<'_>, from: Rect, area: Rect) -> Result<(), PlatformError> {
+        let there = ffi::everywhere()?;
+        let took = target.go(area)?;
+        if !is_near(took, area) && has_size(took, from) {
+            // Its app keeps the size, so it would only have moved.
+            return target.go(from).map(drop);
+        }
+        let mut filled = self.filled();
+        filled.retain(|number, _| there.iter().any(|window| window.number == *number));
+        filled.insert(target.number, Filled { from, took });
+        drop(filled);
+        Ok(())
+    }
+
+    fn placed(&self, target: &Target<'_>, now: Stand, screens: &[Monitor]) -> WindowPlacement {
+        let filled = self.filled().get(&target.number).copied();
+        standing::placement(now, screens, filled)
+    }
+
+    fn filled(&self) -> MutexGuard<'_, BTreeMap<u32, Filled>> {
+        self.filled.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl WindowControl for MacWindowControl {
+    fn placement(&self, hwnd: i64, deadline: Deadline) -> Result<WindowPlacement, PlatformError> {
+        let patience = Patience::until(system(), deadline.budget());
+        let target = Target::find("placement", hwnd, &patience)?;
+        Ok(self.placed(&target, target.stand()?, &(self.screens)()?))
+    }
+
+    fn focus(&self, hwnd: i64, deadline: Deadline) -> Result<bool, PlatformError> {
+        let patience = Patience::until(system(), deadline.budget());
+        let target = Target::find("focus", hwnd, &patience)?;
+        if target.stand()?.is_minimized {
+            target.set_minimized(false)?;
+        }
+        target.raise()?;
+        ffi::activate(target.pid);
+        let is_front = || {
+            let front = self.grounding.foreground()?;
+            Ok(front.is_some_and(|front| front.hwnd == hwnd))
+        };
+        until(&patience, is_front)
+    }
+
+    fn minimize(&self, hwnd: i64, deadline: Deadline) -> Result<WindowPlacement, PlatformError> {
+        let patience = Patience::until(system(), deadline.budget());
+        let target = Target::find("minimize", hwnd, &patience)?;
+        let now = target.stand()?;
+        if now.is_full_screen {
+            let reason = "it is in full-screen mode: restore it first";
+            return Err(PlatformError::Refused { what: "minimizing it", reason });
+        }
+        if !now.is_minimized {
+            target.set_minimized(true)?;
+        }
+        Ok(self.placed(&target, target.stand()?, &(self.screens)()?))
+    }
+
+    fn maximize(&self, hwnd: i64, deadline: Deadline) -> Result<WindowPlacement, PlatformError> {
+        let wanted = Some(WindowState::Maximized);
+        self.change("maximize", (hwnd, deadline), wanted, |target, now, screens| {
+            if now.was_maximized {
+                return Ok(());
+            }
+            let area = free_area(now.frame, screens);
+            let area = area.ok_or(PlatformError::Unavailable { what: "the list of screens" })?;
+            self.fill(target, now.frame, area)
+        })
+    }
+
+    fn restore(&self, hwnd: i64, deadline: Deadline) -> Result<WindowPlacement, PlatformError> {
+        let wanted = Some(WindowState::Normal);
+        self.change("restore", (hwnd, deadline), wanted, |target, now, _| {
+            let is_filled = now.state == WindowState::Maximized && now.normal_frame != now.frame;
+            if is_filled { target.go(now.normal_frame).map(drop) } else { Ok(()) }
+        })
+    }
+
+    fn place(
+        &self,
+        hwnd: i64,
+        frame: Rect,
+        deadline: Deadline,
+    ) -> Result<WindowPlacement, PlatformError> {
+        self.change("place", (hwnd, deadline), None, |target, _, _| target.go(frame).map(drop))
+    }
+
+    fn close(&self, hwnd: i64, deadline: Deadline) -> Result<bool, PlatformError> {
+        let patience = Patience::until(system(), deadline.budget());
+        let target = Target::find("close", hwnd, &patience)?;
+        let button = target.answered(target.window.close_button(&patience))?;
+        let button = button.ok_or(PlatformError::Refused {
+            what: "closing it",
+            reason: "it has no button for that",
+        })?;
+        // An app that asks about unsaved work can stop everything else until the user has said what to
+        // do, the answer to this press too, though it still answers what it is asked.
+        let _is_pressed = button.press(&Patience::new(system()));
+        until(&patience, || target.has_closed())
+    }
+}
+
+/// A window that something is done to, for as long as its caller waits.
+struct Target<'a> {
+    /// What is done to it.
+    call: &'static str,
+    number: u32,
+    pid: u32,
+    window: Window,
+    numbered: Numbered,
+    patience: &'a Patience<'a>,
+}
+
+impl<'a> Target<'a> {
+    fn find(
+        call: &'static str,
+        hwnd: i64,
+        patience: &'a Patience<'a>,
+    ) -> Result<Self, PlatformError> {
+        if !ffi::is_allowed() {
+            return Err(NOT_ALLOWED);
+        }
+        let refused = |reason| PlatformError::Refused { what: "changing that window", reason };
+        let is_it = |window: &Described| i64::from(window.number) == hwnd;
+        let Described { number, pid, is_on_screen, .. } =
+            ffi::everywhere()?.into_iter().find(is_it).ok_or(GONE)?;
+        let app = App::new(&ffi::program(pid).ok_or(GONE)?);
+        if !app.is_asked() {
+            return Err(refused("it is Eileen's own, or one in which macOS asks for the user"));
+        }
+        let numbered = Numbered::find()?;
+        let window = Window::find(pid, number, numbered, patience)
+            .map_err(|_| PlatformError::DeadlineExceeded { call })?;
+        // What its app does not name off the screen is closed, or on another desktop.
+        let missing = if is_on_screen { refused("its app lets nobody reach it") } else { GONE };
+        let window = window.ok_or(missing)?;
+        Ok(Self { call, number, pid, window, numbered, patience })
+    }
+
+    /// How it stands now.
+    fn stand(&self) -> Result<Stand, PlatformError> {
+        self.answered(self.window.stand(self.patience))?.ok_or(GONE)
+    }
+
+    /// Gives it a frame, and corrects once what its app made of that. The answer is the frame it took.
+    fn go(&self, to: Rect) -> Result<Rect, PlatformError> {
+        let place = || self.answered(self.window.go_to(to.x.into(), to.y.into(), self.patience));
+        let size = || self.answered(self.window.resize(to.w.into(), to.h.into(), self.patience));
+        place()?;
+        size()?;
+        let took = rect(self.stand()?.frame);
+        if is_near(took, to) {
+            return Ok(took);
+        }
+        if !has_size(took, to) {
+            size()?;
+        }
+        // One that shows its new size on the way there has gone back to its old place for it.
+        if !has_place(took, to) {
+            place()?;
+        }
+        Ok(rect(self.stand()?.frame))
+    }
+
+    /// Minimizes it, or brings it back above every other window, and waits until that is over.
+    fn set_minimized(&self, is_minimized: bool) -> Result<(), PlatformError> {
+        self.answered(self.window.set_minimized(is_minimized, self.patience))?;
+        // Its app has no time for this before the window is where it goes.
+        if self.stand()?.is_minimized == is_minimized {
+            let is_there = || Ok(self.shown()?.is_some() != is_minimized);
+            until(&Patience::until(system(), SETTLED), is_there)?;
+        }
+        Ok(())
+    }
+
+    /// Has it leave full-screen mode, and waits until it is back among the other windows.
+    fn leave_full_screen(&self) -> Result<(), PlatformError> {
+        let full = self.shown()?.map(|window| window.frame);
+        self.answered(self.window.leave_full_screen(self.patience))?;
+        // Its app can say that it has left before it has, and the window server then still shows it as
+        // it was, or does not show it.
+        let is_back = || {
+            let stand = self.answered(self.window.stand(self.patience))?;
+            let shown = self.shown()?.map(|window| window.frame);
+            Ok(stand.is_some_and(|stand| !stand.is_full_screen) && shown.is_some() && shown != full)
+        };
+        let is_back = until(self.patience, is_back)?;
+        if is_back { Ok(()) } else { Err(PlatformError::DeadlineExceeded { call: self.call }) }
+    }
+
+    fn raise(&self) -> Result<bool, PlatformError> {
+        self.answered(self.window.raise(self.patience))
+    }
+
+    /// Whether it has closed. One that its app keeps for later is off the screen, as a minimized one is,
+    /// but its app does not name it any more.
+    fn has_closed(&self) -> Result<bool, PlatformError> {
+        match Window::find(self.pid, self.number, self.numbered, self.patience) {
+            Ok(window) => Ok(window.is_none() && self.shown()?.is_none()),
+            Err(Silence::Late) => Err(PlatformError::DeadlineExceeded { call: self.call }),
+            Err(Silence::Unasked) => Ok(false),
+        }
+    }
+
+    /// What the window server shows of it, or nothing while it is not on the screen.
+    fn shown(&self) -> Result<Option<Described>, PlatformError> {
+        Ok(ffi::on_screen()?.into_iter().find(|window| window.number == self.number))
+    }
+
+    fn answered<T>(&self, answer: Result<T, Silence>) -> Result<T, PlatformError> {
+        answer.map_err(|_| PlatformError::DeadlineExceeded { call: self.call })
+    }
+}
+
+/// Looks until something is so, and answers whether it came to be so in time.
+fn until(
+    patience: &Patience<'_>,
+    is_so: impl Fn() -> Result<bool, PlatformError>,
+) -> Result<bool, PlatformError> {
+    loop {
+        if is_so()? {
+            return Ok(true);
+        }
+        if !patience.rest() {
+            return Ok(false);
+        }
+    }
+}

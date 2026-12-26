@@ -1,13 +1,19 @@
 //! The displays as Eileen knows monitors.
 
 use eileen_contracts::desktop::Monitor;
+use eileen_platform::PlatformError;
 
-use crate::ffi::{Display, Frame};
+use crate::ffi::{self, Display, Frame};
 use crate::listing::rect;
 
 /// What stands for a display at its own size. A Mac gives every length in points, which are the same on
 /// each of its displays, whatever their pixels.
 const DPI: u16 = 96;
+
+/// The monitors of the user that this process runs for, as they are now.
+pub(crate) fn system() -> Result<Vec<Monitor>, PlatformError> {
+    Ok(monitors(&ffi::displays()?))
+}
 
 /// The displays, the first of which has the menu bar, as monitors, without numbers.
 pub(crate) fn monitors(displays: &[Display]) -> Vec<Monitor> {

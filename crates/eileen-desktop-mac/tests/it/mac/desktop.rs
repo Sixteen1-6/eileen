@@ -1,5 +1,5 @@
-//! What the crate reads of the real screen, against apps that each test opens and closes there. The
-//! terminal or the job that runs them has to have the permission for Accessibility.
+//! What the crate reads of the real screen and does there, against apps that each test opens and closes.
+//! The terminal or the job that runs them has to have the permission for Accessibility.
 
 use std::time::Duration;
 
@@ -11,6 +11,7 @@ use eileen_stdx::clock::{Clock as _, system};
 use app::{App, until};
 
 mod app;
+mod changing;
 
 static SCREEN: MacGrounding = MacGrounding::system();
 

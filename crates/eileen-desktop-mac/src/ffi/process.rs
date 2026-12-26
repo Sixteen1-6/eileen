@@ -8,6 +8,7 @@ use super::objc::{Object, Pool, class, messages, method};
 messages! {
     GIVES: fn() -> Object;
     GIVES_NUMBER: fn() -> isize;
+    DOES_WITH: fn(usize) -> u8;
     OF_PROCESS: fn(i32) -> Object;
 }
 
@@ -50,6 +51,18 @@ pub(crate) fn is_regular(pid: u32) -> bool {
     // SAFETY: an `NSRunningApplication`.
     let policy = |app| unsafe { GIVES_NUMBER(app, method(c"activationPolicy")) };
     app(pid, &pool).map(policy) == Some(REGULAR)
+}
+
+/// Asks the system to bring an app to the front, with the window of it that is above the others, and
+/// out of being hidden. Any process may ask. It has to look whether the app came.
+pub(crate) fn activate(pid: u32) {
+    /// `NSApplicationActivationOptions` with none of them set.
+    const PLAIN: usize = 0;
+    let pool = Pool::new();
+    if let Some(app) = app(pid, &pool) {
+        // SAFETY: an `NSRunningApplication`, which answers whether it passed this on.
+        let _is_asked = unsafe { DOES_WITH(app, method(c"activateWithOptions:"), PLAIN) };
+    }
 }
 
 /// The `NSRunningApplication` of a process, which the pool has.
