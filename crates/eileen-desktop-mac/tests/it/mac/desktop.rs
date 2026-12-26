@@ -1,23 +1,33 @@
-//! What the crate reads of the real screen, against apps that each test opens and closes there.
+//! What the crate reads of the real screen, against apps that each test opens and closes there. The
+//! terminal or the job that runs them has to have the permission for Accessibility.
+
+use std::time::Duration;
 
 use eileen_contracts::desktop::{Rect, WindowInfo, WindowRef};
 use eileen_desktop_mac::MacGrounding;
 use eileen_platform::Grounding as _;
+use eileen_stdx::clock::{Clock as _, system};
 
 use app::{App, until};
 
 mod app;
 
-const SCREEN: MacGrounding = MacGrounding::system();
+static SCREEN: MacGrounding = MacGrounding::system();
+
+/// The windows of an app as they are now.
+fn of(app: &App) -> Vec<WindowInfo> {
+    let mut windows = SCREEN.windows(true).unwrap();
+    windows.retain(|window| window.pid == app.pid);
+    windows
+}
 
 /// The windows of an app, once there are this many.
 async fn windows_of(app: &App, count: usize) -> Vec<WindowInfo> {
-    until(|| {
-        let mut windows = SCREEN.windows(true).unwrap();
-        windows.retain(|window| window.pid == app.pid);
-        (windows.len() == count).then_some(windows)
-    })
-    .await
+    until(|| Some(of(app)).filter(|windows| windows.len() == count)).await
+}
+
+fn titles(windows: &[WindowInfo]) -> Vec<&str> {
+    windows.iter().map(|window| window.title.get().as_str()).collect()
 }
 
 fn front() -> Option<WindowRef> {
@@ -38,6 +48,8 @@ async fn an_app_s_windows_are_listed_as_they_are() {
     assert_eq!(places, [(palette, beside), (document, here)]);
     assert!(listed[0].z_order < listed[1].z_order);
     assert!(listed.iter().all(|window| window.process == "Listed Here" && !window.is_eileen));
+    assert_eq!(titles(&listed), ["palette", "window"]);
+    assert!(!listed.iter().any(|window| window.is_minimized || window.is_cloaked));
     assert_eq!(front(), Some(WindowRef { hwnd: document, pid: app.pid }));
     let id = SCREEN.app_id(front().unwrap()).unwrap();
     assert_eq!(id.as_deref(), Some(App::ID));
@@ -61,6 +73,91 @@ async fn the_window_in_front_is_the_one_of_now() {
         .await;
     assert_ne!(front().map(|front| front.pid), Some(pid));
     first.quit().await;
+}
+
+#[tokio::test]
+async fn a_minimized_window_is_listed_as_one_and_a_hidden_one_too() {
+    let mut app =
+        App::open("Put Away", &["window:100,120,500,400", "window:160,180,500,400"]).await;
+    let states = |windows: &[WindowInfo]| {
+        let state = |window: &WindowInfo| (window.hwnd, window.is_minimized, window.is_cloaked);
+        windows.iter().map(state).collect::<Vec<_>>()
+    };
+    let [first, second] = [app.windows[0], app.windows[1]];
+    let frame = windows_of(&app, 2).await[0].frame_rect;
+    app.have("minimize 0").await;
+    let minimized = [(second, false, false), (first, true, false)];
+    until(|| (states(&of(&app)) == minimized).then_some(())).await;
+    let listed = of(&app);
+    assert_eq!((titles(&listed), listed[1].frame_rect), (vec!["window", "window"], frame));
+    let shown = SCREEN.windows(false).unwrap();
+    assert!(shown.iter().all(|window| window.hwnd != first));
+    assert_eq!(front(), Some(WindowRef { hwnd: second, pid: app.pid }));
+    app.have("restore 0").await;
+    until(|| (!of(&app).iter().any(|window| window.is_minimized)).then_some(())).await;
+    app.have("hide 0").await;
+    let hidden = |window: &WindowInfo| window.is_cloaked && !window.is_minimized;
+    until(|| of(&app).iter().all(hidden).then_some(())).await;
+    assert_eq!(of(&app).len(), 2);
+    assert_ne!(front().map(|front| front.pid), Some(app.pid));
+    app.quit().await;
+}
+
+/// Its main thread is busy with the picture of a window on its way to the Dock or back.
+#[tokio::test]
+async fn an_app_whose_window_is_on_its_way_keeps_its_titles() {
+    let mut app =
+        App::open("On Its Way", &["window:100,120,500,400", "window:160,180,500,400"]).await;
+    windows_of(&app, 2).await;
+    for (order, is_away) in [("minimize 0", true), ("restore 0", false)] {
+        app.order(order);
+        let arrives = || {
+            let listed = of(&app);
+            assert_eq!(titles(&listed), ["window", "window"], "{order}");
+            (listed.iter().any(|window| window.is_minimized) == is_away).then_some(())
+        };
+        until(arrives).await;
+    }
+    app.quit().await;
+}
+
+/// What the user types can go to a window that others cover, and a sheet is a part of its window.
+#[tokio::test]
+async fn the_window_in_front_is_the_one_that_gets_the_typing() {
+    let mut app =
+        App::open("Typed Into", &["window:100,120,500,400", "window:160,180,500,400"]).await;
+    let [first, second] = [app.windows[0], app.windows[1]];
+    windows_of(&app, 2).await;
+    assert_eq!(front(), Some(WindowRef { hwnd: first, pid: app.pid }));
+    app.have("type 1").await;
+    let behind = WindowRef { hwnd: second, pid: app.pid };
+    until(|| (front() == Some(behind)).then_some(())).await;
+    app.have("ask 0").await;
+    let asks = WindowRef { hwnd: first, pid: app.pid };
+    until(|| (front() == Some(asks)).then_some(())).await;
+    assert_eq!(of(&app).len(), 2);
+    app.quit().await;
+}
+
+/// The list is there soon all the same, and sooner the next time. The other apps have their titles.
+#[tokio::test]
+async fn an_app_that_hangs_keeps_nobody_waiting() {
+    let mut hangs = App::open("Hangs", &["window:100,120,500,400"]).await;
+    let other = App::open("Answers", &["window:160,180,500,400"]).await;
+    windows_of(&other, 1).await;
+    hangs.order("hang 4");
+    let took = |look: &dyn Fn() -> bool| {
+        let from = system().mono();
+        let is_so = look();
+        (is_so, Duration::from_nanos(system().mono().0 - from.0))
+    };
+    let is_silent = || titles(&of(&hangs)) == [""];
+    until(|| is_silent().then_some(())).await;
+    let (is_so, time) = took(&|| is_silent() && titles(&of(&other)) == ["window"]);
+    assert!(is_so && time < Duration::from_millis(300), "{is_so} {time:?}");
+    until(|| (titles(&of(&hangs)) == ["window"]).then_some(())).await;
+    hangs.quit().await;
+    other.quit().await;
 }
 
 /// While nothing asks for the user's finger or password, no window says that something does: such a

@@ -14,9 +14,21 @@ const HANG: Duration = Duration::from_secs(20);
 pub(super) struct App {
     folder: PathBuf,
     opened: Child,
+    /// What it was told to do, each on a line.
+    orders: String,
     pub(super) pid: u32,
     /// The numbers of its windows, in the order that it was given them.
     pub(super) windows: Vec<i64>,
+}
+
+/// What the app says of itself.
+struct State {
+    pid: u32,
+    is_front: bool,
+    /// How many orders it has carried out.
+    done: usize,
+    /// The numbers of its windows that show.
+    shown: Vec<i64>,
 }
 
 impl App {
@@ -41,18 +53,36 @@ impl App {
         let line = ["-n", "-W", bundle.to_str().unwrap(), "--args", folder.to_str().unwrap()];
         let open = ChildSpec::new("open", "/usr/bin/open").args(line).args(windows);
         let opened = spawn(&open.class(ChildClass::Tool)).unwrap();
-        let mut app = Self { folder, opened, pid: 0, windows: Vec::new() };
-        let state = app.folder.join("state");
-        (app.pid, app.windows) = until(|| {
-            let says = std::fs::read_to_string(&state).ok()?;
-            let mut words = says.split(' ');
-            let pid = words.next()?.parse().ok()?;
-            let is_front = words.next()? == "front";
-            let shown: Vec<_> = words.map(|number| number.parse().unwrap()).collect();
-            (is_front && shown.len() == windows.len()).then_some((pid, shown))
-        })
-        .await;
+        let orders = String::new();
+        let mut app = Self { folder, opened, orders, pid: 0, windows: Vec::new() };
+        let is_open = |state: &State| state.is_front && state.shown.len() == windows.len();
+        let State { pid, shown, .. } = until(|| app.state().filter(is_open)).await;
+        (app.pid, app.windows) = (pid, shown);
         app
+    }
+
+    /// Has it do something (`app.m` says what it can do), and does not wait for it.
+    pub(super) fn order(&mut self, order: &str) {
+        self.orders.push_str(order);
+        self.orders.push('\n');
+        std::fs::write(self.folder.join("orders"), &self.orders).unwrap();
+    }
+
+    /// Has it do something, and waits until it has begun to.
+    pub(super) async fn have(&mut self, order: &str) {
+        self.order(order);
+        let given = self.orders.lines().count();
+        until(|| self.state().filter(|state| state.done == given)).await;
+    }
+
+    fn state(&self) -> Option<State> {
+        let says = std::fs::read_to_string(self.folder.join("state")).ok()?;
+        let mut words = says.split(' ');
+        let pid = words.next()?.parse().ok()?;
+        let is_front = words.next()? == "front";
+        let done = words.next()?.parse().ok()?;
+        let shown = words.map(|number| number.parse().unwrap()).collect();
+        Some(State { pid, is_front, done, shown })
     }
 
     /// Closes it and waits until it has ended.
