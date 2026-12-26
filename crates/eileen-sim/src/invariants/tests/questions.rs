@@ -179,7 +179,12 @@ fn says(n: u64) -> (TraceCtx, Effect) {
 }
 
 fn says_text(n: u64, text: &str) -> (TraceCtx, Effect) {
-    let (clauses, whole_line) = (vec![text.to_owned()], text.to_owned());
+    says_clauses(n, &[text])
+}
+
+fn says_clauses(n: u64, clauses: &[&str]) -> (TraceCtx, Effect) {
+    let whole_line = clauses.join(" ");
+    let clauses = clauses.iter().map(|&clause| clause.to_owned()).collect();
     let cmd = SpeechCmd::Speak { speak: speak(n), voice: String::new(), clauses, whole_line };
     (in_turn(turn(n)), Effect::Speech(cmd))
 }

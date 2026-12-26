@@ -11,21 +11,19 @@ use eileen_contracts::ids::{MonoTime, TurnId, WallTime};
 use eileen_contracts::jobs::Cost;
 
 use super::ignored::talking;
-use super::jobs::{BRAIN, addressed, dispatch, dispatch_from};
-use super::steering::job_args;
+use super::jobs::dispatch;
 use super::{
     AFTERNOON_US, Harness, ask_brain, brain_turn, delta, done, events, spoken, timer_set, typed,
 };
 use crate::TimerKind;
 
-const OFFLINE: &str =
+pub(super) const OFFLINE: &str =
     "I can't reach Claude, so I can't answer: check your internet connection, then ask me again.";
-const ALL: &str = "I can't reach Claude, so that is all I have: check your internet connection, \
+pub(super) const ALL: &str = "I can't reach Claude, so that is all I have: check your internet connection, \
                    then ask me again.";
 const NO_MORE: &str = "I can't reach Claude, so that is all I have.";
 const LIMIT: ServiceProblem = ServiceProblem::LimitReached { model_only: false, resets_at: None };
 const TRYING: &str = "Can't reach Claude, trying again";
-const AGAIN: &str = "Let me start again.";
 const INTERRUPT: Effect = Effect::Brain(BrainCmd::Interrupt { slot: BrainSlot::Primary });
 
 /// The CLI's tries while nothing can be reached, from the first that fails: when each does, and how
@@ -40,23 +38,23 @@ const fn no_answer(turn: TurnId, problem: ServiceProblem, retry_in_ms: Option<u3
 }
 
 /// The same in the middle of an answer that the next try gives anew.
-const fn starts_over(turn: TurnId) -> Input {
+pub(super) const fn starts_over(turn: TurnId) -> Input {
     let problem = ServiceProblem::Unreachable;
     let failed = Some(FailedCall { problem, retry_in_ms: Some(500), starts_over: true });
     Input::Brain(BrainEvent::Service { instance: 1, turn, failed })
 }
 
-const fn offline(turn: TurnId, retry_in_ms: u32) -> Input {
+pub(super) const fn offline(turn: TurnId, retry_in_ms: u32) -> Input {
     no_answer(turn, ServiceProblem::Unreachable, Some(retry_in_ms))
 }
 
 /// One got through.
-const fn served(turn: TurnId) -> Input {
+pub(super) const fn served(turn: TurnId) -> Input {
     Input::Brain(BrainEvent::Service { instance: 1, turn, failed: None })
 }
 
 /// The turn ends with an error.
-fn failed(turn: TurnId) -> Input {
+pub(super) fn failed(turn: TurnId) -> Input {
     Input::Brain(BrainEvent::TurnDone {
         instance: 1,
         turn,
@@ -67,7 +65,7 @@ fn failed(turn: TurnId) -> Input {
 }
 
 /// The clauses a step gave to her voice.
-fn said(effects: &[Effect]) -> Vec<String> {
+pub(super) fn said(effects: &[Effect]) -> Vec<String> {
     spoken(effects).into_iter().flat_map(|(_, clauses)| clauses).collect()
 }
 
@@ -82,14 +80,14 @@ fn errors(effects: &[Effect]) -> Vec<&UserError> {
 }
 
 /// A core that is muted, so that the HUD has all that she would say.
-fn muted() -> Harness {
+pub(super) fn muted() -> Harness {
     let mut h = Harness::new();
     h.step(Input::User(UserInput::SetMute(true)));
     h
 }
 
 /// The user types `words`, a question for the brain.
-fn ask(h: &mut Harness, words: &str) -> TurnId {
+pub(super) fn ask(h: &mut Harness, words: &str) -> TurnId {
     brain_turn(&h.step(typed(words))).expect("routed to the brain").0
 }
 
@@ -98,14 +96,14 @@ fn waits(h: &Harness) -> bool {
 }
 
 /// The text on the panel.
-fn panel(h: &Harness) -> Option<&str> {
+pub(super) fn panel(h: &Harness) -> Option<&str> {
     let panel = h.hud.as_ref()?.panel.as_ref()?;
     if let HudPanel::Markdown(text) = panel { Some(text.get().as_str()) } else { None }
 }
 
 /// Fails the tries of `turn` until its question ends; after how long that is, and with which
 /// effects.
-fn fail_until_the_end(h: &mut Harness, turn: TurnId) -> (u64, Vec<Effect>) {
+pub(super) fn fail_until_the_end(h: &mut Harness, turn: TurnId) -> (u64, Vec<Effect>) {
     let start = h.now_ms;
     for (at, wait) in TRIES {
         h.now_ms = start + at;
@@ -307,7 +305,8 @@ fn the_next_question_waits_two_seconds_until_a_call_gets_through_again() {
 /// A brain that uses a tool calls the model more than once for a question.
 #[test]
 fn a_later_call_that_fails_has_ten_seconds_of_its_own() {
-    let signs: [fn(TurnId) -> Input; 2] = [served, |turn| delta(turn, "Let me look that up. ")];
+    let signs: [fn(TurnId) -> Input; 3] =
+        [served, |turn| delta(turn, "Let me look that up. "), dispatch];
     for got_through in signs {
         let mut h = Harness::new();
         let turn = ask_brain(&mut h, "Eileen, how far is the sea?");
@@ -373,9 +372,22 @@ fn a_minute_after_its_last_failed_call_an_outage_is_forgotten() {
         assert_eq!((after, errors(&effects).len()), expected, "{waited} ms and {asleep} asleep");
         assert_eq!(h.hud_line(), Some(OFFLINE));
     }
+
+    // It may have slept while the question waited, or before a newer one took its place.
+    for newer in [false, true] {
+        let mut h = muted();
+        let mut turn = ask(&mut h, "how far is the sea?");
+        h.step(offline(turn, 500));
+        h.asleep_ms = 3_600_000;
+        h.wait(4_000);
+        if newer {
+            turn = ask(&mut h, "and the lake?");
+        }
+        assert_eq!(fail_until_the_end(&mut h, turn).0, 7_500, "newer: {newer}");
+    }
 }
 
-/// Whatever it was that no call got through for, and whoever gave up.
+/// Whatever it was that no call got through for, and whoever gave up. Each problem is news once.
 #[test]
 fn another_problem_goes_on_with_the_same_outage_and_is_news() {
     let mut h = muted();
@@ -388,9 +400,13 @@ fn another_problem_goes_on_with_the_same_outage_and_is_news() {
         let (after, effects) = fail_until_the_end(&mut h, turn);
         assert_eq!((after, errors(&effects).len()), (1_500, news));
     }
-    let turn = ask(&mut h, "how far is the sea?");
-    h.step(no_answer(turn, LIMIT, None));
-    assert_eq!(errors(&h.step(failed(turn))).len(), 1, "it is again");
+    let resets_at = Some(WallTime(AFTERNOON_US + 40 * 60_000_000));
+    let later = ServiceProblem::LimitReached { model_only: false, resets_at };
+    for (limit, news) in [(LIMIT, 0), (later, 1), (later, 0)] {
+        let turn = ask(&mut h, "how far is the sea?");
+        h.step(no_answer(turn, limit, None));
+        assert_eq!(errors(&h.step(failed(turn))).len(), news, "{limit:?}");
+    }
 }
 
 #[test]
@@ -477,144 +493,6 @@ fn words_that_may_not_be_for_her_get_a_reason_that_is_news_alone() {
     assert!(said(&effects).is_empty() && errors(&effects).is_empty(), "{effects:?}");
     let turn = ask_brain(&mut h, "Eileen, and the sea?");
     assert_eq!(errors(&fail_until_the_end(&mut h, turn).1).len(), 1);
-}
-
-/// The first answer broke off, and the CLI asks for all of it again. What came of that one is no
-/// part of the second.
-#[test]
-fn an_answer_that_starts_over_is_told_from_its_start() {
-    let second = "It is two miles. Walk along the river. ";
-    let clauses = ["It is two miles.", "Walk along the river."];
-    for (first, before) in [
-        ("The sea is two miles away. Take ", &[AGAIN][..]),
-        ("The sea", &[]),
-        ("The sea is two miles away. Take the road.\n---hud---\n| Road |\n| Ri", &[AGAIN]),
-    ] {
-        let mut h = Harness::new();
-        let turn = ask_brain(&mut h, "Eileen, how far is the sea?");
-        h.step(delta(turn, first));
-        assert!(said(&h.step(starts_over(turn))).is_empty(), "nothing new came: {first:?}");
-        h.step(offline(turn, 1_000));
-        h.step(served(turn));
-        let mut effects = h.step(delta(turn, second));
-        effects.extend(h.step(delta(turn, "\n---hud---\n| Road |\n| River |\n")));
-        effects.extend(h.step(done(turn)));
-        assert_eq!(said(&effects), [before, &clauses].concat(), "after {first:?}");
-        assert_eq!(panel(&h), Some("| Road |\n| River |"), "after {first:?}");
-    }
-
-    // Kept back while nobody knows whether the words were for her.
-    let mut h = talking();
-    let turn = ask_brain(&mut h, "and streams");
-    assert!(h.step(delta(turn, "The sea is two miles away. ")).is_empty(), "kept back");
-    h.step(starts_over(turn));
-    assert_eq!(said(&h.step(delta(turn, second))), clauses);
-
-    // On the HUD it takes the place of the first one, and she says it if she can by then.
-    for unmuted in [false, true] {
-        let mut h = muted();
-        let turn = ask(&mut h, "how far is the sea?");
-        h.step(delta(turn, "The sea is two miles away. Take "));
-        h.step(starts_over(turn));
-        assert_eq!(h.hud_line(), Some("The sea is two miles away."), "until that comes");
-        h.step(Input::User(UserInput::SetMute(!unmuted)));
-        let effects = h.step(delta(turn, second));
-        assert_eq!(said(&effects), if unmuted { &clauses[..] } else { &[] });
-        assert_eq!(h.hud_line(), (!unmuted).then_some(second.trim()));
-    }
-}
-
-/// What came before a tool call was a message of its own, which the model does not give again.
-#[test]
-fn what_came_before_a_tool_call_stands_when_the_message_after_it_starts_over() {
-    let called = |h: &mut Harness, turn| {
-        let args = job_args("general", "the road check");
-        h.step(dispatch_from(BRAIN, addressed(turn), args));
-    };
-    // Whether she starts again depends on what was said of that message alone.
-    for (second, before) in [("At f", &[][..]), ("It is two. At f", &[AGAIN])] {
-        let mut h = Harness::new();
-        let turn = ask_brain(&mut h, "Eileen, when do we leave?");
-        assert_eq!(said(&h.step(delta(turn, "Let me check that.\n\n"))), ["Let me check that."]);
-        called(&mut h, turn);
-        for _ in 0..2 {
-            h.step(delta(turn, second));
-            h.step(starts_over(turn));
-        }
-        let effects = h.step(delta(turn, "At four. "));
-        assert_eq!(said(&effects), [before, &["At four."]].concat(), "after {second:?}");
-    }
-
-    // So does what it showed.
-    let mut h = Harness::new();
-    let turn = ask_brain(&mut h, "Eileen, which roads are there?");
-    h.step(delta(turn, "Here.\n---hud---\n| Road |\n\n"));
-    called(&mut h, turn);
-    h.step(delta(turn, "| Hill |\n| Ri"));
-    assert_eq!(panel(&h), Some("| Road |\n\n| Hill |"));
-    h.step(starts_over(turn));
-    h.step(delta(turn, "| River |\n"));
-    assert_eq!(panel(&h), Some("| Road |\n\n| River |"));
-
-    // On the HUD's line, and kept back while nobody knows whether the words were for her.
-    let mut h = muted();
-    let turn = ask(&mut h, "when do we leave?");
-    h.step(delta(turn, "Let me check that.\n\n"));
-    called(&mut h, turn);
-    h.step(delta(turn, "It is two. At f"));
-    assert_eq!(h.hud_line(), Some("Let me check that. It is two."));
-    h.step(starts_over(turn));
-    h.step(delta(turn, "At four. "));
-    assert_eq!(h.hud_line(), Some("Let me check that. At four."));
-}
-
-/// She says that she starts again only before words, and what the first one showed goes with it.
-#[test]
-fn an_answer_that_starts_over_with_nothing_to_say_or_to_show_leaves_nothing_of_the_first() {
-    let mut h = Harness::new();
-    let turn = ask_brain(&mut h, "Eileen, how far is the sea?");
-    h.step(delta(turn, "The sea is two miles away.\n---hud---\n| Road |\n| Ri"));
-    assert_eq!(panel(&h), Some("| Road |"));
-    h.step(starts_over(turn));
-    assert_eq!(panel(&h), Some("| Road |"), "until the second one comes");
-    assert!(said(&h.step(delta(turn, "It is"))).is_empty(), "no words yet");
-    assert_eq!(panel(&h), None);
-    assert_eq!(said(&h.step(done(turn))), [AGAIN, "It is"]);
-
-    let mut h = Harness::new();
-    let turn = ask_brain(&mut h, "Eileen, how far is the sea?");
-    h.step(delta(turn, "The sea is two miles away. "));
-    h.step(starts_over(turn));
-    let mut effects = h.step(delta(turn, "...\n---hud---\n| Road |\n"));
-    effects.extend(h.step(done(turn)));
-    assert!(said(&effects).is_empty(), "{effects:?}");
-    assert_eq!(panel(&h), Some("| Road |"));
-
-    // One that the user closed does not come up again.
-    let mut h = Harness::new();
-    let turn = ask_brain(&mut h, "Eileen, show me the rivers");
-    h.step(delta(turn, "\n---hud---\n| Nile |\n"));
-    h.step(Input::User(UserInput::Hud { input: HudInput::DismissPanel, physical: true }));
-    h.step(starts_over(turn));
-    h.step(delta(turn, "\n---hud---\n| Amazon |\n"));
-    assert_eq!(panel(&h), None);
-}
-
-#[test]
-fn an_answer_that_was_to_start_over_and_did_not_ends_as_it_broke_off() {
-    let first = "The sea is two miles away. Take ";
-    let mut h = Harness::new();
-    let turn = ask_brain(&mut h, "Eileen, how far is the sea?");
-    h.step(delta(turn, first));
-    h.step(starts_over(turn));
-    assert_eq!(said(&fail_until_the_end(&mut h, turn).1), [ALL]);
-
-    let mut h = Harness::new();
-    let turn = ask_brain(&mut h, "Eileen, how far is the sea?");
-    h.step(delta(turn, first));
-    h.step(starts_over(turn));
-    h.step(served(turn));
-    assert!(said(&h.step(done(turn))).is_empty(), "the second one had no words");
 }
 
 /// A call can fail once part of the answer is safe, and the model goes on from there.

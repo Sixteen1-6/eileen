@@ -43,17 +43,29 @@ pub enum Came {
     Broken,
     /// The same, with the next one on the screen.
     BrokenOnScreen,
+    /// Its first text and its tool calls, whole, and then as much of the next message as in
+    /// `Broken`: the model gives that one anew. All of it if no tool is called, since then it is
+    /// one message.
+    BrokenAfterCalls,
 }
 
 impl Came {
-    /// The text that is lost with the call, since all of the answer comes after it; none when what
-    /// came is a part of the answer.
-    pub(super) const fn lost(self) -> Option<&'static str> {
+    /// The text that is lost with the call.
+    pub(super) const fn lost(self) -> &'static str {
         match self {
-            Self::Nothing => Some(""),
-            Self::FirstText => None,
-            Self::Broken => Some("That depends. Some would say "),
-            Self::BrokenOnScreen => Some("That depends.\n---hud---\n| Some |\n| would s"),
+            Self::Nothing | Self::FirstText => "",
+            Self::Broken | Self::BrokenAfterCalls => "That depends. Some would say ",
+            Self::BrokenOnScreen => "That depends.\n---hud---\n| Some |\n| would s",
+        }
+    }
+
+    /// Whether the first text of the answer comes before it and stays, when the answer `calls` a
+    /// tool or not.
+    pub(super) const fn has_first_text(self, calls: bool) -> bool {
+        match self {
+            Self::Nothing | Self::Broken | Self::BrokenOnScreen => false,
+            Self::FirstText => true,
+            Self::BrokenAfterCalls => calls,
         }
     }
 }
@@ -73,7 +85,7 @@ pub enum Then {
 
 impl Outage {
     /// How many kinds a run draws from.
-    pub(crate) const KINDS: u64 = 13;
+    pub(crate) const KINDS: u64 = 15;
 
     /// The kind `n` of an outage that starts at `now`.
     pub(crate) const fn kind(n: u64, now: WallTime) -> Self {
@@ -87,11 +99,13 @@ impl Outage {
             4 => (Unreachable, Then::GivenUp, Came::Nothing),
             5 => (Unreachable, Then::Passes(1), Came::Broken),
             6 => (Unreachable, Then::Passes(1), Came::BrokenOnScreen),
-            7 => (Busy, Then::Passes(4), Came::FirstText),
-            8 => (Busy, Then::Lasts, Came::Nothing),
-            9 => (Busy, Then::Hangs(3), Came::FirstText),
-            10 => (Busy, Then::Lasts, Came::Broken),
-            11 => (LimitReached { model_only: false, resets_at }, Then::GivenUp, Came::Nothing),
+            7 => (Unreachable, Then::Passes(1), Came::BrokenAfterCalls),
+            8 => (Busy, Then::Passes(4), Came::FirstText),
+            9 => (Busy, Then::Lasts, Came::Nothing),
+            10 => (Busy, Then::Hangs(3), Came::FirstText),
+            11 => (Busy, Then::Lasts, Came::Broken),
+            12 => (Busy, Then::Lasts, Came::BrokenAfterCalls),
+            13 => (LimitReached { model_only: false, resets_at }, Then::GivenUp, Came::Nothing),
             _ => {
                 (LimitReached { model_only: true, resets_at: None }, Then::GivenUp, Came::FirstText)
             }
@@ -114,7 +128,7 @@ impl Outage {
         };
         let mut wait = FIRST_WAIT_MS;
         // The first call to fail takes with it what came of the answer.
-        let mut starts_over = self.came.lost().is_some_and(|text| !text.is_empty());
+        let mut starts_over = !self.came.lost().is_empty();
         for _ in 0..tries {
             tell(at, Some(FailedCall { problem, retry_in_ms: Some(wait), starts_over }));
             starts_over = false;
@@ -215,6 +229,8 @@ mod tests {
             (Came::Broken, Then::Passes(1)),
             (Came::BrokenOnScreen, Then::Passes(1)),
             (Came::Broken, Then::Lasts),
+            (Came::BrokenAfterCalls, Then::Passes(1)),
+            (Came::BrokenAfterCalls, Then::Lasts),
         ] {
             let there = kinds.iter().any(|outage| (outage.came, outage.then) == (came, then));
             assert!(there, "{came:?}, {then:?}");

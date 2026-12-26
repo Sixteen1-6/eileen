@@ -1101,11 +1101,12 @@ fn answer(start_ms: u64, sent: Sent, reply: &BrainReply, pace: BrainTurn, due: &
     let mut start = start_ms.saturating_add(reply.stall_ms.unwrap_or(0));
     // An outage comes before all of the answer, or in the middle of it.
     let mut middle = reply.outage;
+    let calls_a_tool = reply.dispatch.is_some() || reply.control.is_some();
     let (before, after) = if let Some(outage) = reply.outage
-        && let Some(lost) = outage.came.lost()
+        && !outage.came.has_first_text(calls_a_tool)
     {
         middle = None;
-        let fails_at = match lost {
+        let fails_at = match outage.came.lost() {
             "" => start,
             lost => write(start.saturating_add(pace.first_ms), &[lost], due),
         };
@@ -1132,6 +1133,10 @@ fn answer(start_ms: u64, sent: Sent, reply: &BrainReply, pace: BrainTurn, due: &
         }
     }
     if let Some(outage) = middle {
+        let lost = outage.came.lost();
+        if !lost.is_empty() {
+            at = write(at, &[lost], due);
+        }
         match outage.schedule(at, sent, due) {
             Ok(through) => at = write(through.saturating_add(pace.first_ms), after, due),
             Err(end) => return gives_up(end, due),
@@ -1670,10 +1675,24 @@ mod tests {
             (outage(Then::GivenUp, Came::Nothing), vec![], (0, true)),
             (outage(Then::GivenUp, Came::FirstText), vec![300], (400, true)),
             (outage(Then::GivenUp, Came::Broken), vec![300], (400, true)),
+            // Without a tool call it is all one message.
+            (
+                outage(Then::Passes(2), Came::BrokenAfterCalls),
+                vec![300, 2_200, 2_300],
+                (2_400, false),
+            ),
         ] {
             let (_, mut due, one) = asked(outage);
             assert_eq!(timeline(&all(&mut due), one), (deltas, Some(done)), "{outage:?}");
         }
+        // With one, the first text stands: it is not given again after the call that got through.
+        let (mut brain, mut due) = (Brain::default(), Due::default());
+        let (one, cmd) = turn(1);
+        let reply = BrainReply::text(&["One.\n\n", "Two."]).dispatching("a job", "do it");
+        brain.script(reply.failing(outage(Then::Passes(2), Came::BrokenAfterCalls)));
+        brain.command(0, &cmd, pace, &mut due);
+        let answered = timeline(&all(&mut due), one);
+        assert_eq!(answered, (vec![300, 400, 2_300], Some((2_400, false))));
         let (mut brain, mut due, one) = asked(outage(Then::Lasts, Came::Nothing));
         assert_eq!(drain(&mut due, 5_000).len(), 4, "tried for the fourth time after 3.5 s");
         brain.command(5_000, &interrupt, pace, &mut due);

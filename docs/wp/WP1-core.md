@@ -964,17 +964,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
     first one nothing is left to go on from: its unfinished sentence would run into the second. So
     she says "Let me start again." when any of it was heard, and the second takes its place on the
     HUD. What came before the turn's last tool call was a message of its own and stands
-    (`brain/service.rs`, `Kept`): "Let me check that." is not said twice, and a table shown before a
-    lookup stays.
-  - The bus has the error (`UserErrorKind::NoAnswer`) in the words that she says, once until a call
-    gets through or the cause is another one. So the console does not repeat it for each question.
+    (`brain/service.rs`, `Message`): "Let me check that." is not said twice, and a table shown before
+    a lookup stays. A message begins with the first text after a tool call and not with the call,
+    since what was held back is given out in between. And a new message can be a tool call alone.
+    Then what broke off goes at once, and what follows the call is not glued to it.
+  - The bus has the error (`UserErrorKind::NoAnswer`) in the words that she says, once for each cause
+    until a call gets through. So the console does not repeat it for each question.
     Talk that may not be for her gets the reason only then too, or she would say it again with each
     sentence spoken in the room.
-  The calls of the simulated brain fail in thirteen ways (`parts/outage.rs`), drawn at the fault
+  The calls of the simulated brain fail in fifteen ways (`parts/outage.rs`), drawn at the fault
   site `sim.brain.no_answer`; in some of them its answer comes anew, in other words. Invariant 19 has
   the rules (`invariants/service.rs`): such a question ends in time and not sooner, the HUD's line
   says that it is tried again and says so no longer than that, at its end she names the cause, and
-  nothing is left of an answer that came anew.
+  nothing is left of a message that came anew, before which she says that she starts again
+  (`invariants/anew.rs`).
   Read first: LiveKit Agents (a1e3c415), a voice agent that gives a model's call three more tries, 2
   s apart, with 10 s for each. Taken: a limit in seconds. Better here: it counts from the first
   failure and not for each try, whichever question it was for. Cherry Studio
@@ -984,8 +987,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   A network that takes everything and answers nothing gives the first such event after ten seconds
   (`wp3/no-answer`), and the question ends ten later. Not covered: she does not come back to the
   question by herself once Claude can be reached.
-  Tests: `eileen-core::tests::service::*`, `eileen-core::clock::tests::*`,
-  `eileen-core::user_error::tests::*`, `eileen-sim::invariants::tests::questions::service::*`,
+  Tests: `eileen-core::tests::service::*`, `eileen-core::tests::starts_over::*`,
+  `eileen-core::clock::tests::*`, `eileen-core::user_error::tests::*`, `eileen-sim::invariants::tests::questions::service::*`,
   `parts::outage::tests::*`, `parts::tests::an_answer_waits_for_a_call_that_gets_through` and
   `it::world::a_question_ends_soon_while_claude_cannot_be_reached_and_the_brain_stays`. The file
   `no-answer-go-on.toml` keeps a run that is right: "go on" plays the rest of an older reply in place

@@ -384,6 +384,18 @@ fn an_answer_that_came_anew_has_nothing_of_the_first_one_in_it() {
         let table = HudPanel::Markdown(Untrusted::new("| Nile |".to_owned()));
         assert_eq!(panel, Some(table), "{came:?}");
     }
+
+    // What came before a tool call was another message, so it stands.
+    let mut world = ready("default");
+    let before = spoken(&world).len();
+    let reply = BrainReply::text(&["Let me look.\n\n", "Rivers carry water."]);
+    let reply = reply.dispatching("river notes", "write about rivers");
+    world.script_brain(reply.failing(cut_off(Came::BrokenAfterCalls)));
+    say(&mut world, 1, "Eileen, tell me about rivers");
+    settle(&mut world, 5_000);
+    let said = &spoken(&world)[before..];
+    let expected = ["Let me look.", "That depends.", "Let me start again.", "Rivers carry water."];
+    assert_eq!(said.get(..4), Some(&expected.map(str::to_owned)[..]));
 }
 
 /// Each question starts the process again, and is told why it did not start this time.

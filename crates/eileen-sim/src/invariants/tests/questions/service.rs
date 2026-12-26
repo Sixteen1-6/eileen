@@ -9,7 +9,8 @@ use eileen_contracts::ids::{CallId, Personal, TraceCtx, TurnId};
 
 use super::{
     History, PROCESS, answers, asks, broken, calls, done, ends_with, exited, greys, in_turn, other,
-    routed, says_text, sent_with, shows, stops_reply, takes, takes_back, turn, writes,
+    routed, says_clauses, says_text, sent_with, shows, stops, stops_reply, takes, takes_back, turn,
+    writes,
 };
 
 const LIMIT: ServiceProblem = ServiceProblem::LimitReached { model_only: false, resets_at: None };
@@ -426,16 +427,10 @@ fn nothing_is_left_of_an_answer_that_came_anew() {
     };
     let second = || writes(one, "At noon. ");
     let said = || vec![says_text(1, "It depends.")];
+    let anew = |words| vec![says_clauses(1, &["Let me start again.", words])];
     for (what, first, line, panel, effects, left) in [
-        ("she says the new one", said(), None, None, vec![says_text(1, "At noon.")], None),
-        (
-            "after the first",
-            said(),
-            None,
-            None,
-            vec![says_text(1, "Some say At noon.")],
-            Some("Some say"),
-        ),
+        ("she says the new one", said(), None, None, anew("At noon."), None),
+        ("after the first", said(), None, None, anew("Some say At noon."), Some("Some say")),
         ("the line has it", vec![], Some("It depends."), None, vec![], Some("It depends.")),
         ("the panel has it", vec![], None, Some("| Nile |"), vec![], Some("| Nile |")),
     ] {
@@ -452,11 +447,11 @@ fn nothing_is_left_of_an_answer_that_came_anew() {
         }
     }
     // The same words may come again.
-    let spoken = |words| vec![shows(None, None), says_text(1, words)];
     let mut same = begun(said());
     assert_eq!(same.step(&starts_over(1), vec![trying()]), Ok(()));
     let again = writes(one, "It depends. Some say so. ");
-    assert_eq!(same.step(&again, spoken("It depends. Some say so.")), Ok(()));
+    let spoken = [vec![shows(None, None)], anew("It depends. Some say so.")].concat();
+    assert_eq!(same.step(&again, spoken), Ok(()));
     // The second one has to be told too, if it says anything.
     for (words, enough) in [("At noon. ", false), ("...", true)] {
         let mut lost = begun(said());
@@ -472,7 +467,61 @@ fn nothing_is_left_of_an_answer_that_came_anew() {
     // It goes on from what came when the call that failed took nothing with it.
     let mut goes_on = begun(said());
     assert_eq!(goes_on.step(&tries(1, 512), vec![trying()]), Ok(()));
-    assert_eq!(goes_on.step(&writes(one, "so. "), spoken("Some say so.")), Ok(()));
+    let more = vec![shows(None, None), says_text(1, "Some say so.")];
+    assert_eq!(goes_on.step(&writes(one, "so. "), more), Ok(()));
+}
+
+/// The user would take the new words for more of the old ones, or look for some that never came.
+#[test]
+fn she_says_that_she_starts_again_when_some_of_it_was_said() {
+    let one = turn(1);
+    let said = || vec![says_text(1, "It depends.")];
+    let new = ["At noon."];
+    let again = ["Let me start again.", "At noon."];
+    for (what, first, then, words, wrong) in [
+        ("as she should", said(), vec![], &again[..], None),
+        ("without a word of it", said(), vec![], &new[..], Some("she does not say so")),
+        ("for nothing", vec![], vec![], &again[..], Some("did not start again")),
+        ("nothing was said", vec![], vec![], &new[..], None),
+        ("stopped, so nobody knows", said(), vec![stops()], &new[..], None),
+        ("stopped, and she does", said(), vec![stops()], &again[..], None),
+    ] {
+        let mut history = History::asked();
+        assert_eq!(history.step(&writes(one, "It depends. Some say "), first), Ok(()));
+        assert_eq!(history.step(&starts_over(1), vec![trying()]), Ok(()));
+        assert_eq!(history.step(&other(), then), Ok(()));
+        let goes_on = vec![shows(None, None), says_clauses(1, words)];
+        let found = history.step(&writes(one, "At noon. "), goes_on);
+        if let Some(wrong) = wrong {
+            broken(found, wrong);
+        } else {
+            assert_eq!(found, Ok(()), "{what}");
+        }
+    }
+}
+
+/// What came before the last tool call was a message of its own, which does not come again.
+#[test]
+fn only_the_message_after_the_last_tool_call_comes_anew() {
+    let one = turn(1);
+    let line = |words| vec![shows(Some(words), None)];
+    let mut history = History::asked();
+    let steps = [
+        (writes(one, "Let me look.\n\n"), "Let me look."),
+        (calls(one), "Let me look."),
+        (writes(one, "It depends. Some say "), "Let me look. It depends."),
+        (starts_over(1), "Let me look. It depends."),
+        (writes(one, "At noon. "), "Let me look. At noon."),
+    ];
+    for (input, words) in &steps {
+        assert_eq!(history.step(input, line(words)), Ok(()), "{words}");
+    }
+    let mut history = History::asked();
+    for (input, words) in &steps[..4] {
+        assert_eq!(history.step(input, line(words)), Ok(()), "{words}");
+    }
+    let left = history.step(&steps[4].0, line("Let me look. It depends. At noon."));
+    broken(left, "came anew, and \"It depends.\" is still told");
 }
 
 /// Another try may have got through since, and a process that ends has its own reason.

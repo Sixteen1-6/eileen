@@ -29,8 +29,9 @@
 //!   names the cause, and asks for nothing again that she did. She need not name it when the answer
 //!   is all there, or when the user stopped it or closed it. Talk that may not be for Eileen has
 //!   her name each cause once.
-//! - When the model gives an answer anew, nothing is left of the first one: what she had not said of
-//!   it goes from the HUD and never goes to her voice, and the second one is told too.
+//! - When the model gives a message of an answer anew, nothing is left of the first one: what she had
+//!   not said of it goes from the HUD and never goes to her voice, and the second one is told too. If
+//!   she had said some of it she says that she starts again ([`super::anew`]).
 //! - The core may be unsure whether it was for Eileen, and then tells the brain so ([`UNSURE`]). The
 //!   HUD may show the user's own words greyed in place of an answer, unless the brain wrote one. And
 //!   an older line stays there, which tells the answer if it has all its words.
@@ -55,6 +56,7 @@ use eileen_contracts::ids::{Envelope, JobId, TraceCtx, TurnId};
 use eileen_contracts::jobs::{CallOrigin, Job, JobKind, JobStatus};
 use eileen_contracts::speech::SpeechCmd;
 
+use super::anew::Messages;
 use super::service::{Calls, Outage, cause, trying};
 use super::speaker::{AFTER_A_CALL, Speaker};
 use super::speeds::deep_answer_asked_for;
@@ -114,10 +116,8 @@ struct Asked {
     taken: bool,
     /// What the brain wrote so far.
     text: String,
-    /// What came of the answer counts for nothing once more text comes.
-    starts_over: bool,
-    /// What an answer that started over leaves behind without its having gone to her voice.
-    lost: Vec<String>,
+    /// The messages of the answer, one of which may come anew.
+    messages: Messages,
     /// Whether the user was told something for it.
     told: bool,
     /// Whether an answer to it is coming: some was said or shown, and nothing stopped it.
@@ -168,24 +168,20 @@ impl Asked {
         if let BrainEvent::TextDelta { instance, turn, text } = event
             && self.is_for(*instance, *turn)
         {
-            if std::mem::take(&mut self.starts_over) {
-                let first = std::mem::take(&mut self.text);
-                let pieces = first.split_inclusive(['.', '\n']).map(str::trim);
-                let unsaid =
-                    pieces.filter(|text| says_something(text) && !self.said.contains(text));
-                self.lost.extend(unsaid.filter(|text| !text.starts_with(MARK)).map(str::to_owned));
-                self.told &= self.is_stopped();
-            }
+            self.goes_on();
             self.text.push_str(text.get());
             return true;
         }
         self.ended_by(event)
     }
 
-    /// Something of the first answer that `shown` has, though the model gave another one since.
-    fn left_in(&self, shown: &str) -> Option<&str> {
-        let lost = self.lost.iter().map(String::as_str);
-        lost.filter(|text| !self.text.contains(text)).find(|text| shown.contains(text))
+    /// More of the answer comes, so what broke off of it is gone; whether any did.
+    fn goes_on(&mut self) -> bool {
+        let anew = self.messages.goes_on(&mut self.text, &self.said);
+        if anew && !says_something(&self.text) {
+            self.told &= self.is_stopped();
+        }
+        anew
     }
 
     /// Whether the user stopped the answer.
@@ -269,6 +265,8 @@ struct Step {
     /// The HUD shows an answer that it did not show before, not even as a part of its line, or "go
     /// on" brought back what the jobs of a call came to.
     shown: bool,
+    /// What is wrong with how she goes on with the answer to a question.
+    wrong: Option<(&'static str, TurnId)>,
     /// The question whose answer came on the HUD's line while she could have said it.
     unspoken: Option<TurnId>,
     /// The job whose end the bus just heard of, the one that came to something, and the question of
@@ -393,9 +391,9 @@ impl QuestionWatch {
         let Some(asked) = &mut self.asked else { return };
         self.step.told_before = asked.told;
         if let Input::Brain(event) = input {
-            let again = asked.starts_over;
+            let before = asked.messages.is_broken();
             self.step.answering = asked.answered_by(event);
-            if again && !asked.starts_over {
+            if before && !asked.messages.is_broken() {
                 self.speaker.starts_over(asked.turn);
             }
             if asked.is_served_by(event) {
@@ -406,7 +404,9 @@ impl QuestionWatch {
             {
                 let outage = Outage::after(self.outage, now_ms);
                 asked.calls.fail(*failed, now_ms, &outage);
-                asked.starts_over |= failed.starts_over;
+                if failed.starts_over {
+                    asked.messages.breaks_off();
+                }
                 self.outage = Some(outage);
             }
             if asked.ended_by(event) {
@@ -418,6 +418,15 @@ impl QuestionWatch {
             self.step.asks =
                 matches!(call.origin, CallOrigin::Brain { turn, .. } if turn == asked.turn);
             self.step.answering = self.step.asks;
+            if self.step.asks {
+                // The call that asks for it got through, and the next one goes on in a new message.
+                asked.calls = Calls::default();
+                self.outage = None;
+                if asked.goes_on() {
+                    self.speaker.starts_over(asked.turn);
+                }
+                asked.messages.calls_a_tool(&asked.text);
+            }
         } else if let Input::User(UserInput::Hud { input: HudInput::DismissPanel, .. }) = input {
             asked.closed |= asked.told && self.hud.as_ref().is_some_and(|hud| hud.panel.is_some());
         }
@@ -434,16 +443,20 @@ impl QuestionWatch {
                 self.stopping = true;
                 if let Some(asked) = &mut self.asked {
                     asked.coming &= !(self.step.timer && ctx.turn == Some(asked.turn));
+                    asked.messages.stops();
                 }
             }
             Effect::Speech(SpeechCmd::Speak { speak, clauses, .. }) => {
                 self.speaker.says(*speak, ctx, clauses);
                 if clauses.iter().any(|clause| says_something(clause)) {
                     let words = clauses.join(" ");
+                    let mut wrong = None;
                     for asked in self.questions().filter(|asked| ctx.turn == Some(asked.turn)) {
                         asked.said.extend([words.as_str(), " "]);
                         asked.in_words = true;
+                        wrong = wrong.or(asked.messages.says(*speak, clauses));
                     }
+                    self.step.wrong = self.step.wrong.or(wrong.zip(ctx.turn));
                     self.answered(ctx.turn, &words);
                     self.step.replaced |= self.step.goes_on;
                 }
@@ -463,8 +476,7 @@ impl QuestionWatch {
                     unsure: message.contains(UNSURE),
                     taken: false,
                     text: String::new(),
-                    starts_over: false,
-                    lost: Vec::new(),
+                    messages: Messages::default(),
                     told: false,
                     coming: false,
                     said: String::new(),
@@ -660,7 +672,7 @@ impl QuestionWatch {
             let turn = ended.turn;
             let there = ended.unsure && line.is_some_and(|line| ended.is_told_by(line));
             // The first answer was, and the second had nothing to tell.
-            let first_only = !ended.lost.is_empty() && !ended.has_an_answer();
+            let first_only = ended.messages.any_lost() && !ended.has_an_answer();
             if !ended.told && !there && !first_only {
                 return fail(format!(
                     "the brain is done with {turn} and the user was told nothing"
@@ -692,11 +704,16 @@ impl QuestionWatch {
                 }
             }
         }
+        if let Some((wrong, turn)) = step.wrong {
+            return fail(format!("the answer to {turn} {wrong}: {:?}", step.words));
+        }
         let panel = self.hud.as_ref().and_then(|hud| hud.panel.as_ref());
         let panel = if let Some(HudPanel::Markdown(text)) = panel { text.get() } else { "" };
         for asked in self.asked.iter().chain(&step.ended).filter(|asked| !asked.is_stopped()) {
             let shown = [step.words.as_str(), line.unwrap_or_default(), panel];
-            if let Some(left) = shown.into_iter().find_map(|shown| asked.left_in(shown)) {
+            if let Some(left) =
+                shown.into_iter().find_map(|shown| asked.messages.left_in(&asked.text, shown))
+            {
                 let turn = asked.turn;
                 return fail(format!("the answer to {turn} came anew, and {left:?} is still told"));
             }

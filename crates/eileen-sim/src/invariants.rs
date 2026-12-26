@@ -87,6 +87,7 @@ use eileen_trace::names;
 use eileen_trace::{EventRecord, SpanRecord};
 use serde_json::Value;
 
+mod anew;
 mod audio;
 mod audio_watch;
 mod brain;

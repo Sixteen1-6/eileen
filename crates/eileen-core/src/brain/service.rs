@@ -14,14 +14,17 @@
 //! does talk that may not have been for her, or she would say it again with each piece of it.
 //!
 //! A call can also fail in the middle of an answer. When the model goes on from there, so does
-//! she. When it gives all of the message anew, what came of the first one is no part of the answer.
+//! she. When it gives all of the message anew ([`Message`]), what came of the first one is no part
+//! of the answer.
+
+use std::mem::discriminant;
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::Effect;
 use eileen_contracts::harness::{BrainCmd, BrainSlot, FailedCall, ServiceProblem};
 use eileen_contracts::ids::{MonoTime, TurnId, WallTime};
 
-use super::{Addressee, Brain, Live, NO_ANSWER, Why};
+use super::{Addressee, Brain, Live, NO_ANSWER, ScreenPart, Why};
 use crate::clauses::Cutter;
 use crate::speech::Owner;
 use crate::user_error::{self, Got};
@@ -37,38 +40,45 @@ const FORGET_NS: u64 = 60_000_000_000;
 /// What she says before an answer that the model gives anew, when part of the first one was heard.
 const START_AGAIN: &str = "Let me start again.";
 
-/// Whether the model gives all of an answer again, after a failed call broke it off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Anew {
-    /// It does not, or she goes on with the new one.
-    No,
-    /// What came of it counts for nothing once the next text comes.
-    Next,
-    /// The new one has begun, and she has to say so before its first words, since part of the first
-    /// one was heard.
-    Unsaid,
+/// The message of the model that an answer is in. A turn has one more after each tool call, and one
+/// that a failed call broke off comes anew.
+#[derive(Debug, Default)]
+pub(super) struct Message {
+    /// What the answer had before it, which stands when it comes anew.
+    before: Cutter,
+    /// How many clauses were held back before it.
+    held: usize,
+    /// How many bytes of it were said or put on the HUD's line, with one more for each clause.
+    given: usize,
+    /// The model called a tool, so the next text is of another message.
+    over: bool,
+    /// What came of it counts for nothing once the model gives more.
+    broken: bool,
+    /// She has to say that she starts again before its next words, since part of what came of it
+    /// first was heard.
+    again: bool,
 }
 
-impl Anew {
-    /// The next `clauses` of the answer, after what she says before the first of a new one.
-    pub(super) fn before(&mut self, mut clauses: Vec<String>) -> Vec<String> {
-        if *self == Self::Unsaid && !clauses.is_empty() {
-            *self = Self::No;
+impl Message {
+    /// Whether it broke off, and nothing has come in its place.
+    pub(super) const fn is_broken(&self) -> bool {
+        self.broken
+    }
+
+    /// Its next `clauses`, after what she says before the first when it came anew.
+    pub(super) fn led_in(&mut self, mut clauses: Vec<String>) -> Vec<String> {
+        if self.again && !clauses.is_empty() {
+            self.again = false;
             clauses.insert(0, START_AGAIN.to_owned());
         }
         clauses
     }
-}
 
-/// What an answer had by its last tool call. That was a message of its own, so it stands when the
-/// model gives the one after it anew.
-#[derive(Debug, Default)]
-pub(super) struct Kept {
-    cutter: Cutter,
-    /// How many clauses were held back.
-    held: usize,
-    /// What was on the HUD's line.
-    line: Option<String>,
+    /// She says or shows `clauses` of it.
+    pub(super) fn gives(&mut self, clauses: &[String]) {
+        let bytes = clauses.iter().map(|clause| clause.len() + 1);
+        self.given = bytes.fold(self.given, usize::saturating_add);
+    }
 }
 
 /// The calls to the model of the turn in flight, since the first that got no answer.
@@ -94,8 +104,8 @@ pub(super) struct Outage {
     since: MonoTime,
     /// When the last one did. The first clock can stand still while the computer sleeps.
     last: (MonoTime, WallTime),
-    /// The problem that the user was told of last.
-    told: Option<ServiceProblem>,
+    /// The problems that the user was told of, the last of each kind.
+    told: Vec<ServiceProblem>,
 }
 
 impl Outage {
@@ -104,6 +114,16 @@ impl Outage {
         let (mono, wall) = self.last;
         let wall_us = u64::try_from(at.0.saturating_sub(wall.0)).unwrap_or(0);
         now.0.saturating_sub(mono.0).max(wall_us.saturating_mul(1_000)) > FORGET_NS
+    }
+
+    /// The user is told of `problem`, and whether that is news.
+    fn tells(&mut self, problem: ServiceProblem) -> bool {
+        let news = !self.told.contains(&problem);
+        if news {
+            self.told.retain(|told| discriminant(told) != discriminant(&problem));
+            self.told.push(problem);
+        }
+        news
     }
 }
 
@@ -128,16 +148,17 @@ impl Core {
         let outage = &mut self.brain.outage;
         if outage.as_ref().is_some_and(|outage| outage.forgotten(cx.now, cx.at)) {
             *outage = None;
+            live.calls.until = None;
         }
         let last = (cx.now, cx.at);
-        let outage = outage.get_or_insert(Outage { since: cx.now, last, told: None });
+        let outage = outage.get_or_insert(Outage { since: cx.now, last, told: Vec::new() });
         outage.last = last;
         let least = cx.now.0.saturating_add(AGAIN_NS);
         let over = MonoTime(outage.since.0.saturating_add(PATIENCE_NS).max(least));
         let until = *live.calls.until.get_or_insert(over);
         live.calls.failed = Some(call);
         if call.starts_over {
-            live.anew = Anew::Next;
+            live.message.broken = true;
         }
         // Given up: the turn's end comes next.
         let Some(wait_ms) = call.retry_in_ms else { return };
@@ -183,44 +204,66 @@ impl Core {
         }
     }
 
-    /// The model called a tool in `turn`, so it goes on in another message.
-    pub(crate) fn brain_called(&mut self, turn: TurnId) {
-        let Some(live) = self.brain.live.as_mut().filter(|live| live.turn == turn) else { return };
-        live.said = false;
-        live.kept = Kept {
-            cutter: live.cutter.unshown(),
-            held: if let Addressee::Unsure { held } = &live.addressee { held.len() } else { 0 },
-            line: self.hud.line_of(Owner::turn(turn)).filter(|_| live.on_hud).map(str::to_owned),
-        };
+    /// The model called a tool in `turn`: its call got through, and it goes on in another message.
+    pub(crate) fn brain_called(&mut self, cx: &mut Cx<'_>, turn: TurnId) {
+        if self.brain.live.as_ref().is_none_or(|live| live.turn != turn) {
+            return;
+        }
+        self.brain_served(cx);
+        self.message_anew();
+        if let Some(live) = self.brain.live.as_mut() {
+            live.message.over = true;
+        }
+        // What stands of the screen part, if the last message was taken back.
+        self.show_screen(cx, ScreenPart::Lines);
     }
 
-    /// Text of an answer has come. When the model gives a message anew, nothing is left of the first
+    /// Text of an answer has come.
+    pub(super) fn message_goes_on(&mut self, cx: &mut Cx<'_>) {
+        self.brain_served(cx);
+        if let Some(live) = self.brain.live.as_mut().filter(|live| live.message.over) {
+            // Only now, since what was held back is given out as the tool call is accepted.
+            let held =
+                if let Addressee::Unsure { held } = &live.addressee { held.len() } else { 0 };
+            let Message { broken, again, .. } = live.message;
+            live.message = Message {
+                before: live.cutter.unshown(),
+                held,
+                broken,
+                again,
+                ..Message::default()
+            };
+        }
+        self.message_anew();
+    }
+
+    /// The model gives the message anew that a failed call broke off. Nothing is left of the first
     /// one to go on from: the new one takes its place on the HUD, and she says it from its start.
-    pub(super) fn answer_anew(&mut self) {
-        let live = self.brain.live.as_mut().filter(|live| live.anew == Anew::Next);
+    fn message_anew(&mut self) {
+        let live = self.brain.live.as_mut().filter(|live| live.message.broken);
         let Some(live) = live else { return };
-        let kept = std::mem::take(&mut live.kept);
-        live.anew = Anew::No;
-        live.cutter = kept.cutter.clone();
+        let (turn, owner) = (live.turn, Owner::turn(live.turn));
+        let message = &mut live.message;
+        message.broken = false;
+        live.cutter = message.before.clone();
         if let Addressee::Unsure { held } = &mut live.addressee {
-            held.truncate(kept.held);
+            held.truncate(message.held);
         }
-        // What stands of the screen part comes back with the next of it.
-        live.panel_at = None;
-        self.hud.take_back_reply(live.turn);
-        if !live.on_hud {
-            live.anew = if live.said { Anew::Unsaid } else { Anew::No };
-        } else if let Some(line) = &kept.line {
-            self.hud.show(Owner::turn(live.turn), line);
-        } else {
-            // On the HUD it is as if nothing had come of it, so she says the new one if she can by
-            // now.
-            live.on_hud = false;
-            live.speak = None;
-            self.hud.take_back(Owner::turn(live.turn));
+        let given = std::mem::take(&mut message.given);
+        let heard = given > 0 && !(live.on_hud && self.hud.take_back_last(owner, given));
+        message.again |= heard;
+        if live.on_hud {
+            if !self.hud.has_line_of(owner) {
+                // It is as if nothing had come of it, so she says the new one if she can by now.
+                live.on_hud = false;
+                live.speak = None;
+            }
         }
-        live.said = false;
-        live.kept = kept;
+        // A panel that the user closed stays closed, and was the answer all the same.
+        if !self.hud.closed_reply_of(turn) {
+            live.panel_at = None;
+            self.hud.take_back_reply(turn);
+        }
     }
 
     /// What she says of the question in flight as it ends for `problem`, after `got` came of its
@@ -234,8 +277,7 @@ impl Core {
     ) -> Option<String> {
         let live = self.brain.live.as_ref()?;
         let (turn, unsure) = (live.turn, live.unsure());
-        let told = self.brain.outage.as_mut().map(|outage| &mut outage.told);
-        let news = told.is_some_and(|told| told.replace(problem) != Some(problem));
+        let news = self.brain.outage.as_mut().is_some_and(|outage| outage.tells(problem));
         if unsure && !news {
             return None;
         }

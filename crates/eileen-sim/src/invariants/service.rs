@@ -16,15 +16,15 @@ const FORGET_MS: u64 = 60_000;
 pub(super) struct Outage {
     since_ms: u64,
     last_ms: u64,
-    /// The problem that she named last.
-    told: Option<ServiceProblem>,
+    /// The problem of each kind that she named last.
+    told: [Option<ServiceProblem>; 3],
 }
 
 impl Outage {
     /// The outage after one more call that failed at `now_ms`.
     pub(super) fn after(before: Option<Self>, now_ms: u64) -> Self {
         let before = before.filter(|old| now_ms <= old.last_ms.saturating_add(FORGET_MS));
-        before.map_or(Self { since_ms: now_ms, last_ms: now_ms, told: None }, |old| Self {
+        before.map_or(Self { since_ms: now_ms, last_ms: now_ms, told: [None; 3] }, |old| Self {
             last_ms: now_ms,
             ..old
         })
@@ -32,12 +32,18 @@ impl Outage {
 
     /// She names `problem`.
     pub(super) const fn tells(&mut self, problem: ServiceProblem) {
-        self.told = Some(problem);
+        let [limit, unreachable, busy] = &mut self.told;
+        let told = match problem {
+            ServiceProblem::LimitReached { .. } => limit,
+            ServiceProblem::Unreachable => unreachable,
+            ServiceProblem::Busy => busy,
+        };
+        *told = Some(problem);
     }
 
-    /// Whether `problem` is what she named last, so that only who asks hears it again.
+    /// Whether she named `problem` already, so that only who asks hears it again.
     pub(super) fn is_known(&self, problem: ServiceProblem) -> bool {
-        self.told == Some(problem)
+        self.told.contains(&Some(problem))
     }
 }
 
@@ -66,6 +72,10 @@ impl Calls {
 
     /// One more of them `failed` at `now_ms`, in `outage`.
     pub(super) fn fail(&mut self, failed: FailedCall, now_ms: u64, outage: &Outage) {
+        // The time that was left was another outage's.
+        if outage.since_ms == now_ms {
+            self.until_ms = None;
+        }
         let patience = outage.since_ms.saturating_add(PATIENCE_MS);
         let until = patience.max(now_ms.saturating_add(LEAST_MS));
         self.until_ms.get_or_insert(until);

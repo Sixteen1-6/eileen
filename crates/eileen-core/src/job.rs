@@ -288,7 +288,7 @@ impl Core {
             | CallOrigin::Core => None,
         };
         if let CallOrigin::Brain { turn, .. } = &request.origin {
-            self.brain_called(*turn);
+            self.brain_called(cx, *turn);
         }
         let outcome = match request.tool.as_str() {
             "jobs_dispatch" => self.dispatch(cx, &request, call),

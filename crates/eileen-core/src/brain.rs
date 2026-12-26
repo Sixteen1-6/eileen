@@ -41,7 +41,7 @@ mod life;
 mod service;
 mod unsure;
 
-use self::service::{Anew, Calls, Kept, Outage};
+use self::service::{Calls, Message, Outage};
 use self::unsure::Addressee;
 
 /// What Eileen says when a brain turn ends before she said anything, and no reason is known.
@@ -112,12 +112,8 @@ pub(crate) struct Live {
     silenced: bool,
     /// The reply goes to the HUD's line from here to its end.
     on_hud: bool,
-    /// Whether the model gives all of the answer again.
-    anew: Anew,
-    /// What stands of it then.
-    kept: Kept,
-    /// Whether any of it was said aloud since the last tool call.
-    said: bool,
+    /// The message that the reply is in.
+    message: Message,
     /// When the reply last changed the HUD's panel, once it did. Lines that the panel had already
     /// change nothing, so nobody could see that an answer came.
     panel_at: Option<MonoTime>,
@@ -291,9 +287,7 @@ impl Core {
             speak: None,
             silenced: false,
             on_hud: false,
-            anew: Anew::No,
-            kept: Kept::default(),
-            said: false,
+            message: Message::default(),
             panel_at: None,
             answers_at_start: self.hud.answers(),
             calls,
@@ -391,11 +385,10 @@ impl Core {
             }
             BrainEvent::TextDelta { instance, turn, text } => {
                 if self.accepts(instance, turn) {
-                    self.brain_served(cx);
-                    self.answer_anew();
+                    self.message_goes_on(cx);
                     let clauses = self.brain.live.as_mut().map(|live| {
                         let clauses = live.cutter.push(text.get());
-                        live.anew.before(clauses)
+                        live.message.led_in(clauses)
                     });
                     let clauses = clauses.unwrap_or_default();
                     if let Some(clauses) = self.for_eileen(cx, clauses, false) {
@@ -458,8 +451,8 @@ impl Core {
         // A call that fails breaks the answer off in the middle of a sentence.
         let broke_off = matches!(failed, Some(Why::Service(_)));
         let rest = self.brain.live.as_mut().map(|live| {
-            let whole = !broke_off && live.anew != Anew::Next;
-            live.anew.before(live.cutter.finish().filter(|_| whole).into_iter().collect())
+            let whole = !broke_off && !live.message.is_broken();
+            live.message.led_in(live.cutter.finish().filter(|_| whole).into_iter().collect())
         });
         if let Some(clauses) = self.for_eileen(cx, rest.unwrap_or_default(), true) {
             // The reply first, as on each delta: it is what finds a stopped reply.
@@ -570,6 +563,7 @@ impl Core {
         if live.silenced {
             return;
         }
+        live.message.gives(&clauses);
         // The first complete clause can arrive after the call.
         if live.on_hud || !can_speak || matches!(live.transcript, Transcript::DuringCall { .. }) {
             let text = clauses.join(" ");
@@ -588,7 +582,6 @@ impl Core {
             }
             return;
         }
-        live.said |= !clauses.is_empty();
         match speak {
             Some(speak) if self.turns.speaking() == Some(speak) => {
                 let voice = self.voice_for(SpeakCause::Reply);
