@@ -11,6 +11,12 @@
 //   fixed     one that keeps its size
 //   inside    one that its app keeps on the first screen as a whole
 //   late      one that is a point too wide for a tenth of a second after each change of its size
+//   bare      one that has no buttons
+//   grey      one whose button to close it is greyed out
+//   sheet     one that asks before it closes, in a sheet
+//   question  one that asks before it closes, and does nothing else until it has an answer
+//   last      one that closes, and whose app then does nothing until it has an answer
+//   hides     one that its app hides instead of closing it
 //   stuck     one that comes back from being minimized, and whose app then does nothing for 3 seconds
 //
 // The first is in front. While the folder holds a file called "open" it keeps a file "state" there:
@@ -40,6 +46,8 @@ static void takeAnEvent(void) {
     if (event) [NSApp sendEvent:event];
 }
 
+static NSWindow *opened(NSString *description);
+
 // Goes where it is told to, over the menu bar too.
 @interface Whole : NSWindow
 @end
@@ -65,14 +73,31 @@ static void takeAnEvent(void) {
 }
 @end
 
-// Stands still when a window is back.
-@interface Stuck : NSObject <NSWindowDelegate>
+// Asks when a window is to close, and never has an answer. Stands still when one is back.
+@interface Asker : NSObject <NSWindowDelegate>
 @end
 
-@implementation Stuck
+@implementation Asker
+- (BOOL)windowShouldClose:(NSWindow *)window {
+    if ([window.title isEqualToString:@"hides"]) {
+        [window orderOut:nil];
+        return NO;
+    }
+    if ([window.title isEqualToString:@"last"]) [window close];
+    NSWindow *asks = opened(@"asks:300,300,300,160");
+    // From this moment on there is a file "asks".
+    [NSFileManager.defaultManager createFileAtPath:file(@"asks") contents:nil attributes:nil];
+    if ([window.title isEqualToString:@"sheet"]) {
+        [window beginSheet:asks completionHandler:^(NSModalResponse answer) { (void)answer; }];
+    } else {
+        [asks makeKeyAndOrderFront:nil];
+        while (isWanted()) takeAnEvent();
+    }
+    return NO;
+}
+
 - (void)windowDidDeminiaturize:(NSNotification *)note {
-    (void)note;
-    [NSThread sleepForTimeInterval:3];
+    if ([((NSWindow *)note.object).title isEqualToString:@"stuck"]) [NSThread sleepForTimeInterval:3];
 }
 @end
 
@@ -112,6 +137,8 @@ static NSWindow *opened(NSString *description) {
     if (isWhole) frame = NSScreen.screens[0].frame;
     if (isPalette) style |= NSWindowStyleMaskUtilityWindow;
     if ([kind isEqualToString:@"fixed"]) style &= ~NSWindowStyleMaskResizable;
+    if ([kind isEqualToString:@"bare"]) style = NSWindowStyleMaskTitled;
+    if ([kind isEqualToString:@"grey"]) style &= ~NSWindowStyleMaskClosable;
     Class class = isPalette ? NSPanel.class : isWhole ? Whole.class : NSWindow.class;
     NSWindow *window = [[class alloc] initWithContentRect:frame
                                                 styleMask:style
@@ -121,13 +148,13 @@ static NSWindow *opened(NSString *description) {
     if (isPalette) ((NSPanel *)window).floatingPanel = YES;
     if ([kind isEqualToString:@"high"]) window.level = NSScreenSaverWindowLevel;
     if ([kind isEqualToString:@"steps"]) window.resizeIncrements = NSMakeSize(90, 70);
-    static Stuck *stuck;
+    static Asker *asker;
     static Inside *inside;
     static Late *late;
-    if (!stuck) stuck = [[Stuck alloc] init];
+    if (!asker) asker = [[Asker alloc] init];
     if (!inside) inside = [[Inside alloc] init];
     if (!late) late = [[Late alloc] init];
-    if ([kind isEqualToString:@"stuck"]) window.delegate = stuck;
+    if ([@[ @"sheet", @"question", @"last", @"hides", @"stuck" ] containsObject:kind]) window.delegate = asker;
     if ([kind isEqualToString:@"inside"]) window.delegate = inside;
     window.title = kind;
     [window setFrame:frame display:YES];
@@ -154,8 +181,12 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
         [window makeKeyAndOrderFront:nil];
     } else if ([verb isEqualToString:@"ask"]) {
         // A sheet, as an app asks whether to save something.
-        NSWindow *sheet = opened(@"sheet:0,0,300,160");
+        NSWindow *sheet = opened(@"asks:0,0,300,160");
         [window beginSheet:sheet completionHandler:^(NSModalResponse answer) { (void)answer; }];
+    } else if ([verb isEqualToString:@"answer"]) {
+        // What a sheet of its asks before it closes, and then it does.
+        [window endSheet:window.attachedSheet];
+        [window close];
     } else if ([verb isEqualToString:@"fill"]) {
         // Full-screen mode. While the window is on its way there it goes nowhere else.
         __block BOOL isThere = NO;
