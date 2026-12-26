@@ -390,6 +390,7 @@ async fn a_call_that_got_no_answer_is_told_in_its_turns_context() {
             "service 1 None",
             "text 1 It is ",
             "text 1 half past three.",
+            "text 1 \n\n",
             "done 1 error=false",
         ])
         .await;
