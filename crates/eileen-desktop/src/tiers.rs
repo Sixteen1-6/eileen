@@ -86,7 +86,7 @@ pub enum Input<'a> {
     Pointer,
 }
 
-/// A rule that raised an input's tier.
+/// A rule that raised the tier of an input, or of closing a window ([`crate::unsaved`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Reason {
     /// The key policy refuses the chord.
@@ -113,6 +113,10 @@ pub enum Reason {
     EnterOnUnknownPage,
     /// The user has not allowed desktop input in this app yet.
     AppNotAllowed,
+    /// The window's app says that it holds work that is not saved.
+    UnsavedWork,
+    /// Nothing says whether the work in the window is saved.
+    MaybeUnsavedWork,
 }
 
 impl Reason {
@@ -129,7 +133,9 @@ impl Reason {
             | Self::UnreadableControl(_)
             | Self::SendLikeControl
             | Self::EnterOnUnknownPage
-            | Self::AppNotAllowed => Tier::Consequential,
+            | Self::AppNotAllowed
+            | Self::UnsavedWork
+            | Self::MaybeUnsavedWork => Tier::Consequential,
         }
     }
 }
