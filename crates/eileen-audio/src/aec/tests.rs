@@ -134,7 +134,7 @@ const fn resonance(hz: f32, formant: f32) -> f32 {
 /// two pitches in `pitch`, shaped by a vowel's formants and rising and falling, two in five
 /// opened by a 40 ms burst of noise. AEC3's delay estimate, noise suppression and the energy
 /// detector all treat steady tones differently from speech, so the tests use this instead.
-fn voice(seed: u64, pitch: (f32, f32), seconds: f32, rms: f32) -> Vec<f32> {
+pub(crate) fn voice(seed: u64, pitch: (f32, f32), seconds: f32, rms: f32) -> Vec<f32> {
     let len = samples_in(seconds);
     let mut rng = Rng::new(seed);
     let mut out = Vec::with_capacity(len + samples_in(2.0));
@@ -227,11 +227,11 @@ fn scaled(mut samples: Vec<f32>, rms: f32) -> Vec<f32> {
     samples
 }
 
-fn mean_square(samples: &[f32]) -> f32 {
+pub(crate) fn mean_square(samples: &[f32]) -> f32 {
     samples.iter().map(|sample| sample * sample).sum::<f32>() / float(samples.len())
 }
 
-fn db(ratio: f32) -> f32 {
+pub(crate) fn db(ratio: f32) -> f32 {
     10.0 * ratio.log10()
 }
 
@@ -244,12 +244,12 @@ fn starting_at(mut samples: Vec<f32>, seconds: u64) -> Vec<f32> {
 
 /// Eileen's voice from the speakers: a minute, looped, at -26 dBFS, so that with a bed under it
 /// the speakers' mix peaks near -6 dBFS and never clips, as a device's mix cannot.
-fn eileen() -> Vec<f32> {
+pub(crate) fn eileen() -> Vec<f32> {
     voice(1, (170.0, 250.0), 60.0, 0.05)
 }
 
 /// A spoken command, two seconds, at -22 dBFS at the microphone.
-fn command() -> Vec<f32> {
+pub(crate) fn command() -> Vec<f32> {
     voice(7, (110.0, 160.0), 2.0, 0.08)
 }
 
@@ -849,6 +849,53 @@ fn aec3_learns_for_3_s_of_sounding_reference_and_again_when_its_reference_change
     // Her own PCM has another delay to the microphone: AEC3 learns it afresh.
     let report = report_of(&mut canceller, None, &noise(&mut rng));
     assert_eq!((report.reference, report.learning), (Reference::OwnPcm, true), "afresh");
+}
+
+/// What AEC3's pipeline held when a bypass began is old when it ends, and stays inside.
+#[test]
+fn the_first_chunks_after_a_bypass_hold_nothing_from_before_it() {
+    let mut canceller = EchoCanceller::new();
+    let mut hear = |mic: &[f32; CHUNK], own: &[f32; CHUNK]| {
+        let mut out = [0.0; CHUNK];
+        let report = canceller.process(mic, None, own, &mut out).unwrap();
+        (report.reference, mean_square(&out))
+    };
+    let (quiet, mut rng) = ([0.0; CHUNK], Rng::new(3));
+    // She falls silent, and somebody talks into the last chunk before the bypass.
+    hear(&quiet, &noise(&mut rng));
+    for _ in 0..SILENT_CHUNKS - 1 {
+        assert_eq!(hear(&noise(&mut rng), &quiet).0, Reference::OwnPcm);
+    }
+    for _ in 0..100 {
+        assert_eq!(hear(&quiet, &quiet).0, Reference::Bypassed);
+    }
+    for k in 0..5 {
+        let (reference, energy) = hear(&quiet, &noise(&mut rng));
+        assert_eq!(reference, Reference::OwnPcm);
+        assert!(energy < 1e-6, "chunk {k}: {:.0} dB", db(energy));
+    }
+}
+
+/// A switch between AEC3 and the pipeline without it must not skip or repeat sound.
+#[test]
+fn with_aec3_and_without_it_the_microphone_comes_out_equally_late() {
+    let (mut with, mut without) = (EchoCanceller::new(), EchoCanceller::new());
+    let (mut cancelled, mut light) = (Vec::new(), Vec::new());
+    for chunk in command().as_chunks::<CHUNK>().0 {
+        let mut out = [0.0; CHUNK];
+        with.mic = *chunk;
+        with.cancel(Reference::OwnPcm, &mut out).unwrap();
+        cancelled.extend(out);
+        without.process(chunk, None, &[0.0; CHUNK], &mut out).unwrap();
+        light.extend(out);
+    }
+    let like =
+        |early: &[f32], late: &[f32]| early.iter().zip(late).map(|(a, b)| a * b).sum::<f32>();
+    let best = (0..=40).max_by(|a, b| {
+        let at = |lag: usize| like(&cancelled[20..], &light[lag..]);
+        at(*a).total_cmp(&at(*b))
+    });
+    assert_eq!(best, Some(20), "20 is no difference");
 }
 
 #[test]

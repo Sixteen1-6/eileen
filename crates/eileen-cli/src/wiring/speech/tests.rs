@@ -19,7 +19,9 @@ use eileen_contracts::core_io::{Effect, EffectFamily, Input};
 use eileen_contracts::harness::SessionToken;
 use eileen_contracts::ids::{Envelope, MonoTime, SessionId, SpeakId, TraceCtx, WallTime};
 use eileen_contracts::ports::{Backpressure, ComponentCtx, EffectSource, InputSink};
-use eileen_contracts::speech::{Frame, FrameBody, FrameReader, PcmHeader, SpeechHelloFrame};
+use eileen_contracts::speech::{
+    AUDIO_FRAME_SAMPLES, Frame, FrameBody, FrameReader, PcmHeader, SpeechHelloFrame,
+};
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_runtime::Component;
 use eileen_runtime::driver::Shutdown;
@@ -286,12 +288,16 @@ async fn a_recording_reaches_the_speech_process_and_its_voice_the_capture() {
     const LOUD: i16 = 8_000;
     let mono = |sample_rate_hz| StreamFormat { sample_rate_hz, channels: 1 };
     let file = std::env::temp_dir().join(format!("eileen-says-{}.wav", std::process::id()));
-    let recording = WavClip::new(mono(16_000), vec![0.25; 16_000]).unwrap();
+    // A 400 Hz square wave: echo cancellation's high-pass filter would take a constant out, and
+    // its noise suppression changes the samples, so the frames are judged by their level.
+    let square = (0..16_000).map(|n| if n / 20 % 2 == 0 { 0.25 } else { -0.25 }).collect();
+    let recording = WavClip::new(mono(16_000), square).unwrap();
     let sound = Sound {
         capture: Some(Arc::new(Mutex::new(WavSource::new(recording, Pace::RealTime).unwrap()))),
         playback: Some(Arc::new(Mutex::new(
             CaptureSink::create(&file, mono(48_000), Pace::RealTime).unwrap(),
         ))),
+        loopback: None,
     };
     let (speech, mut rig) = rig();
     let platform = wiring::platform(Path::new("data")).unwrap();
@@ -304,17 +310,20 @@ async fn a_recording_reaches_the_speech_process_and_its_voice_the_capture() {
     let mut speech = rig.connect(&[]).await;
     let mut frames = FrameReader::for_speech();
     let mut read = vec![0; 16 * 1024];
-    let mut heard = false;
-    while !heard {
+    // The first second of frames, by when the recording has reached the speech process.
+    let (mut windows, mut loud) = (0, Vec::new());
+    while windows < 31 {
         let came = timeout(PATIENCE, speech.read(&mut read)).await.expect("nothing was heard");
         let mut bytes = &read[..came.unwrap()];
         while !bytes.is_empty() {
             let (used, frame) = frames.feed(bytes).unwrap();
             bytes = &bytes[used..];
             let Some(FrameBody::Audio(window)) = frame.map(|frame| frame.body) else { continue };
-            heard |= window.iter().all(|sample| (8_100..8_300).contains(sample));
+            windows += 1;
+            loud.push(window.iter().filter(|sample| sample.unsigned_abs() > 4_000).count());
         }
     }
+    assert!(loud.iter().any(|n| *n > AUDIO_FRAME_SAMPLES / 4), "the recording's level: {loud:?}");
 
     let header = PcmHeader { speak: SpeakId::from_parts(1, 1), clause: 0, sample_rate: 24_000 };
     let voice = Frame::new(FrameBody::Pcm { header, samples: vec![LOUD; 2_400] });

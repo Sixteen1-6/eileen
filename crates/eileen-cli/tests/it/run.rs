@@ -168,6 +168,7 @@ fn a_run_started_muted_opens_the_real_microphone_only_once_it_is_unmuted() {
                 sound: Sound {
                     capture: Some(Arc::new(Mutex::new(machine.clone()))),
                     playback: Some(Arc::new(Mutex::new(machine.clone()))),
+                    loopback: None,
                 },
                 privacy: "",
                 asking: None,
