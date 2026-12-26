@@ -1,5 +1,5 @@
-//! What was heard and what Eileen says, the conversation ring, the lease, the input lock, the
-//! live thumbnail and the suggestions.
+//! What was heard and what Eileen says, her short note, the conversation ring, the lease, the
+//! input lock, the live thumbnail and the suggestions.
 
 use eileen_contracts::hud::{Corner, HeardLine, HudInput, HudLease, MicState};
 use eileen_contracts::ids::TurnId;
@@ -52,6 +52,47 @@ fn the_lease_the_input_lock_the_thumbnail_and_suggestions() {
     cases.push(("watching a window, with suggestions".to_owned(), lay(&state, &DESKTOP)));
     state.layout.scale_pct = 150;
     cases.push(("the same at 150% on the laptop".to_owned(), lay(&state, &LAPTOP)));
+    insta::assert_snapshot!(frames(cases.iter().map(|(h, f)| (h.clone(), f))));
+}
+
+#[test]
+fn her_short_note_shows_whole_and_nearest_to_the_strip() {
+    let found = "Also looked up lunch prices.";
+    let refused = "I can't tell that this click was yours, so my microphone stays off. The mute \
+                   key turns it on.";
+    let mut cases = Vec::new();
+    let mut state = state(Corner::BottomRight);
+    state.mic = MicState::Muted;
+    state.hint = Some(refused.to_owned());
+    cases.push(("why a click did nothing".to_owned(), lay(&state, &DESKTOP)));
+    state.mic = MicState::Listening;
+    state.hint = Some(found.to_owned());
+    state.speaking = Some("The museum opens at nine.".to_owned());
+    state.jobs = vec![job(1, "fix the face", JobStatus::Running)];
+    state.suggestions = vec!["pause the job".to_owned()];
+    for corner in [Corner::BottomRight, Corner::TopLeft] {
+        state.layout.corner = corner;
+        let frame = lay(&state, &DESKTOP);
+        let text = |content: &str| {
+            let said = |item: &Item| matches!(item, Item::Text(text) if text.content == content);
+            frame.overlay.items.iter().position(said)
+        };
+        let [says, note, name, offer, said] =
+            ["The museum opens at nine.", found, "fix the face", "Try saying", "\"pause the job\""]
+                .map(|content| text(content).unwrap_or_else(|| panic!("no {content:?}")));
+        assert!(note < says && says < name && name < offer && offer < said, "nearest first");
+        assert_eq!(text(&format!("\"{found}\"")), None, "it is nothing to say");
+        cases.push((format!("{corner:?} with a reply, a job and a suggestion"), frame));
+    }
+    state.hint = Some("I couldn't look up that. ".repeat(20));
+    (state.speaking, state.jobs, state.suggestions) = (None, Vec::new(), Vec::new());
+    let frame = lay(&state, &DESKTOP);
+    let long = frame.overlay.items.iter().find_map(|item| {
+        let Item::Text(text) = item else { return None };
+        Some((text.max_lines, text.keep))
+    });
+    assert_eq!(long, Some((5, Keep::First)), "a long one ends in an ellipsis");
+    cases.push(("a long one".to_owned(), frame));
     insta::assert_snapshot!(frames(cases.iter().map(|(h, f)| (h.clone(), f))));
 }
 

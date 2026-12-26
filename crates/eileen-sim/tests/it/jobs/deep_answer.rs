@@ -470,7 +470,8 @@ fn an_anticipated_answer_only_leaves_a_hint() {
     step(&mut world, result(session, "Lunch is $10."));
     settle(&mut world, 5_000);
     let state = world.hud().expect("a HUD");
-    assert_eq!(state.suggestions, ["Also looked up lunch prices."]);
+    assert_eq!(state.hint.as_deref(), Some("Also looked up lunch prices."));
+    assert!(state.suggestions.is_empty(), "nobody has to say that: {:?}", state.suggestions);
     assert_eq!(state.speaking, None, "the hint is separate from the reply");
     assert_eq!(panel_since(&world, 0), Some(ANSWER), "the original answer remains");
     assert!(spoken_since(&world, from).is_empty(), "the user has not asked yet");
@@ -510,7 +511,8 @@ fn a_failed_anticipated_lookup_stays_silent() {
     settle(&mut world, 5_000);
     assert!(spoken_since(&world, from).is_empty(), "the user did not request this lookup");
     assert_eq!(panel_since(&world, 0), Some(ANSWER));
-    assert_eq!(world.hud().unwrap().suggestions, ["I couldn't find an answer for lunch prices."]);
+    let hint = world.hud().unwrap().hint.as_deref();
+    assert_eq!(hint, Some("I couldn't find an answer for lunch prices."));
     assert!(events(&world).iter().any(|e| matches!(e, BusEvent::JobFailed { .. })));
 }
 
@@ -536,7 +538,7 @@ fn a_hint_does_not_split_an_unspoken_reply() {
         settle(&mut world, 2_000);
         let state = world.hud().unwrap();
         assert_eq!(state.speaking.as_deref(), Some("Take the train. Get off at Oak."));
-        assert_eq!(state.suggestions, ["Also looked up lunch prices."]);
+        assert_eq!(state.hint.as_deref(), Some("Also looked up lunch prices."));
         assert_eq!(panel_since(&world, 0), Some(ANSWER));
     }
 }
@@ -550,10 +552,8 @@ fn an_empty_result_keeps_the_previous_answer() {
         step(&mut world, result(session, empty));
         settle(&mut world, 3_000);
         assert_eq!(panel_since(&world, 0), Some(ANSWER), "keep the useful panel");
-        assert_eq!(
-            world.hud().unwrap().suggestions,
-            ["I couldn't find an answer for lunch options."]
-        );
+        let hint = world.hud().unwrap().hint.as_deref();
+        assert_eq!(hint, Some("I couldn't find an answer for lunch options."));
         assert!(spoken_since(&world, from).is_empty(), "no empty answer");
     }
 }

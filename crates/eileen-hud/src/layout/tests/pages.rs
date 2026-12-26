@@ -20,9 +20,9 @@ use crate::pages::Pages;
 use crate::text::{Extent, FixedWidth, TextMeasure};
 
 /// The lowest work area that has room for the answers of every question here on one page.
-const LOW: u32 = 270;
+pub(super) const LOW: u32 = 270;
 
-fn with(panel: HudPanel, corner: Corner) -> HudState {
+pub(super) fn with(panel: HudPanel, corner: Corner) -> HudState {
     HudState { panel: Some(panel), ..state(corner) }
 }
 
@@ -31,7 +31,7 @@ fn reply(text: &str) -> HudState {
 }
 
 /// Every panel, and long ones of the kinds that have a text, a list or a button.
-fn every_panel() -> Vec<(&'static str, HudPanel)> {
+pub(super) fn every_panel() -> Vec<(&'static str, HudPanel)> {
     let mut all = panels::all();
     all.extend(picks::all());
     let sentence = "The export stopped, because the disk was full. ".repeat(30);
@@ -68,7 +68,7 @@ const REPLY: &str = "# The render\n\nIt finished in 4 minutes, and the file is i
 
 /// Something that a panel shows under its title.
 #[derive(Debug, Clone, PartialEq)]
-enum Shown {
+pub(super) enum Shown {
     /// This many lines of a text, from the one with this number on.
     Text {
         said: String,
@@ -107,7 +107,7 @@ fn left(page: &Frame) -> u32 {
 
 /// What the panel shows under its title, in the order that it is read in, without the row that
 /// turns its page.
-fn shown(frame: &Frame) -> Vec<Shown> {
+pub(super) fn shown(frame: &Frame) -> Vec<Shown> {
     let shown = under_title(frame).into_iter().filter_map(|item| match item {
         Item::Text(text) => {
             let from = if let Keep::From(from) = text.keep { from } else { 0 };

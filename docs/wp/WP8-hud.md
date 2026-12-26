@@ -98,8 +98,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
   was heard (greyed when not addressed, with "Not for me? Click if it was" and a `RunHeardLine`
   hit when the user sees all of it, or else with the phrase that runs it; live words keep their
   newest part), and the watched window's label and 16:9 DWM thumbnail slot (`Item::Thumbnail`).
-  The overlay adds who holds the input lock, what Eileen is saying in up to three lines, and up to
-  three suggestions under "Try saying". The sweep's crowded state carries all of them.
+  The overlay adds who holds the input lock, Eileen's short note, what she is saying in up to three
+  lines, and up to three suggestions under "Try saying". The sweep's crowded state carries all of
+  them.
 - The machine panel and chip (toward acceptance 11): panels sit on the strip after the other
   controls, because each has Close (`DismissPanel`), as a title row and blocks read top to bottom,
   in pages on a short work area (below). The machine panel shows the summary, what the live re-check
@@ -877,6 +878,58 @@ is still open. The platform-neutral parts that need no window are built ahead of
     (`a_hud_that_hangs_as_it_makes_its_windows_ends_once_the_core_is_gone`), and always comes to
     that end: what a core says to windows that hang finds room until it would have ended the
     process.
+- Eileen's short notes have a field of their own (`HudState::hint`) and a box of their own, near the
+  strip, after who holds the mouse and keyboard. The core had put what came of a lookup that nobody
+  asked for among the suggestions, so the HUD offered it as something to say: "Try saying 'Also
+  looked up lunch prices.'" And a click on "Muted", or on words that were not for Eileen, did
+  nothing at all when nothing told that it was the user's own, as on Linux and so far on a Mac. The
+  buttons seemed broken.
+  - **Read.** The script mode of rofi,
+    [rofi-script.5.markdown](https://github.com/davatorium/rofi/blob/1.7.5/doc/rofi-script.5.markdown)
+    (MIT), and what Android 6 did with a press on a permission's switch while another app's window
+    covered it,
+    [OverlayTouchActivity.java](https://github.com/LineageOS/android_packages_apps_PackageInstaller/blob/cm-13.0/src/com/android/packageinstaller/permission/ui/OverlayTouchActivity.java)
+    and the dialog that it opened,
+    [OverlayWarningDialog.java](https://github.com/LineageOS/android_packages_apps_PackageInstaller/blob/cm-13.0/src/com/android/packageinstaller/permission/ui/OverlayWarningDialog.java)
+    (Apache-2.0). No code was copied.
+  - **The same.** A rofi script sends its message apart from the rows to choose from, so nothing has
+    to guess which of the two a line is. Android's dialog says why the press did not count and what
+    to do about it.
+  - **Better here.** The dialog takes the screen until somebody closes it. The note stands beside
+    all else, for as long as the HUD shows what the click was on: until that mute ends
+    (`a_click_on_muted_that_may_be_a_programs_says_why_nothing_happens`), the words go
+    (`greyed_words_leave_after_thirty_seconds_and_the_users_click_runs_them`) or the question is
+    over (`a_click_that_may_be_a_programs_says_what_answers_for_as_long_as_she_asks`). It goes
+    before what a lookup found, which is there again after it
+    (`why_a_click_did_nothing_goes_before_what_a_lookup_found`). The console prints it too, so a run
+    in a terminal says it in both places.
+  - **What to do instead** is the next step that works in that very run and at that moment. For a
+    mute that is the hotkey where the system's shell has one, `m` in a terminal that `--console` can
+    read, or else a new start (`CoreConfig::mute_key`,
+    `a_refused_click_sends_the_user_to_the_key_that_this_run_has`). For her question about paid
+    credits it is yes or no while she listens for that, and once she no longer does, what has her
+    ask again (`what_a_refused_click_has_the_user_say_is_the_answer_that_they_clicked`). "Go on"
+    would do for that at any time, but while she listens it is a yes to paying, and the click may
+    have been a no. So the note has them say yes or no with her name, and "go on" only for a job's
+    own question, where a yes would go to the brain
+    (`a_refused_click_on_a_jobs_question_has_the_user_get_it_asked_again`). Whoever is muted reads
+    first what turns the microphone on. In a call, or while other audio plays, the note says that
+    no spoken answer counts (`a_refused_click_says_so_when_no_voice_counts_either`). Without a
+    speaker no pause has her ask, and "go on" brings her question, where it brought the answer
+    that nobody heard, each time again
+    (`without_a_speaker_go_on_brings_the_question_and_not_the_unheard_answer`). In random
+    histories, whoever does what the note says gives the answer that they clicked, also when it
+    has changed since they read it
+    (`whoever_does_what_the_note_says_gives_the_answer_that_they_clicked`).
+  - **Its room.** Nothing else tells of the note, or of a job that uses the mouse and keyboard, and
+    the strip can be full just then: whoever has a long answer open clicks on "Muted" in vain. So
+    the strip leaves these two their room while they show, and a panel goes into pages that much
+    earlier, at the page with the words that the user was reading
+    (`a_long_panel_leaves_the_notices_room_and_shows_what_the_user_was_reading`). Only what the user
+    can answer goes before them: the first question
+    (`the_question_to_answer_first_goes_before_the_notices`), and beside it the row about a job, a
+    page of an open panel with its answers, the other questions that are short, and the first run's
+    row (`what_can_be_answered_beside_that_question_goes_before_the_notices`).
 
 - On the strip, the rows that change most often come last: controls first (the mic, approvals,
   the lease, queued jobs, the open panel, Back and "Save a test"), then the heard words, which

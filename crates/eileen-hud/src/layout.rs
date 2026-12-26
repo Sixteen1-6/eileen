@@ -8,10 +8,10 @@
 //! foreground lease, a "start it anyway" row per queued job, the open panel, Back and "Save a
 //! test", what was heard, then the window a job works in. The rest stacks away from the strip on
 //! the overlay, nearest first, until the work area runs out: the indicators and the machine chip,
-//! who holds the input lock, what Eileen is saying, the jobs, then the suggestions. Sizes are
-//! written in device-independent pixels at 100 percent and scaled by the monitor's DPI and the
-//! user's `hud.scale` together. While the HUD hides, only the bypass mode's bar stays
-//! ([`while_hidden`]).
+//! who holds the input lock, Eileen's short note, what she is saying, the jobs, then the
+//! suggestions. Sizes are written in device-independent pixels at 100 percent and scaled by the
+//! monitor's DPI and the user's `hud.scale` together. While the HUD hides, only the bypass mode's
+//! bar stays ([`while_hidden`]).
 //!
 //! The layout has no fonts, so it asks the engine that draws how many lines each text that may wrap
 //! takes ([`crate::text`]), and gives the text that many up to a limit of its own.
@@ -159,6 +159,9 @@ pub fn layout(
     }
     if let Some(holder) = &state.input_lock {
         overlay::input_lock(&mut overlay_items, &mut stack, holder, ctx);
+    }
+    if let Some(hint) = &state.hint {
+        overlay::hint(&mut overlay_items, &mut stack, hint, ctx);
     }
     if let Some(speaking) = &state.speaking {
         overlay::speaking(&mut overlay_items, &mut stack, speaking, ctx);

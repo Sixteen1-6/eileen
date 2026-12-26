@@ -90,7 +90,7 @@ pub fn run(
             let shown = args.console.then(|| {
                 let keys = view::terminal_keys(root.clock);
                 let words = args.show_unnamed && io::stdout().is_terminal();
-                view::start(&mut wired.components, io::stdout(), keys, words)
+                view::start(&mut wired.components, &mut wired.config, io::stdout(), keys, words)
             });
             let setup = Setup {
                 data_dir: root.data_dir.to_path_buf(),
