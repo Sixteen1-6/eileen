@@ -480,10 +480,10 @@ impl QuestionWatch {
                 self.step.taken_back = self.asked.take();
                 let taken_back = self.step.taken_back.as_ref();
                 self.step.calls = taken_back.map(|asked| asked.calls.replaced());
-                // Text that is new on the HUD says why the core gave up on it, or is the rest of an
-                // older reply that "go on" plays.
+                // Text that is new on the HUD says why the core gave up on it, or is about what
+                // took its place: the rest of an older reply, say, that "go on" plays.
                 let waited = taken_back.is_some_and(|asked| asked.calls.problem().is_some());
-                self.step.answering |= waited && !self.step.goes_on;
+                self.step.answering |= waited && !self.step.goes_on && !self.step.replaced;
             }
             Effect::ToolReply { result, .. } if self.step.asks && !result.is_error => {
                 if let Some(asked) = &mut self.asked {
