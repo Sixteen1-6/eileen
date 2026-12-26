@@ -5,12 +5,14 @@
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::{Effect, Record};
-use eileen_contracts::harness::{HookRequest, JobBinding, WorkerCmd, WorkerEvent};
+use eileen_contracts::harness::{
+    FailedCall, HookRequest, JobBinding, WorkerCmd, WorkerEvent, WorkerRefusal,
+};
 use eileen_contracts::ids::{JobId, MonoTime, TraceCtx, WorkerSessionId};
-use eileen_contracts::jobs::Route;
 
 use crate::job::{End, TASK_CHARS, cut};
 use crate::lifecycle::Step;
+use crate::unserved::Cause;
 use crate::worker_policy::{passes, permission_answer, refusal, tool_answer};
 use crate::{Core, Cx, TimerKind, job_ctx};
 
@@ -42,6 +44,31 @@ fn with_words(task: &str, words: &str) -> String {
     format!("{}{ADDED}{words}", cut(task, room))
 }
 
+/// The end of a job whose session the harness killed for `reason`.
+fn refused(reason: WorkerRefusal) -> End {
+    match reason {
+        WorkerRefusal::CliNotFound | WorkerRefusal::CliTooOld | WorkerRefusal::Account(_) => {
+            End::Unserved { cause: Cause::Refused(reason) }
+        }
+        WorkerRefusal::EileenNotConnected
+        | WorkerRefusal::MemoryPathReported
+        | WorkerRefusal::TimedOut
+        | WorkerRefusal::PermissionMode => End::Failed { why: refusal(reason).to_owned() },
+    }
+}
+
+/// The end of a job whose worker's turn failed, after `last`, its last call to the model if that
+/// got no answer. Only one that was given up explains the end: one that would be tried again may
+/// have got through since.
+fn turn_failed(last: Option<FailedCall>) -> End {
+    match last {
+        Some(FailedCall { problem, retry_in_ms: None, .. }) => {
+            End::Unserved { cause: Cause::Service(problem) }
+        }
+        _ => End::Failed { why: "the worker reported an error".to_owned() },
+    }
+}
+
 impl Core {
     /// From a worker session. Only a live job's session counts.
     pub(crate) fn worker_event(
@@ -68,11 +95,12 @@ impl Core {
                 live.initialized = true;
                 return;
             }
-            WorkerEvent::Refused { reason } => End::Failed { why: refusal(reason).to_owned() },
+            WorkerEvent::Refused { reason } => refused(reason),
             // The turn a steer interrupted ended; the steer's own turn is still to come.
             WorkerEvent::TurnDone { .. } if live.bound && live.owed > 1 => {
                 if let Some(live) = self.jobs.live.get_mut(&id) {
                     live.owed = live.owed.saturating_sub(1);
+                    live.failed_call = None;
                 }
                 return;
             }
@@ -82,20 +110,22 @@ impl Core {
             WorkerEvent::TurnDone { is_error: false, .. } => {
                 End::Failed { why: "the worker ended before it was given the job".to_owned() }
             }
-            WorkerEvent::TurnDone { is_error: true, .. } => {
-                End::Failed { why: "the worker reported an error".to_owned() }
-            }
+            WorkerEvent::TurnDone { is_error: true, .. } => turn_failed(live.failed_call),
             WorkerEvent::Exited { .. } => {
                 End::Failed { why: "the worker stopped before it finished".to_owned() }
             }
-            WorkerEvent::AuthFailed { .. } => {
-                End::Failed { why: format!("{} is not signed in", Route::CLAUDE.display_name()) }
-            }
+            WorkerEvent::AuthFailed { .. } => End::Unserved { cause: Cause::SignedOut },
             WorkerEvent::MemoryLimit { limit_mb } => {
                 End::Failed { why: format!("it hit its memory limit of {limit_mb} MB") }
             }
             WorkerEvent::RateLimit(usage) => {
                 self.plan_usage = usage;
+                return;
+            }
+            WorkerEvent::Service { failed } => {
+                if let Some(live) = self.jobs.live.get_mut(&id) {
+                    live.failed_call = failed;
+                }
                 return;
             }
             WorkerEvent::Narration { .. }
@@ -104,8 +134,6 @@ impl Core {
             | WorkerEvent::ToolResult { .. }
             | WorkerEvent::SkillInvoked { .. }
             | WorkerEvent::Bypass { .. }
-            // Nothing comes of it yet (BUILD.md section 2.3, "When the model gives no answer").
-            | WorkerEvent::Service { .. }
             | WorkerEvent::Malformed { .. } => return,
         };
         self.end_job(cx, id, end);

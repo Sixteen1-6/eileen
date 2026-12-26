@@ -8,7 +8,7 @@ use eileen_contracts::core_io::{AudioCmd, Effect};
 use eileen_contracts::ids::{JobId, MonoTime, SpeakId, TraceCtx, TurnId};
 
 use crate::addressee::content_words;
-use crate::announce::{Announcement, Due};
+use crate::announce::Due;
 use crate::brain::Live;
 use crate::clauses::Cutter;
 use crate::spans::SpeakParent;
@@ -141,7 +141,7 @@ impl Core {
         self.floor.speaks(cause == SpeakCause::Reply);
         self.hud.clear();
         let Owner { turn, job } = owner;
-        self.current = Some(Current { speak, cause, turn, job, show_rest: false });
+        self.current = Some(Current { speak, cause, turn, job, show_rest: false, news: None });
         let parent = owner.turn.map_or(SpeakParent::Root, SpeakParent::Turn);
         self.spans.open_speak(speak, parent, cause, chars);
         self.apply(cx, out);
@@ -168,6 +168,7 @@ impl Core {
     /// What the utterance `speak` belongs to, while it holds the floor.
     fn owner_of(&self, speak: SpeakId) -> Owner {
         self.current
+            .as_ref()
             .filter(|current| current.speak == speak)
             .map_or_else(Owner::default, |current| Owner { turn: current.turn, job: current.job })
     }
@@ -175,6 +176,7 @@ impl Core {
     /// The turn that Eileen is answering aloud.
     pub(crate) fn answering(&self) -> Option<TurnId> {
         self.current
+            .as_ref()
             .filter(|current| current.cause == SpeakCause::Reply)
             .filter(|current| self.turns.speaking() == Some(current.speak))
             .and_then(|current| current.turn)
@@ -182,7 +184,7 @@ impl Core {
 
     /// The correlation of the utterance holding the floor.
     fn current_ctx(&self) -> TraceCtx {
-        self.current.map_or_else(TraceCtx::default, |current| TraceCtx {
+        self.current.as_ref().map_or_else(TraceCtx::default, |current| TraceCtx {
             turn: current.turn,
             job: current.job,
             call: None,
@@ -237,9 +239,9 @@ impl Core {
         if let Some(current) = self.current.take().filter(|current| current.show_rest)
             && let Some(rest) = self.turns.rest()
         {
-            if self.no_speaker && current.cause == SpeakCause::Announcement {
+            if let Some(line) = current.news.filter(|_| self.no_speaker) {
                 // It waits for a speaker with the other news, to be told from its beginning.
-                self.announcements.put_back(Announcement { job: owner.job, text: text.clone() });
+                self.announcements.put_back(line);
                 self.turns.forget_rest();
             } else if !asked {
                 // A mute or a call cut playback short. More of the reply may have reached the HUD
@@ -378,9 +380,9 @@ impl Core {
         // Without a speaker the HUD shows what waits, so this waits for no pause.
         if self.no_speaker
             && !self.turns.mic_in_use_elsewhere()
-            && let Some(text) = self.announcements.take_summary()
+            && let Some(summary) = self.announcements.take_summary()
         {
-            self.announcements.push(Announcement { job: None, text });
+            self.announcements.push(summary);
         }
         let quiet = self.turns.quiet() && self.can_be_heard();
         let called = self.floor.open_call(cx.now).filter(|_| quiet && self.announcements.waiting());
@@ -393,14 +395,17 @@ impl Core {
             Due::At(at) => self.timers.set(cx, TimerKind::Announce, at),
             Due::Now => {
                 let of_the_panel = self.announcements.next_is_of_the_panel();
-                if let Some(summary) = self.announcements.take_summary() {
-                    self.say(cx, Owner::default(), SpeakCause::Announcement, &summary);
-                } else if let Some(next) = self.announcements.pop() {
-                    let owner = Owner { turn: None, job: next.job };
-                    self.say(cx, owner, SpeakCause::Announcement, &next.text);
-                    if of_the_panel {
-                        self.hud.told_of_answer();
-                    }
+                let summary = self.announcements.take_summary();
+                let of_the_panel = of_the_panel && summary.is_none();
+                let Some(next) = summary.or_else(|| self.announcements.pop()) else { return };
+                let owner = Owner { turn: None, job: next.job };
+                let words = next.words(cx.at, &self.config.local_time);
+                let said = self.say(cx, owner, SpeakCause::Announcement, &words);
+                if let Some(current) = self.current.as_mut().filter(|_| said.is_some()) {
+                    current.news = Some(next);
+                }
+                if of_the_panel {
+                    self.hud.told_of_answer();
                 }
             }
         }

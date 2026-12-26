@@ -1,4 +1,5 @@
 use std::future::{Future, pending, poll_fn, ready};
+use std::io::ErrorKind;
 use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -8,8 +9,8 @@ use std::time::Duration;
 
 use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::harness::{
-    BrainExit, EnvPolicy, HookEndpoint, JobBinding, SessionSpec, SessionToken, ShimEndpoint,
-    WorkerCmd, WorkerEvent, WorkerRefusal,
+    AccountProblem, BrainExit, EnvPolicy, HookEndpoint, JobBinding, SessionSpec, SessionToken,
+    ShimEndpoint, WorkerCmd, WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::jobs::{JobKind, Route, Toolset};
@@ -339,6 +340,7 @@ async fn a_failed_worker_start_closes_the_registration() {
 #[test]
 fn a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only_exit() {
     let exited = WorkerEvent::Exited { code: None };
+    let problem = AccountProblem::Unpaid;
     for (error, reason) in [
         (DriverError::EileenNotConnected, WorkerRefusal::EileenNotConnected),
         (DriverError::ReadyDeadline { secs: 120 }, WorkerRefusal::TimedOut),
@@ -347,6 +349,10 @@ fn a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only
             DriverError::ControlRefused { request: "set_permission_mode" },
             WorkerRefusal::PermissionMode,
         ),
+        (DriverError::CliTooOld, WorkerRefusal::CliTooOld),
+        (DriverError::Account(problem), WorkerRefusal::Account(problem)),
+        (DriverError::NoExecutable, WorkerRefusal::CliNotFound),
+        (DriverError::Spawn { kind: ErrorKind::NotFound }, WorkerRefusal::CliNotFound),
     ] {
         let refused = WorkerEvent::Refused { reason };
         assert_eq!(StartError::Driver(error).events(), [refused, exited.clone()], "{error:?}");
@@ -355,7 +361,7 @@ fn a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only
         StartError::SpecKind,
         StartError::Endpoints(EndpointError::Random),
         StartError::Unfinished,
-        StartError::Driver(DriverError::NoExecutable),
+        StartError::Driver(DriverError::Spawn { kind: ErrorKind::PermissionDenied }),
         StartError::Driver(DriverError::MemoryPathReported),
         StartError::Driver(DriverError::ControlRefused { request: "initialize" }),
     ] {

@@ -14,11 +14,14 @@ use eileen_contracts::core_io::Effect;
 use eileen_contracts::hud::{
     HeardLine, HudJob, HudLayout, HudPanel, HudState, Indicators, MAX_LINE_BYTES, MuteMark,
 };
-use eileen_contracts::ids::{JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted};
+use eileen_contracts::ids::{JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::Job;
 
+use crate::announce::Announcement;
+use crate::clock::LocalTime;
 use crate::speech::Owner;
 use crate::turn::Phase;
+use crate::unserved::Cause;
 use crate::{Core, Cx, announce};
 
 /// The HUD state's own version (section 3.3.6): 2 since `MuteMark`.
@@ -121,15 +124,36 @@ pub(crate) struct Hud {
     /// started.
     answers: u64,
     /// One lookup hint beside the panel, independent of a reply still streaming in.
-    hint: Option<String>,
+    hint: Option<Hint>,
     /// Words that were not for Eileen, whole, while they show greyed. In memory only.
     greyed: Option<(TurnId, String)>,
-    /// The latest job notice during a call, separate from the streamed reply.
-    notice: Option<HudJob>,
+    /// The latest job notice during a call, separate from the streamed reply: the job's row, and
+    /// its line, which is put into words each time it is shown.
+    notice: Option<(HudJob, Announcement)>,
     /// The state last sent without the panel. A panel change invalidates it.
     sent: Option<HudState>,
     /// Whether the panel last sent had the deep answer under the reply.
     sent_both: bool,
+}
+
+/// What came of the last lookup that nobody asked for, with its name.
+#[derive(Debug, Clone, PartialEq)]
+enum Hint {
+    Found(String),
+    Nothing(String),
+    /// It failed for a cause outside it.
+    Failed(String, Cause),
+}
+
+impl Hint {
+    /// What the HUD shows of it at `now`: a cause can name a time.
+    fn words(&self, now: WallTime, local: &LocalTime) -> String {
+        match self {
+            Self::Found(name) => format!("Also looked up {name}."),
+            Self::Nothing(name) => announce::nothing_found(name),
+            Self::Failed(name, cause) => announce::not_looked_up(name, &cause.why(now, local)),
+        }
+    }
 }
 
 impl Hud {
@@ -178,11 +202,12 @@ impl Hud {
     /// A title is at most four words, but any one word can be arbitrarily long.
     pub(crate) fn lookup_hint(&mut self, name: &str, found: bool) {
         let name = crate::job::cut(name, 80);
-        self.hint = Some(if found {
-            format!("Also looked up {name}.")
-        } else {
-            announce::nothing_found(&name)
-        });
+        self.hint = Some(if found { Hint::Found(name) } else { Hint::Nothing(name) });
+    }
+
+    /// A lookup that nobody asked for failed, for a cause outside it.
+    pub(crate) fn lookup_failed(&mut self, name: &str, cause: Cause) {
+        self.hint = Some(Hint::Failed(crate::job::cut(name, 80), cause));
     }
 
     /// Closes the panel, and tells whether it is empty now. A deep answer under the reply there
@@ -334,8 +359,8 @@ impl Hud {
     }
 
     /// Keep the reply's owner and all its clauses when a job ends mid-answer.
-    pub(crate) fn job_notice(&mut self, job: &Job, text: &str) {
-        self.notice = Some(row(job, escaped_within(text, NOTICE_MAX_BYTES)));
+    pub(crate) fn job_notice(&mut self, job: &Job, line: Announcement) {
+        self.notice = Some((row(job, String::new()), line));
     }
 
     /// Shows `text` as a new line belonging to `owner`; empty text changes nothing.
@@ -553,7 +578,7 @@ impl Core {
     /// What the line shows, and the rows of jobs beside it. News hides no words of a reply and no
     /// other news, since the HUD may be all that the user gets of either. It takes the line, which
     /// shows more of it than a row does, only when that is free and not about to have an answer.
-    fn line_and_rows(&self) -> (Option<String>, Vec<HudJob>) {
+    fn line_and_rows(&self, now: WallTime) -> (Option<String>, Vec<HudJob>) {
         // The visual routing cue lasts until the first clause, even across release. It is all that
         // says that a question was taken when neither an earcon nor her voice can.
         let quiet = !self.can_be_heard() || self.brain_during_call();
@@ -563,17 +588,20 @@ impl Core {
             trying_again.or_else(|| thinking.then_some("Thinking...")).map(str::to_owned)
         });
         let mut rows = Vec::new();
-        if let Some(notice) = &self.hud.notice {
+        if let Some((row, notice)) = &self.hud.notice {
+            let text = notice.words(now, &self.config.local_time);
+            let text = escaped_within(&text, NOTICE_MAX_BYTES);
             if line.is_some() {
-                rows.push(notice.clone());
+                rows.push(HudJob { line: Some(Untrusted::new(text)), ..row.clone() });
             } else {
-                line = notice.line.as_ref().map(|line| line.get().clone());
+                line = Some(text);
             }
         }
         let answering = matches!(self.turns.phase(), Phase::Thinking | Phase::Speaking)
             || self.turns.waiting_for_stop();
         for news in self.announcements.lines().filter(|_| self.no_speaker) {
-            let text = escaped_within(&news.text, NEWS_MAX_BYTES);
+            let text = news.words(now, &self.config.local_time);
+            let text = escaped_within(&text, NEWS_MAX_BYTES);
             let job = news.job.and_then(|job| self.jobs.registry.get(job));
             match (&mut line, job) {
                 (Some(_), Some(job)) => rows.push(row(job, text)),
@@ -592,7 +620,8 @@ impl Core {
         if !in_call {
             self.hud.notice = None;
         }
-        let (speaking, jobs) = self.line_and_rows();
+        let (speaking, jobs) = self.line_and_rows(cx.at);
+        let hint = self.hud.hint.as_ref().map(|hint| hint.words(cx.at, &self.config.local_time));
         let mut state = HudState {
             v: STATE_VERSION,
             layout: layout(self.config.config.hud),
@@ -614,7 +643,7 @@ impl Core {
             lease: None,
             watch: None,
             panel: None,
-            suggestions: self.hud.hint.iter().cloned().collect(),
+            suggestions: hint.into_iter().collect(),
             first_run: None,
             indicators: Indicators::default(),
         };
