@@ -161,7 +161,12 @@ impl Service {
         if !result.is_error || result.auth_failed {
             return Ok(None);
         }
-        let problem = self.why(given_up.as_ref(), tried, result.error_status.filter(is_error), now);
+        let problem = self.why(
+            given_up.as_ref(),
+            tried,
+            result.error_status.filter(|status| is_error(*status)),
+            now,
+        );
         let news =
             |problem| News(Some(FailedCall { problem, retry_in_ms: None, starts_over: false }));
         Ok(problem.map(news))
@@ -175,7 +180,7 @@ impl Service {
     }
 
     fn tries_again(&mut self, retry: &ApiRetry, now: WallTime) -> Option<News> {
-        let status = retry.error_status.filter(is_error);
+        let status = retry.error_status.filter(|status| is_error(*status));
         let problem =
             if retry.no_response || (retry.cause == RetryCause::Unknown && status.is_none()) {
                 ServiceProblem::Unreachable
@@ -256,8 +261,8 @@ impl Service {
 }
 
 /// Whether an HTTP status says why a call failed. An answer that broke off had begun with a good one.
-const fn is_error(status: &u16) -> bool {
-    *status >= 400
+const fn is_error(status: u16) -> bool {
+    status >= 400
 }
 
 /// Whether the CLI's `words`, in lower case, name a limit that is used up.
