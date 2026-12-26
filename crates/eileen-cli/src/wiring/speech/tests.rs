@@ -297,7 +297,7 @@ async fn a_recording_reaches_the_speech_process_and_its_voice_the_capture() {
         playback: Some(Arc::new(Mutex::new(
             CaptureSink::create(&file, mono(48_000), Pace::RealTime).unwrap(),
         ))),
-        loopback: None,
+        ..Sound::default()
     };
     let (speech, mut rig) = rig();
     let platform = wiring::platform(Path::new("data")).unwrap();
