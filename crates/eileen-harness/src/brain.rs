@@ -215,6 +215,9 @@ impl ClaudeBrain {
                         return Some(Heard::Event(BrainEvent::Service { instance, turn, failed }));
                     }
                 }
+                Output::Plan(usage) => {
+                    return Some(Heard::Event(BrainEvent::RateLimit(usage)));
+                }
                 Output::Line(line) => match active.on_line(line) {
                     Ok(Some(heard)) => return Some(heard),
                     Ok(None) => {}

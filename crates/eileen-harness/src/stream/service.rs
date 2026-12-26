@@ -27,8 +27,11 @@
 
 use eileen_contracts::harness::{AccountProblem, FailedCall, ServiceProblem};
 use eileen_contracts::ids::WallTime;
+use eileen_contracts::jobs::PlanUsage;
 
-use super::{ApiRetry, Block, CallFailed, Line, PlanWindows, RetryCause, TurnResult};
+use super::{
+    ApiRetry, Block, CallFailed, Line, Plan, PlanWindows, RateLimit, RetryCause, TurnResult,
+};
 
 /// Words that name a limit that is used up: how the messages about one begin, as the Agent SDK
 /// lists them (`USAGE_LIMIT_ERROR_PREFIXES`, 0.3.358), without their apostrophes, since the CLI has
@@ -70,6 +73,8 @@ pub(crate) struct News(pub(crate) Option<FailedCall>);
 #[derive(Debug, Default)]
 pub(crate) struct Service {
     plan: PlanWindows,
+    /// What all of the account's sessions have heard of its plan.
+    account: Plan,
     /// Why the turn's last call got no answer, until one does.
     failing: Option<ServiceProblem>,
     /// The CLI's word that it gave a call up, while nothing of the turn's came after it.
@@ -89,6 +94,16 @@ enum Answer {
 }
 
 impl Service {
+    /// For a session of the account whose plan is `account`.
+    pub(crate) fn of(account: &Plan) -> Self {
+        Self { account: account.clone(), ..Self::default() }
+    }
+
+    /// How much of the plan is used now that the session read `limit`, at `now`.
+    pub(crate) fn usage(&self, limit: RateLimit, now: WallTime) -> PlanUsage {
+        self.account.update(limit, &self.plan, now)
+    }
+
     /// What is new in `line`, read at `now`. The `result` of a turn is for [`Self::ends`].
     pub(crate) fn on_line(&mut self, line: &Line, now: WallTime) -> Option<News> {
         match line {
