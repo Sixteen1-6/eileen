@@ -80,17 +80,32 @@ async fn a_window_goes_where_it_is_asked_to_go() {
     app.quit().await;
 }
 
-/// Such an app goes back to the old place while it shows the new size by and by.
+/// Such an app shows a new place by and by, and until the window is there it grows only as far as the
+/// screen goes from the old one.
 #[tokio::test]
 async fn a_window_whose_app_animates_it_goes_there_too() {
-    let mut app = App::open("By And By", &["window:100,120,300,200"]).await;
+    let mut app = App::open("By And By", &["window:300,240,300,200"]).await;
     app.have("animate 0").await;
     let window = app.windows[0];
+    let full = CONTROL.maximize(window, HANG).unwrap();
+    assert_eq!((full.state, full.frame), (Maximized, FREE));
+    shows(&app, window, FREE);
     for there in [Rect { x: 300, y: 200, w: 600, h: 440 }, Rect { x: 60, y: 80, w: 320, h: 240 }] {
         assert_eq!(CONTROL.place(window, there, HANG), Ok(normal(there)));
         shows(&app, window, there);
         assert_eq!(now(window), normal(there));
     }
+    app.quit().await;
+}
+
+/// Such an app moves a window that would stand partly off the screen, so a large one gets to a place
+/// near the edge only once it is small.
+#[tokio::test]
+async fn a_window_that_its_app_keeps_on_the_screen_goes_there_too() {
+    let app = App::open("Stays Inside", &["inside:60,80,700,500"]).await;
+    let there = Rect { x: 640, y: 480, w: 300, h: 220 };
+    assert_eq!(CONTROL.place(app.windows[0], there, HANG), Ok(normal(there)));
+    shows(&app, app.windows[0], there);
     app.quit().await;
 }
 
@@ -191,29 +206,29 @@ async fn the_window_in_front_stays_there_whatever_comes_of_the_other_one() {
     app.quit().await;
 }
 
-/// The user can turn to another one while the change waits for its app.
+/// The user can turn to another one of the app in front while the change waits for its own app.
 #[tokio::test]
 async fn a_window_that_the_user_turns_to_meanwhile_stays_in_front() {
     let app = App::open("Stands Still Too", &["stuck:100,120,500,400"]).await;
     let window = app.windows[0];
     CONTROL.minimize(window, HANG).unwrap();
-    let third = App::open("Turned To", &["window:220,240,500,400"]).await;
-    let covers = App::open("Was In Front", &["window:160,180,500,400"]).await;
+    let windows = ["window:160,180,500,400", "window:220,240,500,400"];
+    let mut covers = App::open("Turned To", &windows).await;
     let soon = Deadline::after(Duration::from_millis(2_500));
     let change = spawn_named("change", move || CONTROL.restore(window, soon)).unwrap();
     until(|| listed(&app, window).filter(|listed| !listed.is_minimized)).await;
-    assert_eq!(CONTROL.focus(third.windows[0], HANG), Ok(true));
+    covers.have("front 1").await;
     assert!(change.join().unwrap().is_err(), "its app stands still");
     let first = super::SCREEN.windows(true).unwrap().remove(0);
-    assert!(first.is_foreground && first.hwnd == third.windows[0], "{first:?}");
+    assert!(first.is_foreground && first.hwnd == covers.windows[1], "{first:?}");
     covers.quit().await;
-    third.quit().await;
     app.quit().await;
 }
 
 #[tokio::test]
 async fn the_window_that_is_asked_for_comes_to_the_front_alone() {
-    let app = App::open("Asked For", &["window:100,120,500,400", "window:160,180,500,400"]).await;
+    let mut app =
+        App::open("Asked For", &["window:100,120,500,400", "window:160,180,500,400"]).await;
     let [first, second] = [app.windows[0], app.windows[1]];
     let other = App::open("Was There", &["window:200,220,400,300"]).await;
     let between = other.windows[0];
@@ -234,6 +249,11 @@ async fn the_window_that_is_asked_for_comes_to_the_front_alone() {
     comes(first, [first, between, second]).await;
     seen_in_front(&app, first).await;
     assert_eq!(now(first).state, Normal);
+    app.have("hide 0").await;
+    seen_in_front(&other, between).await;
+    assert_eq!(CONTROL.focus(second, HANG), Ok(true));
+    let listed = until(|| listed(&app, second).filter(|listed| !listed.is_cloaked)).await;
+    assert!(listed.is_foreground, "{listed:?}");
     other.quit().await;
     app.quit().await;
 }
@@ -371,7 +391,6 @@ fn a_window_that_is_none_is_not_found() {
     }
 }
 
-/// Of the trial alone.
 #[tokio::test]
 async fn how_long() {
     let windows = ["window:100,120,500,400", "steps:160,180,500,400", "fixed:500,440,300,200"];
@@ -386,11 +405,16 @@ async fn how_long() {
         Err(error) => format!("{error:?}"),
     };
     let there = Rect { x: 300, y: 200, w: 480, h: 360 };
+    let off = Rect { x: 2_000, y: 1_500, w: 480, h: 360 };
     for round in ["", " animated"] {
         for (window, kind) in app.windows.clone().into_iter().zip(["window", "steps", "fixed"]) {
             let kind = format!("{kind}{round}");
             took(&format!("{kind} place"), &|| shown(CONTROL.place(window, there, HANG)));
             took(&format!("{kind} place again"), &|| shown(CONTROL.place(window, there, HANG)));
+            took(&format!("{kind} place off the screen"), &|| {
+                shown(CONTROL.place(window, off, HANG))
+            });
+            took(&format!("{kind} place back"), &|| shown(CONTROL.place(window, there, HANG)));
             took(&format!("{kind} maximize"), &|| shown(CONTROL.maximize(window, HANG)));
             took(&format!("{kind} restore"), &|| shown(CONTROL.restore(window, HANG)));
             took(&format!("{kind} minimize"), &|| shown(CONTROL.minimize(window, HANG)));
@@ -400,5 +424,21 @@ async fn how_long() {
         }
         app.have("animate 0").await;
     }
+    let other = App::open("Another One", &["window:200,220,400,300"]).await;
+    for _ in 0..3 {
+        for window in [app.windows[0], other.windows[0], app.windows[1], app.windows[2]] {
+            took("focus in turn", &|| format!("{:?}", CONTROL.focus(window, HANG)));
+        }
+    }
+    for _ in 0..3 {
+        took("presenting", &|| format!("{:?}", super::SCREEN.presentation_state()));
+        took("idle", &|| {
+            format!(
+                "{:?}",
+                eileen_platform::Input::user_idle_ms(&eileen_desktop_mac::MacInput::system())
+            )
+        });
+    }
+    other.quit().await;
     app.quit().await;
 }

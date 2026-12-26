@@ -139,6 +139,24 @@ impl Window {
     }
 }
 
+/// Whether the window that the user works in is in full-screen mode, by what the app says that a process
+/// is. One that has no such window, or that just starts or ends, has none.
+pub(crate) fn is_full_screen(pid: u32, patience: &Patience<'_>) -> Result<bool, Silence> {
+    let Some(app) = app(pid) else { return Ok(false) };
+    let names = ["AXFocusedWindow", "AXMainWindow"];
+    let Some(answer) = ask(app.value(), &names, patience)? else { return Ok(false) };
+    let [focused, main] = answers(&answer);
+    // The part of it that gets the typing, such as a sheet, is in no mode itself.
+    for window in focused.into_iter().chain(main) {
+        let Some(says) = ask(window, &["AXFullScreen"], patience)? else { continue };
+        let [is_full] = answers(&says);
+        if is_full.and_then(Value::flag) == Some(true) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// A button of a window.
 pub(crate) struct Button(Owned);
 

@@ -7,8 +7,10 @@
 //   palette   one that floats above the windows of its app
 //   high      one far above those of every app, where macOS puts its own questions
 //   whole     one that covers the whole screen, the menu bar too, whatever its place says
+//   notch     one that leaves some of the screen free in full-screen mode, as beside a notch
 //   steps     one whose size changes by 90 by 70 points at a time
 //   fixed     one that keeps its size
+//   inside    one that its app keeps on the first screen as a whole
 //   bare      one that has no buttons
 //   grey      one whose button to close it is greyed out
 //   sheet     one that asks before it closes, in a sheet
@@ -22,6 +24,9 @@
 // its windows that show. An order is a line of the file "orders" there, such as "minimize 0" for its
 // first window. The app ends when "open" is gone, and after a minute in any case, so that a test which
 // is killed leaves nothing on the screen.
+//
+// With "hold" for its only window it opens nothing. It holds the Shift key down until "open" is gone, as
+// a hand on the keyboard does.
 
 #import <Cocoa/Cocoa.h>
 
@@ -54,6 +59,31 @@ static NSWindow *opened(NSString *description);
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen {
     (void)screen;
     return frame;
+}
+@end
+
+// Has less of the screen than there is.
+@interface Notch : NSObject <NSWindowDelegate>
+@end
+
+@implementation Notch
+- (NSSize)window:(NSWindow *)window willUseFullScreenContentSize:(NSSize)size {
+    (void)window;
+    return NSMakeSize(size.width, size.height - 80);
+}
+@end
+
+// Brings a window that is partly off the first screen back onto it.
+@interface Inside : NSObject <NSWindowDelegate>
+@end
+
+@implementation Inside
+- (void)windowDidMove:(NSNotification *)note {
+    NSWindow *window = note.object;
+    NSRect screen = NSScreen.screens[0].frame, frame = window.frame;
+    frame.origin.x = MAX(MIN(NSMinX(frame), NSMaxX(screen) - NSWidth(frame)), NSMinX(screen));
+    frame.origin.y = MAX(MIN(NSMinY(frame), NSMaxY(screen) - NSHeight(frame)), NSMinY(screen));
+    if (!NSEqualPoints(frame.origin, window.frame.origin)) [window setFrameOrigin:frame.origin];
 }
 @end
 
@@ -110,8 +140,14 @@ static NSWindow *opened(NSString *description) {
     if ([kind isEqualToString:@"high"]) window.level = NSScreenSaverWindowLevel;
     if ([kind isEqualToString:@"steps"]) window.resizeIncrements = NSMakeSize(90, 70);
     static Asker *asker;
+    static Inside *inside;
+    static Notch *notch;
     if (!asker) asker = [[Asker alloc] init];
+    if (!inside) inside = [[Inside alloc] init];
+    if (!notch) notch = [[Notch alloc] init];
     if ([@[ @"sheet", @"question", @"last", @"hides", @"stuck" ] containsObject:kind]) window.delegate = asker;
+    if ([kind isEqualToString:@"inside"]) window.delegate = inside;
+    if ([kind isEqualToString:@"notch"]) window.delegate = notch;
     window.title = kind;
     [window setFrame:frame display:YES];
     return window;
@@ -137,6 +173,9 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
     } else if ([verb isEqualToString:@"type"]) {
         // It gets what the user types, and stays behind the others.
         [window makeKeyWindow];
+    } else if ([verb isEqualToString:@"front"]) {
+        // The user turns to it.
+        [window makeKeyAndOrderFront:nil];
     } else if ([verb isEqualToString:@"ask"]) {
         // A sheet, as an app asks whether to save something.
         NSWindow *sheet = opened(@"asks:0,0,300,160");
@@ -162,10 +201,24 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
     }
 }
 
+// Presses a key or lets go of it, as if the keyboard had said so.
+static void press(CGKeyCode key, BOOL isDown) {
+    CGEventRef event = CGEventCreateKeyboardEvent(NULL, key, isDown);
+    CGEventPost(kCGHIDEventTap, event);
+    CFRelease(event);
+}
+
 int main(int count, const char **arguments) {
     @autoreleasepool {
         folder = @(arguments[1]);
         end = [NSDate dateWithTimeIntervalSinceNow:60];
+        if (count == 3 && [@(arguments[2]) isEqualToString:@"hold"]) {
+            const CGKeyCode shift = 56;
+            press(shift, YES);
+            while (isWanted()) [NSThread sleepForTimeInterval:0.02];
+            press(shift, NO);
+            return 0;
+        }
         int process = NSProcessInfo.processInfo.processIdentifier;
         NSApplication *app = NSApplication.sharedApplication;
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];

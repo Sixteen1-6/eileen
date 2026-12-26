@@ -617,6 +617,14 @@ has to allow Accessibility.
   been there.
 - **An app that hangs** answers nothing, since the answer comes from its main thread. All questions
   together have 1.5 s, for the app in front first, and each has 700 ms: an app also says nothing for
+  about half a second while one of its windows minimizes or comes back, on macOS 15 and 26 alike. An
+  app that let its time run out has windows without titles, and is left alone for three seconds. One
+  that has only just started says at once that it has no answer, and is asked again the next time.
+- **Browsers.** Nothing says yet which of their windows is a private one. So each of them counts as
+  private, and keeps its title. macOS knows which apps the user can choose as their browser: those
+  that open web addresses and the files of web pages too. Each of them counts, and so does an app that
+  does not say which one it is. The ones on a list count without that, since macOS leaves out what runs
+  from a folder for temporary files. iTerm2 opens both and is a terminal, so it does not count.
   about half a second while one of its windows minimizes or comes back, on macOS 15, 26 and 27 alike,
   and now and then for longer. An app that let its time run out is left alone for three seconds. Its
   windows stay listed as they stood, and without titles, because those may be others by then. One that
@@ -695,7 +703,8 @@ menu bar and the Dock leave free.
 - **Better here.** cua tells a model the size of the main display and nothing of the others, since the
   thread that answers it may not ask `AppKit`.
 - **Stays open.** Rectangle finds that macOS can go on giving the old free area after the Dock has
-  changed, and reads the Dock's own place then. That belongs to the step that moves windows.
+  changed, and reads the Dock's own place then. No run here showed that in a program that runs `AppKit`'s
+  loop, so Eileen takes the free area as it is told.
 - **Tests** compare what `eileen-desktop call desktop_state` prints with what another program reads of
   the first display, because a test never runs on a process's first thread.
 
@@ -705,27 +714,34 @@ pointer nor presses a key.
 - **The answer is what came of it.** An app can refuse a change, or give a window another size than it
   was asked for. So the window is read after each change, and the caller gets where it is and how it
   stands.
-- **A new frame** is the place first and then the size. An app can show a new size by and by, and goes
-  back to the old place for that. So Eileen waits until the window stands where it was to go, for the
-  app and for the window server, or has stood still elsewhere for 150 ms. Then she corrects what still
-  differs once, the place last, when nothing moves any more.
+- **A new frame** is the place first and then the size. An app can show both by and by, and lets a window
+  grow only as far as the screen goes from where it is. So each waits until the window stands where it
+  was to go, for the app and for the window server, or has stood still elsewhere for 150 ms. If it is not
+  in its place in the end, she sets that once more: an app that keeps its windows on the screen lets a
+  large one near the edge only once it is small.
 - **Maximized.** macOS has no such state, so the window fills what the menu bar and the Dock leave free
   of its display, never full-screen mode. Eileen remembers where it was and what frame it took, since a
-  terminal grows by whole lines. Once the user has moved it, it is an ordinary window again. One whose
-  app keeps the size stays where it is: it would only have gone to the corner.
+  terminal grows by whole lines. Once it has gone elsewhere it is an ordinary window again, also when it
+  comes back to the same place. One whose app keeps the size stays where it is: it would only have gone
+  to the corner.
 - **Full-screen mode** counts as maximized. What is to be done to such a window waits until it has left
   that mode, which the window server knows better than the app: on macOS 26 an app says so before the
-  window is back. Minimizing one is refused.
+  window is back. One as large as the screen looks the same in that mode and after it, so it has to stay
+  so for 700 ms. Minimizing one is refused.
 - **Minimizing and coming back** take about half a second, in which the app answers nothing. Before it
-  begins it can still answer that the window stands as it did, so one such answer ends no wait. A
-  window that comes back gets its new place first. macOS puts it above every other window, and in the
-  app in front it gets the typing too, so the window in front from before is raised again.
+  begins it can still answer that the window stands as it did, so one such answer ends no wait. A window
+  that comes back gets its new place first, before anybody sees it.
+- **What was in front stays there.** macOS puts a window that comes back above every other one, and in
+  the app in front it gets the typing too. So the window in front from before is raised again, whatever
+  comes of the change, unless the user has turned to a third one meanwhile.
 - **To the front** comes a window alone: it is raised, and then its app is brought forward. The
   attribute `AXFrontmost` would bring all of the app's windows.
 - **Closing** presses the window's own button. A window without that button, or whose app has greyed it
   out, is not closed. An app that asks about unsaved work can leave the press without an answer until
-  the user has said what to do, so nobody waits for that answer. The window has closed when its app does
-  not name it and the window server does not show it.
+  the user has said what to do, so nobody waits for that answer.
+- **Whether it has closed** the window says itself. On macOS 15, 26 and 27 one that has closed answers
+  nothing any more, within about 25 ms and also when its app keeps it for later. One that is minimized
+  or on another desktop still answers, though its app does not name it there.
 - **Left alone** are Eileen's own windows and those in which macOS asks for the user's finger or
   password, whoever asks for the change. A window on another desktop of the user's is not found.
 - **Read** in code: cua
@@ -735,14 +751,18 @@ pointer nor presses a key.
   ([place and size, and the setting it turns off for them](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L159-L235),
   [a window brought to the front](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L414-L427),
   MIT) and Peekaboo
-  ([maximizing and closing](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/WindowManagementService%2BStateOperations.swift#L294-L474),
+  ([minimizing, restoring and maximizing](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/WindowManagementService%2BStateOperations.swift#L109-L326),
+  [when a window counts as closed](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/WindowManagementService%2BStateOperations.swift#L667-L707),
   MIT).
 - **Taken.** From cua, that only what still differs is set again. From Rectangle, that a window comes to
   the front by itself and then its app does. From Peekaboo, that maximizing fills the free area.
-- **Better here.** cua can only give a window a frame and bring it to the front. Peekaboo does not
-  remember where a window was that it maximized, so nothing brings it back there, and one that it takes
-  out of the Dock ends up above the window in front. Rectangle turns a setting off in the app of a
-  window that it moves, one that assistive programs use, and here nothing in another app changes.
+- **Better here.** cua can only give a window a frame and bring it to the front. Peekaboo says that
+  a window has closed after 4 seconds, of which its app does not name it for the last two, and here
+  the window tells at once. Peekaboo does not remember where a window was that it maximized, so
+  nothing brings it back there, and one that it takes out of the Dock ends up above the window in
+  front. Rectangle turns a setting off in the app of a window that it moves, one that assistive
+  programs use, and here nothing in another app changes.
 - **Tests** do each of these things to windows of an app of their own, on the real screen of GitHub's
-  Mac: ones that grow in steps, that keep their size, that have no button to close them or a greyed out
-  one, that ask before they close, an app that shows a new size by and by, and one that hangs.
+  Mac: ones that grow in steps, that keep their size or that are as large as the screen, that have no
+  button to close them or a greyed out one, that ask before they close or are only hidden then, an app
+  that shows a new size by and by, and ones that hang, one of them just when its window is back.

@@ -3,6 +3,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <dlfcn.h>
 #import <mach/mach_time.h>
+#import <pthread.h>
 
 typedef AXError (*WindowOf)(AXUIElementRef, CGWindowID *);
 typedef OSErr (*Front)(ProcessSerialNumber *);
@@ -43,9 +44,10 @@ static NSString *order(void) {
     return [all componentsJoinedByString:@" "];
 }
 
-int main(int count, const char **words) {
+static BOOL isOver;
+
+static void bring(const char **words) {
     @autoreleasepool {
-        (void)count;
         pid_t pid = atoi(words[1]);
         CGWindowID wanted = (CGWindowID)atoi(words[2]);
         NSString *how = @(words[3]);
@@ -84,5 +86,24 @@ int main(int count, const char **words) {
         [says appendFormat:@" front after %.0f ms, focused after %.0f ms; order %@", isFront, isFocused, order()];
         printf("%s\n", says.UTF8String);
     }
+}
+
+static void *apart(void *words) { bring(words); isOver = YES; return NULL; }
+
+// front <pid> <window number> <how> [thread|loop]
+int main(int count, const char **words) {
+    if (count < 5) { bring(words); return 0; }
+    BOOL takes = strcmp(words[4], "loop") == 0;
+    if (takes) {
+        [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        [NSApp finishLaunching];
+    }
+    pthread_t thread;
+    pthread_create(&thread, NULL, apart, words);
+    while (takes && !isOver) @autoreleasepool {
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:0.01] inMode:NSDefaultRunLoopMode dequeue:YES];
+        if (event) [NSApp sendEvent:event];
+    }
+    pthread_join(thread, NULL);
     return 0;
 }

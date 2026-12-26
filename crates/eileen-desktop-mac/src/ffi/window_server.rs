@@ -43,7 +43,7 @@ unsafe extern "C" {
     fn CGRectMakeWithDictionaryRepresentation(place: Ref, frame: *mut Frame) -> u8;
 }
 
-// ApplicationServices has the two functions that `front_process` looks up.
+// ApplicationServices has the functions that this module looks up.
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {}
 
@@ -129,6 +129,50 @@ pub(crate) fn front_process() -> Result<Option<u32>, PlatformError> {
     // SAFETY: a serial number, and room for a process id.
     let error = unsafe { pid_of(&raw const process, &raw mut pid) };
     Ok(if is_there("GetProcessPID", error)? { u32::try_from(pid).ok() } else { None })
+}
+
+/// Whether somebody takes a film of the screen or of a window: a recording, a call that shares it, or
+/// somebody at another computer. A single picture does not count.
+///
+/// macOS has no public function for it. Every release so far has this one, which is looked up, and a
+/// macOS without it gives an error.
+pub(crate) fn is_filmed() -> Result<bool, PlatformError> {
+    type Watched = unsafe extern "C" fn() -> u8;
+    let missing = PlatformError::Unavailable { what: "whether the screen is being filmed" };
+    let watched = found(c"CGSIsScreenWatcherPresent");
+    // SAFETY: null, or this function of the window server's, whose type this is.
+    let watched = unsafe { mem::transmute::<*mut c_void, Option<Watched>>(watched) };
+    // SAFETY: it takes nothing.
+    Ok(unsafe { watched.ok_or(missing)?() } != 0)
+}
+
+/// Asks the system to bring an app to the front, out of being hidden too, and with the window of it that
+/// is above the others alone. Whether it came is another question.
+///
+/// `NSRunningApplication` asks for the same, and waits a second for its answer on every thread but the
+/// first. These functions do not, and are as old and as deprecated as `GetFrontProcess`.
+pub(crate) fn bring_forward(pid: u32) -> Result<(), PlatformError> {
+    type Find = unsafe extern "C" fn(i32, *mut SerialNumber) -> i32;
+    type Bring = unsafe extern "C" fn(*const SerialNumber, u32) -> i32;
+    /// `kSetFrontProcessFrontWindowOnly`.
+    const ONE_WINDOW: u32 = 1;
+    let missing = PlatformError::Unavailable { what: "bringing an app to the front" };
+    // SAFETY: null, or this function of HIServices/Processes.h, whose type this is.
+    let find = unsafe { mem::transmute::<*mut c_void, Option<Find>>(found(c"GetProcessForPID")) };
+    let bring = found(c"SetFrontProcessWithOptions");
+    // SAFETY: as above.
+    let bring = unsafe { mem::transmute::<*mut c_void, Option<Bring>>(bring) };
+    let (find, bring) = find.zip(bring).ok_or(missing)?;
+    let Ok(pid) = i32::try_from(pid) else { return Ok(()) };
+    let mut process = SerialNumber::default();
+    // SAFETY: a process id, for which there need not be a process, and room for a serial number.
+    let error = unsafe { find(pid, &raw mut process) };
+    if is_there("GetProcessForPID", error)? {
+        // SAFETY: a serial number, and an option of the header's.
+        let error = unsafe { bring(&raw const process, ONE_WINDOW) };
+        is_there("SetFrontProcessWithOptions", error)?;
+    }
+    Ok(())
 }
 
 /// A function that some library of this process has, or null.

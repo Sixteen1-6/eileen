@@ -163,7 +163,7 @@ impl WindowControl for MacWindowControl {
             target.set_minimized(false)?;
         }
         target.raise()?;
-        ffi::activate(target.pid);
+        ffi::bring_forward(target.pid)?;
         let is_front = || {
             let front = self.grounding.front(&patience.briefly())?;
             Ok(front.is_some_and(|front| front.hwnd == hwnd))
@@ -274,26 +274,34 @@ impl<'a> Target<'a> {
     fn go(&self, to: Rect) -> Result<Rect, PlatformError> {
         let place = || self.answered(self.window.go_to(to.x.into(), to.y.into(), self.patience));
         place()?;
+        // An app can show a new place by and by. Until the window is there it grows only as far as the
+        // screen goes from the old one.
+        self.settled(|now, _| has_place(now, to))?;
         self.answered(self.window.resize(to.w.into(), to.h.into(), self.patience))?;
-        let took = self.settled(to)?;
-        // An app that shows its new size by and by goes back to its old place for that. So the place
-        // comes last, when nothing moves any more.
+        let is_there = |now, shown: Option<Rect>| {
+            // The window server does not show a minimized one.
+            is_near(now, to) && shown.is_none_or(|shown| is_near(shown, to))
+        };
+        let took = self.settled(is_there)?;
         if has_place(took, to) {
             return Ok(took);
         }
         place()?;
-        self.settled(to)
+        self.settled(is_there)
     }
 
-    /// Waits until it shows where it was to go, or stands still elsewhere. The answer is where it is.
-    fn settled(&self, to: Rect) -> Result<Rect, PlatformError> {
+    /// Waits until its frame, as its app has it and as the window server shows it, is as it was to be,
+    /// or stands still as another one. The answer is the app's.
+    fn settled(
+        &self,
+        is_there: impl Fn(Rect, Option<Rect>) -> bool,
+    ) -> Result<Rect, PlatformError> {
         let mut last = None;
         let mut still = Patience::until(system(), STILL);
         loop {
             let now = rect(self.stand()?.frame);
-            // The window server does not show a minimized one.
             let shown = self.shown()?.map(|window| rect(window.frame));
-            if is_near(now, to) && shown.is_none_or(|shown| is_near(shown, to)) {
+            if is_there(now, shown) {
                 return Ok(now);
             }
             if last != Some((now, shown)) {
