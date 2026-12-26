@@ -1849,7 +1849,7 @@ pub enum ObservedSource { Tree, Screen, Selection, Web, File, Notification }
 /// started so because the dispatching turn held ledger lines or the task repeats an out-of-scope fact (section 2.12).
 pub struct Taint { pub sources: BTreeSet<ObservedSource>, pub private_read: bool }
 pub struct PlanUsage { pub five_hour_pct: Option<u8>, pub seven_day_pct: Option<u8>, pub resets_at: Option<WallTime>,
-                       pub on_credits: bool }   // a limit is used up, and paid usage credits go on in its place (2.3)
+                       pub on_credits: bool }   // a limit is used up, and paid usage credits go on in its place
 pub struct MemoryPressure {
     pub available_mb: u32,                // GlobalMemoryStatusEx ullAvailPhys (free plus standby)
     pub commit_headroom_mb: u32,          // commit limit minus commit charge
