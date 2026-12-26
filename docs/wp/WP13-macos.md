@@ -515,10 +515,9 @@ Open.
 
 The Mac's half of the ten direct actions
 ([D112](../DECISIONS.md#d112-eileens-own-control-of-the-screen-stays-small-and-harder-work-goes-to-a-model-that-drives-it)),
-behind the rules of `eileen-desktop` ([WP5](WP5-desktop.md)). It comes in steps, and no server
-answers from it before titles and private windows are read.
+behind the rules of `eileen-desktop` ([WP5](WP5-desktop.md)). It comes in steps.
 
-**The windows and the app in front** come first, since they take no permission and wait for no app.
+**The windows and the app in front** come from the window server, which waits for no app.
 
 - **Which windows.** The window server lists all that is on the screen, front to back, with its own
   bars, menus and helpers. A window to the user is an ordinary one, a dialog that its app waits for
@@ -535,8 +534,6 @@ answers from it before titles and private windows are read.
   [only to one that may record the screen](https://developer.apple.com/forums/thread/839069). The
   bundle identifier comes from Launch Services: reading it from the app's files would make macOS ask
   the user for their Downloads folder when the app is there.
-- **Not read yet.** The screens, titles, minimized windows, the page of a browser and whether it is
-  a private one, and every answer that takes Accessibility.
 - **Read** in code: cua
   ([which levels it lists](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/windows.rs#L758-L799),
   [the small mark on a window that is recorded](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/windows.rs#L657-L713),
@@ -553,3 +550,43 @@ answers from it before titles and private windows are read.
   which it does not get on macOS 26 before the user lets it record the screen.
 - **Tests** open an app of their own on GitHub's Mac, with a palette, and compare every number and
   place with what the app says of itself.
+
+**Titles, and windows that are not on the screen**, come from the apps themselves, for which the user
+has to allow Accessibility.
+
+- **Who tells what.** The window server says where the windows are and in which order. Each app says
+  what its own are called, which are minimized, which one gets what the user types, and which of them
+  is only a part of another one, such as the list under a browser's address bar. The two are joined
+  by the window's number, through a function that Apple's headers do not have. It is looked up at run
+  time, and a macOS without it gives an error and no guess.
+- **Minimized and hidden.** A window that its app names and that is not on the screen is one or the
+  other. The window server is asked what exists before the apps are, and what shows after them,
+  because an app does not answer while it puts a window away. One that closed in between counts as
+  hidden until the next look: a window that is there and not listed would count as closed for good
+  to whoever waits for that. Those of an app that hangs are not listed while it does, which is left
+  to mend.
+- **An app that hangs** answers nothing, since the answer comes from its main thread. All questions
+  together have 1.5 s, for the app in front first, and each has 700 ms: an app also says nothing for
+  about half a second while one of its windows minimizes or comes back, on macOS 15 and 26 alike. An
+  app that let its time run out has windows without titles, and is left alone for three seconds. One
+  that has only just started says at once that it has no answer, and is asked again the next time.
+- **Browsers.** Nothing says yet which of their windows is a private one. So each of them counts as
+  private, and keeps its title.
+- **Without the permission** there is an answer that tells the user where to give it, and nothing
+  makes macOS ask for it. Which window is in front is known all the same.
+- **Not read yet.** The screens, a window on another desktop of the user's, the page of a browser
+  and what is in a window.
+- **Read** in code: cua
+  ([an app's list with the window in use beside it](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L1370-L1420),
+  [how the wait tells an app that hangs from one with no answer](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/responsiveness.rs#L4-L11),
+  [the list under Chrome's address bar](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/events.rs#L275-L299),
+  [the window that LibreOffice names and never shows](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs#L1600-L1611),
+  MIT) and Rectangle
+  ([a window's number](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L277-L294),
+  MIT).
+- **Taken.** cua's test for an app that hangs and its signs of a popup.
+- **Better here.** cua gives each question two seconds, and one list of windows puts many of them.
+  Here five questions to a window are one, and no answer waits for longer than 1.5 s. cua and
+  Peekaboo tell a private browser window from no other, so its title goes to the model.
+- **Tests** have the app of their own minimize a window, hide, take the typing in another window and
+  hang, and compare what the crate says with what the app did.

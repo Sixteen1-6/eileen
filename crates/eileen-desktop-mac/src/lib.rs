@@ -4,10 +4,10 @@
 //!
 //! # Owns
 //!
-//! - `MacGrounding`: the windows on the screen, front to back, which of them is in front, and the
-//!   bundle identifier of a window's app.
-//! - Which of the window server's windows are windows to the user (`listing`), and what a process is
-//!   called (`names`).
+//! - `MacGrounding`: the open windows with their titles, front to back, which of them is in front, and
+//!   the bundle identifier of a window's app.
+//! - Which of the window server's windows are windows to the user (`listing`), which apps are browsers
+//!   (`browsers`), what a process is called (`names`) and how long an app is waited for (`patience`).
 //! - The private `ffi` module, every call into macOS that the crate makes.
 //!
 //! # Does not own
@@ -26,7 +26,9 @@
 //! - No call makes macOS ask the user for something, a look at an app's files included.
 //! - A window in which macOS asks for the user's finger or password is always listed
 //!   (`listing::tests::a_question_for_the_person_is_listed_on_any_level`).
-//! - What cannot be read is an error, never an empty answer.
+//! - No app that hangs keeps an answer waiting for longer than about 1.5 s (`patience`).
+//! - What cannot be read is an error, never an empty answer. A title that an app did not give in time
+//!   is empty, and a window that may be a private one says so.
 //!
 //! # Boundaries
 //!
@@ -53,8 +55,9 @@
 //!   program inside an app can be called anything. So a window goes by the folder of its app.
 //! - Lengths are in points and not in pixels, from the upper left corner of the display with the menu
 //!   bar, as the window server and Accessibility have them. `AppKit` counts from the lower left.
-//! - Titles, minimized windows and which browser window is private take Accessibility, and are not
-//!   read yet. Until they are, no server may answer from this crate.
+//! - Nobody may ask an app's own element for its role: Chromium takes that for a screen reader, and
+//!   builds every page's tree from then on.
+//! - Which window of a browser is a private one is not read yet, so each of them counts as one.
 //!
 //! # Logs and tracing
 //!
@@ -66,6 +69,7 @@
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
+mod browsers;
 #[expect(
     unsafe_code,
     reason = "the calls into Core Foundation, Core Graphics, AppKit and libSystem"
@@ -74,5 +78,6 @@ mod ffi;
 mod grounding;
 mod listing;
 mod names;
+mod patience;
 
 pub use grounding::MacGrounding;
