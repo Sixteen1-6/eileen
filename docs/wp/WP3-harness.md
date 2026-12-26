@@ -1156,9 +1156,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     not allow.
   - Tests: `eileen-harness::stream::service::tests::*`, `stream::plan::tests::*`,
     `worker::claude::tests::failed_turn::why_a_call_failed_comes_just_before_the_line_that_says_it`,
-    `brain::tests::a_retry_line_restarts_the_silence_interval`,
+    `brain::turn::tests::a_retry_line_restarts_the_silence_interval`,
     `brain::tests::a_retry_line_of_an_interrupted_turn_is_no_progress`,
-    `brain::tests::a_retry_line_the_core_was_not_told_of_is_no_progress`,
+    `brain::turn::tests::a_retry_line_the_core_was_not_told_of_is_no_progress`,
     `session::tests::off_switches::only_the_brain_gives_up_soon_on_a_call_that_gets_no_answer_at_all`,
     `eileen-stub-harness::it::service::*`,
     `it::component_brain::a_call_that_got_no_answer_is_told_in_its_turns_context` and
