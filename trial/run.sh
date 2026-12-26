@@ -12,7 +12,10 @@ build probe; build fixture
 probe() { cap 20 "$T/probe" "$@"; }
 sw_vers | tr '\n' ' '; echo; probe
 E=target/debug/eileen-desktop
-make_ours() {
+make_ours() { title "building eileen-desktop"; cargo build -q -p eileen-desktop --locked 2>&1 | tail -20; ls -la "$E"; }
+told() { cap 20 "$E" call desktop_windows '{"include_minimized":true}' 2>&1 | python3 -I trial/told.py "$@"; }
+
+ours() {
   title "the tests of the Mac crate"
   cargo nextest run -p eileen-desktop-mac --locked --no-fail-fast 2>&1 | grep -v -E "^ *(Compiling|Downloaded|Downloading)" | tail -230
   title "how long each change takes"
