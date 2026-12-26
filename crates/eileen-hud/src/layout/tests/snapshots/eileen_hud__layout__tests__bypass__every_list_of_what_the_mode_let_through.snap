@@ -5,7 +5,7 @@ expression: "frames(cases.iter().map(|(name, frame)| ((*name).to_owned(), frame)
 # while the mode is on
 overlay 1584,464 320x0 opacity 90%
 strip 1584,16 320x442 opacity 90%
-  fill 1584,16 320x442 r10 #18181ce6
+  fill 1584,16 320x442 r10 #18181cff
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -41,7 +41,7 @@ strip 1584,16 320x442 opacity 90%
 # the same out of date
 overlay 1584,376 320x0 opacity 90%
 strip 1584,16 320x354 opacity 90%
-  fill 1584,16 320x354 r10 #18181ce6
+  fill 1584,16 320x354 r10 #18181cff
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Hourglass #ffb020ff
   hit 1592,24 32x32 "mute"
@@ -71,7 +71,7 @@ strip 1584,16 320x354 opacity 90%
 # before the first call
 overlay 1584,302 320x0 opacity 90%
 strip 1584,16 320x280 opacity 90%
-  fill 1584,16 320x280 r10 #18181ce6
+  fill 1584,16 320x280 r10 #18181cff
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -98,7 +98,7 @@ strip 1584,16 320x280 opacity 90%
 # after the mode, with no call
 overlay 1584,130 320x0 opacity 90%
 strip 1584,16 320x108 opacity 90%
-  fill 1584,16 320x108 r10 #18181ce6
+  fill 1584,16 320x108 r10 #18181cff
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -112,7 +112,7 @@ strip 1584,16 320x108 opacity 90%
 # one too many for the line
 overlay 1584,130 320x0 opacity 90%
 strip 1584,16 320x108 opacity 90%
-  fill 1584,16 320x108 r10 #18181ce6
+  fill 1584,16 320x108 r10 #18181cff
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"

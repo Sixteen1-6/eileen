@@ -5,7 +5,7 @@ expression: "frames(cases.iter().map(|(name, page)| (name.clone(), page)))"
 # a draft, 1
 overlay 1030,24 320x0 opacity 90%
 strip 1030,30 320x254 opacity 90%
-  fill 1030,30 320x254 r10 #18181ce6
+  fill 1030,30 320x254 r10 #18181cff
   fill 1038,244 32x32 r16 #3a3a44ff
   icon 1044,250 20x20 Mic #f2f2f2ff
   hit 1038,244 32x32 "mute"
@@ -27,7 +27,7 @@ strip 1030,30 320x254 opacity 90%
 # a draft, 2
 overlay 1030,24 320x0 opacity 90%
 strip 1030,30 320x254 opacity 90%
-  fill 1030,30 320x254 r10 #18181ce6
+  fill 1030,30 320x254 r10 #18181cff
   fill 1038,244 32x32 r16 #3a3a44ff
   icon 1044,250 20x20 Mic #f2f2f2ff
   hit 1038,244 32x32 "mute"
@@ -49,7 +49,7 @@ strip 1030,30 320x254 opacity 90%
 # a draft, 3
 overlay 1030,24 320x0 opacity 90%
 strip 1030,30 320x254 opacity 90%
-  fill 1030,30 320x254 r10 #18181ce6
+  fill 1030,30 320x254 r10 #18181cff
   fill 1038,244 32x32 r16 #3a3a44ff
   icon 1044,250 20x20 Mic #f2f2f2ff
   hit 1038,244 32x32 "mute"
@@ -71,7 +71,7 @@ strip 1030,30 320x254 opacity 90%
 # calls, 1
 overlay 1030,20 320x0 opacity 90%
 strip 1030,26 320x258 opacity 90%
-  fill 1030,26 320x258 r10 #18181ce6
+  fill 1030,26 320x258 r10 #18181cff
   fill 1038,244 32x32 r16 #3a3a44ff
   icon 1044,250 20x20 Mic #f2f2f2ff
   hit 1038,244 32x32 "mute"
@@ -90,7 +90,7 @@ strip 1030,26 320x258 opacity 90%
 # calls, 2
 overlay 1030,20 320x0 opacity 90%
 strip 1030,26 320x258 opacity 90%
-  fill 1030,26 320x258 r10 #18181ce6
+  fill 1030,26 320x258 r10 #18181cff
   fill 1038,244 32x32 r16 #3a3a44ff
   icon 1044,250 20x20 Mic #f2f2f2ff
   hit 1038,244 32x32 "mute"
@@ -116,7 +116,7 @@ strip 1030,26 320x258 opacity 90%
 # calls, 3
 overlay 1030,20 320x0 opacity 90%
 strip 1030,26 320x258 opacity 90%
-  fill 1030,26 320x258 r10 #18181ce6
+  fill 1030,26 320x258 r10 #18181cff
   fill 1038,244 32x32 r16 #3a3a44ff
   icon 1044,250 20x20 Mic #f2f2f2ff
   hit 1038,244 32x32 "mute"
