@@ -48,6 +48,11 @@ impl QuestionWatch {
             return Err(format!("the HUD's line has an answer to {turn} that she did not say"));
         }
         self.is_taken(step)?;
+        if step.goes_on
+            && let Some(line) = self.hud.as_ref().and_then(line_of)
+        {
+            self.speaker.goes_on_with(line);
+        }
         self.speaker.check(now_ms, self.hud.as_ref())?;
         self.is_asked(step, waiting, due)?;
         self.says_it_is_tried(now_ms)?;

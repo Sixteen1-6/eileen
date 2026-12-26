@@ -1283,6 +1283,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
     holds for all of them. If one has not, her question says "Your Claude plan's limits are used up,
     and answers cost usage credits until they reset": the reset that nobody told can be days after
     the one that somebody did.
+  - Her question asked again takes no words off the HUD that the user has not had yet. "Go on", said
+    before playback has reported where she stopped, leaves what that report brings on the line. A
+    yes that was dropped beside other audio no longer brings her question back once she has said
+    something newer, nor while she may not speak. Random runs of `flaky-sidecars` led to both (seeds
+    2001233 and 2001275 at 3c83bf2), and `regressions/` keeps three short ones. In the first of the
+    two she was right, which invariant 19 knows now: "go on" may bring her question in the place of
+    what the user could read by then.
   - There are two new timers: the question's deadline and the seconds left for an answer aloud.
   - The simulator has a brain whose answers begin to cost extra (`sim.brain.paid`), in four ways, and
     a user who answers aloud, with the key and with a click. Invariant 19 has the rule: from the step

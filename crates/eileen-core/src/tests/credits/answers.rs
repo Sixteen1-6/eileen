@@ -5,8 +5,9 @@ use eileen_contracts::core_io::{ActivityEvent, Input, PlaybackEvent, UserInput};
 use eileen_contracts::ids::{ApprovalId, Personal, TurnId};
 use eileen_contracts::speech::VoiceEvent;
 
+use super::super::no_speaker::{clause_ready, lose};
 use super::super::service::said;
-use super::super::{Harness, brain_turn, cli, end_of_turn, typed};
+use super::super::{Harness, brain_turn, cli, end_of_turn, spoken, timer_set, typed};
 use super::{AGAIN, ANSWERS, asked, asking, click, heard, open, resolved, row, say_for};
 use crate::credits::yes_or_no;
 
@@ -187,6 +188,29 @@ fn a_yes_just_after_other_audio_has_her_ask_again() {
     assert_eq!(said(&h.step(plays(false))), Vec::<String>::new());
 }
 
+/// Her question would come in the place of what the user has asked for since, which can be all that
+/// they have of it.
+#[test]
+fn a_yes_that_something_newer_followed_does_not_bring_her_question_back() {
+    let mute = || Input::User(UserInput::SetMute(true));
+    for (before, after) in [(None, None), (None, Some(mute())), (Some(mute()), None)] {
+        let mut h = asking_beside();
+        h.say("Yes.");
+        for input in before.into_iter().chain([typed("what time is it")]) {
+            h.step(input);
+        }
+        // No speaker takes it, or she is muted.
+        lose(&mut h);
+        if let Some(input) = after {
+            h.step(input);
+        }
+        let line = h.hud_line().map(str::to_owned);
+        assert!(line.as_deref().is_some_and(|line| line.starts_with("It's ")), "{line:?}");
+        assert_eq!(said(&h.step(plays(false))), Vec::<String>::new());
+        assert_eq!(h.hud_line().map(str::to_owned), line);
+    }
+}
+
 const fn plays(playing: bool) -> Input {
     Input::Activity(ActivityEvent::OtherAudio { playing })
 }
@@ -257,6 +281,26 @@ fn go_on_has_her_ask_again_and_listen() {
     assert_eq!((resolved(&effects), heard(&mut h, &effects).as_str()), (None, AGAIN), "too late");
     h.wait(1_000);
     assert!(resolved(&h.say("go on")).is_some());
+}
+
+/// The user says "go on" before the HUD has what no speaker took. So that is what they go on with,
+/// and her question comes with the next one.
+#[test]
+fn go_on_leaves_what_has_just_come_on_the_hud() {
+    let mut h = asked();
+    h.wait(1_000);
+    let (speak, time) = spoken(&h.step(typed("what time is it"))).remove(0);
+    h.step(clause_ready(speak));
+    let effects = h.step(Input::Playback(PlaybackEvent::Stalled));
+    let (timer, at) = timer_set(&effects).expect("the wait for where she stopped has an end");
+    h.step(Input::User(UserInput::SetMute(true)));
+    h.step(typed("go on"));
+    assert_eq!(h.hud_line(), None, "where she stopped is not known yet");
+    h.now_ms = at.0 / 1_000_000;
+    h.step(Input::Timer(timer));
+    assert_eq!(h.hud_line(), Some(time.join(" ").as_str()));
+    h.step(typed("go on"));
+    assert_eq!(h.hud_line(), Some(AGAIN), "the user could read it by then");
 }
 
 #[test]

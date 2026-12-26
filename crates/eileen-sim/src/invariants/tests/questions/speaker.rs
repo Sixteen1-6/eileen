@@ -410,6 +410,40 @@ fn her_question_about_credits_is_said_again_in_other_words() {
     }
 }
 
+/// With nothing else to go on with, "go on" is for her question about paid credits. By then the user
+/// could read what was on the line.
+#[test]
+fn go_on_brings_her_question_about_credits_in_the_place_of_the_line() {
+    let question = "Shall I go on with usage credits?";
+    let go_on = || routed(2, TurnRoute::FastPath, "go_on");
+    let line = |text: &str| shows(Some(text), None);
+    let aloud = |text: &str| [says_text(2, text), shows(None, None)];
+    for (steps, may_go) in [
+        (vec![vec![go_on(), line(question)]], true),
+        (vec![[vec![go_on()], aloud(question).into()].concat()], true),
+        // Neither is anything else, nor is her question without a "go on" or after another step.
+        (vec![vec![go_on(), line("It is noon.")]], false),
+        (vec![[vec![go_on()], aloud("It is noon.").into()].concat()], false),
+        (vec![vec![line(question)]], false),
+        (vec![aloud(question).into()], false),
+        (vec![vec![go_on()], vec![line(question)]], false),
+        // It leaves what it says again itself.
+        (
+            vec![vec![go_on(), line(&format!("rs carry water. {question}"))], vec![line("Hm.")]],
+            false,
+        ),
+    ] {
+        let steps = steps.into_iter().map(|effects| (other(), effects)).collect();
+        judge(cut_off(), &steps, (!may_go).then_some("no speaker took \"rs carry water.\""));
+    }
+    // Before the device has said where she stopped, the line does not have it yet.
+    let mut early = History::asked();
+    assert_eq!(early.step(&answers(turn(1)), vec![says(1)]), Ok(()), "she begins");
+    let over = vec![stopped_reply(1), line(question)];
+    let steps = vec![(LOST, vec![stops_reply(1)]), (other(), vec![go_on()]), (other(), over)];
+    judge(early, &steps, Some("no speaker took \"rs carry water.\""));
+}
+
 /// A device can be back with nothing to say so. Only her voice finds that out.
 #[test]
 fn an_answer_goes_to_her_voice_before_the_line() {
