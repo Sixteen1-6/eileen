@@ -30,6 +30,7 @@ use super::{
 };
 use crate::session::session_files;
 use crate::stream::control::Requests;
+use crate::stream::service::Service;
 use crate::stream::{Init, Line, parse};
 use crate::worker::{ClaudeWorker, first_turn};
 use crate::{DriverError, HarnessConfig, WorkerDriver as _};
@@ -544,7 +545,7 @@ fn session_of(process: Process, secrets: Vec<LiteralGuard>) -> Session {
         id: WorkerSessionId::from_parts(1_700_000_000_000, 21),
         process,
         init: None,
-        failed: None,
+        service: Service::default(),
         requests: Requests::default(),
         modes: Modes::ready(false),
         _secrets: secrets,

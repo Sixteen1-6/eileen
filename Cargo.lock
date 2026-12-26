@@ -1250,6 +1250,7 @@ dependencies = [
  "clap",
  "eileen-contracts",
  "eileen-rt",
+ "eileen-stdx",
  "eileen-supervisor",
  "eileen-trace",
  "insta",

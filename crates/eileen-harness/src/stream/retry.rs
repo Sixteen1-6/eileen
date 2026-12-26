@@ -2,11 +2,11 @@
 //! CLI 2.1.346"):
 //!
 //! - `system/api_retry`: it tries the call again. The shape is the headless documentation's
-//!   ("Handle API retries", read 2026-12-13) until a recorded run confirms it. The drivers do not
-//!   give the contract's event for it yet (`Service`), so nothing shows it: the brain counts the
-//!   line as the CLI being at work.
+//!   ("Handle API retries", read 2026-12-13) until a recorded run confirms it.
 //! - An `assistant` message of its own, marked with the cause: it gave up, and the turn's failed
 //!   `result` follows. The mark is the vendor's Agent SDK's (`SDKAssistantMessageError`).
+//!
+//! The `service` module judges both.
 
 use eileen_contracts::ids::Untrusted;
 use serde_json::Value;
@@ -27,6 +27,8 @@ pub struct ApiRetry {
     pub retry_delay_ms: u64,
     /// The failed attempt's HTTP status, if it got a response.
     pub error_status: Option<u16>,
+    /// Whether the attempt ended because no response came in time (`no_response`).
+    pub no_response: bool,
     /// The documented category.
     pub cause: RetryCause,
 }
@@ -140,6 +142,7 @@ pub(super) fn api_retry(value: &Value) -> Result<Line, &'static str> {
         max_retries: u32::try_from(max_retries).unwrap_or(u32::MAX),
         retry_delay_ms,
         error_status: number("error_status").and_then(|status| u16::try_from(status).ok()),
+        no_response: value.get("no_response").is_some_and(Value::is_object),
         cause: RetryCause::from_name(
             value.get("error").and_then(Value::as_str).unwrap_or("unknown"),
         ),

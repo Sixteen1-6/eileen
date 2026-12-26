@@ -5,16 +5,16 @@
 use std::sync::Arc;
 
 use eileen_contracts::harness::{BrainEvent, BrainSlot, WorkerEvent};
-use eileen_contracts::ids::{TurnId, Untrusted, WallTime};
-use eileen_contracts::jobs::{Cost, PlanUsage};
+use eileen_contracts::ids::{TurnId, Untrusted};
+use eileen_contracts::jobs::Cost;
 use eileen_trace::Redactor;
 use serde_json::{Value, json};
 
 use super::control::{self, CanUseTool, Message};
 use super::{
     ApiRetry, Block, BrainAt, Denial, DenialKind, HookOutcome, Line, MAX_KIND_BYTES,
-    MAX_LINE_BYTES, MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, PlanWindow, PlanWindows, RateLimit,
-    RetryCause, ToolResult, brain_events, parse, worker_events,
+    MAX_LINE_BYTES, MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, RetryCause, ToolResult,
+    brain_events, parse, worker_events,
 };
 
 const EVENTS: &str = include_str!("../../tests/fixtures/wp3-approval/stream-events.json");
@@ -74,6 +74,7 @@ fn kind(line: &Line) -> &'static str {
         Line::TextDelta(_) => "text delta",
         Line::MessageStart => "message start",
         Line::Partial => "partial",
+        Line::PartialEnd => "partial end",
         Line::RateLimit(_) => "rate limit",
         Line::HookStarted(hook) => {
             if hook.event == "PreToolUse" {
@@ -550,71 +551,6 @@ fn an_auth_failure_in_the_result_becomes_auth_failed() {
 }
 
 #[test]
-fn rate_limit_events_become_one_window_each() {
-    let event = |info: Value| json!({ "type": "rate_limit_event", "rate_limit_info": info, "uuid": "u", "session_id": "s" });
-    let five_hour = event(json!({ "status": "allowed_warning", "resetsAt": 1_761_055_200,
-                                  "rateLimitType": "five_hour", "utilization": 0.83 }));
-    let five = RateLimit {
-        window: PlanWindow::FiveHour,
-        pct: Some(83),
-        resets_at: Some(WallTime(1_761_055_200_000_000)),
-    };
-    assert_eq!(parse_value(&five_hour), Line::RateLimit(five), "the five-hour window");
-    let seven_day = event(json!({ "status": "allowed", "resetsAt": 1_761_400_000,
-                                  "rateLimitType": "seven_day", "utilization": 0.4 }));
-    let seven = RateLimit {
-        window: PlanWindow::SevenDay,
-        pct: Some(40),
-        resets_at: Some(WallTime(1_761_400_000_000_000)),
-    };
-    assert_eq!(parse_value(&seven_day), Line::RateLimit(seven), "the seven-day window");
-    let rejected = event(json!({ "status": "rejected", "rateLimitType": "seven_day" }));
-    let Line::RateLimit(full) = parse_value(&rejected) else { panic!("a rate-limit line") };
-    assert_eq!(full.pct, Some(100), "a rejected window is full");
-    for window in ["seven_day_opus", "seven_day_sonnet", "overage", ""] {
-        let other = event(json!({ "status": "allowed_warning", "resetsAt": 1_761_055_200,
-                                  "rateLimitType": window, "utilization": 0.95 }));
-        let kind = format!("rate_limit_event/{window}");
-        assert_eq!(parse_value(&other), Line::Unknown { kind }, "{window:?} is no plan window");
-    }
-    let long = event(json!({ "status": "allowed", "rateLimitType": "w".repeat(500) }));
-    let Line::Unknown { kind } = parse_value(&long) else { panic!("an unknown window") };
-    assert_eq!(kind.len(), "rate_limit_event/".len() + MAX_KIND_BYTES, "its name is cut");
-    assert!(worker_events(Line::RateLimit(five)).is_empty(), "the worker mapping waits");
-    let at = BrainAt { which: BrainSlot::Primary, instance: 3, turn: None };
-    assert!(brain_events(Line::RateLimit(five), at).is_empty(), "and so does the brain's");
-}
-
-#[test]
-fn plan_windows_keep_both_windows_and_the_nearer_reset() {
-    let at = |seconds: i64| WallTime(seconds * 1_000_000);
-    let five =
-        RateLimit { window: PlanWindow::FiveHour, pct: Some(83), resets_at: Some(at(5_000)) };
-    let seven =
-        RateLimit { window: PlanWindow::SevenDay, pct: Some(40), resets_at: Some(at(9_000)) };
-    let mut plan = PlanWindows::default();
-    let usage = |five_hour_pct, seven_day_pct, resets_at| PlanUsage {
-        five_hour_pct,
-        seven_day_pct,
-        resets_at: Some(at(resets_at)),
-        on_credits: None,
-    };
-    assert_eq!(plan.update(five, at(1_000)), usage(Some(83), None, 5_000), "one window");
-    assert_eq!(
-        plan.update(seven, at(1_000)),
-        usage(Some(83), Some(40), 5_000),
-        "a seven-day event keeps the five-hour figure and the nearer reset"
-    );
-    let soon = RateLimit { resets_at: Some(at(2_000)), ..seven };
-    assert_eq!(plan.update(soon, at(1_000)), usage(Some(83), Some(40), 2_000), "the nearer one");
-    assert_eq!(
-        plan.update(seven, at(5_000)),
-        usage(None, Some(40), 9_000),
-        "a window past its reset has started again"
-    );
-}
-
-#[test]
 fn partial_text_reaches_the_brain_and_not_the_worker() {
     let delta = json!({ "type": "stream_event", "session_id": "s", "uuid": "u",
         "event": { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Sure" } } });
@@ -629,8 +565,9 @@ fn partial_text_reaches_the_brain_and_not_the_worker() {
     for (kind, line) in [
         ("message_start", Line::MessageStart),
         ("content_block_start", Line::Partial),
-        ("content_block_stop", Line::Partial),
-        ("message_stop", Line::Partial),
+        ("content_block_stop", Line::PartialEnd),
+        ("message_delta", Line::PartialEnd),
+        ("message_stop", Line::PartialEnd),
     ] {
         let partial = json!({ "type": "stream_event", "event": { "type": kind } });
         assert_eq!(parse_value(&partial), line, "{kind}");
@@ -694,10 +631,11 @@ fn an_api_retry_line_is_typed_and_gives_no_event_of_its_own() {
         max_retries: 10,
         retry_delay_ms: 4000,
         error_status: Some(529),
+        no_response: false,
         cause: RetryCause::Overloaded,
     };
     assert_eq!(parsed, Line::ApiRetry(expected), "every field read");
-    assert!(worker_events(parsed.clone()).is_empty(), "no worker event until WP3 proposes one");
+    assert!(worker_events(parsed.clone()).is_empty(), "the driver tells of it (`service`)");
     let at =
         BrainAt { which: BrainSlot::Primary, instance: 1, turn: Some(TurnId::from_parts(1, 1)) };
     assert!(brain_events(parsed, at).is_empty(), "nor a brain event");

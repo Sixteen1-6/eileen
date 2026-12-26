@@ -17,6 +17,7 @@
 
 use eileen_contracts::harness::AccountProblem;
 
+use super::service::names_a_limit;
 use super::{CallFailed, RetryCause, TurnResult};
 
 /// Words of a missing sign-in, as the subscription-harnesses report saw them change by CLI version
@@ -26,10 +27,6 @@ const WORDS: [&str; 3] = ["not logged in", "failed to authenticate", "authentica
 
 /// What the CLI tells the user to do about one in most of its wordings.
 const RUN_LOGIN: &str = "run /login";
-
-/// How the CLI's words for a usage limit begin ("You've hit your session limit"), whichever
-/// apostrophe they have.
-const LIMIT: &str = "ve hit your ";
 
 /// Whether an errored turn failed for want of a sign-in: `cause` is the one marked on the CLI's
 /// message before the `result`, `status` the HTTP status of the failed call and `words` the CLI's.
@@ -41,7 +38,7 @@ pub(super) fn missing(cause: Option<&RetryCause>, status: Option<u16>, words: &s
         Some(RetryCause::AuthenticationFailed) => !refused,
         None | Some(RetryCause::InvalidRequest | RetryCause::Unknown | RetryCause::Other(_)) => {
             let says_so = told || WORDS.iter().any(|known| words.contains(known));
-            let limit = status == Some(429) || words.contains(LIMIT);
+            let limit = status == Some(429) || names_a_limit(&words);
             status == Some(401) || (says_so && !refused && !limit)
         }
         Some(

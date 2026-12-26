@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use eileen_contracts::harness::{BrainEvent, BrainExit, BrainSlot, Effort, EnvPolicy, SessionSpec};
+use eileen_contracts::harness::{
+    BrainEvent, BrainExit, BrainSlot, Effort, EnvPolicy, FailedCall, ServiceProblem, SessionSpec,
+};
 use eileen_contracts::ids::TurnId;
 use eileen_contracts::jobs::{JobKind, Route, Toolset};
 use eileen_harness::session::HostEnv;
@@ -25,10 +27,11 @@ const HANG: Duration = Duration::from_secs(20);
 /// The readiness deadline of the test whose stub never gets ready: a real wait, as in `it::worker`.
 const SHORT_DEADLINE: Duration = Duration::from_secs(1);
 const SLOT: BrainSlot = BrainSlot::Spare;
-const INSTANCE: u32 = 17;
-const TURN_ONE: TurnId = TurnId::from_parts(1, 1);
-const TURN_TWO: TurnId = TurnId::from_parts(1, 2);
-const TURNS: &str = include_str!("../../../../tests/harness-scripts/brain-two-turns.ndjson");
+pub(super) const INSTANCE: u32 = 17;
+pub(super) const TURN_ONE: TurnId = TurnId::from_parts(1, 1);
+pub(super) const TURN_TWO: TurnId = TurnId::from_parts(1, 2);
+pub(super) const TURNS: &str =
+    include_str!("../../../../tests/harness-scripts/brain-two-turns.ndjson");
 
 fn brain(dir: &Path, lines: &str) -> (AnyBrain, SessionSpec) {
     brain_running(dir, lines, PathBuf::from(env!("CARGO_BIN_EXE_eileen-stub-harness")), HANG)
@@ -71,11 +74,11 @@ fn brain_running(
     (brain_for(Route::CLAUDE, &cfg).unwrap(), spec)
 }
 
-async fn next(brain: &mut AnyBrain) -> Option<BrainEvent> {
+pub(super) async fn next(brain: &mut AnyBrain) -> Option<BrainEvent> {
     timeout(HANG, brain.next_event()).await.expect("the brain hung")
 }
 
-async fn ready(dir: &Path, lines: &str) -> AnyBrain {
+pub(super) async fn ready(dir: &Path, lines: &str) -> AnyBrain {
     let (mut brain, spec) = brain(dir, lines);
     let model = spec.model.clone();
     let redactor = Arc::new(Redactor::new());
@@ -88,7 +91,7 @@ async fn ready(dir: &Path, lines: &str) -> AnyBrain {
     brain
 }
 
-async fn prompt(brain: &mut AnyBrain, turn: TurnId, question: &str) {
+pub(super) async fn prompt(brain: &mut AnyBrain, turn: TurnId, question: &str) {
     brain.turn(turn, question.to_owned()).await.unwrap();
     assert_eq!(
         brain.turn(TurnId::from_parts(1, 3), "another question".to_owned()).await,
@@ -97,7 +100,7 @@ async fn prompt(brain: &mut AnyBrain, turn: TurnId, question: &str) {
     );
 }
 
-async fn delta(brain: &mut AnyBrain, turn: TurnId, expected: &str) {
+pub(super) async fn delta(brain: &mut AnyBrain, turn: TurnId, expected: &str) {
     let event = next(brain).await;
     assert!(
         matches!(&event, Some(BrainEvent::TextDelta { instance: INSTANCE, turn: id, text })
@@ -107,7 +110,7 @@ async fn delta(brain: &mut AnyBrain, turn: TurnId, expected: &str) {
 }
 
 /// The rest of an answer, word by word, and the end of its text.
-async fn finish_answer(brain: &mut AnyBrain, turn: TurnId, deltas: &[&str]) {
+pub(super) async fn finish_answer(brain: &mut AnyBrain, turn: TurnId, deltas: &[&str]) {
     for expected in deltas {
         delta(brain, turn, expected).await;
     }
@@ -285,13 +288,13 @@ async fn only_outstanding_eileen_tools_pause_the_silence_deadline() {
 }
 
 /// Text that comes word by word.
-fn streamed(text: &str) -> Value {
+pub(super) fn streamed(text: &str) -> Value {
     json!({"type":"stream_event","event":{"type":"content_block_delta","index":0,
         "delta":{"type":"text_delta","text":text}}})
 }
 
 /// The start or the end of something in a message that streams.
-fn partial(kind: &str) -> Value {
+pub(super) fn partial(kind: &str) -> Value {
     json!({"type":"stream_event","event":{"type":kind}})
 }
 
@@ -513,6 +516,13 @@ fn a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one() {
         let ((), logs) = with_logs(async {
             let mut brain = ready(&dir, &failed_turn(TURNS, init_first, cause, text)).await;
             brain.turn(TURN_ONE, "What time is it?".to_owned()).await.unwrap();
+            let busy =
+                FailedCall { problem: ServiceProblem::Busy, retry_in_ms: None, starts_over: false };
+            let (instance, turn, failed) = (INSTANCE, TURN_ONE, Some(busy));
+            assert_eq!(
+                next(&mut brain).await,
+                Some(BrainEvent::Service { instance, turn, failed })
+            );
             if init_first {
                 let end = next(&mut brain).await;
                 assert!(
