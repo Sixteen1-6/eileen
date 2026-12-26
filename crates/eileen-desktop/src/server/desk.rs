@@ -306,16 +306,21 @@ impl Desk {
         Ok(windows)
     }
 
-    /// The windows with Eileen's numbers of the screens. A minimized one has none, because its frame
-    /// can be anywhere.
     fn numbered(&self, mut windows: Vec<WindowInfo>) -> Listing {
+        let monitors = self.note_screens(&mut windows);
+        Listing { windows, monitors }
+    }
+
+    /// Gives the windows Eileen's numbers of the screens that they are on. A minimized one has none,
+    /// because its frame can be anywhere.
+    pub(super) fn note_screens(&self, windows: &mut [WindowInfo]) -> Result<Vec<Monitor>, Gap> {
         let monitors = self.monitors().map_err(Gap::from);
         let known = monitors.as_deref().unwrap_or_default();
-        for window in &mut windows {
+        for window in windows {
             let screen = monitor_of(window.frame_rect, known);
             window.monitor_ordinal = screen.filter(|_| !window.is_minimized);
         }
-        Listing { windows, monitors }
+        monitors
     }
 
     fn monitors(&self) -> Result<Vec<Monitor>, PlatformError> {

@@ -10,13 +10,15 @@ use eileen_contracts::desktop::{
 };
 use eileen_contracts::tools::ResultBudget;
 use eileen_contracts::tools::brain::Detail;
-use eileen_contracts::tools::desktop::SelectionOutput;
+use eileen_contracts::tools::desktop::{SelectionOutput, SnapshotId, WaitMatch};
 
+use super::Failure;
 use super::desk::Look;
 use crate::selection::MAX_SELECTION_CHARS;
 use crate::specs::BUDGET;
 use crate::state::Field;
 use crate::tree::{LONGEST_WORD, quoted, quoted_whole, word};
+use crate::wait::Doubt;
 
 /// The longest title and element name in a line, in characters.
 const SHORT: usize = 120;
@@ -120,6 +122,54 @@ pub(super) fn windows(windows: &[WindowInfo], minimized: usize, are_screens_know
         add_windows(&mut text, windows, true);
     }
     text
+}
+
+/// Which of the conditions of a wait holds, and what it found. What the first look shows can be old.
+pub(super) fn happened(condition: u8, found: &WaitMatch, at_first: bool) -> String {
+    let what = match found {
+        WaitMatch::Window(window) => Line { window, with_place: true }.to_string(),
+        WaitMatch::WindowClosed { hwnd } if at_first => format!("no window has the hwnd {hwnd}"),
+        WaitMatch::WindowClosed { hwnd } => format!("hwnd {hwnd} is closed"),
+        WaitMatch::Element(_) => "the element is there".to_owned(),
+        WaitMatch::ElementGone { was_there: true, .. } => {
+            "the element was there and is gone".to_owned()
+        }
+        WaitMatch::ElementGone { was_there: false, .. } => {
+            "the element is not there, and was not there during the wait".to_owned()
+        }
+    };
+    let holds = if at_first { "held at the first look already" } else { "holds" };
+    format!("conditions[{condition}] {holds}: {what}\n")
+}
+
+/// That the time of a wait is up, with what nobody could tell by then: `failed` names the looks
+/// that brought nothing at last, and why.
+pub(super) fn nothing_happened(
+    timeout_ms: u32,
+    doubts: &[(u8, Doubt)],
+    failed: &[(&str, &Failure)],
+) -> String {
+    let is_unread = |(_, doubt): &(u8, Doubt)| *doubt == Doubt::Unread;
+    let is_known = failed.is_empty() && !doubts.iter().any(is_unread);
+    let what = if is_known { "none of it happened" } else { "no look showed any of it" };
+    let mut lines = vec![format!("{timeout_ms} ms passed, and {what}.")];
+    lines.extend(doubts.iter().map(|(at, doubt)| match doubt {
+        Doubt::Unread => {
+            format!("conditions[{at}] may hold all the same: the window holds more than was read.")
+        }
+        Doubt::NoWindow(hwnd) => {
+            format!("conditions[{at}] cannot hold any more: no window has the hwnd {hwnd}.")
+        }
+    }));
+    lines.extend(
+        failed.iter().map(|(look, why)| format!("The last {look} failed: {}.", why.told())),
+    );
+    lines.join("\n") + "\n"
+}
+
+/// Under which number the last read of a wait is kept.
+pub(super) fn kept(hwnd: i64, id: SnapshotId) -> String {
+    format!("snapshot_id {id} is the last read of hwnd {hwnd}.\n")
 }
 
 /// What a look found, with its number.

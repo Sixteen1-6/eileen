@@ -7,7 +7,7 @@ use eileen_contracts::tools::desktop::{DesktopTree, SnapshotId};
 use eileen_platform::{ElementHandle, ElementNode, ElementTree};
 use proptest::prelude::*;
 
-use super::{Answer, BUDGET, MAX_READ, TreeError, answer, cut, read_limits, word};
+use super::{Answer, BUDGET, MAX_READ, TreeError, answer, cut, excerpt, read_limits, word};
 
 const ID: SnapshotId = SnapshotId(41);
 
@@ -535,6 +535,28 @@ fn a_read_takes_more_than_an_answer_lists_and_a_part_needs_its_snapshot() {
     let missing = DesktopTree { subtree: Some(12), ..call() };
     let missing = answer(ID, &calculator(), &missing);
     assert_eq!(missing, Err(TreeError::UnknownElement { id: ID, index: 12 }));
+}
+
+#[test]
+fn an_element_in_the_answer_of_another_tool_names_the_call_for_the_rest_of_it() {
+    let pad = |most| excerpt((7, ID), &calculator(), 6, most);
+    let whole = "snapshot_id 41\n\
+                 6 Group \"Number pad\" #NumberPad @64,-17 9x6\n \
+                 7 Button \"Five\" #num5Button click @74,-17 9x6\n \
+                 9 Button #decimalSeparatorButton click @94,-17 9x6\n";
+    assert_eq!(pad(3), Ok(whole.to_owned()), "all of it, so nothing is said of a rest");
+    let first = "snapshot_id 41\n\
+                 6 Group \"Number pad\" #NumberPad @64,-17 9x6 (1 more)\n \
+                 7 Button \"Five\" #num5Button click @74,-17 9x6\n\
+                 1 more elements in it are not listed. Call desktop_tree with hwnd 7, snapshot_id \
+                 41 and subtree 6 for them.\n";
+    assert_eq!(pad(2), Ok(first.to_owned()), "two of three");
+    let unknown = excerpt((7, ID), &calculator(), 12, 3);
+    assert_eq!(
+        unknown,
+        Err(TreeError::UnknownElement { id: ID, index: 12 }),
+        "the read has 0 to 11"
+    );
 }
 
 #[test]
