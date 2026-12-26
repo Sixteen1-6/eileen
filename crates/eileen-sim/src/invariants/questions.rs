@@ -554,11 +554,14 @@ impl QuestionWatch {
 
     /// `clauses` go to her voice, for `ctx`.
     fn speaks(&mut self, ctx: TraceCtx, speak: SpeakId, clauses: &[String]) {
+        let words = clauses.join(" ");
+        if self.step.goes_on {
+            self.speaker.goes_on_with(&words);
+        }
         self.speaker.says(speak, ctx, clauses);
         if !clauses.iter().any(|clause| says_something(clause)) {
             return;
         }
-        let words = clauses.join(" ");
         let mut wrong = None;
         for asked in self.questions().filter(|asked| ctx.turn == Some(asked.turn)) {
             asked.said.extend([words.as_str(), " "]);

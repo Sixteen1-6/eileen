@@ -232,9 +232,11 @@ impl Credits {
     }
 
     /// A yes from here on can be to what she says now, so she listens no longer for one to her
-    /// question.
+    /// question, nor asks it again for one that was dropped.
     pub(crate) fn says_something_else(&mut self, now: MonoTime) {
-        if let Some((_, closes)) = self.open.as_mut().and_then(|open| open.voice.as_mut()) {
+        let Some(open) = &mut self.open else { return };
+        open.dropped = None;
+        if let Some((_, closes)) = &mut open.voice {
             *closes = now.min(*closes);
         }
     }
@@ -592,10 +594,11 @@ impl Core {
     }
 
     /// The user may have paused what played to answer her, and the news of that comes a moment after:
-    /// she asks again after a yes or a no that was dropped just before.
+    /// she asks again after a yes or a no that was dropped just before. While she may not speak the
+    /// HUD's line can have something newer, and nobody can answer her aloud.
     pub(crate) fn answers_can_count(&mut self, cx: &mut Cx<'_>) {
         let dropped = self.credits.open.as_mut().and_then(|open| open.dropped.take());
-        if let Some((turn, at)) = dropped
+        if let Some((turn, at)) = dropped.filter(|_| self.can_speak())
             && cx.now.0.saturating_sub(at.0) < DROPPED_NS
         {
             self.ask_again_aloud(cx, turn, false);
