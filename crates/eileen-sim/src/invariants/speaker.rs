@@ -153,6 +153,11 @@ impl Speaker {
         self.unheard.take_if(|unheard| unheard.turn != Some(turn));
     }
 
+    /// The brain gives the answer to `turn` anew, which takes the place of what is left of it.
+    pub(super) fn starts_over(&mut self, turn: TurnId) {
+        self.unheard.take_if(|unheard| unheard.turn == Some(turn));
+    }
+
     /// The brain takes back what it wrote for `turn`.
     pub(super) fn takes_back(&mut self, turn: TurnId) {
         self.unheard.take_if(|unheard| unheard.turn == Some(turn));

@@ -1,6 +1,7 @@
-//! The fast path's "what time is it" (BUILD.md section 2.4): the local time of the turn, from
-//! its wall-clock instant and the PC's offsets from UTC, which the runtime read from the time
-//! zone's rules at start ([`LocalTime`], section 3.3.3). The core reads no clock of its own.
+//! The times Eileen says, in the user's own time: the fast path's "what time is it" (BUILD.md
+//! section 2.4), and when a limit of the plan resets (section 2.3). Both come from a wall-clock
+//! instant and the PC's offsets from UTC, which the runtime read from the time zone's rules at
+//! start ([`LocalTime`], section 3.3.3). The core reads no clock of its own.
 
 use eileen_contracts::ids::{Date, WallTime};
 
@@ -8,6 +9,22 @@ use eileen_contracts::ids::{Date, WallTime};
 const MICROS_PER_MINUTE: i64 = 60_000_000;
 /// Minutes in a day.
 const MINUTES_PER_DAY: i64 = 1_440;
+const WEEKDAYS: [&str; 7] =
+    ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
 
 /// The PC's local time (section 3.3.3), which the fast path's "what time is it" speaks. The
 /// runtime fills it at start from the time zone's rules for the current year and the next, so
@@ -64,8 +81,37 @@ pub(crate) fn local_day(at: WallTime, local: &LocalTime) -> Date {
 
 /// The spoken answer for `at` in `local`'s time: "It's 3:05 pm."
 pub(crate) fn spoken_time(at: WallTime, local: &LocalTime) -> String {
-    let shown = shown(at, local).0;
-    let minute_of_day = shown.div_euclid(MICROS_PER_MINUTE).rem_euclid(MINUTES_PER_DAY);
+    let (_, minute_of_day) = day_and_minute(at, local);
+    format!("It's {}.", twelve_hour(minute_of_day))
+}
+
+/// When something is over that ends at `at`, as said at `now`: "3:45 pm", with its day when that is
+/// not today. A minute that has begun by then counts, or the user would come back too early.
+pub(crate) fn spoken_end(at: WallTime, now: WallTime, local: &LocalTime) -> String {
+    let whole = WallTime(at.0.saturating_add(MICROS_PER_MINUTE - 1));
+    let (day, minute_of_day) = day_and_minute(whole, local);
+    let (today, _) = day_and_minute(now, local);
+    let time = twelve_hour(minute_of_day);
+    match day.saturating_sub(today) {
+        ..=0 => time,
+        1 => format!("tomorrow at {time}"),
+        // 1970-01-01 was a Thursday.
+        2..=6 => format!("{} at {time}", nth(&WEEKDAYS, day.saturating_add(3).rem_euclid(7))),
+        _ => {
+            let Date { m, d, .. } = Date::from_days_since_epoch(day);
+            format!("{} {d} at {time}", nth(&MONTHS, i64::from(m) - 1))
+        }
+    }
+}
+
+/// The day of `at` in `local`'s time, counted from 1970-01-01, and the minute of that day.
+fn day_and_minute(at: WallTime, local: &LocalTime) -> (i64, i64) {
+    let minutes = shown(at, local).0.div_euclid(MICROS_PER_MINUTE);
+    (minutes.div_euclid(MINUTES_PER_DAY), minutes.rem_euclid(MINUTES_PER_DAY))
+}
+
+/// "3:05 pm" for the 905th minute of a day.
+fn twelve_hour(minute_of_day: i64) -> String {
     let (hour, minute) = (minute_of_day / 60, minute_of_day % 60);
     let (hour, half) = match hour {
         0 => (12, "am"),
@@ -73,14 +119,19 @@ pub(crate) fn spoken_time(at: WallTime, local: &LocalTime) -> String {
         12 => (12, "pm"),
         _ => (hour - 12, "pm"),
     };
-    format!("It's {hour}:{minute:02} {half}.")
+    format!("{hour}:{minute:02} {half}")
+}
+
+/// The name at `index`, which is always one of `names`'.
+fn nth(names: &[&'static str], index: i64) -> &'static str {
+    usize::try_from(index).ok().and_then(|index| names.get(index)).copied().unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use eileen_contracts::ids::WallTime;
 
-    use super::{LocalOffset, LocalTime, spoken_time};
+    use super::{LocalOffset, LocalTime, spoken_end, spoken_time};
 
     /// 2026-01-01T00:00:00Z in microseconds.
     const MIDNIGHT_UTC: i64 = 1_767_225_600_000_000;
@@ -121,6 +172,39 @@ mod tests {
             "It's 5:30 am.",
             "UTC+5:30"
         );
+    }
+
+    /// 2026-01-01 was a Thursday.
+    #[test]
+    fn an_end_is_said_with_its_day_when_that_is_not_today() {
+        let now = MIDNIGHT_UTC + 20 * HOUR;
+        let said = |at: i64| spoken_end(WallTime(at), WallTime(now), &LocalTime::fixed(-300));
+        for (at, words) in [
+            (now + 45 * MINUTE, "3:45 pm"),
+            (now + 45 * MINUTE - 1, "3:45 pm"),
+            (now + 45 * MINUTE + 1, "3:46 pm"),
+            (MIDNIGHT_UTC + 29 * HOUR - MINUTE, "11:59 pm"),
+            (MIDNIGHT_UTC + 29 * HOUR - 1, "tomorrow at 12:00 am"),
+            (MIDNIGHT_UTC + 52 * HOUR, "tomorrow at 11:00 pm"),
+            (MIDNIGHT_UTC + 53 * HOUR, "Saturday at 12:00 am"),
+            (now + 4 * DAY, "Monday at 3:00 pm"),
+            (now + 6 * DAY, "Wednesday at 3:00 pm"),
+            (now + 7 * DAY, "January 8 at 3:00 pm"),
+            (now + 364 * DAY, "December 31 at 3:00 pm"),
+        ] {
+            assert_eq!(said(at), words);
+        }
+    }
+
+    /// The day is that of each instant's own offset: the clock goes back between the two.
+    #[test]
+    fn an_end_after_a_daylight_saving_change_has_the_hour_of_its_own_day() {
+        let local = new_york([(DST_BEGINS, -240), (DST_ENDS, -300)]);
+        let now = WallTime(DST_ENDS - 8 * HOUR);
+        assert_eq!(spoken_time(now, &local), "It's 6:00 pm.", "the evening before");
+        assert_eq!(spoken_end(WallTime(DST_ENDS + 11 * HOUR), now, &local), "tomorrow at 12:00 pm");
+        let late = WallTime(DST_ENDS + 22 * HOUR + 30 * MINUTE);
+        assert_eq!(spoken_end(late, now, &local), "tomorrow at 11:30 pm", "a day of 25 hours");
     }
 
     #[test]

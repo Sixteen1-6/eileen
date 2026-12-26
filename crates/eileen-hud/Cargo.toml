@@ -44,5 +44,9 @@ insta.workspace = true
 # What the core, the user and the windows do to the process, in any order.
 proptest.workspace = true
 
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dev-dependencies]
+# The text engine and the painting, for the layout's samples.
+eileen-hud-mac = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true
