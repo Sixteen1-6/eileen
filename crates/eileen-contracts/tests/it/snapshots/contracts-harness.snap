@@ -586,7 +586,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           ]
         },
         "starts_over": {
-          "description": "Whether what came of the answer counts for nothing: the next try gives all of it anew.",
+          "description": "Whether the text since the turn's last tool call counts for nothing: all of it comes anew.",
           "type": "boolean"
         }
       },

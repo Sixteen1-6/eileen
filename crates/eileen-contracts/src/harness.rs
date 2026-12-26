@@ -152,7 +152,7 @@ pub struct FailedCall {
     pub problem: ServiceProblem,
     /// How long the CLI waits before it tries again, or `None` when it gave up.
     pub retry_in_ms: Option<u32>,
-    /// Whether what came of the answer counts for nothing: the next try gives all of it anew.
+    /// Whether the text since the turn's last tool call counts for nothing: all of it comes anew.
     pub starts_over: bool,
 }
 
