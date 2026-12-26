@@ -157,6 +157,7 @@ impl Service {
     /// Something of an answer came, so the call before it, if any failed, is over.
     fn gets_through(&mut self) -> Option<News> {
         self.given_up = None;
+        self.plan.got_through();
         self.failing.take().map(|_| News(None))
     }
 
@@ -221,7 +222,8 @@ impl Service {
             Some(RetryCause::Overloaded | RetryCause::ServerError) => Some(ServiceProblem::Busy),
             None | Some(RetryCause::Unknown | RetryCause::Other(_)) => match status {
                 Some(429) => Some(refused()),
-                Some(500..) => Some(ServiceProblem::Busy),
+                // The vendor's own libraries try 408 and 409 again as they do 500 and above.
+                Some(408 | 409 | 500..) => Some(ServiceProblem::Busy),
                 Some(_) | None => named.map(|_| refused()),
             },
             Some(
@@ -309,7 +311,9 @@ mod tests {
     fn a_call_that_is_tried_again_failed_for_its_mark_or_its_status() {
         for (cause, status, problem) in [
             (RetryCause::Unknown, None, Some(UNREACHABLE)),
-            (RetryCause::Unknown, Some(408), None),
+            (RetryCause::Unknown, Some(408), Some(BUSY)),
+            (RetryCause::Unknown, Some(409), Some(BUSY)),
+            (RetryCause::Unknown, Some(413), None),
             (RetryCause::Unknown, Some(429), Some(BUSY)),
             (RetryCause::Unknown, Some(502), Some(BUSY)),
             (RetryCause::Overloaded, None, Some(BUSY)),
@@ -441,6 +445,10 @@ mod tests {
         assert_eq!(news, Ok(told(shared, None)), "the windows say more than the words");
         let news = service.on_line(&refused, WallTime(2_000));
         assert_eq!(news, told(Some(BUSY), Some(500)), "a burst, once they have reset");
+        service.on_line(&full(PlanWindow::OneModel), NOW);
+        service.on_line(&Line::MessageStart, NOW);
+        let news = service.on_line(&refused, NOW);
+        assert_eq!(news, told(Some(BUSY), Some(500)), "nor does one that let a call through");
     }
 
     #[test]

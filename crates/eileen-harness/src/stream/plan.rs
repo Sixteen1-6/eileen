@@ -4,7 +4,7 @@
 
 use eileen_contracts::harness::ServiceProblem;
 use eileen_contracts::ids::WallTime;
-use eileen_contracts::jobs::PlanUsage;
+use eileen_contracts::jobs::{PaidCredits, PlanUsage};
 use serde_json::Value;
 
 use super::{Line, MAX_KIND_BYTES, cut, str_at};
@@ -53,7 +53,7 @@ impl PlanWindows {
     /// so its old percent and reset are left out until an event reports it again.
     pub fn update(&mut self, limit: RateLimit, now: WallTime) -> PlanUsage {
         self.note(limit);
-        let [five_hour, seven_day, one_model] = self.current(now);
+        let [five_hour, seven_day, _] = self.current(now);
         PlanUsage {
             five_hour_pct: five_hour.and_then(|window| window.pct),
             seven_day_pct: seven_day.and_then(|window| window.pct),
@@ -61,10 +61,9 @@ impl PlanWindows {
                 .into_iter()
                 .filter_map(|window| window?.resets_at)
                 .min(),
-            on_credits: [five_hour, seven_day, one_model]
-                .into_iter()
-                .flatten()
-                .any(|window| window.on_credits),
+            on_credits: self
+                .last_reset(now, |window| window.on_credits)
+                .map(|(model_only, resets_at)| PaidCredits { model_only, resets_at }),
         }
     }
 
@@ -77,19 +76,38 @@ impl PlanWindows {
         }
     }
 
-    /// The limit that refuses calls at `now`, if one does. None passes before the last of the
-    /// windows that refuse it resets, so the time is that one's, and there is none when any of them
-    /// came without its own.
+    /// A call got through, so no window refuses this session's calls any more. The CLI does not say
+    /// so of a window that counts one model alone, after it went on with another model.
+    pub(super) fn got_through(&mut self) {
+        for window in [&mut self.five_hour, &mut self.seven_day, &mut self.one_model] {
+            if let Some(window) = window {
+                window.rejected = false;
+            }
+        }
+    }
+
+    /// The limit that refuses calls at `now`, if one does.
     pub(super) fn used_up(&self, now: WallTime) -> Option<ServiceProblem> {
+        self.last_reset(now, |window| window.rejected && !window.on_credits)
+            .map(|(model_only, resets_at)| ServiceProblem::LimitReached { model_only, resets_at })
+    }
+
+    /// What holds until every window that `holds` for at `now` has reset: whether they all count
+    /// one model alone, and when the last of them resets, which nobody knows when any of them came
+    /// without its time.
+    fn last_reset(
+        &self,
+        now: WallTime,
+        holds: impl Fn(&RateLimit) -> bool,
+    ) -> Option<(bool, Option<WallTime>)> {
         self.current(now)
             .into_iter()
             .flatten()
-            .filter(|window| window.rejected && !window.on_credits)
+            .filter(holds)
             .map(|window| (window.window == PlanWindow::OneModel, window.resets_at))
             .reduce(|(one_model, last), (also, resets_at)| {
                 (one_model && also, last.zip(resets_at).map(|(last, next)| last.max(next)))
             })
-            .map(|(model_only, resets_at)| ServiceProblem::LimitReached { model_only, resets_at })
     }
 
     /// Each window as it stands at `now`: none once it has started again.
@@ -144,7 +162,7 @@ fn percent(fraction: f64) -> Option<u8> {
 mod tests {
     use eileen_contracts::harness::{BrainSlot, ServiceProblem};
     use eileen_contracts::ids::{TurnId, WallTime};
-    use eileen_contracts::jobs::PlanUsage;
+    use eileen_contracts::jobs::{PaidCredits, PlanUsage};
     use eileen_trace::Redactor;
     use serde_json::{Value, json};
 
@@ -238,7 +256,7 @@ mod tests {
             five_hour_pct,
             seven_day_pct,
             resets_at: Some(at(resets_at)),
-            on_credits: false,
+            on_credits: None,
         };
         assert_eq!(plan.update(five, at(1_000)), usage(Some(83), None, 5_000), "one window");
         assert_eq!(
@@ -258,9 +276,19 @@ mod tests {
             "a window past its reset has started again"
         );
         let paid = RateLimit { on_credits: true, ..open(PlanWindow::OneModel, 100, 7_000) };
-        let on_credits = PlanUsage { on_credits: true, ..usage(None, Some(40), 9_000) };
-        assert_eq!(plan.update(paid, at(6_000)), on_credits, "for one model's calls, too");
-        assert_eq!(plan.update(seven, at(7_000)), usage(None, Some(40), 9_000), "until its reset");
+        let paid_until = |model_only, resets_at| PlanUsage {
+            on_credits: Some(PaidCredits { model_only, resets_at: Some(at(resets_at)) }),
+            ..usage(None, Some(40), 9_000)
+        };
+        assert_eq!(plan.update(paid, at(6_000)), paid_until(true, 7_000), "one model's calls");
+        let also_paid = RateLimit { on_credits: true, ..seven };
+        assert_eq!(
+            plan.update(also_paid, at(6_000)),
+            paid_until(false, 9_000),
+            "every model's, until the last of the two resets"
+        );
+        assert_eq!(plan.update(paid, at(7_000)), paid_until(false, 9_000), "the one has reset");
+        assert_eq!(plan.update(seven, at(7_000)), usage(None, Some(40), 9_000), "none is paid for");
     }
 
     #[test]

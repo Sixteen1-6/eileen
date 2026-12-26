@@ -95,6 +95,8 @@ struct Turn {
     awaiting_init: bool,
     /// The newest attempt of the CLI's to repeat the last call, until a call gets through.
     last_retry: u32,
+    /// Whether the core was told that this turn's calls fail, so it ends the question in time.
+    failing: bool,
     /// Its text as far as it came word by word, to end it and to add what did not.
     streamed: Streamed,
     /// Whether it was told to stop, so that nobody waits for its calls any more.
@@ -109,6 +111,7 @@ impl Turn {
             calls: BTreeMap::new(),
             awaiting_init: true,
             last_retry: 0,
+            failing: false,
             streamed: Streamed::default(),
             interrupted: false,
         }
@@ -128,11 +131,12 @@ impl Turn {
             | Line::Malformed { .. } => return,
             Line::Init(_) => self.awaiting_init = false,
             // A retry counts as work only while its attempt rises within the CLI's own limit,
-            // so the CLI's retries, not a repeated or replayed line, bound how long it lasts. In an
-            // interrupted turn it counts as none: the next question waits for that turn's end.
+            // so the CLI's retries, not a repeated or replayed line, bound how long it lasts. It
+            // counts as none in an interrupted turn, whose end the next question waits for, or when
+            // the core knows of no failed call: nothing else would end that question for minutes.
             Line::ApiRetry(retry) => {
                 let rises = retry.attempt > self.last_retry && retry.attempt <= retry.max_retries;
-                if self.interrupted || !rises {
+                if self.interrupted || !self.failing || !rises {
                     return;
                 }
                 self.last_retry = retry.attempt;
@@ -306,6 +310,7 @@ impl ClaudeBrain {
                 Output::Service(News(failed)) => {
                     // Between turns the user waits for none of its calls.
                     if let Some(turn) = &mut active.turn {
+                        turn.failing = failed.is_some();
                         if failed.is_some_and(|call| call.starts_over) {
                             turn.streamed = Streamed::default();
                         }
@@ -761,7 +766,7 @@ pub(crate) mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_retry_line_restarts_the_silence_interval() {
-        let mut turn = Turn::new(TurnId::from_parts(1, 1));
+        let mut turn = Turn { failing: true, ..Turn::new(TurnId::from_parts(1, 1)) };
         let line = parse(
             br#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":2000,"error_status":429,"error":"rate_limit"}"#,
             &Redactor::new(),
@@ -790,6 +795,20 @@ pub(crate) mod tests {
         assert_eq!(turn.until, next_call, "a call after one that got through has its own tries");
     }
 
+    /// The core ends a question whose calls fail in seconds, but only when it was told so.
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_line_the_core_was_not_told_of_is_no_progress() {
+        let mut turn = Turn::new(TurnId::from_parts(1, 1));
+        let until = turn.until;
+        let retry = parse(
+            br#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":500,"error_status":400,"error":"invalid_request"}"#,
+            &Redactor::new(),
+        );
+        advance(Duration::from_secs(20)).await;
+        turn.progress(&retry, Duration::from_secs(150));
+        assert_eq!(turn.until, until);
+    }
+
     /// The next question waits until the turn has ended, so a CLI that goes on with its tries in
     /// spite of the interrupt is ended like one that says nothing.
     #[tokio::test(start_paused = true)]
@@ -797,7 +816,8 @@ pub(crate) mod tests {
         let AnyBrain::Claude(mut brain) = brain_on(ClaudeSession::new()) else {
             return;
         };
-        let turn = Turn { awaiting_init: false, ..Turn::new(TurnId::from_parts(1, 1)) };
+        let turn = Turn::new(TurnId::from_parts(1, 1));
+        let turn = Turn { awaiting_init: false, failing: true, ..turn };
         let until = turn.until;
         brain.active.as_mut().unwrap().turn = Some(turn);
         let sent = brain.interrupt().await;
