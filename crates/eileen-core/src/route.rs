@@ -23,9 +23,9 @@ use eileen_contracts::tools::brain::JobRef;
 
 use crate::addressee::{self, Called, Decision, Facts, GoesOn, Stripped};
 use crate::control::cancel_by;
-use crate::speech::{AfterStop, Cut, Owner};
+use crate::speech::{AfterStop, Cut, LastSpoken, Owner};
 use crate::turn::Verdict;
-use crate::{Core, Cx, LastSpoken, clock, turn_ctx};
+use crate::{Core, Cx, clock, turn_ctx};
 
 /// What Eileen says to a safety or control command the minimal core does not run yet.
 const NOT_BUILT: &str = "I can't do that yet.";

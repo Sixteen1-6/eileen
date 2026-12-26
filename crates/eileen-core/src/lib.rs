@@ -261,7 +261,7 @@ use crate::life::SpeechLife;
 use crate::mute::MuteEpoch;
 use crate::route::Handled;
 use crate::spans::Spans;
-use crate::speech::{AfterStop, Cut};
+use crate::speech::{AfterStop, Cut, LastSpoken};
 use crate::turn::Turns;
 
 /// The ports the core calls inside [`Core::step`] (section 3.3.15).
@@ -424,16 +424,6 @@ struct Current {
     job: Option<JobId>,
     /// A mute, a call or a lost device stopped this reply, so its unheard part belongs on the HUD.
     show_rest: bool,
-}
-
-/// What Eileen last said, for the follow-up feature.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct LastSpoken {
-    at: MonoTime,
-    /// What was heard of it.
-    heard: String,
-    words: Vec<String>,
-    job: Option<JobId>,
 }
 
 /// The core: every decision Eileen makes, as one state machine.

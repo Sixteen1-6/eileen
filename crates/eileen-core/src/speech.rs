@@ -13,7 +13,7 @@ use crate::brain::Live;
 use crate::clauses::Cutter;
 use crate::spans::SpeakParent;
 use crate::turn::{Out, Verdict};
-use crate::{Core, Current, Cx, LastSpoken, TimerKind};
+use crate::{Core, Current, Cx, TimerKind};
 
 /// Nanoseconds in a millisecond.
 const NS_PER_MS: u64 = 1_000_000;
@@ -48,6 +48,16 @@ pub(crate) struct Cut {
     pub(crate) by: TurnId,
     /// The turn she was answering.
     pub(crate) of: TurnId,
+}
+
+/// What Eileen last said, for the follow-up feature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LastSpoken {
+    pub(crate) at: MonoTime,
+    /// What was heard of it.
+    pub(crate) heard: String,
+    pub(crate) words: Vec<String>,
+    pub(crate) job: Option<JobId>,
 }
 
 /// What an utterance belongs to: a turn it answers, or a job it announces.
