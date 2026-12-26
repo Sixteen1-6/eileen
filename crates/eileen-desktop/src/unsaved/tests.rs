@@ -6,6 +6,7 @@ use eileen_contracts::jobs::Tier;
 use eileen_platform::{ElementHandle, ElementNode, ElementTree};
 
 use super::{Report, report};
+use crate::tiers::Reason;
 
 const PACKAGED: Option<&str> = Some("Microsoft.WindowsNotepad_8wekyb3d8bbwe!App");
 
@@ -168,14 +169,18 @@ fn every_other_window_is_silent() {
 
 #[test]
 fn a_window_closes_without_asking_only_when_nothing_can_be_lost() {
+    let (known, maybe) = (Some(Reason::UnsavedWork), Some(Reason::MaybeUnsavedWork));
     for (report, unmarked, marked) in [
-        (Report::NoDocuments, Tier::Reversible, Tier::Reversible),
-        (Report::Saved, Tier::Reversible, Tier::Consequential),
-        (Report::Unsaved, Tier::Consequential, Tier::Consequential),
-        (Report::Silent, Tier::Consequential, Tier::Consequential),
+        (Report::NoDocuments, None, None),
+        (Report::Saved, None, maybe),
+        (Report::Unsaved, known, known),
+        (Report::Silent, maybe, maybe),
     ] {
-        assert_eq!(report.close_tier(false), unmarked, "{report:?}");
-        assert_eq!(report.close_tier(true), marked, "{report:?} with text that Eileen set");
+        assert_eq!(report.risk(false), unmarked, "{report:?}");
+        assert_eq!(report.risk(true), marked, "{report:?} with text that Eileen set");
+    }
+    for risk in [Reason::UnsavedWork, Reason::MaybeUnsavedWork] {
+        assert_eq!(risk.tier(), Tier::Consequential, "{risk:?}");
     }
 }
 

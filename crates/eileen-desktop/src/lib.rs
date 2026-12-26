@@ -18,9 +18,9 @@
 //!   sees before input and the wait in which they can stop it ([`intent`]), how a job borrows the
 //!   screen and the user takes it back ([`lease`]), set-of-mark drawing, the app-name scorer, the
 //!   insertion ladder's decisions, the capture-to-screen mapping and its line ([`mapping`]),
-//!   monitor ordinals and where a snapped window goes ([`placement`]), when `Show` may bring a
-//!   window forward with the line Eileen says ([`show`]), the `DesktopState` cache ([`state`]), the
-//!   selection ([`selection`]), and when an app that hangs is asked again ([`hangs`]).
+//!   monitor ordinals and where a window goes ([`placement`]), when `Show` may bring one forward
+//!   with the line Eileen says ([`show`]), the `DesktopState` cache ([`state`]), the selection
+//!   ([`selection`]), and when an app that hangs is asked again ([`hangs`]).
 //! - The sidecar's command line, `eileen-desktop doctor` included ([`cli`]).
 //!
 //! # Does not own
