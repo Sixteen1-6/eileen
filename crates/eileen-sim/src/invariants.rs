@@ -51,8 +51,10 @@
 //!   asks for, and nothing is spoken, played or handed to the device while muted or while
 //!   another app uses the microphone; a `MutePress` that did not see the mute the core holds,
 //!   by the number the watch counts from the core's announcements, never turns capture on and
-//!   owes it off like any mute. The world also checks each call turn against its routing
-//!   effects. A voice request must start with the name and its transcript must stay off the bus.
+//!   owes it off like any mute. A click on the HUD's "Muted" turns it on under the same rule and
+//!   only from a hand, and otherwise changes nothing. The world also checks each call turn
+//!   against its routing effects. A voice request must start with the name and its transcript
+//!   must stay off the bus.
 //! - 10, [`utterances_do_not_overlap`]: two utterances never overlap and the speech queue stays
 //!   bounded. The world checks the running core's events, since an utterance ends with the core
 //!   that spoke it.
