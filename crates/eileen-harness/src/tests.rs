@@ -85,6 +85,13 @@ fn the_component_and_its_unwired_stand_in_take_the_brain_and_worker_families() {
             Err(crate::EndpointError::Role)
         }
         fn close(&self, _session: eileen_contracts::ids::WorkerSessionId) {}
+        fn let_through(
+            &self,
+            _session: eileen_contracts::ids::WorkerSessionId,
+            _call: &str,
+        ) -> bool {
+            false
+        }
     }
     let redactor = Arc::new(Redactor::new());
     let harness = component(&HarnessConfig::default(), Arc::new(Closed), redactor);

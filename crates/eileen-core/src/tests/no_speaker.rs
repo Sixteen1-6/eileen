@@ -25,7 +25,7 @@ const BACK: Input = Input::Playback(PlaybackEvent::DeviceChanged);
 
 /// The speakers' device is lost. It answers no stop, so the core's wait for its last position ends
 /// on the core's own timer.
-fn lose(h: &mut Harness) -> Vec<Effect> {
+pub(super) fn lose(h: &mut Harness) -> Vec<Effect> {
     let mut effects = h.step(Input::Playback(PlaybackEvent::Stalled));
     if h.core.turns().waiting_for_stop() {
         let (timer, at) = timer_set(&effects).expect("the wait has an end");

@@ -1174,14 +1174,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Better here.** cua's needs its service to run. This one is the server itself for one call, with
     all its rules, and prints the text that a model would read.
   - **It is nobody's yes.** Any program can start it, so its call counts as a program's: in a call or
-    a presentation it changes nothing, and what needs the user's yes says so and does nothing. What
-    would get in the user's way is refused until the keyboard has been left alone for two seconds,
-    and somebody has just pressed Enter: `sleep 3;` in front of the command is time for that.
+    a presentation it changes nothing, and what needs the user's yes says so and does nothing.
   - **Stays open.** A server that lives for one call keeps no read for the next one, so an element
-    cannot be pressed by the index that an earlier call gave it, and nothing knows where a window was
-    that an earlier call maximized. It does not know the apps in `permissions.private_apps`, because
-    nothing reads the settings yet. The program that starts it needs the system's permission, on a
-    Mac the terminal's for Accessibility.
+    cannot be pressed by the index that an earlier call gave it. It does not know the apps in
+    `permissions.private_apps`, because nothing reads the settings yet. The program that starts it
+    needs the system's permission, on a Mac the terminal's for Accessibility.
 
 ## Outcome
 

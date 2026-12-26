@@ -23,7 +23,7 @@
 //!   checked (section 3.3.8). Only so many wait for that init, and only so long.
 //! - **The amount.** Which kinds of job run at all, and how many sessions.
 
-use eileen_contracts::core_io::{PathClass, PathFact};
+use eileen_contracts::core_io::{PathAccess, PathClass, PathFact};
 use eileen_contracts::harness::{
     AccountProblem, EnvPolicy, HookDecision, HookEndpoint, HookReply, PermissionDecision,
     SessionSpec, SessionToken, ShimEndpoint, WorkerRefusal,
@@ -106,8 +106,9 @@ fn session_tools(kind: JobKind) -> Vec<String> {
 
 /// Whether a call of `tool` on `paths` passes for a worker of `kind`: a file tool of the kind's
 /// with a path, each one in the job's folder or its temporary folder and outside any git
-/// component. Or one of `free`, the tools of Eileen's own that need no approval of anybody, as the
-/// question to the user is one, by the names their catalogue gives them.
+/// component, and settings from which programs start only to read them. Or one of `free`, the tools
+/// of Eileen's own that need no approval of anybody, as the question to the user is one, by the
+/// names their catalogue gives them.
 #[must_use]
 pub fn passes(kind: JobKind, tool: &str, paths: &[PathFact], free: &[&str]) -> bool {
     if let Some(ours) = tool.strip_prefix(EILEEN_PREFIX) {
@@ -116,7 +117,9 @@ pub fn passes(kind: JobKind, tool: &str, paths: &[PathFact], free: &[&str]) -> b
     is_file_tool(kind, tool)
         && !paths.is_empty()
         && paths.iter().all(|path| {
-            matches!(path.class, PathClass::JobFolder | PathClass::JobTemp) && !path.git_component
+            let is_ours = matches!(path.class, PathClass::JobFolder | PathClass::JobTemp)
+                || (path.class == PathClass::ProgramSettings && path.access == PathAccess::Read);
+            is_ours && !path.git_component
         })
 }
 
@@ -272,13 +275,17 @@ mod tests {
     fn a_call_passes_only_with_every_path_in_the_jobs_own_folders() {
         let may = |tool: &str, paths: &[PathFact]| passes(JobKind::Coding, tool, paths, &[]);
         let (own, temp) = (path(PathClass::JobFolder), path(PathClass::JobTemp));
+        let settings = path(PathClass::ProgramSettings);
         assert!(may("Write", &[own.clone(), temp.clone()]), "both of the job's folders");
         assert!(!passes(JobKind::Research, "Write", slice::from_ref(&own), &[]), "not its tool");
         assert!(!may("Bash", slice::from_ref(&own)), "no shell");
         assert!(!may("Write", &[]), "a call that says no path");
         assert!(!may("Write", &[own.clone(), path(PathClass::Elsewhere)]), "one path elsewhere");
         assert!(!may("Read", &[path(PathClass::Unknown)]), "a path nothing could place");
-        for inside in [own, temp] {
+        assert!(!may("Write", &[own.clone(), settings.clone()]), "what starts a program later");
+        let read = PathFact { access: PathAccess::Read, ..settings };
+        assert!(may("Read", slice::from_ref(&read)), "to read it starts nothing");
+        for inside in [own, temp, read] {
             assert!(!may("Edit", &[PathFact { git_component: true, ..inside }]), "a git folder");
         }
     }

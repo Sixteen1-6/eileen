@@ -68,20 +68,21 @@ fn probe(tree: &Tree, extra: &str) -> LinuxPathProbe {
 
 #[test]
 fn a_real_path_made_to_look_like_the_jobs_own_takes_the_class_of_what_it_reaches() {
-    use PathClass::{Credential, Elsewhere, GitInternals, JobFolder, Unknown};
+    use PathClass::{Credential, Elsewhere, GitInternals, JobFolder, ProgramSettings, Unknown};
 
     let tree = home("class-ways");
     tree.folder("u/JOB").folder("u/job\n").folder("u/job\\src").folder("u/job/.GIT");
     tree.link("u/job/keys", "../.ssh").link("u/job/new", &tree.at("u/.ssh/new"));
     tree.link("u/job/l", "src").link("u/job/env", "/proc/self/environ");
     tree.link("u/job/fd", "/dev/fd/0");
+    tree.folder("u/job/.vscode").link("u/job/tasks", ".vscode").link("u/job/.idea", "src");
     tree.file("u/.ssh/other");
     fs::hard_link(tree.at("u/.ssh/other"), tree.at("u/job/hard")).unwrap();
     let latin1 = OsStr::from_bytes(b"caf\xe9");
     std::os::unix::fs::symlink(latin1, tree.at("u/job/latin1")).unwrap();
     let probe = probe(&tree, "");
     let scope = scope(&tree);
-    let rows: [(&str, &[PathClass]); 16] = [
+    let rows: [(&str, &[PathClass]); 19] = [
         ("u/job/src/a.rs", &[JobFolder]),
         // The file S1's Claude job asks to write.
         ("u/job/hello.txt", &[JobFolder]),
@@ -97,6 +98,9 @@ fn a_real_path_made_to_look_like_the_jobs_own_takes_the_class_of_what_it_reaches
         ("u/job\\src/a.rs", &[Elsewhere]),
         ("u/job/latin1", &[Unknown]),
         ("u/job/.GIT/config", &[GitInternals]),
+        ("u/job/.VSCode/tasks.json", &[ProgramSettings]),
+        ("u/job/tasks/tasks.json", &[ProgramSettings]),
+        ("u/job/.idea/a.rs", &[ProgramSettings]),
         ("u/job/env", &[Credential]),
         ("u/job/fd", &[Unknown]),
     ];

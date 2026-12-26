@@ -30,6 +30,12 @@ pub(crate) enum TimerKind {
     Panel,
     /// A question's calls to the model have failed for long enough.
     Patience,
+    /// Nobody answered whether paid credits may go on.
+    Question,
+    /// The seconds left to answer that by voice.
+    Answer,
+    /// A limit resets for which a job waits.
+    Reset,
 }
 
 /// The core's timers.

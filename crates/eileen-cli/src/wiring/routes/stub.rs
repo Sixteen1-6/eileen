@@ -167,6 +167,10 @@ impl<E: SessionEndpoints> SessionEndpoints for Scripted<E> {
     fn close(&self, session: WorkerSessionId) {
         self.endpoints.close(session);
     }
+
+    fn let_through(&self, session: WorkerSessionId, call: &str) -> bool {
+        self.endpoints.let_through(session, call)
+    }
 }
 
 #[cfg(test)]

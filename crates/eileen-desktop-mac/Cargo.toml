@@ -15,10 +15,9 @@ unsafe = "ffi"
 
 # Apple silicon only, as the -win and -linux crates are Windows and Linux only: elsewhere the
 # crate is empty and has no dependencies (docs/MACOS.md section 2). The frameworks it links
-# (ApplicationServices, AppKit, Core Audio, Core Foundation and Core Graphics) are part of macOS, so
-# no crate brings them.
+# (ApplicationServices, AppKit, Core Foundation and Core Graphics) are part of macOS, so no crate
+# brings them.
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-eileen-audio-mac.workspace = true
 eileen-contracts.workspace = true
 eileen-platform.workspace = true
 eileen-stdx.workspace = true

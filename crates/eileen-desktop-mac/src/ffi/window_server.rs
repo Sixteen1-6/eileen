@@ -43,7 +43,7 @@ unsafe extern "C" {
     fn CGRectMakeWithDictionaryRepresentation(place: Ref, frame: *mut Frame) -> u8;
 }
 
-// ApplicationServices has the functions that this module looks up.
+// ApplicationServices has the functions that `front_process` and `bring_forward` look up.
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {}
 
@@ -129,21 +129,6 @@ pub(crate) fn front_process() -> Result<Option<u32>, PlatformError> {
     // SAFETY: a serial number, and room for a process id.
     let error = unsafe { pid_of(&raw const process, &raw mut pid) };
     Ok(if is_there("GetProcessPID", error)? { u32::try_from(pid).ok() } else { None })
-}
-
-/// Whether somebody takes a film of the screen or of a window, for a recording or for a call that shares
-/// it. A single picture does not count.
-///
-/// macOS has no public function for it. This one is on macOS 15, 26 and 27. It is looked up, and a macOS
-/// without it gives an error.
-pub(crate) fn is_filmed() -> Result<bool, PlatformError> {
-    type Watched = unsafe extern "C" fn() -> u8;
-    let missing = PlatformError::Unavailable { what: "whether the screen is being filmed" };
-    let watched = found(c"CGSIsScreenWatcherPresent");
-    // SAFETY: null, or this function of the window server's, whose type this is.
-    let watched = unsafe { mem::transmute::<*mut c_void, Option<Watched>>(watched) };
-    // SAFETY: it takes nothing.
-    Ok(unsafe { watched.ok_or(missing)?() } != 0)
 }
 
 /// Asks the system to bring an app to the front, out of being hidden too, and with the window of it that

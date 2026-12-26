@@ -101,6 +101,10 @@ impl SessionEndpoints for Endpoints {
     fn close(&self, session: WorkerSessionId) {
         self.registry.sessions.close(session);
     }
+
+    fn let_through(&self, session: WorkerSessionId, call: &str) -> bool {
+        self.registry.sessions.let_through(session, call)
+    }
 }
 
 #[cfg(test)]

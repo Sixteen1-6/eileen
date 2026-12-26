@@ -12,6 +12,8 @@ pub(super) type Selector = *mut c_void;
 type Code = unsafe extern "C" fn();
 /// A method that takes one object.
 type OfOne = unsafe extern "C" fn(Object, Selector, Object);
+/// A method that takes three objects and a pointer to anything.
+type OfFour = unsafe extern "C" fn(Object, Selector, Object, Object, Object, *mut c_void);
 
 // `AppKit`'s classes are found by name.
 #[link(name = "AppKit", kind = "framework")]
@@ -79,6 +81,12 @@ impl Method {
         // SAFETY: a function pointer either way, called with what `types` says it takes.
         let code = unsafe { std::mem::transmute::<OfOne, Code>(code) };
         Self { name, code, types: c"v@:@" }
+    }
+
+    pub(super) fn of_four(name: &'static CStr, code: OfFour) -> Self {
+        // SAFETY: as above.
+        let code = unsafe { std::mem::transmute::<OfFour, Code>(code) };
+        Self { name, code, types: c"v@:@@@^v" }
     }
 }
 

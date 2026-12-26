@@ -44,6 +44,26 @@ pub(super) async fn wait<B: MeshBackend + ?Sized>(
     until(backend, machine, alone(agent), within, over).await.map(|(agent, _)| agent)
 }
 
+/// Waits as [`MeshBackend::wait`] does, or until the agent has a [new want](new_want), one after
+/// that with the number `known`.
+pub(crate) async fn needs_or_wants<B: MeshBackend + ?Sized>(
+    backend: &B,
+    machine: &MachineId,
+    agent: AgentId,
+    known: u64,
+    within: Duration,
+) -> Result<Agent, MeshError> {
+    let over =
+        |page: &AgentPage| needs_somebody(&page.agent) || new_want(&page.agent, known).is_some();
+    until(backend, machine, alone(agent), within, over).await.map(|(agent, _)| agent)
+}
+
+/// The number of the entry that says what an agent waits for a permission for, the oldest open one's,
+/// when it is newer than the one that is `known`.
+pub(crate) fn new_want(agent: &Agent, known: u64) -> Option<u64> {
+    agent.wants.filter(|want| *want > known)
+}
+
 /// Waits as [`MeshBackend::wait`] does, but until a turn of `agent` has ended after its entry
 /// `since`. Gives the agent as it is then, and whether that end was seen. One with messages waiting
 /// begins the next turn at once, and never stops working.

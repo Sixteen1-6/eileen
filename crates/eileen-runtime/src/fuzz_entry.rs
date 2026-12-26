@@ -2,15 +2,16 @@
 //! (the incident reader's directory names, manifests and diagnostic lanes), `windows_path` (the
 //! two path rules every probe applies, and over the same bytes, in Windows' form and in
 //! Linux's, the class rule and placing them as a tool's path argument),
-//! `worker_hook_payload` (hook bodies, routes and the guard's replies) and `http_request`
-//! (the loopback HTTP parser, which fails closed). A rejected input is ordinary: an entry
+//! `worker_hook_payload` (hook bodies, routes and the guard's replies), `http_request`
+//! (the loopback HTTP parser, which fails closed) and `shell_facts` (a worker's shell line with
+//! the files of git's that its commands meet). A rejected input is ordinary: an entry
 //! returns `Err` only for a broken invariant, naming it, and its seed corpus replays as a test
 //! in `it::fuzz_corpus`.
 
 use eileen_contracts::core_io::PathClass;
 use eileen_contracts::harness::{HookDecision, HookRequest};
 use eileen_contracts::ids::{IncidentId, WorkerSessionId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -23,8 +24,10 @@ use serde_json::Value;
 use crate::cli::incident;
 use crate::loopback::hooks::{self, HookEvent};
 use crate::loopback::http;
-use crate::paths::place::{Place, place};
-use crate::paths::{Located, PathForm, PathScope, classify};
+use crate::paths::place::{Grounds, place};
+use crate::paths::{Located, PathForm, PathScope, classify, separator};
+
+mod lines;
 
 /// Try the bytes as a directory name, a manifest and a diagnostic lane independently.
 /// A malformed name must never let a path separator or terminal control into the report.
@@ -90,30 +93,47 @@ pub fn windows_path(data: &[u8]) -> Result<(), &'static str> {
 /// Placing the bytes as a tool's path argument gives at least one name and never asks the probe
 /// to open a path off the allow-list.
 fn path_placed(path: &str, form: PathForm) -> Result<(), &'static str> {
+    let (grounds, probe) = (grounds(form), Echo::new(form, Vec::new()));
+    if place(path, grounds.place(), &probe, DEADLINE).is_empty() {
+        return Err("a path argument was placed nowhere");
+    }
+    probe.kept_to_its_list()
+}
+
+const DEADLINE: Deadline = Deadline::after(Duration::from_secs(1));
+
+/// A session in the job's folder of its form's scope.
+fn grounds(form: PathForm) -> Grounds {
     let (scope, cwd, home) = match form {
         PathForm::Windows => (path_scope(), r"C:\work\job", ("USERPROFILE", r"C:\Users\u")),
         PathForm::Linux => (linux_scope(), "/home/u/job", ("HOME", "/home/u")),
     };
-    let probe = Echo { form, opened_off_list: Mutex::new(false) };
     let env = BTreeMap::from([(home.0.to_owned(), home.1.to_owned())]);
-    let at = Place { form, cwd, env: &env, scope: &scope };
-    if place(path, at, &probe, Deadline::after(Duration::from_secs(1))).is_empty() {
-        return Err("a path argument was placed nowhere");
-    }
-    if *probe.opened_off_list.lock().map_err(|_| "the probe's lock was poisoned")? {
-        return Err("placing asked the probe to open a path off the allow-list");
-    }
-    Ok(())
+    Grounds { form, cwd: cwd.to_owned(), env, scope }
 }
 
-/// A probe of `form` in which every allow-listed path exists as its own final path, `C$` is
-/// this machine's drive share, and an open of any other path is noted.
+/// A probe of `form` in which every allow-listed path exists as its own final path, but for the
+/// names in `missing`; `C$` is this machine's drive share, and an open of any other path is noted.
 struct Echo {
     form: PathForm,
+    missing: Vec<&'static str>,
+    found: Mutex<BTreeSet<String>>,
     opened_off_list: Mutex<bool>,
 }
 
 impl Echo {
+    const fn new(form: PathForm, missing: Vec<&'static str>) -> Self {
+        let found = Mutex::new(BTreeSet::new());
+        Self { form, missing, found, opened_off_list: Mutex::new(false) }
+    }
+
+    fn kept_to_its_list(&self) -> Result<(), &'static str> {
+        if *self.opened_off_list.lock().map_err(|_| "the probe's lock was poisoned")? {
+            return Err("placing asked the probe to open a path off the allow-list");
+        }
+        Ok(())
+    }
+
     fn open(&self, path: &str) -> Result<(), PlatformError> {
         let checked = self.form.allow_listed(path);
         if checked.is_err()
@@ -133,6 +153,14 @@ impl PathProbe for Echo {
 
     fn final_path(&self, path: &str, _deadline: Deadline) -> Result<FinalPath, PlatformError> {
         self.open(path)?;
+        if let Some((folder, name)) = path.rsplit_once(separator(self.form))
+            && self.missing.contains(&name)
+        {
+            return Ok(FinalPath { existing: folder.to_owned(), missing: vec![name.to_owned()] });
+        }
+        if let Ok(mut found) = self.found.lock() {
+            found.insert(path.to_owned());
+        }
         Ok(FinalPath { existing: path.to_owned(), missing: Vec::new() })
     }
 
@@ -177,6 +205,18 @@ impl PathProbe for Echo {
     }
 }
 
+/// A worker's shell line and, each after a byte that no text holds, the `.git` file, the `HEAD`,
+/// the `commondir` and the configuration that its git commands meet in every folder, in Windows'
+/// form and in Linux's. Every path of a line that can be read has a fact, and nothing else has one.
+/// Whatever the line and the files say, nothing is opened off the allow-list, no file is read that
+/// the probe has not settled, no other repository is taken for the job's, and a configuration that
+/// may name hooks has some.
+pub fn shell_facts(data: &[u8]) -> Result<(), &'static str> {
+    lines::looked_up(data, PathForm::Windows)?;
+    lines::looked_up(data, PathForm::Linux)?;
+    Ok(())
+}
+
 /// The class rule's invariants, with the bytes as both the path as written and its final path.
 fn path_class(path: &str) -> Result<(), &'static str> {
     let scope = path_scope();
@@ -196,6 +236,10 @@ fn path_class(path: &str) -> Result<(), &'static str> {
     {
         return Err("a path with a dot component took a class below tier 3");
     }
+    let plain = |class| matches!(class, PathClass::JobFolder | PathClass::JobTemp);
+    if plain(found.class) && rest.split('\\').any(starts_programs) {
+        return Err("settings that start programs took the class of a plain file");
+    }
     let bare =
         [r"\\?\", r"\??\", r"\\.\"].into_iter().find_map(|prefix| slashed.strip_prefix(prefix));
     let share = match bare {
@@ -205,6 +249,7 @@ fn path_class(path: &str) -> Result<(), &'static str> {
     let strict = [
         PathClass::JobFolder,
         PathClass::JobTemp,
+        PathClass::ProgramSettings,
         PathClass::GitInternals,
         PathClass::SkillSnapshot,
         PathClass::Toolchain,
@@ -223,10 +268,9 @@ fn path_class(path: &str) -> Result<(), &'static str> {
             if tier_three(found.class) && !tier_three(tailed.class) {
                 return Err("a tail Windows ignores took a path out of tier 3");
             }
-            let job = |class| matches!(class, PathClass::JobFolder | PathClass::JobTemp);
             if strict.contains(&tailed.class)
                 && tailed.class != found.class
-                && !(job(tailed.class) && job(found.class))
+                && !(plain(tailed.class) && plain(found.class))
             {
                 return Err("a tail Windows ignores gave a path a lower class");
             }
@@ -276,7 +320,10 @@ pub(crate) fn linux_class(path: &str) -> Result<(), &'static str> {
     };
     let job = inside(&scope.job_folders) || inside(&scope.job_temp);
     let held = match found.class {
-        PathClass::JobFolder | PathClass::JobTemp => job,
+        PathClass::JobFolder | PathClass::JobTemp => {
+            job && !names.iter().copied().any(starts_programs)
+        }
+        PathClass::ProgramSettings => job,
         PathClass::GitInternals => inside(&scope.git_dirs) || (job && found.git_component),
         PathClass::SkillSnapshot => inside(scope.snapshot.as_slice()),
         PathClass::Toolchain => inside(&scope.toolchains),
@@ -287,12 +334,12 @@ pub(crate) fn linux_class(path: &str) -> Result<(), &'static str> {
         | PathClass::Unknown => true,
     };
     if !held {
-        return Err("a Linux path took the class of a folder it is not in");
+        return Err("a Linux path took a class that its folder or its name does not have");
     }
     if absolute && (at(&path.replace('/', "//")) != found || at(&format!("{path}/")) != found) {
         return Err("a repeated or trailing slash changed a Linux path's class");
     }
-    if !found.git_component && at(&path.replace('\\', "x")).class != found.class {
+    if !found.git_component && at(&path.replace('\\', "%")).class != found.class {
         return Err("a backslash separated two names of a Linux path");
     }
     // `/PROC` is no kernel folder, so only the scope's own tier 3 folders are read without case.
@@ -314,6 +361,11 @@ const fn tier_three(class: PathClass) -> bool {
     matches!(class, PathClass::Credential | PathClass::BrowserProfile | PathClass::EileenData)
 }
 
+/// Whether a component is one of the names on the list of settings that start programs.
+const fn starts_programs(name: &str) -> bool {
+    name.eq_ignore_ascii_case(".vscode")
+}
+
 /// The folders the class invariants test against: a job on a drive and on a share, a temporary
 /// folder, a git directory and a credential folder inside it, and one folder of every other
 /// class.
@@ -331,8 +383,8 @@ fn path_scope() -> PathScope {
 }
 
 /// The folders Linux's invariants test against: [`path_scope`]'s kinds, with the job's worktree
-/// under the first of two data folders. No name here holds an `x`, which stands in for a
-/// backslash.
+/// under the first of two data folders. No name here holds a `%`, which stands in for a
+/// backslash, nor does one on the list of settings that start programs.
 fn linux_scope() -> PathScope {
     let paths = |all: &[&str]| all.iter().map(|path| (*path).to_owned()).collect();
     PathScope {
@@ -531,6 +583,8 @@ mod tests {
             ("class-short-dotgit", PathClass::GitInternals, true),
             ("class-snapshot-device", PathClass::SkillSnapshot, false),
             ("class-git-dir-in-job", PathClass::GitInternals, false),
+            ("class-settings", PathClass::ProgramSettings, false),
+            ("class-settings-tree", PathClass::JobFolder, false),
         ];
         for (seed, class, git_component) in rows {
             let path = String::from_utf8(std::fs::read(folder.join(seed)).unwrap()).unwrap();
@@ -557,6 +611,9 @@ mod tests {
             ("linux-dotgit-case", PathClass::GitInternals, true),
             ("linux-dotdot", PathClass::Credential, false),
             ("linux-short-name", PathClass::Unknown, false),
+            ("linux-settings", PathClass::ProgramSettings, false),
+            ("linux-settings-backslash", PathClass::JobFolder, false),
+            ("linux-settings-short-name", PathClass::ProgramSettings, false),
             ("linux-not-utf8", PathClass::Unknown, false),
             ("linux-proc-self-root", PathClass::Credential, false),
             ("linux-dev-fd", PathClass::Unknown, false),
