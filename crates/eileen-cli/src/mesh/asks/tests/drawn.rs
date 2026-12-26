@@ -150,7 +150,8 @@ impl Run {
             (world.refused, world.asked) = (Some(world.now), None);
         }
         if is_off(line) || asks.means_off(line) {
-            let may_run = world.may_run();
+            let open = asks.open.iter().map(|ask| ask.request.number).collect();
+            let may_run = world.may_run(&open);
             world.hidden = world.hidden.filter(|_| world.asked.is_some());
             world.named.clear();
             asks.off(world.now, world);
@@ -192,11 +193,13 @@ impl Run {
             world.stands = None;
         }
         let has_room = world.window.is_none() && !world.torn;
+        let stands_still = !world.stands_still.is_zero();
         asks.typed(line, at, world.now, world);
         (world.typed, world.in_doubt) = (None, Doubt::No);
         if is_answer {
             // What the mode let through as this was heard has left by now, and this was for that.
-            world.gone = Doubt::No;
+            // Another one may leave after that, where the terminal stands still as it answers.
+            world.gone = if stands_still { world.gone.min(Doubt::Maybe) } else { Doubt::No };
         }
         // Where the mode has to let it through, that may be over by now.
         let is_sure = |number: &u64| {
@@ -278,6 +281,9 @@ impl Run {
             Way::NoMode if world.goes_by_the_mode(number, &answer) => Err(refused(NO_MODE)),
             Way::GetsThere | Way::NotShown | Way::NoMode => Ok(()),
         };
+        if matches!(way, Way::IsLost(_)) {
+            world.loses(number, &answer);
+        }
         let said = answer.said();
         if went.is_err() {
             world.again.insert(number);

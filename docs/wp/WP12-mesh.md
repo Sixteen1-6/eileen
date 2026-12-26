@@ -681,7 +681,8 @@ as well. `allow` reads what is typed, `bypass` turns the mode on and off, `marks
   request that they were asked about meanwhile, the no counts, typed or in the system's window. Where a no does
   not get there, the person is asked again, and the mode does not let that request through instead.
 - **Nothing goes through that is not on record.** The row is on the disk before the yes goes out. Where that
-  fails the mode is over everywhere, and a line says why.
+  fails the mode is over everywhere, and a line says why. A call is there once for each time of the mode that
+  let it through, also where two of them did so in turn, and is counted once for each.
 - **Off is off at once**, for all, without a check and also when it was typed too early to answer a request.
   One call goes through in each turn of the terminal, whatever else that turn brings, so `off` is heard between
   them, however many wait for the disk. The other computers hear of it before anything is written here. What
