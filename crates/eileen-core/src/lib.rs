@@ -20,7 +20,8 @@
 //! - The mute's number (`mute`): every change of the core's mute counts once, kept in the
 //!   snapshot's counters, and the compare and set of a `UserInput::MutePress`: it unmutes only
 //!   the mute whose number it names, every other press mutes, and the HUD state names the last
-//!   press taken (`HudState::mute`, `docs/wp/WP2-runtime.md`, `wp2/press-answer`).
+//!   press taken (`HudState::mute`, `docs/wp/WP2-runtime.md`, `wp2/press-answer`). A click on the
+//!   HUD's mic button mutes, or ends the mute it names when the person's own hand made it.
 //! - Her question about paid usage credits (`credits`, section 2.3): the limits of the plan that
 //!   credits pay past, what the user said to each, and the question for the brain that waits. A job
 //!   that waits keeps so in `job`.
@@ -251,7 +252,6 @@ use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
 use eileen_contracts::config::Config;
 use eileen_contracts::connectors::{ConnectorEvent, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, TimerId, UserInput};
-use eileen_contracts::hud::HudInput;
 use eileen_contracts::ids::{
     Envelope, JobId, MonoTime, PressId, SpeakId, TraceCtx, TurnId, WallTime, WorkerSessionId,
 };
@@ -695,28 +695,11 @@ impl Core {
             UserInput::Typed { text } => self.typed(cx, text.get(), TurnSource::Typed),
             UserInput::Cli { text } => self.typed(cx, text.get(), TurnSource::Cli),
             UserInput::CancelJob(id) => self.cancel(cx, id, CancelSource::Hud),
-            UserInput::Hud { input: HudInput::DismissPanel, .. } => {
-                if self.hud.dismiss_panel() {
-                    self.announcements.panel_notice(None);
-                }
-            }
-            // The user's own click on the greyed words: they run as if they had been addressed.
-            UserInput::Hud { input: HudInput::RunHeardLine { turn }, physical: true } => {
-                if let Some(words) = self.hud.take_greyed(turn) {
-                    self.typed(cx, &words, TurnSource::Hud);
-                }
-            }
+            UserInput::Hud { input, physical } => self.clicked(cx, &input, physical),
             UserInput::Approve(id) => self.answers_by_hand(cx, id, true, TurnSource::Hotkey),
             UserInput::Deny(id) => self.answers_by_hand(cx, id, false, TurnSource::Hotkey),
-            UserInput::Hud { input: HudInput::Approve(id), physical: true } => {
-                self.answers_by_hand(cx, id, true, TurnSource::Hud);
-            }
-            UserInput::Hud { input: HudInput::Deny(id), physical: true } => {
-                self.answers_by_hand(cx, id, false, TurnSource::Hud);
-            }
             UserInput::PauseDesktopJobs
             | UserInput::StartAnyway(_)
-            | UserInput::Hud { .. }
             | UserInput::DictationKey(_)
             | UserInput::SaveIncident
             | UserInput::SaveScenario => {}
