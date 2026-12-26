@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use eileen_contracts::core_io::{GitFact, PathFact};
+use eileen_contracts::core_io::{GitFact, PathClass, PathFact};
 use eileen_core::shell::{MAX_MARKS, bash};
 use eileen_platform::{Deadline, FakePathProbe, FinalPath, PathForm, PathProbe, PlatformError};
 
@@ -24,12 +24,14 @@ const DEADLINE: Deadline = Deadline::after(Duration::from_secs(1));
 const FORMS: [PathForm; 2] = [PathForm::Windows, PathForm::Linux];
 
 /// The paths of `facts`, each as `Read JobFolder ~/job/a`, with `git` at the end for one inside a
-/// git directory.
+/// git directory and `settings` for one elsewhere from which programs may start.
 fn paths_of(facts: &Facts, form: PathForm) -> Vec<String> {
     let one = |fact: &PathFact| {
         let git = if fact.git_component { " git" } else { "" };
+        let elsewhere = fact.program_settings && fact.class != PathClass::ProgramSettings;
+        let settings = if elsewhere { " settings" } else { "" };
         let path = shown(form, fact.canonical.get());
-        format!("{:?} {:?} {path}{git}", fact.access, fact.class)
+        format!("{:?} {:?} {path}{git}{settings}", fact.access, fact.class)
     };
     facts.paths.iter().map(one).collect()
 }
