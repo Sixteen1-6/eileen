@@ -73,6 +73,13 @@ fn some_windows_take_no_input() {
         (window(1, 10, "signal.exe"), Some(Refusal::PrivateWindow)),
         (window(1, 10, " "), Some(Refusal::UnknownApp)),
         (window(1, 10, ".exe"), Some(Refusal::UnknownApp)),
+        (window(1, 10, "consent.exe"), Some(Refusal::PersonCheck)),
+        (window(1, 10, "CredentialUIBroker.exe"), Some(Refusal::PersonCheck)),
+        (window(1, 10, "LogonUI.exe"), Some(Refusal::PersonCheck)),
+        (window(1, 10, "SecurityAgent"), Some(Refusal::PersonCheck)),
+        (window(1, 10, "coreautha"), Some(Refusal::PersonCheck)),
+        (window(1, 10, "loginwindow"), Some(Refusal::PersonCheck)),
+        (private("SecurityAgent"), Some(Refusal::PersonCheck)),
         // Whatever its title says, and only by the whole name of the process.
         (window(1, 10, "notepad.exe"), None),
         (window(1, 10, "claudette.exe"), None),
@@ -119,7 +126,7 @@ fn an_app_whose_name_cannot_be_read_may_be_one_that_the_user_named() {
 }
 
 #[test]
-fn only_the_cores_stop_reaches_claude_or_a_private_app_and_never_eileen() {
+fn only_the_cores_stop_reaches_claude_or_a_private_app_and_never_eileen_or_a_password_window() {
     let guard = guard();
     let stop = |window: &WindowInfo| guard.check(&event(window, Delivery::Stop));
     assert_eq!(stop(&window(1, 10, "Claude.exe")), Ok(()));
@@ -127,6 +134,7 @@ fn only_the_cores_stop_reaches_claude_or_a_private_app_and_never_eileen() {
     assert_eq!(stop(&window(1, 10, "codex.exe")), Ok(()));
     assert_eq!(stop(&eileens()), Err(Refusal::EileensWindow));
     assert_eq!(stop(&window(1, 10, "")), Err(Refusal::UnknownApp));
+    assert_eq!(stop(&window(1, 10, "coreautha")), Err(Refusal::PersonCheck));
     let agent = window(1, 10, "Claude.exe");
     let behind = Event { front: None, ..event(&agent, Delivery::Stop) };
     assert_eq!(guard.check(&behind), Ok(()), "it takes no foreground");
@@ -283,7 +291,8 @@ fn the_first_thing_wrong_is_the_one_that_is_said() {
 }
 
 fn any_window() -> impl Strategy<Value = WindowInfo> {
-    let process = proptest::sample::select(vec!["notepad.exe", "Claude.exe", "keepassxc", ""]);
+    let apps = vec!["notepad.exe", "Claude.exe", "keepassxc", "SecurityAgent", ""];
+    let process = proptest::sample::select(apps);
     let flags = (proptest::bool::weighted(0.1), proptest::bool::weighted(0.1));
     (1_i64..4, 1_u32..3, process, flags).prop_map(|(hwnd, pid, process, flags)| WindowInfo {
         is_eileen: flags.0,

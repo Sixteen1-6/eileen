@@ -585,11 +585,19 @@ is still open. The platform-neutral parts that need no window are built ahead of
     [strings.ts](https://github.com/microsoft/vscode/blob/318fc67206a84e1fa2851e8ae97cb1fbc40890c9/src/vs/base/common/strings.ts)
     and
     [unicodeTextModelHighlighter.ts](https://github.com/microsoft/vscode/blob/318fc67206a84e1fa2851e8ae97cb1fbc40890c9/src/vs/editor/common/services/unicodeTextModelHighlighter.ts)
-    (MIT). Ideas only; no code was copied.
+    (MIT); and for lines that run out of their box, Flutter's
+    [paragraph.dart](https://github.com/flutter/flutter/blob/3.24.0/packages/flutter/lib/src/rendering/paragraph.dart)
+    (BSD-3-Clause) and ICU's rules for what is one letter,
+    [char.txt](https://github.com/unicode-org/icu/blob/release-74-2/icu4c/source/data/brkitr/rules/char.txt)
+    (Unicode-3.0). Ideas only; no code was copied.
   - **The same.** Before Codex archives or deletes a session it takes no answer but cancel until the
     warning and both choices fit the window. Ledger refuses a value whose end its screen could
     never show before the review starts. VS Code marks the characters in a file that draw nothing,
-    even a single one in a word with ASCII letters.
+    even a single one in a word with ASCII letters. To Flutter a text is cut when it has too many
+    lines and also when one of them is too wide. So it is here: no engine ends a line inside a
+    letter, any number of joined emoji or of Korean first consonants are one letter, and the box
+    would cut off its end without an ellipsis
+    (`a_word_that_runs_out_of_its_line_can_be_denied_but_not_allowed`).
   - **Better here.** To run a command, Codex and Gemini CLI say how many lines they hide and take a
     yes all the same, and Trezor signs a message nobody read to its end after a longer press. Here
     every click that agrees to someone's words keeps the rule. A thousand line breaks or three
