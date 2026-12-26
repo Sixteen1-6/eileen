@@ -694,6 +694,7 @@ mod scripted;
 mod service;
 mod starts_over;
 mod steering;
+mod talk_over;
 
 #[test]
 fn every_change_of_the_mute_is_numbered_and_kept_in_the_snapshot() {
