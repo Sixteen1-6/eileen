@@ -14,10 +14,10 @@ use eileen_platform::{FakePathProbe, FinalPath, PathProbe as _};
 use eileen_supervisor::ipc::NotRead;
 use serde_json::{Value, json};
 
-use super::super::{DENY_BUSY, Until};
 use super::{
     Limits, Rig, Stuck, body_of, decision, fetch_body, grounds, rig_probing, rig_reading, ws,
 };
+use crate::door::{DENY_BUSY, Until};
 use crate::paths::repository::GitFiles;
 
 /// The files of a repository without a hook, which notes what is read of it.

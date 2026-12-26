@@ -432,6 +432,10 @@ impl SessionEndpoints for Lent {
     fn close(&self, session: WorkerSessionId) {
         self.endpoints.close(session);
     }
+
+    fn let_through(&self, session: WorkerSessionId, call: &str) -> bool {
+        self.endpoints.let_through(session, call)
+    }
 }
 
 /// Resolves once the session is cancelled while none of its processes is past `Ready`.

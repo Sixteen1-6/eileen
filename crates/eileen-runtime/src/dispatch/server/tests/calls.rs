@@ -132,6 +132,21 @@ async fn a_full_input_queue_answers_at_once_and_the_next_call_passes() {
     assert_eq!(request.args, Untrusted::new(json!({"n": 3})));
 }
 
+/// The first call keeps its place, so the third needs the one that the second had.
+#[tokio::test(start_paused = true)]
+async fn a_call_that_the_core_has_no_room_for_gives_its_place_back() {
+    let limits = Limits { calls: nz(2), ..Limits::default() };
+    let mut rig = rig(Options { inputs: 1, limits, ..Options::default() });
+    let mut brain = rig.brain(1).await;
+    brain.call(1, "jobs_status").await;
+    brain.call(2, "jobs_status").await;
+    assert_eq!(brain.result().await, refused(2, BUSY), "the queue is full with the first");
+    let _first = rig.called().await;
+    brain.call(3, "jobs_status").await;
+    let (_, request) = rig.called().await;
+    assert_eq!(request.args, Untrusted::new(json!({"n": 3})));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_connection_has_only_so_many_calls_waiting() {
     let limits = Limits { calls: nz(3), ..Limits::default() };

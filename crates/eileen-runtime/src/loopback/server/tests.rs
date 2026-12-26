@@ -30,12 +30,14 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use super::{CallerUnknown, Callers, Limits, Loopback, bind};
+use crate::door::Door;
 use crate::driver::Shutdown;
 use crate::paths::place::Grounds;
 use crate::paths::repository::{GitFiles, OsFiles};
 use crate::paths::{PathForm, PathScope};
 use crate::sessions::{RandomFailed, Sessions, TOKEN_BYTES, TokenSource};
 
+mod door;
 mod lines;
 
 /// Every test session works in `C:\job`.
@@ -198,6 +200,7 @@ struct Rig {
     callers: Arc<FakeCallers>,
     inputs: Receiver<Envelope<Input>>,
     effects: Sender<Envelope<Effect>>,
+    door: Arc<Door>,
     shutdown: Shutdown,
     task: JoinHandle<Result<(), ComponentError>>,
 }
@@ -228,8 +231,8 @@ fn rig_reading(
     let (effects, effect_rx) = channel::bounded("test.loopback.effects", nz(8));
     let shutdown = Shutdown::new();
     let checker: Arc<dyn Callers> = Arc::<FakeCallers>::clone(&callers);
-    let server = Loopback::new(listener, sessions.clone(), checker, probe, limits);
-    let server = Loopback { files, ..server };
+    let server = Loopback::reading(listener, sessions.clone(), checker, (probe, files), limits);
+    let door = server.door();
     let ctx = ComponentCtx {
         inputs: Box::new(Inputs((!full).then_some(input_tx))),
         effects: Box::new(Queue(effect_rx)),
@@ -238,7 +241,7 @@ fn rig_reading(
         shutdown: Box::new(shutdown.clone()),
     };
     let task = eileen_rt::task::spawn("test.loopback", Box::new(server).start(ctx));
-    Rig { port, sessions, callers, inputs, effects, shutdown, task }
+    Rig { port, sessions, callers, inputs, effects, door, shutdown, task }
 }
 
 fn rig() -> Rig {

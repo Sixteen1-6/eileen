@@ -84,6 +84,10 @@ impl SessionEndpoints for Endpoints {
     fn close(&self, session: WorkerSessionId) {
         self.calls.lock().unwrap().push(format!("close {session}"));
     }
+
+    fn let_through(&self, _session: WorkerSessionId, _call: &str) -> bool {
+        false
+    }
 }
 
 pub(super) struct Effects(pub(super) mpsc::Receiver<Envelope<Effect>>);

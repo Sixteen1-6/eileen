@@ -3,8 +3,9 @@
 //!
 //! - **Who asks.** The server that a vendor's program tells of a call knows whose call it is and
 //!   hands it to [`Door::decide`], with its own way to the core and the moment by which it owes the
-//!   program an answer. Today that is the loopback server, for the claude CLI's `PreToolUse` hook
-//!   ([`crate::loopback::server`]).
+//!   program an answer: the loopback server for the claude CLI's `PreToolUse` hook
+//!   ([`crate::loopback::server`]), the dispatcher for Codex's, which calls the tool `guard`
+//!   ([`crate::dispatch::server`]).
 //! - **Who decides.** Whoever takes the input queue: the core of `eileen run`, or on a Mesh node
 //!   the part that runs its agents. The question is an `Input::Hook` with a `PreToolUse` and the
 //!   answer an `Effect::Hook`, which the component that claims that family hands to

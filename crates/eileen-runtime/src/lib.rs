@@ -13,8 +13,8 @@
 //!   explicit `Lagged` ([`bus`]), the view `eileen run --console` prints from it ([`console`]),
 //!   the sampler and the machine profile.
 //! - The loopback endpoint and the hooks, the [`door`] at which a worker's call waits for the
-//!   core's decision, `PathFact`, `GitFact` and `UrlFact` classification, the dispatcher and the
-//!   `session` and `dev` toolsets.
+//!   core's decision, `PathFact`, `GitFact` and `UrlFact` classification, the dispatcher, the tool
+//!   `guard` that it answers itself, and the `session` and `dev` toolsets.
 //! - The commands of section 3.5 it implements ([`cli`]) and the `fuzz_entry` functions for
 //!   `incident_bundle`, `windows_path`, `worker_hook_payload`, `http_request` and `shell_facts`.
 //!
@@ -65,6 +65,10 @@
 //! - A worker's call that nobody decides in time is denied, and so is one that the [`door`] or the
 //!   core has no room for (`loopback::server::tests`), or that waits when the door closes; a call
 //!   that nobody waits for any more keeps no place (`door::tests`).
+//! - A Codex's call runs only when the core lets it pass or a person says yes to the very input
+//!   that was judged, and a call that a model makes of the hook's own tool is refused
+//!   (`dispatch::server::tests::guard`).
+//!   Each such call is on its session's record first, which names it once (`sessions::tests`).
 //! - A shim is admitted only with its own session's token and role, as Eileen's own
 //!   `eileen-shim`, from inside that session's job; the owner's only from outside every job
 //!   (`dispatch::tests::every_role_is_admitted_only_from_its_own_place`,

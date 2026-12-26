@@ -2,12 +2,18 @@
 //! joins this list in the pull request that makes the core answer it:
 //! `driver::tests::real_core::the_core_answers_exactly_the_tools_the_catalogue_lists` fails until
 //! it does, so no session is offered a tool that only says it is not available yet.
+//!
+//! Beside them stands [`guard_tool`], the one tool that the dispatcher answers itself. Whoever
+//! starts a Codex serves it.
+
+use std::time::Duration;
 
 use eileen_contracts::core_io::Rung;
 use eileen_contracts::ids::{ConnectorId, ParseError};
 use eileen_contracts::jobs::Tier;
-use eileen_contracts::tools::{ObservesRule, TierRule, ToolSpec};
+use eileen_contracts::tools::{GUARD, ObservesRule, ResultBudget, TierRule, ToolSpec};
 use eileen_mcp::catalogue::{CatalogueError, Op, Tool, specs};
+use eileen_stdx::num::millis_u32;
 
 /// The connector the core's own tools belong to.
 pub const CONNECTOR: &str = "pc.core";
@@ -18,6 +24,10 @@ const BRAIN: u16 = 1_500;
 
 /// The core answers within one step of its loop.
 const AT_ONCE_MS: u32 = 5_000;
+
+/// How long a call that `guard` asks about may wait for a person's yes: as long as an agent on
+/// another computer waits for its home.
+pub const APPROVE_WITHIN: Duration = Duration::from_hours(12);
 
 /// Why the core's own tools cannot be served.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -37,6 +47,24 @@ pub enum CoreToolsError {
 /// [`CoreToolsError`] when a declaration here is wrong, which this module's test rules out.
 pub fn core_tools() -> Result<Vec<ToolSpec>, CoreToolsError> {
     Ok(specs(&ConnectorId::new(CONNECTOR)?, vec![jobs_dispatch(), jobs_control()])?)
+}
+
+/// The spec of `guard`, with which a Codex's own hook asks before each of its calls.
+///
+/// # Errors
+///
+/// [`CoreToolsError`] when the declaration here is wrong, which the dispatcher's tests rule out.
+pub fn guard_tool() -> Result<Vec<ToolSpec>, CoreToolsError> {
+    let guard = Tool {
+        name: GUARD,
+        description: "Codex's own hook asks here before each call. No model may call it.",
+        ops: vec![Op::new("", TierRule::Fixed(Tier::Observe), ObservesRule::None)],
+        timeout_ms: millis_u32(APPROVE_WITHIN),
+        // A denial carries the person's own words.
+        budget: ResultBudget::MAX.tokens(),
+        rung: Rung::AppApi,
+    };
+    Ok(specs(&ConnectorId::new(CONNECTOR)?, vec![guard])?)
 }
 
 fn jobs_dispatch() -> Tool {

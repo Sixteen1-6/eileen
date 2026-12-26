@@ -8,12 +8,16 @@
 //! - **Tools.** `tools/list` waits for the dispatcher's welcome up to [`Limits::list_within`],
 //!   then gets an empty list, and waits for nothing while no Eileen is running
 //!   ([`Bridge::absent`]). Whenever a welcome brings other tools than the client was last given,
-//!   the client is told that the list changed, so it asks again. A tool's schema is served
-//!   without the keys only Eileen reads (`served`), since the list is in every turn.
+//!   the client is told that the list changed, so it asks again. The list leaves out [`GUARD`],
+//!   which no model may call and the hook of a Codex calls without a look at the list. A tool's
+//!   schema is served without the keys only Eileen reads (`served`), since the list is in every
+//!   turn.
 //! - **Calls.** Each goes to the dispatcher under a number of the bridge's own, and its result
-//!   comes back under the client's id. With no pipe, or while [`Limits::sent`] others are
-//!   unanswered, it waits up to [`Limits::call_within`], then gets an error result. Once sent it
-//!   has the time its tool declares and [`Limits::grace`] more, then gets one too.
+//!   comes back under the client's id. The vendor's id for it goes along: by that the dispatcher
+//!   tells a model's call of [`GUARD`] from the hook's, which has none. With no pipe, or while
+//!   [`Limits::sent`] others are unanswered, a call waits up to [`Limits::call_within`], then
+//!   gets an error result. Once sent it has the time its tool declares and [`Limits::grace`]
+//!   more, then gets one too.
 //! - **A lost pipe.** Every call already sent gets an error result at once, saying that it may
 //!   have run. It is never sent again: a call can have an effect, and only the caller can look.
 //! - **Cancelled calls** get no reply. The dispatcher has no line for it, so one already sent
@@ -25,7 +29,7 @@ use std::time::Duration;
 
 use eileen_contracts::core_io::Content;
 use eileen_contracts::ids::{MonoTime, ToolName, Untrusted};
-use eileen_contracts::tools::{CallLine, CallMeta, ResultLine, ShimLine, ToolSpec, Welcome};
+use eileen_contracts::tools::{CallLine, CallMeta, GUARD, ResultLine, ShimLine, ToolSpec, Welcome};
 use serde_json::{Map, Value, json};
 
 use crate::handshake::{self, INVALID_PARAMS, failure, success};
@@ -309,7 +313,8 @@ impl Bridge {
     /// Gives the client the tools known now, none before the first welcome.
     fn list(&mut self, id: &Value, out: &mut Vec<Out>) {
         let given = self.tools.clone().unwrap_or_default();
-        let tools: Vec<Value> = given.iter().map(shown).collect();
+        let listed = given.iter().filter(|tool| tool.name.as_str() != GUARD);
+        let tools: Vec<Value> = listed.map(shown).collect();
         self.given = Some(given);
         out.push(Out::Client(success(id, &json!({ "tools": tools }))));
     }
@@ -327,13 +332,13 @@ fn call(message: &Value) -> Option<Call> {
     let args = params.get("arguments").cloned().unwrap_or_else(|| Value::Object(Map::new()));
     let traceparent =
         params.pointer("/_meta/traceparent").and_then(Value::as_str).map(str::to_owned);
-    // The claude CLI's own id for the call, which the dispatcher compares with those the harness
-    // read. An overlong one, which no vendor sends, is as good as none.
-    let tool_use_id = params
-        .pointer("/_meta/claudecode~1toolUseId")
-        .and_then(Value::as_str)
-        .filter(|id| id.len() <= MAX_TOOL_USE_ID)
-        .map(str::to_owned);
+    // The vendor's own id for the call, the claude CLI's or Codex's, which the dispatcher compares
+    // with those the harness read. An overlong one, which no vendor sends, is cut: it then fits no
+    // other, and the call still counts as one that has an id.
+    let tool_use_id = ["/_meta/claudecode~1toolUseId", "/_meta/callId"]
+        .into_iter()
+        .find_map(|at| params.pointer(at)?.as_str())
+        .map(|id| id.get(..id.floor_char_boundary(MAX_TOOL_USE_ID)).unwrap_or_default().to_owned());
     Some(Call { tool, args, meta: CallMeta { traceparent, tool_use_id } })
 }
 
