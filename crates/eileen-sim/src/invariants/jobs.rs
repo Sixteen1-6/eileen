@@ -3,10 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use eileen_contracts::bus::BusEvent;
-use eileen_contracts::core_io::{Effect, Record};
+use eileen_contracts::core_io::{Effect, Input, Record};
+use eileen_contracts::harness::{FailedCall, WorkerEvent};
 use eileen_contracts::ids::{Envelope, JobId, WorkerSessionId};
 use eileen_contracts::jobs::{Job, JobKind, JobStatus};
 
+use super::service::{cause_named, job_cause};
 use super::{HUNG_KILL_MS, Violation};
 
 /// How long a simulated job may run from its acceptance, ms. The job contract gives a deadline
@@ -31,7 +33,8 @@ pub(crate) struct JobWatch {
 /// An accepted job that has not ended.
 #[derive(Debug, Clone, Default)]
 struct OpenJob {
-    /// When it must have ended by: its deadline plus the kill bound.
+    /// When it must have ended by: its deadline plus the kill bound, and what its worker's CLI
+    /// waited between calls to the model that got no answer.
     end_by_ms: u64,
     /// Whether its latest row says a worker runs it now.
     needs_worker: bool,
@@ -39,6 +42,39 @@ struct OpenJob {
     session: Option<WorkerSessionId>,
     /// Since when it has needed a worker and its session was not live.
     missing_since_ms: Option<u64>,
+    /// The last call to the model of its worker's turn, if it got no answer.
+    failed_call: Option<FailedCall>,
+    /// Whether its worker's turn ended in an error in this step, if it ended.
+    turn_failed: Option<bool>,
+    /// The fan-out that it is an agent of.
+    parent: Option<JobId>,
+    /// Of a fan-out, why each of its agents failed that did: the cause that it had to name, or none
+    /// when it failed for something of its own.
+    agents_failed: Vec<Option<&'static str>>,
+}
+
+impl OpenJob {
+    /// The cause that its failure has to name, if any. A job fails for a call to the model when its
+    /// worker's turn does and the CLI gave the last call up, and a fan-out when each of its agents
+    /// that failed did for the same.
+    fn cause(&self) -> Option<&'static str> {
+        if let Some((first, others)) = self.agents_failed.split_first() {
+            return first.filter(|cause| others.iter().all(|other| *other == Some(*cause)));
+        }
+        let given_up = self
+            .failed_call
+            .filter(|call| self.turn_failed == Some(true) && call.retry_in_ms.is_none());
+        given_up.map(|call| job_cause(call.problem))
+    }
+
+    /// It names its cause, and nothing else that ends a job is told as a call that got no answer.
+    fn names_its_cause(&self, error: &str) -> Result<(), String> {
+        let (named, cause) = (cause_named(error), self.cause());
+        if named == cause {
+            return Ok(());
+        }
+        Err(format!("failed for {cause:?} and is told as \"{error}\""))
+    }
 }
 
 fn fail(detail: String) -> Violation {
@@ -89,6 +125,26 @@ pub(super) const fn terminal(event: &BusEvent) -> Option<(JobId, JobStatus)> {
 }
 
 impl JobWatch {
+    /// Takes a step's input: what a job's session tells of its calls to the model and of its turn.
+    pub(crate) fn input(&mut self, input: &Input) {
+        let Input::Worker(session, event) = input else { return };
+        let Some(job) = self.open.values_mut().find(|job| job.session == Some(*session)) else {
+            return;
+        };
+        if let WorkerEvent::Service { failed } = event {
+            job.failed_call = *failed;
+            let wait = failed.and_then(|call| call.retry_in_ms).unwrap_or(0);
+            job.end_by_ms = job.end_by_ms.saturating_add(u64::from(wait));
+            // A fan-out ends with the last of its agents.
+            let (parent, end_by_ms) = (job.parent, job.end_by_ms);
+            if let Some(parent) = parent.and_then(|parent| self.open.get_mut(&parent)) {
+                parent.end_by_ms = parent.end_by_ms.max(end_by_ms);
+            }
+        } else if let WorkerEvent::TurnDone { is_error, .. } = event {
+            job.turn_failed = Some(*is_error);
+        }
+    }
+
     /// Checks the time that passed since the last step before this step's effects count, so
     /// an end or a recovery on the first step after a long quiet spell is still late.
     fn elapsed(&self, now_ms: u64) -> Result<(), Violation> {
@@ -144,6 +200,14 @@ impl JobWatch {
     }
 }
 
+/// The fan-out that the job `id` is an agent of, by the row that `effects` saves of it.
+fn parent_of(id: JobId, effects: &[Envelope<Effect>]) -> Option<JobId> {
+    effects.iter().find_map(|effect| {
+        let Effect::Persist(Record::JobUpsert(row)) = &effect.body else { return None };
+        row.spec.parent.filter(|_| row.id == id)
+    })
+}
+
 /// Invariant 4 over one step's `effects` at `now_ms`, with the worker sessions `live` after
 /// it. `watch` carries the jobs accepted in earlier steps.
 pub(crate) fn jobs_end_on_time(
@@ -162,11 +226,21 @@ pub(crate) fn jobs_end_on_time(
                 return Err(fail(format!("job {job} accepted twice")));
             }
             let end_by_ms = now_ms.saturating_add(JOB_DEADLINE_MS + KILL_BOUND_MS);
-            watch.open.insert(*job, OpenJob { end_by_ms, ..OpenJob::default() });
+            let parent = parent_of(*job, effects);
+            watch.open.insert(*job, OpenJob { end_by_ms, parent, ..OpenJob::default() });
         } else if let Some((id, status)) = terminal(event)
             && ends.insert(id, status).is_some()
         {
             return Err(fail(format!("job {id} had two terminal events")));
+        }
+        if let BusEvent::JobFailed { job: id, error } = event
+            && let Some(job) = watch.open.get(id)
+        {
+            job.names_its_cause(error).map_err(|why| fail(format!("job {id} {why}")))?;
+            let (parent, cause) = (job.parent, job.cause());
+            if let Some(parent) = parent.and_then(|parent| watch.open.get_mut(&parent)) {
+                parent.agents_failed.push(cause);
+            }
         }
     }
     for effect in effects {
@@ -178,6 +252,10 @@ pub(crate) fn jobs_end_on_time(
         return Err(fail(format!("job {id} emitted {status:?} without a new terminal state")));
     }
     for job in watch.open.values_mut() {
+        // The turn that a steer interrupted has ended, and the next one has made no call yet.
+        if job.turn_failed.take().is_some() {
+            job.failed_call = None;
+        }
         if job.needs_worker && !job.session.is_some_and(|session| live.contains(&session)) {
             job.missing_since_ms.get_or_insert(now_ms);
         } else {

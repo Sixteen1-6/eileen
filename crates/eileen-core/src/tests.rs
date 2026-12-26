@@ -2,8 +2,9 @@
 //! one brain turn and mute. Barge-in is in `barge_in`, one job in `jobs`, many jobs in
 //! `steering`, `fan_out`, `router`, `apps` and `refusals`, who a cancel is recorded as in
 //! `cancels`, turns that may not be for Eileen in `ignored`, turns the brain ends with nothing said
-//! in `no_answer`, a model that gives none in `service`, a speaker that is gone in `no_speaker`,
-//! the speech process in `life`, and a mute press that names what it saw in `mute`.
+//! in `no_answer`, a model that gives none in `service`, or none to a job in `job_service`, a
+//! speaker that is gone in `no_speaker`, the speech process in `life`, and a mute press that names
+//! what it saw in `mute`.
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::connectors::{ConnectorManifest, Platform, RunsIn, SidecarEvent, SidecarId};
@@ -681,6 +682,7 @@ mod cancels;
 mod fan_out;
 mod folders;
 mod ignored;
+mod job_service;
 mod jobs;
 mod life;
 mod mute;

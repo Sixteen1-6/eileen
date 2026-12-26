@@ -2,15 +2,15 @@
 //! has to be on the HUD.
 
 use eileen_contracts::bus::{BusEvent, SpeakCause, TurnRoute};
-use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent};
+use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, Record};
 use eileen_contracts::hud::{HudJob, MicState};
 use eileen_contracts::ids::{Personal, TraceCtx, Untrusted};
 use eileen_contracts::jobs::{JobKind, JobStatus};
 
 use super::{
     History, answers, asks, broken, done, greys, hud, in_job, job, other, report, routed, saved,
-    says, says_text, sent, sent_with, shows, speak, stopped, stopped_reply, stops, stops_reply,
-    takes, turn, writes,
+    says, says_clauses, says_text, sent, sent_with, shows, speak, stopped, stopped_reply, stops,
+    stops_reply, takes, turn, writes,
 };
 
 /// The device that played her is gone, and there is no other.
@@ -331,6 +331,26 @@ fn the_end_of_an_answer_follows_what_no_speaker_took_of_it() {
     }
 }
 
+/// Only the comma of the first clause was cut, which nobody misses.
+#[test]
+fn the_rest_begins_at_its_first_word() {
+    for (line, there) in [("and lakes hold it.", true), ("lakes hold it.", false)] {
+        let mut history = History::asked();
+        let says = says_clauses(1, &["Rivers carry water,", "and lakes hold it."]);
+        assert_eq!(history.step(&answers(turn(1)), vec![says]), Ok(()));
+        let mut over = stopped_reply(1);
+        if let Effect::Emit(BusEvent::SpeakingStopped { heard_chars, .. }) = &mut over.1 {
+            *heard_chars = 18;
+        }
+        let rest = history.step(&LOST, vec![stops_reply(1), over, shows(Some(line), None)]);
+        if there {
+            assert_eq!(rest, Ok(()), "{line}");
+        } else {
+            broken(rest, "no speaker took \"and lakes hold it.\"");
+        }
+    }
+}
+
 /// A device can be back with nothing to say so. Only her voice finds that out.
 #[test]
 fn an_answer_goes_to_her_voice_before_the_line() {
@@ -495,6 +515,27 @@ fn news_is_on_the_hud_while_no_speaker_works() {
         (vec![(LOST, vec![]), (other(), ends_job(1, "lakes", JobKind::DeepAnswer, true))], true),
         (vec![(LOST, vec![]), (other(), ends_job(1, "lakes", JobKind::DeepAnswer, false))], false),
     ] {
+        judge(History::default(), &steps, (!there).then_some(NO_NEWS));
+    }
+}
+
+/// Others of the fan-out may still fail for the same, so its own end tells of all of them.
+#[test]
+fn an_agent_that_failed_for_a_cause_outside_it_is_no_news_of_its_own() {
+    for (error, parent, there) in [
+        ("Claude could not be reached", Some(job(9)), true),
+        ("Claude could not be reached", None, false),
+        ("the worker reported an error", Some(job(9)), false),
+    ] {
+        let mut ends = ends_job(1, "agent one", JobKind::General, false);
+        for (_, effect) in &mut ends {
+            if let Effect::Emit(BusEvent::JobFailed { error: why, .. }) = effect {
+                error.clone_into(why);
+            } else if let Effect::Persist(Record::JobUpsert(row)) = effect {
+                row.spec.parent = parent;
+            }
+        }
+        let steps = vec![(LOST, vec![]), (other(), ends)];
         judge(History::default(), &steps, (!there).then_some(NO_NEWS));
     }
 }

@@ -184,6 +184,17 @@ fn a_stop_maps_the_samples_played_to_the_heard_prefix() {
     assert_eq!(turns.take_heard(), None, "the heard prefix is given once");
 }
 
+/// Her last word would not be worth a line of its own, nor "go on".
+#[test]
+fn nothing_is_left_of_a_clause_that_was_cut_at_its_full_stop() {
+    let mut turns = speaking(&["It's 12:02 am.", "Rivers run."]);
+    let mut out = Vec::new();
+    turns.stop(true, &mut out);
+    turns.device_stopped(speak(1), 0, 950, &mut out);
+    assert_eq!(stopped(&out), Some((13, true, false)), "13 of 14 characters heard");
+    assert_eq!(turns.rest(), Some("Rivers run."));
+}
+
 /// Her own newer words that stop older ones are no interruption: the stop is reported with what was
 /// heard, but the next brain turn is not told of it and "go on" has nothing to go on with.
 #[test]

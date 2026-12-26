@@ -19,8 +19,12 @@
 //!   [`KILL_BOUND_MS`], and a running job that a worker runs is never without its live session
 //!   for more than [`HUNG_KILL_MS`]. The job contract gives a deadline only to approvals, so
 //!   the job deadline is the simulator's, and workers send no heartbeat, so the timeout is the
-//!   sidecars'. A session is live from its `Start` to its `Exited`. The world keeps the
-//!   check's state between steps, so it reads only each step's effects.
+//!   sidecars'. What a worker's CLI waits between calls to the model that got no answer comes on
+//!   top of the deadline, and of that of the fan-out it is an agent of. A job whose turn fails
+//!   after a call that was given up names the cause, a fan-out names the one that all its failed
+//!   agents share, and no other failure names any. A session is live from its `Start` to its
+//!   `Exited`. The world keeps the check's state between steps, so it reads only each step's
+//!   input and effects.
 //! - 5, `job_states_follow_the_graph`: every job row the core saves is checked against the job
 //!   graph, `eileen_core::lifecycle::legal`, which `eileen-core`'s reference model checks in
 //!   turn: a job is first saved `queued`, and each later row keeps its state or takes one edge

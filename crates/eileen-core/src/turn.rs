@@ -180,7 +180,8 @@ impl Utterance {
     }
 
     /// The heard prefix (the clauses played in full, then the playing clause's characters in
-    /// proportion to its samples played) and the rest, from the start of the cut word.
+    /// proportion to its samples played) and the rest, from the start of the cut word unless only
+    /// its full stop was cut.
     fn split_heard(&self) -> (String, String) {
         let (mut heard, mut rest): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
         for (index, clause) in self.clauses.iter().enumerate() {
@@ -191,7 +192,7 @@ impl Utterance {
                     let chars: Vec<char> = clause.text.chars().collect();
                     let cut = heard_chars_of(chars.len(), self.samples, clause.samples);
                     heard.push(chars.iter().take(cut).collect());
-                    if cut == chars.len() {
+                    if !chars.iter().skip(cut).any(|c| c.is_alphanumeric()) {
                         continue;
                     }
                     let mut start = cut.min(chars.len());
