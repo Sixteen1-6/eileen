@@ -76,6 +76,8 @@ const RAN: &str = r#""content":"(Bash completed with no output)","is_error":fals
 const FAILED: &str = r#""content":"The disk is full","is_error":true"#;
 /// The CLI does nothing for longer than any test runs.
 const STAYS: &str = r#"{"kind": "delay", "ms": 600000}"#;
+/// Mesh's folder in Eileen's data folder.
+const MESH: &str = "mesh";
 /// The model in every script.
 const MODEL: &str = "claude-haiku-5-5";
 /// The vendor's id for each use of a tool that a test plays.
@@ -185,7 +187,9 @@ impl Node {
 
     /// The same, where the person has set `routing`.
     fn with(place: PathBuf, script: &str, routing: &RoutingConfig) -> Self {
-        let data = place.join("data");
+        // As it is for a person: Mesh's own folder is in Eileen's, and an agent may use neither.
+        let eileens = place.join("data");
+        let data = eileens.join(MESH);
         fs::create_dir_all(&data).unwrap();
         fs::write(place.join("script.ndjson"), script).unwrap();
         let stub_harness = Some(place.join("script.ndjson"));
@@ -198,7 +202,7 @@ impl Node {
         let redactor = &Arc::new(Redactor::new());
         let root = Root { data_dir: &data, session, redactor, clock: &clock, jobs: &jobs };
         let (hub, starter) =
-            make(&root, &data, routing, pipe("test"), Some(door()), routes.stub).unwrap();
+            make(&root, &eileens, routing, pipe("test"), Some(door()), routes.stub).unwrap();
         let shutdown = Shutdown::new();
         let stop = shutdown.clone();
         let run = task::spawn("test.hub", async move { hub.run(&data, session, stop).await });
@@ -245,16 +249,21 @@ impl Node {
         timeout(HANG, wait).await.unwrap_or_else(|_| panic!("a hang: {:#?}", self.did()))
     }
 
+    /// The folder with a folder for each session.
+    fn runs(&self) -> PathBuf {
+        self.place.join("data").join(MESH).join("run")
+    }
+
     /// The agent's session, by the folder it has.
     fn session(&self) -> WorkerSessionId {
-        let runs = fs::read_dir(self.place.join("data").join("run")).unwrap();
+        let runs = fs::read_dir(self.runs()).unwrap();
         let mut names = runs.map(|entry| entry.unwrap().file_name().into_string().unwrap());
         names.find_map(|name| name.parse().ok()).expect("a session's folder")
     }
 
     /// The file `name` of the agent's session.
     fn file(&self, name: &str) -> Value {
-        let folder = self.place.join("data").join("run").join(self.session().to_string());
+        let folder = self.runs().join(self.session().to_string());
         serde_json::from_str(&fs::read_to_string(folder.join(name)).unwrap()).unwrap()
     }
 
@@ -452,7 +461,7 @@ async fn an_agent_answers_each_message_and_is_gone_once_it_is_stopped() {
     let mut all = vec![told(None, "Write hi to hello.txt."), started(folder)];
     all.extend(reads_hello(HELLO_ENDS));
     assert_eq!(did, all);
-    let own = node.place.join("data").join("run").join(node.session().to_string()).join("cwd");
+    let own = node.runs().join(node.session().to_string()).join("cwd");
     assert!(own.is_dir(), "it works in a new folder of its own");
     let named = fs::canonicalize(folder.as_str().unwrap()).unwrap();
     assert_eq!(named, fs::canonicalize(&own).unwrap(), "and its home knows where that is");
