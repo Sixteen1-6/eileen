@@ -4,14 +4,18 @@
 /// be called something else, as `Electron` is in Visual Studio Code. A program that is not an app's own
 /// goes by its file.
 pub(crate) fn process(program: &str) -> &str {
-    let mut parts = program.rsplit('/');
-    let file = parts.next().unwrap_or(program);
-    let mut folder = parts.next().unwrap_or_default();
+    app(program).unwrap_or_else(|| program.rsplit('/').next().unwrap_or(program))
+}
+
+/// The name of the app whose own program this is, or nothing when it is no app's.
+pub(crate) fn app(program: &str) -> Option<&str> {
+    let mut parts = program.rsplit('/').skip(1);
+    let mut folder = parts.next()?;
     // An app made for an iPhone has its program beside its `Info.plist`.
     if folder == "MacOS" && parts.next() == Some("Contents") {
-        folder = parts.next().unwrap_or_default();
+        folder = parts.next()?;
     }
-    folder.strip_suffix(".app").filter(|app| !app.is_empty()).unwrap_or(file)
+    folder.strip_suffix(".app").filter(|app| !app.is_empty())
 }
 
 /// Whether a program is one of Eileen's own.
@@ -22,7 +26,7 @@ pub(crate) fn is_eileens(program: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_eileens, process};
+    use super::{app, is_eileens, process};
 
     #[test]
     fn an_app_goes_by_its_folder_and_any_other_program_by_its_file() {
@@ -60,6 +64,11 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(process(program), name, "{program}");
+        }
+        assert_eq!(app("/Applications/Tool.app/Contents/MacOS/other"), Some("Tool"));
+        for program in ["/Applications/Tool.app/Contents/Helpers/other", "/usr/bin/other", "other"]
+        {
+            assert_eq!(app(program), None, "{program}");
         }
     }
 

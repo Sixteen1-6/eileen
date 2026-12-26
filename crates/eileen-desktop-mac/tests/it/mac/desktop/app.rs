@@ -38,10 +38,31 @@ impl App {
     /// Opens it and waits until it is in front and shows all of these windows (`app.m` says how each
     /// is described).
     pub(super) async fn open(name: &str, windows: &[&str]) -> Self {
+        Self::open_as(name, windows, &information(Some(Self::ID), "")).await
+    }
+
+    /// The same for an app that does not say which one it is.
+    pub(super) async fn open_unnamed(name: &str, windows: &[&str]) -> Self {
+        Self::open_as(name, windows, &information(None, "")).await
+    }
+
+    /// The same for an app that can open web pages, by what it says of itself.
+    pub(super) async fn open_browser(name: &str, windows: &[&str]) -> Self {
+        let opens = "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array>\
+                     <string>http</string><string>https</string></array></dict></array>\
+                     <key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeRole</key>\
+                     <string>Viewer</string><key>LSItemContentTypes</key><array>\
+                     <string>public.html</string></array></dict></array>";
+        // macOS keeps by the identifier what an app opens, so this one has its own.
+        let id = format!("{}-browser", Self::ID);
+        Self::open_as(name, windows, &information(Some(&id), opens)).await
+    }
+
+    async fn open_as(name: &str, windows: &[&str], information: &str) -> Self {
         let folder = std::env::temp_dir().join(format!("eileen-{name}-{}", std::process::id()));
         let bundle = folder.join(format!("{name}.app"));
         std::fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
-        std::fs::write(bundle.join("Contents/Info.plist"), information()).unwrap();
+        std::fs::write(bundle.join("Contents/Info.plist"), information).unwrap();
         std::fs::write(folder.join("open"), "").unwrap();
         let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/it/mac/desktop/app.m");
         // The program is not called what the app is, as in many an app of the user's.
@@ -75,6 +96,12 @@ impl App {
         until(|| self.state().filter(|state| state.done == given)).await;
     }
 
+    /// Has it do nothing at all for this many seconds, and waits until that has begun.
+    pub(super) async fn hang(&mut self, seconds: u32) {
+        self.order(&format!("hang {seconds}"));
+        until(|| self.folder.join("hangs").exists().then_some(())).await;
+    }
+
     fn state(&self) -> Option<State> {
         let says = std::fs::read_to_string(self.folder.join("state")).ok()?;
         let mut words = says.split(' ');
@@ -99,13 +126,15 @@ impl Drop for App {
     }
 }
 
-fn information() -> String {
-    let entries = [("CFBundleExecutable", "program"), ("CFBundleIdentifier", App::ID)];
-    let entries = entries.map(|(key, value)| format!("<key>{key}</key><string>{value}</string>"));
+/// What an app says of itself, with entries of its own at the end.
+fn information(id: Option<&str>, more: &str) -> String {
+    let entry = |key, value| format!("<key>{key}</key><string>{value}</string>");
+    let id = id.map(|id| entry("CFBundleIdentifier", id)).unwrap_or_default();
+    let program = entry("CFBundleExecutable", "program");
+    let kind = entry("CFBundlePackageType", "APPL");
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>{}\
-         <key>CFBundlePackageType</key><string>APPL</string></dict></plist>",
-        entries.concat()
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+         <plist version=\"1.0\"><dict>{program}{id}{kind}{more}</dict></plist>"
     )
 }
 

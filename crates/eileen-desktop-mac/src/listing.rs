@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use eileen_contracts::desktop::{Rect, WindowInfo, sanitize};
 
+use crate::browsers::Browser;
 use crate::ffi::{Described, Frame, Said, SaidWindow};
 use crate::names;
 
@@ -35,10 +36,13 @@ pub(crate) struct App {
     /// What the user knows it by.
     pub(crate) name: String,
     pub(crate) is_eileens: bool,
-    /// Whether some of its windows can be private ones.
-    pub(crate) is_browser: bool,
+    /// How its windows show that they are not private, if it is a browser.
+    pub(crate) browser: Option<Browser>,
     /// What it says of its windows, if it answered.
     pub(crate) says: Option<Said>,
+    /// Its windows that were listed before and that it does not name, as they are on another desktop
+    /// than the user or as it hangs. Without a title is one that did not answer either.
+    pub(crate) unnamed: Vec<SaidWindow>,
 }
 
 impl App {
@@ -58,23 +62,31 @@ impl App {
         ASK_FOR_THE_PERSON.contains(&self.name.as_str())
     }
 
-    /// Whether one of its windows on the screen is a window to the user, by what the app says. An app
-    /// that says nothing, or that has no window by its own account, does not tell.
-    fn has(&self, window: &Described) -> bool {
-        let known = self.says.as_ref().filter(|says| !says.windows.is_empty());
-        known.is_none_or(|says| {
-            says.windows.iter().any(|said| said.number == window.number && !is_popup(said, says))
-        })
+    /// What is said of one of its windows, by the app or else by the window itself.
+    pub(crate) fn said(&self, number: u32) -> Option<&SaidWindow> {
+        let named = self.says.as_ref().and_then(|says| of(says, number));
+        named.or_else(|| self.unnamed.iter().find(|said| said.number == number))
     }
-}
 
-/// Whether a window is only a part of another one, such as the list under an address bar. It has no
-/// title, no button to close it and no kind, and the user's typing goes elsewhere.
-fn is_popup(window: &SaidWindow, says: &Said) -> bool {
-    window.kind == "AXUnknown"
-        && window.title.is_empty()
-        && !window.closes
-        && says.focused != Some(window.number)
+    /// Whether one of its windows is a window to the user, by what the app says, or nothing when that
+    /// does not tell.
+    fn has(&self, window: &Described) -> Option<bool> {
+        if self.unnamed.iter().any(|said| said.number == window.number) {
+            return Some(true);
+        }
+        // An app that has no window by its own account does not tell either.
+        let says = self.says.as_ref().filter(|says| !says.windows.is_empty())?;
+        Some(of(says, window.number).is_some_and(|said| !self.is_part(window, said, says)))
+    }
+
+    /// Whether a window is only a part of another one, such as the list under an address bar. It has no
+    /// button to close it and no kind, and mostly neither a title nor the user's typing. What a browser
+    /// asks about a page can have both, and unlike a small player it has the level of the other windows.
+    fn is_part(&self, window: &Described, said: &SaidWindow, says: &Said) -> bool {
+        let is_quiet = said.title.is_empty() && says.focused != Some(window.number);
+        let is_question = self.browser.is_some() && window.level == ORDINARY;
+        said.kind == "AXUnknown" && !said.closes && (is_quiet || is_question)
+    }
 }
 
 /// The processes to ask for `windows`: those with a window to the user, on the screen or not.
@@ -102,29 +114,31 @@ pub(crate) fn windows(
     let mut windows: Vec<(WindowInfo, i64)> = Vec::new();
     for window in on_screen.iter().filter(|window| shows(window)) {
         let app = apps.get(&window.pid).unwrap_or(&nobody);
-        if app.asks_for_the_person() || is_one(window) && app.has(window) {
-            let said = app.says.as_ref().and_then(|says| of(says, window.number));
-            let title = said.map(|said| said.title.as_str()).unwrap_or_default();
-            windows.push((info(window, app, title), window.level));
+        if app.asks_for_the_person() || is_one(window) && app.has(window) != Some(false) {
+            windows.push((info(window, app), window.level));
         }
     }
-    let keys = front.and_then(|pid| apps.get(&pid)?.says.as_ref()?.focused).map(i64::from);
     let is_front = |window: &WindowInfo| Some(window.pid) == front;
-    // What the user types goes to the document, though its palettes are above it.
-    let foreground = (windows.iter().position(|(window, _)| Some(window.hwnd) == keys))
+    let listed = |number: Option<u32>| {
+        let number = i64::from(number?);
+        windows.iter().position(|(window, _)| window.hwnd == number)
+    };
+    // What the user types goes to the document, though its palettes are above it. What they type into a
+    // part of a window goes to that window.
+    let says = front.and_then(|pid| apps.get(&pid)?.says.as_ref());
+    let foreground = says
+        .and_then(|says| listed(says.focused).or_else(|| listed(says.main)))
         .or_else(|| windows.iter().position(|(one, level)| is_front(one) && *level != FLOATING))
         .or_else(|| windows.iter().position(|(window, _)| is_front(window)));
     if let Some((window, _)) = foreground.and_then(|nth| windows.get_mut(nth)) {
         window.is_foreground = true;
     }
     let is_off = |window: &&Described| on_screen.iter().all(|one| one.number != window.number);
-    let away = everywhere.iter().filter(is_off).filter_map(|window| {
-        let app = apps.get(&window.pid)?;
-        let says = app.says.as_ref()?;
-        let said = of(says, window.number).filter(|said| shows(window) && !is_popup(said, says))?;
-        let hidden = info(window, app, &said.title);
-        let is_minimized = said.is_minimized;
-        Some(WindowInfo { is_minimized, is_cloaked: !is_minimized, ..hidden })
+    let away = everywhere.iter().filter(is_off).filter(|window| shows(window));
+    let away = away.filter_map(|window| {
+        let app = apps.get(&window.pid).filter(|app| app.has(window) == Some(true))?;
+        let is_minimized = app.said(window.number)?.is_minimized;
+        Some(WindowInfo { is_minimized, is_cloaked: !is_minimized, ..info(window, app) })
     });
     let listed = windows.into_iter().map(|(window, _)| window).chain(away);
     listed.zip(0..).map(|(window, z_order)| WindowInfo { z_order, ..window }).collect()
@@ -134,15 +148,20 @@ fn of(says: &Said, number: u32) -> Option<&SaidWindow> {
     says.windows.iter().find(|said| said.number == number)
 }
 
-fn info(window: &Described, app: &App, title: &str) -> WindowInfo {
+fn info(window: &Described, app: &App) -> WindowInfo {
+    let said = app.said(window.number);
     let name = if app.name.is_empty() { &window.owner } else { &app.name };
+    let is_private = app.browser.as_ref().is_some_and(|browser| {
+        // A browser that did not answer said nothing about its windows.
+        said.is_none_or(|said| browser.may_be_private(said))
+    });
+    let title = said.filter(|_| !is_private).map_or("", |said| said.title.as_str());
     WindowInfo {
         hwnd: window.number.into(),
         pid: window.pid,
         process: name.clone(),
         exe_version: None,
-        // Nobody knows yet which window of a browser is a private one, so all of them may be.
-        title: sanitize(if app.is_browser { "" } else { title }, TITLE),
+        title: sanitize(title, TITLE),
         class: String::new(),
         monitor_ordinal: None,
         frame_rect: rect(window.frame),
@@ -151,7 +170,7 @@ fn info(window: &Described, app: &App, title: &str) -> WindowInfo {
         is_cloaked: false,
         is_foreground: false,
         is_eileen: app.is_eileens,
-        is_private: app.is_browser,
+        is_private,
         url_host: None,
     }
 }

@@ -1,0 +1,337 @@
+control.rs
+==
+Ok(shown != full || since.is_over())
+==
+{ let _ = (shown, full, since); Ok(true) }
+==
+a_window_in_full_screen_mode a_window_as_large
+==
+15 26 27
+--
+control.rs
+==
+Ok(shown != full || since.is_over())
+==
+{ let _ = since; Ok(shown != full) }
+==
+a_window_in_full_screen_mode a_window_as_large
+==
+15
+--
+control.rs
+==
+            let _is_above = self.put_back(front, hwnd, &whole);
+
+==
+            let _ = front;
+
+==
+a_window_comes_back the_window_in_front_stays
+==
+15 26
+--
+control.rs
+==
+front.filter(|front| front.hwnd != hwnd) {
+==
+front.filter(|front| front.hwnd != hwnd && after.is_ok()) {
+==
+the_window_in_front_stays
+==
+15
+--
+control.rs
+==
+let most = whole.but(RAISING);
+==
+let most = whole;
+==
+the_window_in_front_stays
+==
+15
+--
+control.rs
+==
+if now.is_some_and(|now| now.hwnd != front.hwnd && now.hwnd != changed) {
+==
+if false && now.is_some_and(|now| now.hwnd != front.hwnd && now.hwnd != changed) {
+==
+a_window_that_the_user_turns_to
+==
+15
+--
+control.rs
+==
+if wanted == Some(now.state) {
+==
+if false && wanted == Some(now.state) {
+==
+a_maximized_window a_window_in_full_screen_mode
+==
+15
+--
+control.rs
+==
+if now.was_maximized {
+==
+if false && now.was_maximized {
+==
+a_maximized_window
+==
+15
+--
+control.rs
+==
+if !is_near(took, area) && has_size(took, from) {
+==
+if false && !is_near(took, area) && has_size(took, from) {
+==
+a_window_that_keeps_its_size
+==
+15
+--
+control.rs
+==
+        ffi::activate(target.pid);
+
+==
+
+==
+the_window_that_is_asked_for
+==
+15 26
+--
+control.rs
+==
+        target.raise()?;
+        ffi::activate(target.pid);
+
+==
+        ffi::activate(target.pid);
+
+==
+the_window_that_is_asked_for
+==
+15 26
+--
+control.rs
+==
+        if target.stand()?.is_minimized {
+            target.set_minimized(false)?;
+        }
+        target.raise()?;
+
+==
+        target.raise()?;
+
+==
+the_window_that_is_asked_for
+==
+15 26 27
+--
+control.rs
+==
+if is_filled { target.go(now.normal_frame).map(drop) } else { Ok(()) }
+==
+{ let _ = is_filled; Ok(()) }
+==
+a_maximized_window
+==
+15
+--
+control.rs
+==
+let _is_pressed = button.press(&patience.briefly());
+==
+let _is_pressed = button.press(&patience);
+==
+a_window_closes_unless
+==
+15
+--
+control.rs
+==
+if has_place(took, to) {
+==
+if true || has_place(took, to) {
+==
+a_window_whose_app_animates
+==
+15 26
+--
+control.rs
+==
+let took = self.settled(to)?;
+==
+let took = rect(self.stand()?.frame);
+==
+a_window_whose_app_animates a_window_goes_where a_maximized_window
+==
+15 26
+--
+control.rs
+==
+if is_near(now, to) && shown.is_none_or(|shown| is_near(shown, to)) {
+==
+if is_near(now, to) {
+==
+a_window_goes_where a_maximized_window
+==
+15 26
+--
+control.rs
+==
+                last = Some((now, shown));
+                still = Patience::until(system(), STILL);
+
+==
+                last = Some((now, shown));
+
+==
+a_window_whose_app_animates a_window_goes_where
+==
+15 26
+--
+control.rs
+==
+if until(&Patience::until(system(), SETTLED), is_so)? {
+==
+if is_so()? {
+==
+a_maximized_window a_window_comes_back
+==
+15 26 27
+--
+control.rs
+==
+until(&Patience::until(system(), SETTLED), is_there)?;
+==
+let _ = is_there;
+==
+a_maximized_window a_window_comes_back
+==
+15 26 27
+--
+ffi/window.rs
+==
+Ok(if is_greyed_out { None } else {
+==
+Ok(if is_greyed_out && false { None } else {
+==
+a_window_closes_unless
+==
+15
+--
+control.rs
+==
+if !app.is_asked() {
+==
+if false && !app.is_asked() {
+==
+a_window_in_which_macos
+==
+15
+--
+control.rs
+==
+        filled.retain(|number, filled| *number != target.number || !filled.is_over(now));
+
+==
+
+==
+a_window_that_has_left
+==
+15
+--
+patience.rs
+==
+Self { clock, from: clock.mono(), each: all, least: LEAST, all }
+==
+Self { clock, from: clock.mono(), each: EACH, least: LEAST, all }
+==
+a_maximized_window a_window_comes_back a_window_in_full_screen_mode a_window_that_asks_first_is_open
+==
+26
+--
+control.rs
+==
+until(&patience, || target.answered(target.window.is_gone(&patience)))
+==
+until(&patience, || target.answered(Window::find(target.pid, target.number, Numbered::find()?, &patience)).map(|window| window.is_none()))
+==
+a_window_that_asks_first_is_open
+==
+15
+--
+control.rs
+==
+until(&patience, || target.answered(target.window.is_gone(&patience)))
+==
+Ok(_is_pressed == Ok(true))
+==
+a_window_closes_unless
+==
+15
+--
+grounding.rs
+==
+        seen.complete(&mut apps, |pid, window| self.answer(pid, || window.again(&patience)));
+
+==
+
+==
+an_app_that_hangs_keeps_the_windows a_window_on_a_desktop
+==
+15
+--
+grounding.rs
+==
+ || seen.has(*pid);
+==
+;
+==
+an_app_without_a_place
+==
+15
+--
+ffi/accessibility.rs
+==
+        described(window.value(), self.number, patience)
+
+==
+        Ok(described(window.value(), self.number, patience)?.or_else(|| Some(self.clone())))
+
+==
+a_window_on_a_desktop
+==
+15 26
+--
+grounding.rs
+==
+if *silence == Silence::Late {
+==
+if false && *silence == Silence::Late {
+==
+an_app_that_hangs_keeps_nobody
+==
+15
+--
+grounding.rs
+==
+Browser::find(&id, &openers, || self.marks(pid))
+==
+{ let _ = &openers; Browser::find(&id, &[], || self.marks(pid)) }
+==
+an_app_that_may_open
+==
+15 26 27
+--
+grounding.rs
+==
+None => names::app(&program).map(|_| Browser::Other),
+==
+None => None,
+==
+an_app_that_may_open
+==
+15 26 27
