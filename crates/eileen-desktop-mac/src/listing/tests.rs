@@ -2,8 +2,7 @@ use std::collections::BTreeMap;
 
 use eileen_contracts::desktop::{Rect, WindowInfo};
 
-use super::{App, DIALOG, FLOATING, Memory, ORDINARY, owners, rect, windows};
-use crate::browsers::Browser;
+use super::{App, DIALOG, FLOATING, ORDINARY, owners, rect, windows};
 use crate::ffi::{Described, Frame, Said, SaidWindow};
 
 const FRAME: Frame = Frame { x: 100.0, y: 50.0, w: 800.0, h: 600.0 };
@@ -19,13 +18,13 @@ fn away(number: u32, pid: u32) -> Described {
 
 /// A window by its app's account.
 fn said(number: u32, title: &str) -> SaidWindow {
-    let (title, kind) = (title.to_owned(), "AXStandardWindow".to_owned());
-    SaidWindow { number, title, kind, closes: true, ..SaidWindow::default() }
+    let kind = "AXStandardWindow".to_owned();
+    SaidWindow { number, title: title.to_owned(), kind, closes: true, is_minimized: false }
 }
 
 /// An app that has answered.
 fn app(name: &str, focused: Option<u32>, windows: &[SaidWindow]) -> App {
-    let says = Some(Said { focused, main: None, windows: windows.to_vec() });
+    let says = Some(Said { focused, windows: windows.to_vec() });
     App { name: name.to_owned(), says, ..App::default() }
 }
 
@@ -128,22 +127,6 @@ fn an_app_says_which_of_its_windows_gets_the_typing() {
     assert_eq!(front(Some(3), Some(20)), [0_i64; 0]);
 }
 
-/// A sheet gets the typing, and is no window of its own. Its window need not be the first one.
-#[test]
-fn the_window_with_the_part_that_gets_the_typing_is_in_front() {
-    let all = [1, 2, 3].map(|number| window(number, 10, ORDINARY));
-    let words = [said(1, "Plan"), said(2, "Notes")];
-    let front = |focused, main| {
-        let mut app = app("Draw", focused, &words);
-        app.says.as_mut().unwrap().main = main;
-        numbers(&windows(&all, &all, Some(10), &BTreeMap::from([(10, app)]))).1
-    };
-    assert_eq!(front(Some(3), Some(2)), [2]);
-    assert_eq!(front(None, Some(2)), [2]);
-    assert_eq!(front(Some(1), Some(2)), [1]);
-    assert_eq!(front(Some(3), Some(9)), [1]);
-}
-
 #[test]
 fn a_window_has_the_title_that_its_app_gives_it() {
     let all = [window(1, 10, ORDINARY), window(2, 10, ORDINARY), window(3, 20, ORDINARY)];
@@ -237,80 +220,14 @@ fn a_window_that_goes_meanwhile_is_still_listed() {
     assert_eq!(states, [(false, false), (true, false), (false, true)]);
 }
 
-/// It names none, and to whoever waits for a window to close, one that is not listed has.
 #[test]
-fn an_app_that_hangs_keeps_the_windows_that_it_had() {
-    let part = SaidWindow { kind: "AXUnknown".to_owned(), closes: false, ..said(3, "") };
-    let minimized = SaidWindow { is_minimized: true, ..said(1, "Budget") };
-    let answers = app("Pages", Some(4), &[minimized, said(2, "Plan"), part, said(4, "Notes")]);
-    let hangs = App { says: None, ..answers.clone() };
-    let memory = Memory::new();
-    let listed = |app: &App, everywhere: &[Described]| {
-        let mut apps = BTreeMap::from([(10, app.clone())]);
-        memory.complete(&mut apps, everywhere);
-        let on_screen: Vec<_> = everywhere.iter().filter(|one| one.is_on_screen).cloned().collect();
-        windows(everywhere, &on_screen, Some(10), &apps)
-    };
-    let mut all = vec![away(1, 10), away(2, 10), window(3, 10, ORDINARY), window(4, 10, ORDINARY)];
-    // Nobody knows its windows yet, not even which of them is a part of another one.
-    assert_eq!(numbers(&listed(&hangs, &all)).0, [3, 4]);
-    let before = listed(&answers, &all);
-    assert_eq!(titles(&before), [(4, "Notes"), (1, "Budget"), (2, "Plan")]);
-    assert_eq!(listed(&hangs, &all), before);
-    // Two have come since. Nobody knows whether the second one is anything to the user.
-    all.extend([window(5, 10, ORDINARY), away(6, 10)]);
-    assert_eq!(numbers(&listed(&hangs, &all)).0, [4, 5, 1, 2]);
-    // What an app said is gone with its last window.
-    assert_eq!(numbers(&listed(&hangs, &[window(1, 20, ORDINARY)])).0, [1]);
-    assert_eq!(numbers(&listed(&hangs, &all)).0, [3, 4, 5]);
-}
-
-#[test]
-fn a_private_window_of_a_browser_keeps_its_title_to_itself() {
-    let all = [window(1, 10, ORDINARY), window(2, 10, ORDINARY), away(3, 10), away(4, 10)];
-    let words = [
-        said(1, "Bank - Google Chrome (Incognito)"),
-        said(2, "News - Google Chrome"),
-        said(3, "Shop - Google Chrome (Incognito)"),
-        said(4, "Mail - Google Chrome - Robin"),
-    ];
-    let chrome = App { browser: Some(Browser::Named("Chrome")), ..app("Chrome", None, &words) };
-    let listed = |app: &App| {
-        let listed = windows(&all, &all[..2], None, &BTreeMap::from([(10, app.clone())]));
-        listed.iter().map(|w| (w.title.get().clone(), w.is_private)).collect::<Vec<_>>()
-    };
-    let private = (String::new(), true);
-    let title = |title: &str| (title.to_owned(), false);
-    let expected = [
-        private.clone(),
-        title("News - Google Chrome"),
-        private.clone(),
-        title("Mail - Google Chrome - Robin"),
-    ];
-    assert_eq!(listed(&chrome), expected);
-    // Any of them may be private in a browser that nobody knows, and in one that did not answer.
-    let unknown = App { browser: Some(Browser::Other), ..chrome.clone() };
-    assert_eq!(listed(&unknown), vec![private.clone(); 4]);
-    assert_eq!(listed(&App { says: None, ..chrome }), vec![private; 2]);
-}
-
-/// Chrome asks whether to translate a page in such a window, and what to call a bookmark.
-#[test]
-fn a_question_about_a_page_is_a_part_of_the_window_with_the_page() {
-    let question =
-        SaidWindow { kind: "AXUnknown".to_owned(), closes: false, ..said(1, "Bookmark this tab") };
-    let words = [question, said(2, "News - Google Chrome"), said(3, "Mail - Google Chrome")];
-    let says = Some(Said { focused: Some(1), main: Some(3), windows: words.to_vec() });
-    let chrome = App { browser: Some(Browser::Named("Chrome")), says, ..App::default() };
-    let listed = |level, app: &App| {
-        let all = [window(1, 10, level), window(2, 10, ORDINARY), window(3, 10, ORDINARY)];
-        numbers(&windows(&all, &all, Some(10), &BTreeMap::from([(10, app.clone())])))
-    };
-    assert_eq!(listed(ORDINARY, &chrome), (vec![2, 3], vec![3]));
-    // A film in a small window of its own stays above the windows of every app.
-    assert_eq!(listed(FLOATING, &chrome).0, [1, 2, 3]);
-    let another = App { browser: None, ..chrome };
-    assert_eq!(listed(ORDINARY, &another), (vec![1, 2, 3], vec![1]));
+fn a_window_of_a_browser_keeps_its_title_to_itself() {
+    let app =
+        App { is_browser: true, ..app("Safari", Some(1), &[said(1, "My bank"), said(2, "")]) };
+    let all = [window(1, 10, ORDINARY), away(2, 10)];
+    let listed = windows(&all, &all[..1], Some(10), &BTreeMap::from([(10, app)]));
+    assert!(listed.iter().all(|window| window.is_private && window.title.get().is_empty()));
+    assert_eq!(listed.len(), 2);
 }
 
 #[test]

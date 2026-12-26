@@ -1,7 +1,6 @@
 //! What is on the screen, for `eileen-platform`'s `Grounding`.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
 
 use eileen_contracts::desktop::{
     DesktopChange, ElementInfo, Monitor, Point, PresentationState, Selection, WindowInfo, WindowRef,
@@ -9,28 +8,24 @@ use eileen_contracts::desktop::{
 use eileen_platform::{Deadline, Grounding, PlatformError, Subscription};
 use eileen_stdx::clock::{Clock as _, system};
 
-use crate::browsers::{self, Browser, Mark, PRIVATE_TITLE, SAFARI};
 use crate::ffi::{self, Numbered, Silence};
-use crate::listing::{App, Memory};
+use crate::listing::App;
 use crate::patience::{Hung, Patience};
-use crate::{listing, screens};
+use crate::{browsers, listing, screens};
 
 /// This Mac's screen, read anew for each question.
 ///
 /// The window server says which windows are where, and each app what its windows are called. That takes
 /// the permission for Accessibility, without which the windows are not listed. An app that does not
-/// answer in time has the windows that it had the last time, or windows without titles, and is not asked
-/// again for a while. What the crate does not read yet has the answer `Unavailable`.
+/// answer in time has windows without titles, and is not asked again for a while. What the crate does
+/// not read yet has the answer `Unavailable`.
 #[derive(Debug, Default)]
 pub struct MacGrounding {
     hung: Hung,
-    memory: Memory,
-    /// How the Safari that this process is marks a private window.
-    marks: Mutex<Option<(u32, Arc<[Mark]>)>>,
 }
 
 /// The answer to a question that the user has not allowed yet.
-pub(crate) const NOT_ALLOWED: PlatformError = PlatformError::Refused {
+const NOT_ALLOWED: PlatformError = PlatformError::Refused {
     what: "reading what is open",
     reason: "macOS asks for the user's permission first: System Settings, Privacy & Security, \
              Accessibility",
@@ -40,7 +35,7 @@ impl MacGrounding {
     /// The screen of the user that this process runs for.
     #[must_use]
     pub const fn system() -> Self {
-        Self { hung: Hung::new(), memory: Memory::new(), marks: Mutex::new(None) }
+        Self { hung: Hung::new() }
     }
 
     /// What these processes are and say of their windows, as far as there is time to ask.
@@ -49,43 +44,23 @@ impl MacGrounding {
         processes: impl IntoIterator<Item = u32>,
     ) -> Result<BTreeMap<u32, App>, PlatformError> {
         let numbered = Numbered::find()?;
-        let known = processes.into_iter().filter_map(|pid| Some((pid, ffi::program(pid)?)));
-        let mut apps: BTreeMap<u32, App> = BTreeMap::new();
-        let mut order = Vec::new();
-        for (pid, program) in known {
-            let browser = ffi::bundle_id(pid).and_then(|id| Browser::find(&id, || self.marks(pid)));
-            apps.insert(pid, App { browser, ..App::new(&program) });
-            order.push(pid);
-        }
         let clock = system();
         let patience = Patience::new(clock);
-        for pid in order {
-            let Some(app) = apps.get_mut(&pid).filter(|app| app.is_asked()) else { continue };
-            if self.hung.has(pid, clock.mono()) {
-                continue;
+        let known = processes.into_iter().filter_map(|pid| Some((pid, ffi::program(pid)?)));
+        let apps = known.map(|(pid, program)| {
+            let mut app = App::new(&program);
+            app.is_browser = ffi::bundle_id(pid).is_some_and(|id| browsers::is_one(&id));
+            if app.is_asked() && !self.hung.has(pid, clock.mono()) {
+                app.says = ffi::said(pid, numbered, &patience).unwrap_or_else(|silence| {
+                    if silence == Silence::Late {
+                        self.hung.note(pid, clock.mono());
+                    }
+                    None
+                });
             }
-            app.says = ffi::said(pid, numbered, &patience).unwrap_or_else(|silence| {
-                if silence == Silence::Late {
-                    self.hung.note(pid, clock.mono());
-                }
-                None
-            });
-        }
-        Ok(apps)
-    }
-
-    /// How a Safari marks a private window, in every language. An update can change the words, and the
-    /// Safari that runs keeps those that it started with.
-    fn marks(&self, pid: u32) -> Arc<[Mark]> {
-        let mut known = self.marks.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, marks)) = known.as_ref().filter(|(of, _)| *of == pid) {
-            return Arc::clone(marks);
-        }
-        let titles: Vec<_> =
-            SAFARI.iter().flat_map(|folder| ffi::words(folder, PRIVATE_TITLE)).collect();
-        let marks = browsers::marks(&titles);
-        *known = Some((pid, Arc::clone(&marks)));
-        marks
+            (pid, app)
+        });
+        Ok(apps.collect())
     }
 }
 
@@ -96,7 +71,7 @@ const fn not_yet<T>(what: &'static str) -> Result<T, PlatformError> {
 
 impl Grounding for MacGrounding {
     fn monitors(&self) -> Result<Vec<Monitor>, PlatformError> {
-        screens::system()
+        Ok(screens::monitors(&ffi::displays()?))
     }
 
     fn windows(&self, include_minimized: bool) -> Result<Vec<WindowInfo>, PlatformError> {
@@ -110,8 +85,7 @@ impl Grounding for MacGrounding {
         let owners = listing::owners(&everywhere).filter(is_asked).map(|(pid, _)| pid);
         // The user waits for the one in front first.
         let behind = owners.filter(|pid| Some(*pid) != front);
-        let mut apps = self.apps(front.into_iter().chain(behind))?;
-        self.memory.complete(&mut apps, &everywhere);
+        let apps = self.apps(front.into_iter().chain(behind))?;
         let mut windows = listing::windows(&everywhere, &ffi::on_screen()?, front, &apps);
         windows.retain(|window| include_minimized || !window.is_minimized);
         Ok(windows)

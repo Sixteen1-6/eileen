@@ -1,7 +1,7 @@
 //! The calls into macOS, each made a safe function: Core Foundation's objects (`cf`), the
 //! Objective-C runtime (`objc`), the window server (`window_server`), processes (`process`), what an
-//! app says of itself (`accessibility`), a window that it changes (`window`), the words that one shows
-//! (`words`), the displays (`displays`) and the thread that they are asked on (`first_thread`).
+//! app says of itself (`accessibility`), the displays (`displays`) and the thread that they are asked
+//! on (`first_thread`).
 
 mod accessibility;
 mod cf;
@@ -9,15 +9,11 @@ mod displays;
 mod first_thread;
 mod objc;
 mod process;
-mod window;
 mod window_server;
-mod words;
 
 pub(crate) use accessibility::{Numbered, Said, SaidWindow, Silence, is_allowed, said};
 pub(crate) use displays::{Display, displays};
 pub use first_thread::beside_the_screens;
-pub(crate) use process::{activate, bundle_id, is_regular, program};
-pub(crate) use window::{Stand, Window};
+pub(crate) use process::{bundle_id, is_regular, program};
 use window_server::found;
 pub(crate) use window_server::{Described, Frame, everywhere, front_process, on_screen};
-pub(crate) use words::words;

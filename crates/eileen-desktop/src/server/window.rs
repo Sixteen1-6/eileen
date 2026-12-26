@@ -130,7 +130,7 @@ impl Shared {
         let restore = || self.control.restore(window.hwnd, CHANGE);
         let changed = self.change((window, by), Touch::Raises, is_so, restore)?;
         let Changed { before, after } = &changed;
-        if !is_so(after) && changed.is_kept() {
+        if !is_so(after) && after.state == before.state {
             let has_no_other =
                 before.state == WindowState::Maximized && before.normal_frame == before.frame;
             return Err(if has_no_other { Failure::NoWayBack } else { Failure::Kept });

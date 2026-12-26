@@ -40,8 +40,6 @@ pub(crate) enum Silence {
 pub(crate) struct Said {
     /// The number of the one that gets what the user types while the app is in front.
     pub(crate) focused: Option<u32>,
-    /// The number of the one that the user works in, while a part of it can have the typing.
-    pub(crate) main: Option<u32>,
     pub(crate) windows: Vec<SaidWindow>,
 }
 
@@ -53,8 +51,6 @@ pub(crate) struct SaidWindow {
     pub(crate) title: String,
     /// What kind of window it is, such as `AXStandardWindow`.
     pub(crate) kind: String,
-    /// What the app calls it for programs, which is the same in every language.
-    pub(crate) identifier: String,
     /// Whether it has a button to close it.
     pub(crate) closes: bool,
     pub(crate) is_minimized: bool,
@@ -73,13 +69,14 @@ pub(crate) fn said(
     numbered: Numbered,
     patience: &Patience<'_>,
 ) -> Result<Option<Said>, Silence> {
-    let Some(app) = app(pid) else { return Ok(None) };
+    let Some(app) = i32::try_from(pid).ok().and_then(app) else { return Ok(None) };
     let names = ["AXWindows", "AXFocusedWindow", "AXMainWindow"];
     let Some(answer) = ask(app.value(), &names, patience)? else { return Ok(None) };
     let [listed, focused, main] = answers(&answer);
-    let number =
-        |window: Option<Value<'_>>| window.map_or(Ok(None), |window| numbered.of(window, patience));
-    let mut said = Said { focused: number(focused)?, main: number(main)?, windows: Vec::new() };
+    let mut said = Said::default();
+    if let Some(window) = focused {
+        said.focused = numbered.of(window, patience)?;
+    }
     // An app can leave the window that the user is in out of its list.
     for window in listed.into_iter().flat_map(Value::items).chain(focused).chain(main) {
         let Some(number) = numbered.of(window, patience)? else { continue };
@@ -96,9 +93,9 @@ fn described(
     number: u32,
     patience: &Patience<'_>,
 ) -> Result<Option<SaidWindow>, Silence> {
-    let names = ["AXRole", "AXSubrole", "AXIdentifier", "AXTitle", "AXMinimized", "AXCloseButton"];
+    let names = ["AXRole", "AXSubrole", "AXTitle", "AXMinimized", "AXCloseButton"];
     let Some(answer) = ask(window, &names, patience)? else { return Ok(None) };
-    let [role, kind, identifier, title, minimized, close] = answers(&answer);
+    let [role, kind, title, minimized, close] = answers(&answer);
     if role.and_then(Value::text).as_deref() != Some("AXWindow") {
         return Ok(None);
     }
@@ -106,22 +103,19 @@ fn described(
         number,
         title: title.and_then(Value::text).unwrap_or_default(),
         kind: kind.and_then(Value::text).unwrap_or_default(),
-        identifier: identifier.and_then(Value::text).unwrap_or_default(),
         closes: close.is_some_and(is_element),
         is_minimized: minimized.and_then(Value::flag).unwrap_or_default(),
     }))
 }
 
-/// The element that stands for the app that a process is.
-pub(super) fn app(pid: u32) -> Option<Owned> {
-    let pid = i32::try_from(pid).ok()?;
+fn app(pid: i32) -> Option<Owned> {
     // SAFETY: a process id, for which there need not be a process. The element is the caller's.
     Owned::new(unsafe { AXUIElementCreateApplication(pid) })
 }
 
 /// Puts a question to the app that an element belongs to, and says whether it was answered. One that
 /// has just gone does not answer, and neither does what is no element.
-pub(super) fn put(
+fn put(
     element: Value<'_>,
     patience: &Patience<'_>,
     question: impl FnOnce(Ref) -> i32,
@@ -142,7 +136,7 @@ pub(super) fn put(
 }
 
 /// What an element says under these names, or nothing when it has no answer to give.
-pub(super) fn ask(
+fn ask(
     element: Value<'_>,
     names: &[&str],
     patience: &Patience<'_>,
@@ -159,12 +153,12 @@ pub(super) fn ask(
 
 /// The answers to as many names, in their order. A name that the element does not have, or that holds
 /// nothing, has an error for an answer, which is of no kind that anybody asks for.
-pub(super) fn answers<const N: usize>(answer: &Owned) -> [Option<Value<'_>>; N] {
+fn answers<const N: usize>(answer: &Owned) -> [Option<Value<'_>>; N] {
     let mut values = answer.value().items();
     std::array::from_fn(|_| values.next())
 }
 
-pub(super) fn is_element(value: Value<'_>) -> bool {
+fn is_element(value: Value<'_>) -> bool {
     // SAFETY: it takes nothing.
     value.kind() == unsafe { AXUIElementGetTypeID() }
 }
@@ -185,11 +179,7 @@ impl Numbered {
     }
 
     /// The number of a window, or nothing when it has just closed.
-    pub(super) fn of(
-        self,
-        window: Value<'_>,
-        patience: &Patience<'_>,
-    ) -> Result<Option<u32>, Silence> {
+    fn of(self, window: Value<'_>, patience: &Patience<'_>) -> Result<Option<u32>, Silence> {
         let mut number = 0;
         // SAFETY: an element, and room for a number.
         let ask = |window| unsafe { self.0(window, &raw mut number) };
