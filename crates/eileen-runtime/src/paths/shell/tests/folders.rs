@@ -303,6 +303,30 @@ fn a_repository_of_plain_files_is_not_the_job_s_own() {
     assert_eq!(scratch.repositories("git -C sub diff", &["job/.git"]), expected);
 }
 
+#[test]
+fn settings_that_start_programs_are_found_by_every_name_that_opens_them() {
+    let scratch = Scratch::new("settings");
+    scratch.write("job/.vscode/tasks.json", "{}").write("job/sub/a", "x");
+    let last = |line: &str| {
+        let fact = scratch.facts(line, &[]).0.pop().unwrap();
+        fact.rsplit_once(' ').unwrap().0.to_owned()
+    };
+    assert_eq!(last("cat .vscode/tasks.json"), "Read ProgramSettings");
+    // Many a disk opens the same file by this name.
+    assert_eq!(last("echo x > .VSCode/tasks.json"), "Write ProgramSettings");
+    assert_eq!(last("echo x > sub/.envrc"), "Write ProgramSettings");
+    assert_eq!(last("echo x > sub/envrc"), "Write JobFolder");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        symlink(".vscode", scratch.at("job/tasks")).unwrap();
+        symlink("sub", scratch.at("job/.idea")).unwrap();
+        assert_eq!(last("echo x > tasks/new.json"), "Write ProgramSettings");
+        assert_eq!(last("echo x > .idea/a"), "Write ProgramSettings");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_link_is_followed_to_where_it_leads() {
