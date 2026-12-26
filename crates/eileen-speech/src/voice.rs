@@ -3,7 +3,8 @@
 //! It takes a [`Say`], has it spoken into the clause's own channel, and rings the [`Bell`] after
 //! each thing it puts there. That channel has a place for all a clause may bring, so the thread
 //! never waits for room, and it knows nothing of replies, numbers or playback: those are
-//! [`Speaking`](crate::speaking::Speaking)'s, on the connection's task. The engine marks each call
+//! [`Speaking`](crate::speaking::Speaking)'s, on the connection's task. The quiet around the
+//! clause is cut to a pause on the way there ([`Edges`]), the same for every engine. The engine marks each call
 //! into its model with the [`Beat`], not this thread, which cannot tell a long clause from a call
 //! that hangs.
 //!
@@ -19,6 +20,7 @@ use std::time::Duration;
 use eileen_rt::channel::{Receiver, Sender, bounded};
 use eileen_stdx::clock::Clock;
 
+use crate::edges::Edges;
 use crate::lane::{self, Beat, Bell, EngineThread, LoadFailed, Loading};
 use crate::synth::{Say, Synth};
 
@@ -102,9 +104,13 @@ fn serve(mut synth: impl Synth, mut asked: Receiver<Say>, beat: &Beat, bell: &Be
         let how = if stop.stopped() {
             Ok(())
         } else {
+            let mut edges = Edges::of(&clause.text);
             synth.say(&clause, beat, &stop, &mut |samples, last| {
-                let more = out.sound(samples, last);
-                bell.ring();
+                let more = edges.take(&samples, last).is_none_or(|sound| {
+                    let more = out.sound(sound, last);
+                    bell.ring();
+                    more
+                });
                 more && !stop.stopped()
             })
         };
