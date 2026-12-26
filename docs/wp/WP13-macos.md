@@ -1038,3 +1038,24 @@ pointer nor presses a key.
   Mac: ones that grow in steps, that keep their size or that are as large as the screen, that have no
   button to close them or a greyed out one, that ask before they close or are only hidden then, an app
   that shows a new size by and by, and ones that hang, one of them just when its window is back.
+
+**How loud the Mac is** goes through Core Audio, to the output that the sound goes to at that
+moment.
+
+- **One level.** Core Audio has one for all channels of an output together
+  (`kAudioHardwareServiceDeviceProperty_VirtualMainVolume`), beside the one that each channel can
+  have. Eileen reads and sets that one, in whole percents.
+- **Never louder on the way.** A change mutes before it sets a level, and has the level before it
+  lets the sound come back.
+- **What came of it** is read again, for up to 300 ms, because an output need not have it at once.
+  `eileen-desktop` then tells the user what the output says, and not what was asked for.
+- **An output without a level**, such as the speakers of many a screen, has an answer that says so,
+  and one that cannot be muted says that. Without any output there is an answer for that too.
+- **Read** in code: Hammerspoon
+  ([the level and the mute of a device](https://github.com/Hammerspoon/hammerspoon/blob/f3928953b584a91ed74d0402ddd6dfb2f9b97629/extensions/audiodevice/libaudiodevice.m#L585-L1060),
+  MIT). cua and Peekaboo set no volume.
+- **Taken.** The one level, and that a device is asked first whether it has one at all.
+- **Better here.** Hammerspoon says that a change was made as soon as the call for it is back, and
+  the order of a level and a mute is its caller's to know.
+- **Tests** compare the level with the one that macOS shows, and set levels and mutes on GitHub's Mac,
+  whose output nobody hears.

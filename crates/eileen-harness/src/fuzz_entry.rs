@@ -1,6 +1,6 @@
 //! The harness fuzz targets cover lines from `claude -p` (`stream_json_line` and
-//! `control_message`) and the inputs to CLI discovery (`cli_locate`). The seed corpora under
-//! `fuzz/corpus/<target>/` replay through these functions as ordinary tests
+//! `control_message`), the inputs to CLI discovery (`cli_locate`) and what git says of a repository
+//! (`git_answer`). The seed corpora under `fuzz/corpus/<target>/` replay through these functions as ordinary tests
 //! (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the invariants it guards and
 //! `Err` naming the broken one; it never panics, because the harness runs in the core.
 
@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::cli::doctor::MAX_STDOUT;
 use crate::contract::{self, Shapes};
+use crate::git;
 use crate::locate::{self, ClaudeVersion, MAX_SMALL_FILE};
 use crate::models;
 use crate::stream::control::{self, INTERRUPT_CAPABILITY, MAX_REQUEST_ID_BYTES, Message, Requests};
@@ -41,6 +42,12 @@ const READY_ID: &str = "eileen_ready_1";
 /// rule on what ends it. A cut text that the redactor would mark again kept one of these.
 const TOKEN_MARKS: [&str; 3] =
     ["[redacted:github_token]", "[redacted:api_key]", "[redacted:slack_token]"];
+
+/// What git gives for the names in the settings of a repository and for the files in its index.
+/// Nothing is lost and nothing is made up of either, whatever the names are.
+pub fn git_answer(data: &[u8]) -> Result<(), &'static str> {
+    git::fuzz::answer(data)
+}
 
 /// Try the same bytes as `--version` output, an npm shim and `package.json`. Use the
 /// doctor's stdout limit and the locator's file reader without opening a path from the input.

@@ -22,6 +22,7 @@ use eileen_contracts::jobs::{Depth, TurnAuthority, TurnSource};
 use eileen_contracts::tools::brain::JobRef;
 
 use crate::addressee::{self, Called, Decision, Facts, GoesOn, Stripped};
+use crate::beside;
 use crate::brain::PAID;
 use crate::control::cancel_by;
 use crate::speech::{AfterStop, Cut, LastSpoken, Owner};
@@ -130,6 +131,12 @@ pub(crate) const fn is_full_command(resolution: &Resolution) -> bool {
     )
 }
 
+/// Whether a resolution is a command that needs no name, which is fewer of them `beside` other
+/// audio.
+fn is_command(resolution: &Resolution, beside: bool) -> bool {
+    if beside { beside::needs_no_name(resolution) } else { is_full_command(resolution) }
+}
+
 /// Only routed turns reach the bus. Speech heard during a call stays out of the event log, and
 /// so do an unsure turn's words until the brain takes them as meant for Eileen (section 2.12).
 pub(crate) fn emit_routed(cx: &mut Cx<'_>, routed: Routed<'_>, route: TurnRoute, reason: &str) {
@@ -168,6 +175,7 @@ impl Core {
             // puts all the call audio behind the replay cursor.
             self.replay_may_include_call = false;
         }
+        self.beside.ended(turn);
         self.utterance(cx, turn, text, TurnSource::Voice);
         self.turns.end_of_turn();
     }
@@ -233,12 +241,12 @@ impl Core {
         }
         let after = self.goes_on(turn, &named);
         let decision = if voice {
+            let beside = self.beside.during(turn);
+            let talking = self.turns.speaking().is_some() || self.turns.waiting_for_stop();
             let facts = Facts {
                 called: self.name_in(&named),
-                in_window: self.window.is_open(cx.now)
-                    || self.turns.speaking().is_some()
-                    || self.turns.waiting_for_stop(),
-                command: is_full_command(&resolution),
+                in_window: !beside && (self.window.is_open(cx.now) || talking),
+                command: is_command(&resolution, beside),
                 after,
             };
             addressee::decide(facts, || self.follows_up(&named.rest, &ctx))
@@ -301,7 +309,7 @@ impl Core {
         let authority = TurnAuthority::Addressed;
         let by = cancel_by(&TurnSource::Voice);
         let routed = Routed { turn, text, authority, during_call: false, by, unsure: false };
-        let answers = self.answers_aloud(cx, routed, &said.rest);
+        let answers = self.answers_aloud(cx, routed, &said.rest, said.named());
         if answers {
             self.floor.over();
             self.close_routed(turn);
@@ -581,12 +589,13 @@ impl Core {
         if Fast::of(&resolution) == Some(Fast::GoOn) {
             return RESUME;
         }
-        if named.named() || is_full_command(&resolution) {
+        let beside = self.beside.during(*turn);
+        if named.named() || is_command(&resolution, beside) {
             return (Verdict::Stop, None);
         }
         let maybe = self.name_in(&named) == Called::Near
             || self.goes_on(*turn, &named).is_some()
-            || self.follows_up(&named.rest, &ctx);
+            || (!beside && self.follows_up(&named.rest, &ctx));
         if maybe { (Verdict::Stop, Some(*turn)) } else { RESUME }
     }
 }
