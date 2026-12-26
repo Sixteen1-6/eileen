@@ -331,18 +331,15 @@ fn agents_that_fail_for_different_causes_are_each_told_of() {
             send(&mut h, session, end());
         }
         let [(_, one), (_, two)] = ends;
-        assert_eq!(
-            told_from_now_on(&mut h),
-            [
-                format!("Agent one failed: {one}."),
-                format!("Agent two failed: {two}."),
-                "Flaky login tests failed: no agent finished.".to_owned(),
-            ]
+        let told = format!(
+            "Agent one failed: {one}. Agent two failed: {two}. Flaky login tests failed: no agent \
+             finished."
         );
+        assert_eq!(told_from_now_on(&mut h).join(" "), told);
     }
 }
 
-/// The queue has room for four lines, and eight agents can fail.
+/// It is one piece of news, so what else waits keeps its place in the queue.
 #[test]
 fn agents_that_failed_for_one_cause_among_several_share_a_line() {
     let mut h = Harness::new();
@@ -362,10 +359,12 @@ fn agents_that_failed_for_one_cause_among_several_share_a_line() {
     assert_eq!(
         told_from_now_on(&mut h),
         [
-            format!("Agent two, agent four and agent six failed: {NOT_REACHED}."),
-            format!("Agent three, agent seven and agent eight failed: {LIMIT_TOLD}."),
-            "Agent five and agent one failed: Claude was having trouble.".to_owned(),
-            "Flaky login tests failed: no agent finished.".to_owned(),
+            "The report is done. Claude says: Done.".to_owned(),
+            format!(
+                "Agent two, agent four and agent six failed: {NOT_REACHED}. Agent three, agent \
+                 seven and agent eight failed: {LIMIT_TOLD}. Agent five and agent one failed: \
+                 Claude was having trouble. Flaky login tests failed: no agent finished."
+            ),
         ]
     );
 }
@@ -451,6 +450,30 @@ fn after_a_call_the_agents_that_failed_count_when_others_finished() {
         }
         h.step(microphone(false));
         assert_eq!(told_from_now_on(&mut h), [told]);
+    }
+}
+
+/// A call can last for hours, and what it says after "During the call" names one cause at most.
+#[test]
+fn during_a_call_the_hud_has_each_cause_and_a_time_that_stays_true() {
+    for (finishes, whole) in [
+        (true, "Flaky login tests is done: 1 of 3 agents finished."),
+        (false, "Flaky login tests failed: no agent finished."),
+    ] {
+        let mut h = Harness::new();
+        let (_, sessions) = at_work(&mut h, 3);
+        h.step(microphone(true));
+        send(&mut h, sessions[0], [if finishes { finished() } else { failed() }]);
+        for (session, cause) in sessions[1..].iter().zip([OFFLINE, LIMIT]) {
+            send(&mut h, *session, gives_up(cause));
+        }
+        let shows = |why: &str| {
+            format!("Agent two failed: {NOT_REACHED}. Agent three failed: {why}. {whole}")
+        };
+        assert_eq!(h.hud_line(), Some(&*shows(LIMIT_TOLD)));
+        h.wait(HOUR_MS);
+        h.step(Input::User(UserInput::SetMute(true)));
+        assert_eq!(h.hud_line(), Some(&*shows("your Claude plan's limit was used up")));
     }
 }
 
