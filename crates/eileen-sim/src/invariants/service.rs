@@ -156,6 +156,13 @@ pub(crate) const fn job_cause(problem: ServiceProblem) -> &'static str {
     }
 }
 
+/// Whether `cause` is that a limit of the plan is used up.
+pub(super) fn is_a_limit(cause: &str) -> bool {
+    [true, false].into_iter().any(|model_only| {
+        cause == job_cause(ServiceProblem::LimitReached { model_only, resets_at: None })
+    })
+}
+
 /// The cause of that kind which `error` names, if any.
 pub(super) fn cause_named(error: &str) -> Option<&'static str> {
     let limit = |model_only| ServiceProblem::LimitReached { model_only, resets_at: None };

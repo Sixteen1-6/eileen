@@ -1,5 +1,5 @@
 //! Integration tests of the Mac's desktop backend: what it reads and does on a real screen, with an
-//! app of the tests' own, and how loud the Mac is.
+//! app of the tests' own.
 
 #[cfg(test)]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

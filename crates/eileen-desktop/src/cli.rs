@@ -74,8 +74,7 @@ pub enum DesktopCommand {
     /// Call one tool once and print what a model would read of its answer.
     ///
     /// The call counts as a program's and not as the user's own. What needs the user's yes says so
-    /// and does nothing. So does what would get in their way, such as a window that comes forward
-    /// while they type: `sleep 3;` in front of the command is time to leave the keyboard alone.
+    /// and does nothing.
     Call {
         /// The tool, for example `desktop_state`.
         tool: String,
@@ -134,7 +133,7 @@ fn ask(setup: Setup, tool: ToolName, args: Value) -> Result<String, CliError> {
     // An app that hangs can still keep a thread waiting, and nobody waits for that one.
     runtime.shutdown_background();
     let texts = answer.result.content.iter().filter_map(|content| match content {
-        Content::Text(text) => Some(text.get().trim_end()),
+        Content::Text(text) => Some(text.get().as_str()),
         Content::Image { .. } => None,
     });
     let text = texts.collect::<Vec<_>>().join("\n");
@@ -179,23 +178,18 @@ mod tests {
     use clap::Parser as _;
     use eileen_contracts::desktop::{Rect, WindowInfo};
     use eileen_contracts::ids::Untrusted;
-    use eileen_platform::{
-        FakeGrounding, FakeInput, FakeSystemVolume, FakeWindow, FakeWindowControl, VolumeState,
-    };
+    use eileen_platform::FakeGrounding;
     use serde_json::{Value, json};
 
     use super::{CliError, DesktopCli, DesktopCommand, ask, named, run};
     use crate::backend::with;
 
-    const FRAME: Rect = Rect { x: 0, y: 25, w: 800, h: 600 };
-
     fn parsed(line: &str) -> DesktopCli {
         DesktopCli::try_parse_from(line.split(' ')).unwrap()
     }
 
-    /// What comes of a call on a desktop where one window is open and in front, on a computer that is
-    /// muted and that the user has not touched for this many milliseconds.
-    fn called_after(idle_ms: u32, tool: &str, args: Value) -> Result<String, CliError> {
+    /// What comes of a call on a desktop where one window is open and in front.
+    fn called(tool: &str, args: Value) -> Result<String, CliError> {
         let window = WindowInfo {
             hwnd: 12,
             pid: 340,
@@ -204,7 +198,7 @@ mod tests {
             title: Untrusted::new("Shopping".to_owned()),
             class: String::new(),
             monitor_ordinal: None,
-            frame_rect: FRAME,
+            frame_rect: Rect { x: 0, y: 25, w: 800, h: 600 },
             z_order: 0,
             is_minimized: false,
             is_cloaked: false,
@@ -213,18 +207,9 @@ mod tests {
             is_private: false,
             url_host: None,
         };
-        let (desktop, control) = (FakeGrounding::default(), FakeWindowControl::default());
+        let desktop = FakeGrounding::default();
         desktop.windows.lock().unwrap().push(window);
-        control.windows.lock().unwrap().insert(12, FakeWindow::new(FRAME));
-        let volume = FakeSystemVolume::new(VolumeState { percent: 40, muted: true });
-        let input = FakeInput { idle_ms: idle_ms.into(), ..FakeInput::default() };
-        let (desktop, control) = (Arc::new(desktop), Arc::new(control));
-        let setup = with(desktop, control, Arc::new(volume), Arc::new(input), 7);
-        ask(setup, named(tool)?, args)
-    }
-
-    fn called(tool: &str, args: Value) -> Result<String, CliError> {
-        called_after(60_000, tool, args)
+        ask(with(Arc::new(desktop), 7), named(tool)?, args)
     }
 
     #[test]
@@ -234,30 +219,6 @@ mod tests {
         // The part of a backend that is not built yet says so.
         let tree = called("desktop_tree", json!({ "hwnd": 12 })).unwrap_err();
         assert_eq!(tree, CliError::Tool("what is in a window is not available here".to_owned()));
-    }
-
-    #[test]
-    fn a_call_changes_a_window_and_the_volume() {
-        let away = called("desktop_window", json!({ "hwnd": 12, "action": "minimize" }));
-        assert_eq!(away, Ok("hwnd 12 is minimized.".to_owned()));
-        let quieter = called("desktop_volume", json!({ "action": { "set": { "pct": 30 } } }));
-        let told = "The volume is at 30 percent, and it is muted.";
-        assert_eq!(quieter, Ok(told.to_owned()));
-    }
-
-    /// Any program can start this one, so nobody knows that the user did.
-    #[test]
-    fn a_call_is_not_the_users_own() {
-        let refused =
-            |idle_ms, tool, args| called_after(idle_ms, tool, args).unwrap_err().to_string();
-        let away = json!({ "hwnd": 12, "action": "minimize" });
-        let busy = refused(300, "desktop_window", away);
-        assert!(busy.starts_with("the user is at the keyboard or the mouse"), "{busy}");
-        let close = json!({ "hwnd": 12, "action": "close" });
-        let asks = refused(60_000, "desktop_window", close);
-        assert!(asks.contains("the user has to say yes first, so nothing was done"), "{asks}");
-        let sounds = refused(60_000, "desktop_volume", json!({ "action": { "mute": false } }));
-        assert!(sounds.contains("only the user has it sound again"), "{sounds}");
     }
 
     #[test]

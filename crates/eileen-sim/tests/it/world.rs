@@ -14,8 +14,8 @@ use eileen_contracts::ids::{Personal, TurnId, Untrusted};
 use eileen_contracts::jobs::MemoryPressure;
 use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
 use eileen_sim::faults::{
-    self, BRAIN_CRASH, BRAIN_EMPTY, BRAIN_FAIL, BRAIN_NO_START, BUS_STALL, Faults, SPEECH_CRASH,
-    SPEECH_SLOW_LOAD, WORKER_CRASH,
+    self, BRAIN_CRASH, BRAIN_EMPTY, BRAIN_FAIL, BRAIN_NO_START, BRAIN_PAID, BUS_STALL, Faults,
+    SPEECH_CRASH, SPEECH_SLOW_LOAD, WORKER_CRASH,
 };
 use eileen_sim::invariants::ChildEvent;
 use eileen_sim::parts::{Came, LOAD_MS, Outage, Process, SLOW_LOAD_MS, Then};
@@ -396,6 +396,30 @@ fn an_answer_that_came_anew_has_nothing_of_the_first_one_in_it() {
     let said = &spoken(&world)[before..];
     let expected = ["Let me look.", "That depends.", "Let me start again.", "Rivers carry water."];
     assert_eq!(said.get(..4), Some(&expected.map(str::to_owned)[..]));
+}
+
+/// Every answer is paid for by credits, so only the first one comes before the user's yes.
+#[test]
+fn questions_wait_for_a_yes_once_paid_credits_go_on() {
+    let mut world = world_with("default", Faults::every(&[BRAIN_PAID]).unwrap());
+    settle(&mut world, LOAD_MS);
+    let asked = |world: &World| {
+        let sent = |cmd: &Effect| matches!(cmd, Effect::Brain(BrainCmd::Turn { .. }));
+        world.effects().iter().filter(|effect| sent(&effect.body)).count()
+    };
+    say(&mut world, 1, "Eileen, tell me about rivers");
+    settle(&mut world, 10_000);
+    let words = spoken(&world).join(" ");
+    assert!(words.ends_with("that answer cost usage credits. Shall I go on with them?"), "{words}");
+    assert_eq!(asked(&world), 1);
+    let before = spoken(&world).len();
+    say(&mut world, 2, "Eileen, tell me about lakes");
+    settle(&mut world, 10_000);
+    assert!(spoken(&world)[before..].join(" ").contains("Shall I go on with them?"));
+    assert_eq!(asked(&world), 1, "it waits");
+    say(&mut world, 3, "Yes, please.");
+    settle(&mut world, 10_000);
+    assert_eq!(asked(&world), 2, "sent with the yes");
 }
 
 /// Each question starts the process again, and is told why it did not start this time.

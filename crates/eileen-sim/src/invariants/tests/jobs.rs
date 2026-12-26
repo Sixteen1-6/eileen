@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 
 use eileen_contracts::bus::{BusEvent, CancelSource};
 use eileen_contracts::core_io::{Effect, Input, Record};
-use eileen_contracts::harness::{FailedCall, ServiceProblem, WorkerEvent};
+use eileen_contracts::harness::{BrainEvent, FailedCall, ServiceProblem, WorkerEvent};
 use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, Untrusted, WallTime, WorkerSessionId};
 use eileen_contracts::jobs::{
-    Cost, Depth, FanoutMode, Job, JobKind, JobSpec, JobStatus, Route, Taint,
+    Cost, Depth, FanoutMode, Job, JobKind, JobSpec, JobStatus, PaidCredits, PlanUsage, Route, Taint,
 };
 
 use super::{completed, job, turn};
@@ -183,6 +183,35 @@ fn a_fan_out_gets_the_time_of_the_agent_whose_cli_waits_longest() {
     let end_by = JOB_DEADLINE_MS + KILL_BOUND_MS + 32_000;
     step(&mut watch, end_by, &[], []).unwrap();
     let error = step(&mut watch, end_by + 1, &[], []).unwrap_err();
+    assert!(error.detail.contains(&format!("did not end by {end_by} ms")), "{error}");
+}
+
+/// One agent waited for the user's yes until another took its place, with a time of its own.
+#[test]
+fn a_fan_out_gets_the_time_of_an_agent_that_comes_later() {
+    let mut watch = JobWatch::default();
+    let (_, [first, waits]) = fan_out::<2>(&mut watch);
+    let blocked = BusEvent::JobBlocked { job: waits.id, reason: String::new() };
+    let effects = [
+        Effect::Emit(completed(1, first.id).body),
+        saved(&first, JobStatus::Completed),
+        Effect::Emit(blocked),
+        saved(&waits, JobStatus::Blocked),
+    ];
+    step(&mut watch, 1, &[worker(3)], effects).unwrap();
+    let later = 10 * JOB_DEADLINE_MS;
+    let next = Job { id: job(9), session: Some(worker(9)), ..waits.clone() };
+    let cancelled = BusEvent::JobCancelled { job: waits.id, by: CancelSource::Voice };
+    let effects = [
+        accepted(&next),
+        saved(&next, JobStatus::Running),
+        Effect::Emit(cancelled),
+        saved(&waits, JobStatus::Cancelled),
+    ];
+    step(&mut watch, later, &[worker(9)], effects).unwrap();
+    let end_by = later + JOB_DEADLINE_MS + KILL_BOUND_MS;
+    step(&mut watch, end_by, &[worker(9)], []).unwrap();
+    let error = step(&mut watch, end_by + 1, &[worker(9)], []).unwrap_err();
     assert!(error.detail.contains(&format!("did not end by {end_by} ms")), "{error}");
 }
 
@@ -374,4 +403,26 @@ fn a_job_is_accepted_once_and_saved_only_after() {
     let error = step(&mut watch, 1, &[], [accepted(&row)]).unwrap_err();
     assert_eq!(error.number, 4, "{error}");
     assert!(error.detail.contains("accepted twice"), "{error}");
+}
+
+/// It is told as the limit in whose place credits would pay, though no call of its own failed.
+#[test]
+fn a_lookup_that_nobody_asked_for_ends_rather_than_wait_for_the_yes() {
+    let paid = PaidCredits { model_only: false, resets_at: None };
+    let paid = PlanUsage { on_credits: Some(paid), ..PlanUsage::default() };
+    for (anticipated, plan, right) in
+        [(true, paid, true), (true, PlanUsage::default(), false), (false, paid, false)]
+    {
+        let mut row = report();
+        row.spec.anticipated = anticipated;
+        let mut watch = JobWatch::default();
+        let begun = [accepted(&row), saved(&row, JobStatus::Running)];
+        step(&mut watch, 0, &[worker(1)], begun).unwrap();
+        watch.input(&Input::Brain(BrainEvent::RateLimit(plan)));
+        let error = "your Claude plan's limit is used up until 3:45 pm".to_owned();
+        let failed = BusEvent::JobFailed { job: row.id, error };
+        let ended =
+            step(&mut watch, 1, &[], [Effect::Emit(failed), saved(&row, JobStatus::Failed)]);
+        assert_eq!(ended.is_ok(), right, "{anticipated}, {plan:?}: {ended:?}");
+    }
 }

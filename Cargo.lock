@@ -1208,7 +1208,6 @@ dependencies = [
 name = "eileen-desktop-mac"
 version = "0.0.0"
 dependencies = [
- "eileen-audio-mac",
  "eileen-contracts",
  "eileen-platform",
  "eileen-stdx",
@@ -1284,12 +1283,14 @@ dependencies = [
  "eileen-hud-mac",
  "eileen-platform",
  "eileen-stdx",
+ "eileen-supervisor",
  "eileen-trace",
  "insta",
  "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
 ]
 
