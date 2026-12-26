@@ -189,16 +189,36 @@ terminal takes the key `m` there as a press of the mute hotkey, by
 the console has shown for a second, and counts only from the run's own foreground terminal,
 never from piped input. Eileen's children start in sessions of their own, with no controlling
 terminal, so none of them can type into that terminal.
-A click on the HUD is told from a program's by two marks. The window server writes the number of
-the process that made an event into it (`kCGEventSourceUnixProcessID`), over whatever that process
-wrote there, and only an event that comes from a device carries that device's own event
-(`CGEventCopyIOHIDEvent`, which Apple does not document). So a click is physical when it names no
-process and carries the event of a device that is attached at that moment, and never where one of
-the two cannot be read. In CI each way that a program has of clicking left its number and no
-device's event: `CGEvent` at each tap, a second press on top of the first, as root too, the HID
-system's own call and Mouse Keys. A program that makes up a device needs an entitlement of Apple's,
-and macOS ended each one that signed itself with it. What a hand's click carries is still to be seen
-(section 9), so until then every click counts as a program's.
+A click on the HUD is told from a program's by the process that made it. The window server writes
+the number of that process into an event (`kCGEventSourceUnixProcessID`), over whatever the process
+wrote there, and 0 when none made it. An event of a device also carries that device's own event,
+with the device's number in it (`CGEventCopyIOHIDEvent` and `IOHIDEventGetSenderID`, which Apple
+does not document). That proves nothing by itself: any program can put the event of a real mouse on
+a click of its own (`SLEventSetIOHIDEvent`), and it arrives there. But it says whether there is
+hardware behind a click that no process made. So a click is physical when it names no process and
+its device is attached to the computer at that moment, and never where the device cannot be told.
+The kernel's registry says what a device is attached to, up to the computer itself. A device that a
+program made up, and a driver of another maker's that has no hardware, hang there on an entry that
+stands in for hardware (`IOResources`, `IOUserResources`), so they do not count. The numbers of the
+entries tell that and not their names, because an entry can go by any name (`IOClassNameOverride`).
+
+In CI, on macOS 15, 26 and 27, every click of a program's that arrived had the program's number. For
+the user and for root those were `CGEvent` at each tap, at the app itself and from inside a tap,
+also with the number and the event of the Mac's own mouse on it, and a raw record for the app
+itself; for the user alone also a second press on top of the first, the HID system's own call, and
+Mouse Keys with a program at the keys. An event handed to the HID system as a device's never
+arrived. To make up a device in the kernel a program needs an entitlement of Apple's, and macOS
+ended each one that signed itself with it.
+
+What no mark shows is that a program steers the user's own press. It can move the pointer under the
+finger, for which it needs no permission and of which no event tells (`CGWarpMouseCursorPosition`).
+In an event tap that the user has allowed it, it can change a device's event on its way or make a
+press of a movement. It can also lay a window over the strip that lets the press through. Nor does a
+mark show that a device clicked at a program's word, as a mouse can that takes commands over its
+cable, or a driver that the user has allowed for some hardware. So these have to be settled before a
+click counts. What a hand's click carries is still to be seen too, and whether a program can have
+the trackpad's own driver click (section 9). Until then every click counts as a program's. Only the
+HUD's demo goes by the marks, and says of a click whether it has them.
 `PersonCheck` needs no such evidence for a finger, which the system itself takes. Whether a program can
 type the password there is one of the risks of section 9.
 Keep the desktop input lock and block Eileen's own hotkeys and windows as in
@@ -440,8 +460,13 @@ traits, contracts, guidance and workflows go through their owners by amendment.
   unattended runs off if the session cannot be checked and locked reliably.
 - **The HUD.** Its windows were shown on GitHub's Macs only, which nobody looks at or clicks. These
   are **to verify on the owner's Mac**:
-  - What a click carries that a hand makes, with a mouse, on the trackpad with a press and with a
-    tap, over Screen Sharing and from an iPad with Sidecar, against the marks of section 4.
+  - What a click carries that a hand makes, with a mouse on a cable and one over Bluetooth, on the
+    trackpad with a press and with a tap, over Screen Sharing, from an iPad with Sidecar and from
+    another Mac with Universal Control, against the marks of section 4. The demo says of each whether
+    it has them, and its terminal what the device is attached to.
+  - Whether a program can click through the trackpad's own driver. The library that gives out touches
+    has functions named for it (`MTDeviceDispatchButtonEvent` and `MTDeviceInjectFrame` in
+    `MultitouchSupport`), and GitHub's Macs have no trackpad.
   - That a live share in the apps the owner calls with leaves both windows out.
   - When the HUD hides: for slides in Keynote, in PowerPoint and in a browser, for a film in
     full-screen mode, maybe for a call there, and not for an editor; beside the camera housing, and

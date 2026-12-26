@@ -145,9 +145,11 @@ pub(crate) const ONCE_MORE: u64 = 1;
 /// The words after a click that turned the microphone off.
 pub(crate) const WAITS: &str =
     "My microphone is off, so the story waits until you click on it again.";
-/// The words after a click that Eileen takes only from the user's own hand.
-pub(crate) const NOT_YET: &str = "In this story your click is enough. For real it isn't yet: I can't \
-    tell your hand from a program on a Mac.";
+/// The last words after a click that Eileen takes only from the user's own hand, when it was that.
+pub(crate) const YOURS: &str = "I could tell that this click was your own hand's.";
+/// The words after such a click when nothing says that it was.
+pub(crate) const ANYONES: &str = "In this story any click will do. For real it has to be your own \
+    hand's, and I can't tell that this one was.";
 
 impl Story {
     /// The story at its first step.
@@ -217,19 +219,17 @@ impl Story {
             }
             HudInput::Unmute { epoch } if muted && *epoch == hud.mute.epoch => {
                 (hud.mic, hud.mute.epoch) = (MicState::Listening, epoch + 1);
-                says(hud, "The story goes on.");
-                self.answers(physical, now);
+                self.answers("The story goes on.", physical, now);
             }
             HudInput::StartAnyway(id) => {
                 let queued = hud.jobs.iter_mut().filter(|job| job.id == *id);
                 queued.for_each(|job| job.status = JobStatus::Running);
-                self.answers(physical, now);
+                self.answers("Then it starts right away.", physical, now);
             }
             HudInput::Approve(id) if asks(*id) => {
-                says(hud, "Then I would push it now.");
                 ends(hud, JobStatus::Completed, "Nothing was really pushed");
                 self.skips(now);
-                self.answers(physical, now);
+                self.answers("Then I would push it now.", physical, now);
             }
             HudInput::Deny(id) if asks(*id) => {
                 says(hud, "Then I leave it as it is.");
@@ -269,11 +269,11 @@ impl Story {
         true
     }
 
-    /// Says so when a click that did something here would not do it for real.
-    fn answers(&mut self, physical: bool, now: WallTime) {
-        if !physical {
-            says(&mut self.state, NOT_YET);
-        }
+    /// Says these words after a click that Eileen takes only from the user's own hand, and that it
+    /// was one. Without that the click would not do for real, which is all that it says then.
+    fn answers(&mut self, words: &str, physical: bool, now: WallTime) {
+        let yours = format!("{words} {YOURS}");
+        says(&mut self.state, if physical { &yours } else { ANYONES });
         self.stays(READS, now);
     }
 
