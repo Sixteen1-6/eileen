@@ -3,9 +3,10 @@
 //! and reply as the real CLI sent and accepted them and its `PermissionRequest` hook body (2.5),
 //! the HUD's lines (3.3.6), a speech command frame (3.3.7), an enveloped input, a worker's
 //! readiness, refusal and bypass events, why a brain ended, why a call to the model got no answer
-//! and the plan's usage (3.3.3), and a recording line (3.3.16).
+//! and the plan's usage (3.3.3), and a recording line (3.3.16). And what a fact about a git
+//! repository is taken to say when it leaves something out (2.12).
 
-use eileen_contracts::core_io::{Content, Input, ShimRole, UserInput};
+use eileen_contracts::core_io::{Content, GitFact, Input, ShimRole, UserInput};
 use eileen_contracts::desktop::{
     DesktopChange, DesktopDelta, DesktopState, PresentationState, Rect, WindowInfo,
 };
@@ -185,6 +186,13 @@ fn plan_usage_from_before_credits_were_known_still_reads() {
     let before = json!({ "five_hour_pct": 100, "seven_day_pct": null, "resets_at": null });
     let read = serde_json::from_value::<PlanUsage>(before).unwrap();
     assert_eq!(read, PlanUsage { on_credits: None, ..usage });
+}
+
+#[test]
+fn a_repository_that_nobody_vouches_for_may_name_a_program() {
+    let fact = json!({ "command": 1, "git_dir": "/r/.git", "job_repo": true, "has_hooks": false });
+    let fact: GitFact = serde_json::from_value(fact).unwrap();
+    assert_eq!((fact.folder, fact.names_programs), (0, true));
 }
 
 #[test]
