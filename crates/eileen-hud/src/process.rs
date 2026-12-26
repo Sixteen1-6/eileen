@@ -23,6 +23,11 @@
 //! another, which gets the whole state again. A frame that the surface has no way to draw ends
 //! nothing, since another process could not draw it either.
 //!
+//! Windows that hang see none of that. The core ends such a process, but a core that crashed does
+//! not, and the last picture would stay on the screen. So the thread that read the core's lines
+//! gives the windows three seconds after the last one, and then has the process end. It starts
+//! before the windows are made, since they can hang there too.
+//!
 //! While a frame cannot be drawn, the bypass mode's bar shows without the rest if that mode is on.
 //! Nothing in it is something that a surface could have no way to draw, so when the bar fails too
 //! it is the windows that fail, whatever they answer.
@@ -31,13 +36,15 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::mem;
 use std::ops::ControlFlow;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
+use std::sync::mpsc::{
+    Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel,
+};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use eileen_platform::PlatformError;
-use eileen_platform::hud::{HudClick, HudEvent, HudSurface, Point, TextMeasure};
+use eileen_platform::hud::{HudClick, HudEvent, HudSurface, HudWaker, Point, TextMeasure};
 use eileen_stdx::clock::Clock;
 use eileen_stdx::num::saturating_u64_from_usize;
 use eileen_stdx::thread::spawn_named;
@@ -46,8 +53,10 @@ use eileen_trace::names;
 use crate::protocol::{MAX_LINE_BYTES, encode_took};
 use crate::session::{Click, Session};
 
-/// The most state lines that wait for the HUD. The core sends ten a second at most.
-pub const STATES: usize = 8;
+/// The most state lines that wait for the HUD. One that hangs gets a line a second until the core
+/// ends it: after ten seconds, or thirty when it has not shown a state yet. If those filled this, the
+/// thread that reads them could not see that the core is gone.
+pub const STATES: usize = 64;
 
 /// The most clicks that wait for the core.
 pub const CLICKS: usize = 16;
@@ -64,10 +73,14 @@ const RETRY: Duration = Duration::from_secs(1);
 /// which the computer slept, and the user can set the clock that the frame goes by.
 const LOOKS: Duration = Duration::from_secs(10);
 
+/// How long the windows have to go after the core has closed its pipe. A core that is still there
+/// ends the process a second before that.
+const LEAVES_WITHIN: Duration = Duration::from_secs(3);
+
 /// Why the HUD process ended, other than the core closing a pipe.
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
-    /// The windows can no longer be drawn or waited on.
+    /// The windows cannot be made, or no longer be drawn or waited on.
     #[error("the HUD's windows failed: {0}")]
     Surface(#[from] PlatformError),
     /// The thread of a pipe did not start.
@@ -75,23 +88,49 @@ pub enum RunError {
     Thread(io::Error),
 }
 
-/// Runs the HUD on `surface`, with state lines from `from_core` and the clicks that count to
-/// `to_core`, until the core closes one of the two.
+/// Runs the HUD on the surface that `make` makes on this thread, with state lines from `from_core`
+/// and the clicks that count to `to_core`, until the core closes one of the two.
+///
+/// `hung` is called on another thread when the core has closed its pipe and the windows hang, be it
+/// while they are made. It has to end the process, since this never returns then.
 ///
 /// # Errors
 ///
 /// [`RunError`], after which the windows are of no more use.
 pub fn run<S: HudSurface>(
-    surface: S,
+    make: impl FnOnce() -> Result<S, PlatformError>,
     from_core: impl Read + Send + 'static,
     to_core: impl Write + Send + 'static,
     clock: &dyn Clock,
+    hung: impl FnOnce() + Send + 'static,
 ) -> Result<(), RunError> {
+    run_and_leave_within(LEAVES_WITHIN, make, from_core, to_core, clock, hung)
+}
+
+/// [`run`], for windows that have `within` to go once the core has closed its pipe.
+fn run_and_leave_within<S: HudSurface>(
+    within: Duration,
+    make: impl FnOnce() -> Result<S, PlatformError>,
+    from_core: impl Read + Send + 'static,
+    to_core: impl Write + Send + 'static,
+    clock: &dyn Clock,
+    hung: impl FnOnce() + Send + 'static,
+) -> Result<(), RunError> {
+    // Dropped after the windows, which could also hang as they go.
+    let (_here, gone) = sync_channel::<()>(0);
     let (state, states) = sync_channel(STATES);
     let (to_write, clicks) = sync_channel(CLICKS);
-    let wake = surface.waker();
-    spawn_named("hud-from-core", move || read_states(from_core, state, &*wake))
-        .map_err(RunError::Thread)?;
+    let windows = Arc::new(Windows::default());
+    let wakes = Arc::clone(&windows);
+    spawn_named("hud-from-core", move || {
+        read_states(from_core, state, &|| wakes.wake());
+        if gone.recv_timeout(within) == Err(RecvTimeoutError::Timeout) {
+            hung();
+        }
+    })
+    .map_err(RunError::Thread)?;
+    let surface = make()?;
+    windows.are_there(surface.waker());
     let unheard = Arc::new(AtomicBool::new(false));
     let (ends, wake) = (Arc::clone(&unheard), surface.waker());
     spawn_named("hud-to-core", move || {
@@ -104,6 +143,25 @@ pub fn run<S: HudSurface>(
     let mut hud = Hud::new(surface, states, to_write, clock);
     while !unheard.load(Ordering::Acquire) && hud.turn()?.is_continue() {}
     Ok(())
+}
+
+/// Wakes the windows for what the core says, once they are there. Before that nobody can be woken,
+/// nor has to be: the HUD looks for what came before it waits for the first time. The lock sees to it
+/// that a line that found no waker is there for that look.
+#[derive(Default)]
+struct Windows(Mutex<Option<HudWaker>>);
+
+impl Windows {
+    fn are_there(&self, waker: HudWaker) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(waker);
+    }
+
+    fn wake(&self) {
+        let waker = self.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(wake) = waker {
+            wake();
+        }
+    }
 }
 
 /// The HUD between two events.
