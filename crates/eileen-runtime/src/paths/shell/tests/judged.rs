@@ -121,7 +121,11 @@ fn settings_that_start_programs_are_asked_about_before_they_are_written() {
         // What the claude CLI keeps in its folder for a second session is a project like this one.
         ("echo x > .claude/worktrees/a/src/b", ""),
         ("echo x > src/vscode.md", ""),
-        ("echo x > ~/other/.vscode/tasks.json", "Outside(Write)"),
+        // Elsewhere the user's own settings are asked about in the same way, and nothing else.
+        ("echo x > ~/other/.vscode/tasks.json", "ProgramSettings Outside(Write)"),
+        ("echo x > ~/.zshrc", "ProgramSettings Outside(Write)"),
+        ("echo x > ~/other/notes", "Outside(Write)"),
+        ("cat ~/.zshrc", "Outside(Read)"),
     ];
     for form in FORMS {
         let mut computer = Computer::new(form);

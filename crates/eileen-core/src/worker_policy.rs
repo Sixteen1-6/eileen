@@ -117,9 +117,13 @@ pub fn passes(kind: JobKind, tool: &str, paths: &[PathFact], free: &[&str]) -> b
     is_file_tool(kind, tool)
         && !paths.is_empty()
         && paths.iter().all(|path| {
-            let is_ours = matches!(path.class, PathClass::JobFolder | PathClass::JobTemp)
-                || (path.class == PathClass::ProgramSettings && path.access == PathAccess::Read);
-            is_ours && !path.git_component
+            let is_settings = path.class == PathClass::ProgramSettings;
+            let is_ours =
+                is_settings || matches!(path.class, PathClass::JobFolder | PathClass::JobTemp);
+            // A fact that does not say whether the path is such a setting reads as one that is.
+            let starts_something =
+                path.access != PathAccess::Read && (is_settings || path.program_settings);
+            is_ours && !starts_something && !path.git_component
         })
 }
 
@@ -268,6 +272,7 @@ mod tests {
             runs_code: false,
             opens_web: false,
             git_component: false,
+            program_settings: false,
         }
     }
 
@@ -283,6 +288,12 @@ mod tests {
         assert!(!may("Write", &[own.clone(), path(PathClass::Elsewhere)]), "one path elsewhere");
         assert!(!may("Read", &[path(PathClass::Unknown)]), "a path nothing could place");
         assert!(!may("Write", &[own.clone(), settings.clone()]), "what starts a program later");
+        for inside in [&own, &temp] {
+            let flagged = PathFact { program_settings: true, ..inside.clone() };
+            assert!(!may("Write", slice::from_ref(&flagged)), "nobody says that it is no setting");
+            let read = PathFact { access: PathAccess::Read, ..flagged };
+            assert!(may("Read", &[read]), "to read one starts nothing");
+        }
         let read = PathFact { access: PathAccess::Read, ..settings };
         assert!(may("Read", slice::from_ref(&read)), "to read it starts nothing");
         for inside in [own, temp, read] {

@@ -1,6 +1,7 @@
 //! The names of settings from which a program starts by itself later (BUILD.md section 2.12,
 //! "Settings that start programs"), which make a path in the job's folders a
-//! [`PathClass::ProgramSettings`](super::PathClass::ProgramSettings).
+//! [`PathClass::ProgramSettings`](super::PathClass::ProgramSettings) and flag one that is
+//! `Elsewhere`.
 //!
 //! What a worker writes in the job's folder does nothing until something runs it, and running is
 //! judged by itself. These are the exception, as git's hooks are: an agent, an editor, a shell or a
@@ -28,9 +29,15 @@
 //! - What an agent reads as text and does not run (`AGENTS.md`), and what runs elsewhere after a
 //!   push, which is asked (`.github/workflows`).
 //!
+//! **Outside the job's folders** lie the user's own settings and the system's, and the second list
+//! adds them. It takes whole folders, since every write there is asked about in any case and a name
+//! that is not such a setting costs no further question. What it leaves out is where the user's
+//! documents and temporary files lie, for which a spoken yes is enough.
+//!
 //! **A list is no proof.** A program that nobody thought of is not on it, and neither is a folder
 //! of hooks with a name of its own. Where a name on the list is a link, the file that it leads to
-//! is found by that name and not by its own. Git puts such files in place with a branch. A folder
+//! is found by that name and not by its own, and where that one is a link too, the name between the
+//! two is not seen. Git puts such files in place with a branch. A folder
 //! that is moved or copied has the name of its new place alone: `mv x .github` is asked about, as
 //! every `mv` is, but not for the `hooks` that `x` may hold. And capitals are compared as Windows
 //! does, so the few letters that a Mac takes for others besides (the sign for kelvin for a `k`) are
@@ -45,6 +52,13 @@
 //! `crates/agent/src/tools/tool_permissions.rs`) compares the path as written and its final one,
 //! without case, which is done here too. None of them says why a name is on its list; here each has
 //! the program that reads it for its reason, looked up in its code or its documentation.
+//!
+//! For the second list: VS Code's `editFileToolUtils.tsx` (at f5b2b95fc582, in
+//! `extensions/copilot/src/extension/tools/node`) asks about every hidden name in the user's home,
+//! and about all of `Library` and `AppData`, where documents of iCloud Drive and temporary files
+//! lie too. Falco's rules (falcosecurity/rules at e7b066bfbc8d) report a write to a shell's start
+//! files, to cron's tables and anywhere in `/etc`, and `BlockBlock` (objective-see/BlockBlock at
+//! 9d53e2230633, `Daemon/Daemon/watchList.plist`) one to what starts by itself on a Mac.
 
 use std::ops::Range;
 
@@ -195,6 +209,35 @@ const NAMES: &[&str] = &[
     "Programs/Startup",
 ];
 
+/// What counts besides [`NAMES`] outside the job's folders: the settings of the user's own programs
+/// and of the system, from which something starts when the computer does, when the user signs in,
+/// at a set hour or as soon as a program opens. A write there is asked about in any case, so a name
+/// that covers more than such settings costs no question. It only makes a spoken yes too little.
+const OUTSIDE: &[&str] = &[
+    // Whatever is hidden. That is where programs keep the user's settings on Linux and many of them
+    // on a Mac and on Windows: `~/.tmux.conf`, `~/.config/nvim`, `~/.config/sway`,
+    // `~/.local/share/systemd`, `~/.xinitrc`.
+    ".*",
+    // The same on a Mac: editors, agents and Terminal, whose settings name a command to begin with.
+    "Library/Application Support",
+    "Library/Preferences",
+    // And on Windows: most programs' settings, what Windows Terminal opens, and Neovim's with what
+    // it keeps, plugins that it loads by itself among them.
+    "AppData/Roaming",
+    "AppData/Local/Packages",
+    "AppData/Local/Microsoft",
+    "AppData/Local/nvim",
+    "AppData/Local/nvim-data",
+    // The system's settings: services, cron's tables and the start files of everybody's shell, on
+    // Linux and a Mac, and those that Homebrew and Git for Windows have for themselves.
+    "etc",
+    "Library/LaunchDaemons",
+    // What `crontab` and `at` write.
+    "spool/cron",
+    "spool/at",
+    "var/at",
+];
+
 /// Whether a path in the job's folders has one of [`NAMES`]. `last` are the components of its final
 /// path, of which `below` says those below the job's folder that exist, and `written` are the
 /// components of the path as the call has it.
@@ -208,13 +251,10 @@ pub(super) fn has_one(
     form: PathForm,
 ) -> bool {
     let root = below.start;
-    let keys = |parts: &[String]| parts.iter().map(|part| broad_key(part)).collect::<Vec<_>>();
     let (written, last) = (keys(written), keys(last));
-    // On Linux a disk of Windows' opens a file by its short name too, and the kernel keeps that
-    // name. It may be the one of any of them.
-    let mut below = last.get(below).unwrap_or_default().iter();
-    let is_short = form == PathForm::Linux && below.any(|part| is_short_name(part));
-    let from_the_job = |parts: &[String]| stands_in(parts, root.saturating_sub(1)..parts.len());
+    let is_short = may_be_short(last.get(below), form);
+    let from_the_job =
+        |parts: &[String]| stands_in(parts, root.saturating_sub(1)..parts.len(), &[]);
     // The path as written goes into the job's folder by that folder's own name, or a link takes it
     // there. Then those names count which the final path does not have, unless they end above it.
     let before = alike(written.iter().zip(&last));
@@ -224,9 +264,37 @@ pub(super) fn has_one(
     let is_written = if before >= root {
         from_the_job(&written)
     } else {
-        last.len().saturating_sub(after) >= root && stands_in(&written, before..written.len())
+        last.len().saturating_sub(after) >= root && stands_in(&written, before..written.len(), &[])
     };
     is_short || is_written || from_the_job(&last)
+}
+
+/// Whether a path outside the job's folders has one of [`NAMES`] or of [`OUTSIDE`], wherever it
+/// stands. `last` are the components of its final path, of which the first `there` exist, and
+/// `written` are those of the path as the call has it. There a name that ends with the component
+/// `from` does not count: up to it the path is that of a job's folder, which has a link in it.
+pub(super) fn has_one_outside(
+    written: &[String],
+    from: usize,
+    last: &[String],
+    there: usize,
+    form: PathForm,
+) -> bool {
+    let (written, last) = (keys(written), keys(last));
+    may_be_short(last.get(..there), form)
+        || stands_in(&written, from..written.len(), OUTSIDE)
+        || stands_in(&last, 0..last.len(), OUTSIDE)
+}
+
+/// The components as they are compared.
+fn keys(parts: &[String]) -> Vec<String> {
+    parts.iter().map(|part| broad_key(part)).collect()
+}
+
+/// Whether one of `parts`, all of which exist, may be the short name of any other. On Linux a disk
+/// of Windows' opens a file by that name too, and the kernel keeps it.
+fn may_be_short(parts: Option<&[String]>, form: PathForm) -> bool {
+    form == PathForm::Linux && parts.unwrap_or_default().iter().any(|part| is_short_name(part))
 }
 
 /// How many pairs are the same before the first that is not.
@@ -234,8 +302,8 @@ fn alike<'a>(pairs: impl Iterator<Item = (&'a String, &'a String)>) -> usize {
     pairs.take_while(|(ours, theirs)| ours == theirs).count()
 }
 
-/// Whether one of [`NAMES`] stands in `parts` with a component of its in `range`.
-fn stands_in(parts: &[String], range: Range<usize>) -> bool {
+/// Whether one of [`NAMES`] or of `more` stands in `parts` with a component of its in `range`.
+fn stands_in(parts: &[String], range: Range<usize>, more: &[&str]) -> bool {
     // The claude CLI keeps working trees in its folder, each of them a project like the one around
     // it. The key of a `..`, which may lead out of one again, is empty.
     let is_tree = |from: &[String]| {
@@ -245,7 +313,8 @@ fn stands_in(parts: &[String], range: Range<usize>) -> bool {
     let one_stands = |at: usize| {
         let from = parts.get(at..).unwrap_or_default();
         let ends = |name: &str| at.saturating_add(name.split('/').count());
-        !is_tree(from) && NAMES.iter().any(|name| ends(name) > range.start && begins(from, name))
+        let mut names = NAMES.iter().chain(more);
+        !is_tree(from) && names.any(|name| ends(name) > range.start && begins(from, name))
     };
     (0..range.end).any(one_stands)
 }
