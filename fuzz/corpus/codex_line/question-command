@@ -1,0 +1,1 @@
+{"id":0,"method":"item/commandExecution/requestApproval","params":{"threadId":"thr_1","turnId":"turn_1","itemId":"call_1","kind":"writeStdin","networkApprovalContext":{"host":"example.com","protocol":"https"}}}
