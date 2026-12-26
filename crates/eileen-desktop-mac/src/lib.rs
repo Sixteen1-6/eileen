@@ -9,8 +9,9 @@
 //!   Dock leave free. `beside_the_screens` does a program's work so that these can be read.
 //!   `MacWindowControl`: where a window goes and how it stands (`standing`), bringing one to the front
 //!   and closing one.
-//! - Which of the window server's windows are windows to the user (`listing`), which apps are browsers
-//!   (`browsers`), what a process is called (`names`) and how long an app is waited for (`patience`).
+//! - Which of the window server's windows are windows to the user (`listing`), which of a browser's may
+//!   be private (`browsers`), what a process is called (`names`) and how long an app is waited for
+//!   (`patience`).
 //! - The private `ffi` module, every call into macOS that the crate makes.
 //!
 //! # Does not own
@@ -63,7 +64,8 @@
 //!   that thread takes events. It ends a process that has no way to a screen.
 //! - Nobody may ask an app's own element for its role: Chromium takes that for a screen reader, and
 //!   builds every page's tree from then on.
-//! - Which window of a browser is a private one is not read yet, so each of them counts as one.
+//! - macOS does not say that a window of a browser is a private one. So each counts as one until its
+//!   title shows that it is none, and a browser that `browsers` has no sign for keeps all of its titles.
 //!
 //! # Logs and tracing
 //!
