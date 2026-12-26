@@ -1,0 +1,246 @@
+use std::collections::BTreeMap;
+
+use eileen_contracts::desktop::{Rect, WindowInfo};
+
+use super::{App, DIALOG, FLOATING, ORDINARY, owners, rect, windows};
+use crate::ffi::{Described, Frame, Said, SaidWindow};
+
+const FRAME: Frame = Frame { x: 100.0, y: 50.0, w: 800.0, h: 600.0 };
+
+fn window(number: u32, pid: u32, level: i64) -> Described {
+    let (owner, frame) = (format!("App {pid}"), FRAME);
+    Described { number, pid, owner, level, alpha: 1.0, frame, is_on_screen: true }
+}
+
+fn away(number: u32, pid: u32) -> Described {
+    Described { is_on_screen: false, ..window(number, pid, ORDINARY) }
+}
+
+/// A window by its app's account.
+fn said(number: u32, title: &str) -> SaidWindow {
+    let kind = "AXStandardWindow".to_owned();
+    SaidWindow { number, title: title.to_owned(), kind, closes: true, is_minimized: false }
+}
+
+/// An app that has answered.
+fn app(name: &str, focused: Option<u32>, windows: &[SaidWindow]) -> App {
+    let says = Some(Said { focused, windows: windows.to_vec() });
+    App { name: name.to_owned(), says, ..App::default() }
+}
+
+/// The windows while no app says anything.
+fn seen(all: &[Described], front: Option<u32>) -> Vec<WindowInfo> {
+    windows(all, all, front, &BTreeMap::new())
+}
+
+/// The numbers of the listed windows, and of those that are in front.
+fn numbers(windows: &[WindowInfo]) -> (Vec<i64>, Vec<i64>) {
+    let front = windows.iter().filter(|window| window.is_foreground);
+    let front = front.map(|window| window.hwnd).collect();
+    assert!(windows.iter().zip(0..).all(|(window, nth)| window.z_order == nth));
+    (windows.iter().map(|window| window.hwnd).collect(), front)
+}
+
+fn titles(windows: &[WindowInfo]) -> Vec<(i64, &str)> {
+    windows.iter().map(|window| (window.hwnd, window.title.get().as_str())).collect()
+}
+
+#[test]
+fn helpers_menus_and_the_system_s_own_bars_are_no_windows() {
+    let small = Frame { w: 66.0, h: 20.0, ..FRAME };
+    let all = [
+        window(1, 10, 24),
+        window(2, 10, 20),
+        window(3, 10, 101),
+        window(4, 10, -1),
+        Described { alpha: 0.0, ..window(5, 10, ORDINARY) },
+        Described { frame: small, ..window(6, 10, ORDINARY) },
+        Described { frame: Frame { w: 39.0, ..FRAME }, ..window(7, 10, DIALOG) },
+        window(8, 10, DIALOG),
+        window(9, 10, FLOATING),
+        window(10, 10, ORDINARY),
+        Described { alpha: 0.1, ..window(11, 10, ORDINARY) },
+        Described { frame: Frame { w: 40.0, h: 40.0, ..FRAME }, ..window(12, 10, ORDINARY) },
+    ];
+    assert_eq!(numbers(&seen(&all, None)).0, [8, 9, 10, 11, 12]);
+}
+
+/// Their windows have levels far above every app's. A helper that shows nothing would otherwise keep
+/// Eileen from ever moving a window.
+#[test]
+fn a_question_for_the_person_is_listed_on_any_level() {
+    let apps = BTreeMap::from([
+        (1, App::new("/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow")),
+        (2, App::new("/System/X/SecurityAgent.bundle/Contents/MacOS/SecurityAgent")),
+        (3, App::new("/System/Y/coreautha.bundle/Contents/MacOS/coreautha")),
+        (4, App::new("/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock")),
+    ]);
+    let all = [
+        window(1, 1, 2_000),
+        window(2, 2, 1_000),
+        window(3, 3, 101),
+        window(4, 4, 101),
+        Described { alpha: 0.0, ..window(5, 1, 2_000) },
+    ];
+    let listed = windows(&all, &all, Some(2), &apps);
+    let listed: Vec<_> = listed.iter().map(|w| (w.process.as_str(), w.is_foreground)).collect();
+    assert_eq!(listed, [("loginwindow", false), ("SecurityAgent", true), ("coreautha", false)]);
+    let asked: Vec<_> = apps.values().map(App::is_asked).collect();
+    assert_eq!(asked, [false, false, false, true]);
+}
+
+#[test]
+fn the_first_window_of_the_app_in_front_is_in_front_and_not_its_palette() {
+    let [palette, other, document, second] = [
+        window(1, 10, FLOATING),
+        window(2, 20, ORDINARY),
+        window(3, 10, ORDINARY),
+        window(4, 10, ORDINARY),
+    ];
+    let front = |all: &[Described], pid| numbers(&seen(all, pid)).1;
+    let all = [palette.clone(), other.clone(), document.clone(), second];
+    assert_eq!(front(&all, Some(10)), [3]);
+    assert_eq!(front(&all, Some(20)), [2]);
+    assert_eq!(front(&[window(5, 10, DIALOG), palette.clone(), document], Some(10)), [5]);
+    // An app with nothing but a palette, one with no window, and the moment when an app has ended.
+    assert_eq!(front(&[other, palette], Some(10)), [1]);
+    assert_eq!(front(&all, Some(30)), [0_i64; 0]);
+    assert_eq!(front(&all, None), [0_i64; 0]);
+}
+
+/// The user can type into a window that others of its app cover, and into a palette.
+#[test]
+fn an_app_says_which_of_its_windows_gets_the_typing() {
+    let all = [window(1, 10, FLOATING), window(2, 10, ORDINARY), window(3, 10, ORDINARY)];
+    let words = [said(1, "Colors"), said(2, "Plan"), said(3, "Notes")];
+    let front = |focused, front| {
+        let apps =
+            BTreeMap::from([(10, app("Draw", focused, &words)), (20, app("Else", None, &[]))]);
+        numbers(&windows(&all, &all, front, &apps)).1
+    };
+    assert_eq!(front(Some(3), Some(10)), [3]);
+    assert_eq!(front(Some(1), Some(10)), [1]);
+    // It names none, or one that is not on the screen.
+    assert_eq!(front(None, Some(10)), [2]);
+    assert_eq!(front(Some(9), Some(10)), [2]);
+    // Another app is in front.
+    assert_eq!(front(Some(3), Some(20)), [0_i64; 0]);
+}
+
+#[test]
+fn a_window_has_the_title_that_its_app_gives_it() {
+    let all = [window(1, 10, ORDINARY), window(2, 10, ORDINARY), window(3, 20, ORDINARY)];
+    let hidden = "Bud\u{202E}get\u{200B}\u{200B}";
+    let apps = BTreeMap::from([
+        (10, app("Pages", None, &[said(2, "Letter"), said(1, hidden)])),
+        // An app that did not answer in time.
+        (20, App { name: "Hangs".to_owned(), ..App::default() }),
+    ]);
+    let listed = windows(&all, &all, None, &apps);
+    assert_eq!(titles(&listed), [(1, "Budget"), (2, "Letter"), (3, "")]);
+    let names: Vec<_> = listed.iter().map(|window| window.process.as_str()).collect();
+    assert_eq!(names, ["Pages", "Pages", "Hangs"]);
+    let long = BTreeMap::from([(10, app("Pages", None, &[said(1, &"x".repeat(9_000))]))]);
+    let listed = windows(&all, &all[..1], None, &long);
+    assert_eq!(listed[0].title.get().len(), 500);
+}
+
+/// A sheet, the list under an address bar and what shows when the pointer rests on a tab each have a
+/// window of the window server's.
+#[test]
+fn what_belongs_to_another_window_is_none_of_its_own() {
+    let popup = SaidWindow { kind: "AXUnknown".to_owned(), closes: false, ..said(2, "") };
+    let all = [window(1, 10, ORDINARY), window(2, 10, ORDINARY), window(3, 10, ORDINARY)];
+    let listed = |words: &[SaidWindow], focused| {
+        let apps = BTreeMap::from([(10, app("Browser", focused, words))]);
+        numbers(&windows(&all, &all, Some(10), &apps))
+    };
+    // The app does not name the first one at all.
+    assert_eq!(listed(&[popup.clone(), said(3, "Page")], Some(3)), (vec![3], vec![3]));
+    // One without a frame is a window when it has a title or a button to close it, or gets the typing.
+    for window in [
+        SaidWindow { title: "Player".to_owned(), ..popup.clone() },
+        SaidWindow { closes: true, ..popup.clone() },
+        SaidWindow { kind: "AXDialog".to_owned(), ..popup.clone() },
+    ] {
+        assert_eq!(listed(&[window, said(3, "Page")], Some(3)).0, [2, 3]);
+    }
+    assert_eq!(listed(&[popup, said(3, "Page")], Some(2)), (vec![2, 3], vec![2]));
+    // An app that knows of no window, though it has some, does not say that it has none.
+    assert_eq!(listed(&[], None).0, [1, 2, 3]);
+}
+
+#[test]
+fn a_minimized_window_and_a_hidden_one_come_after_those_on_the_screen() {
+    let minimized = SaidWindow { is_minimized: true, ..said(1, "Budget") };
+    let everywhere = [
+        away(1, 10),
+        away(2, 10),
+        away(3, 10),
+        window(4, 10, ORDINARY),
+        away(5, 20),
+        Described { frame: Frame { w: 10.0, ..FRAME }, ..away(6, 10) },
+        away(7, 10),
+    ];
+    let popup = SaidWindow { kind: "AXUnknown".to_owned(), closes: false, ..said(7, "") };
+    let words = [minimized, said(2, "Plan"), said(4, "Notes"), said(6, "Helper"), popup];
+    // The third is a window of the app's that it does not name, and the other app does not answer.
+    let apps = BTreeMap::from([(10, app("Pages", Some(4), &words)), (20, App::default())]);
+    let on_screen = [window(4, 10, ORDINARY)];
+    let listed = windows(&everywhere, &on_screen, Some(10), &apps);
+    assert_eq!(titles(&listed), [(4, "Notes"), (1, "Budget"), (2, "Plan")]);
+    let states: Vec<_> = listed.iter().map(|w| (w.is_minimized, w.is_cloaked)).collect();
+    assert_eq!(states, [(false, false), (true, false), (false, true)]);
+    assert_eq!(numbers(&listed).1, [4]);
+}
+
+/// The two lists of the window server are read before the apps are asked, and after.
+#[test]
+fn a_window_that_comes_or_goes_meanwhile_is_not_taken_for_a_hidden_one() {
+    let words = [said(1, "Stays"), said(2, "Closed"), said(3, "New"), said(4, "Shown again")];
+    let apps = BTreeMap::from([(10, app("Pages", None, &words))]);
+    let before = [window(1, 10, ORDINARY), window(2, 10, ORDINARY), away(4, 10)];
+    let after = [window(3, 10, ORDINARY), window(4, 10, ORDINARY), window(1, 10, ORDINARY)];
+    let listed = windows(&before, &after, None, &apps);
+    assert_eq!(titles(&listed), [(3, "New"), (4, "Shown again"), (1, "Stays")]);
+    assert!(listed.iter().all(|window| !window.is_cloaked && !window.is_minimized));
+}
+
+#[test]
+fn a_window_of_a_browser_keeps_its_title_to_itself() {
+    let app =
+        App { is_browser: true, ..app("Safari", Some(1), &[said(1, "My bank"), said(2, "")]) };
+    let all = [window(1, 10, ORDINARY), away(2, 10)];
+    let listed = windows(&all, &all[..1], Some(10), &BTreeMap::from([(10, app)]));
+    assert!(listed.iter().all(|window| window.is_private && window.title.get().is_empty()));
+    assert_eq!(listed.len(), 2);
+}
+
+#[test]
+fn a_window_goes_by_its_program_or_by_what_the_window_server_calls_it() {
+    let apps = BTreeMap::from([(10, App::new("/a/Eileen.app/Contents/MacOS/eileen"))]);
+    let all = [window(1, 10, ORDINARY), window(2, 20, ORDINARY)];
+    let listed = windows(&all, &all, None, &apps);
+    let names: Vec<_> = listed.iter().map(|w| (w.process.as_str(), w.is_eileen)).collect();
+    assert_eq!(names, [("Eileen", true), ("App 20", false)]);
+    // Nobody asks a program of hers.
+    assert!(!apps[&10].is_asked());
+}
+
+#[test]
+fn an_app_with_a_window_anywhere_is_asked_about_it() {
+    let small = Described { frame: Frame { h: 20.0, ..FRAME }, ..window(3, 30, ORDINARY) };
+    let all = [away(1, 20), window(2, 10, ORDINARY), away(4, 10), small, window(5, 40, 25)];
+    assert_eq!(owners(&all).collect::<Vec<_>>(), [(10, true), (20, false)]);
+}
+
+#[test]
+fn windows_that_touch_still_do_in_whole_points() {
+    let place = |x, w| rect(Frame { x, y: 0.0, w, h: 100.0 });
+    let (left, right) = (place(0.0, 640.5), place(640.5, 640.5));
+    assert_eq!((left.x, left.w, right.x, right.w), (0, 641, 641, 640));
+    let below = rect(Frame { x: 0.0, y: 640.5, w: 100.0, h: 640.5 });
+    assert_eq!((below.y, below.h), (641, 640));
+    assert_eq!(place(-1_440.0, 1_440.0), Rect { x: -1_440, y: 0, w: 1_440, h: 100 });
+    assert_eq!(place(1e300, 10.0).w, 0);
+}
