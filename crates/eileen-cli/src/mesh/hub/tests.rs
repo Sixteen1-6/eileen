@@ -405,15 +405,22 @@ fn a_component_that_ends_by_itself_ends_the_run_with_its_name_and_the_log_says_h
     assert_eq!(logged(broken(|| panic!("it broke"))), says("panicked"));
 }
 
-/// When it is first woken, it ends a component, and then holds up whoever wakes it until the run is
-/// over.
-struct HoldsUp(Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>);
+/// When it is first woken, it ends a component, says that it was woken, and then holds up whoever
+/// woke it until the run is over.
+struct HoldsUp(Mutex<Option<HeldUp>>);
+
+struct HeldUp {
+    ends: oneshot::Sender<()>,
+    woken: oneshot::Sender<()>,
+    over: oneshot::Receiver<()>,
+}
 
 impl Wake for HoldsUp {
     fn wake(self: Arc<Self>) {
         let first = self.0.lock().unwrap().take();
-        if let Some((ends, over)) = first {
+        if let Some(HeldUp { ends, woken, over }) = first {
             _ = ends.send(());
+            woken.send(()).unwrap();
             _ = over.blocking_recv();
         }
     }
@@ -434,8 +441,9 @@ fn a_component_that_is_told_to_end_before_the_run_hears_of_it_did_not_end_by_its
                 }
                 end
             });
-            let (over, ended) = oneshot::channel();
-            let waker = Waker::from(Arc::new(HoldsUp(Mutex::new(Some((ends, ended))))));
+            let ((woken, holds), (ended, over)) = (oneshot::channel(), oneshot::channel());
+            let held_up = HoldsUp(Mutex::new(Some(HeldUp { ends, woken, over })));
+            let waker = Waker::from(Arc::new(held_up));
             let mut others: Vec<_> = (0..64).map(|_| shutdown.wait()).collect();
             for other in &mut others {
                 assert!(other.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
@@ -446,8 +454,10 @@ fn a_component_that_is_told_to_end_before_the_run_hears_of_it_did_not_end_by_its
             assert!(poll_fn(|cx| Poll::Ready(run.as_mut().poll(cx))).await.is_pending());
             let triggers = shutdown.clone();
             let triggers = spawn_named("test.triggers", move || triggers.trigger()).unwrap();
+            // The run triggers it too in the end, and must not be the one that is held up.
+            holds.await.unwrap();
             let says = run.await;
-            _ = over.send(());
+            _ = ended.send(());
             triggers.join().unwrap();
             says
         })

@@ -179,8 +179,9 @@ impl Hub {
     }
 }
 
-/// What a run says when `component` is the first of its components to end. On another thread it can
-/// be told to and end in the moment after the run has looked at `shutdown`, so it looks again here.
+/// What a run says when `component` is the first of its components to end. A shutdown wakes those who
+/// wait for it one after the other, so a component on another thread can end before the run is woken.
+/// Whether it was triggered can be read at once.
 fn ended_first(component: &'static str, end: &End, shutdown: &Shutdown) -> Result<(), HubError> {
     if shutdown.is_triggered() {
         log_told(component, end);
