@@ -27,15 +27,26 @@ const STOP_WAIT_NS: u64 = 100 * NS_PER_MS;
 /// call keeps to the HUD even if the call ends before the stop report.
 pub(crate) enum AfterStop {
     Brain(Box<Live>),
-    Say { turn: TurnId, cause: SpeakCause, text: String },
-    GoOn { turn: TurnId, during_call: bool },
+    Say {
+        turn: TurnId,
+        cause: SpeakCause,
+        text: String,
+    },
+    GoOn {
+        turn: TurnId,
+        during_call: bool,
+    },
+    /// The rest of the answer to `turn` ([`Core::finish_answer`]).
+    Finish {
+        turn: TurnId,
+    },
 }
 
 impl AfterStop {
     pub(crate) const fn turn(&self) -> TurnId {
         match self {
             Self::Brain(live) => live.turn,
-            Self::Say { turn, .. } | Self::GoOn { turn, .. } => *turn,
+            Self::Say { turn, .. } | Self::GoOn { turn, .. } | Self::Finish { turn } => *turn,
         }
     }
 }
@@ -282,6 +293,7 @@ impl Core {
                     self.say(cx, Owner::turn(turn), cause, &text);
                 }
                 AfterStop::GoOn { during_call, .. } => self.go_on(cx, turn, during_call),
+                AfterStop::Finish { .. } => drop(self.says_rest(cx, turn, false)),
             }
             self.spans.close_turn_if_done(turn);
         }

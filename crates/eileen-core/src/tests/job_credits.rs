@@ -3,12 +3,13 @@
 //! or the reset each goes on.
 
 use eileen_contracts::bus::{BusEvent, QueueReason};
-use eileen_contracts::core_io::{Effect, Input, UserInput};
+use eileen_contracts::core_io::{Effect, Input, PlaybackEvent, UserInput};
 use eileen_contracts::harness::{
     BrainEvent, FailedCall, JobBinding, ServiceProblem, WorkerCmd, WorkerEvent,
 };
 use eileen_contracts::ids::{JobId, Untrusted, WallTime, WorkerSessionId};
 use eileen_contracts::jobs::{Cost, JobStatus};
+use eileen_contracts::speech::VoiceEvent;
 use serde_json::json;
 
 use super::credits::{
@@ -21,7 +22,7 @@ use super::screen::at_a_pause;
 use super::steering::{
     accepted_all, announcements, commands, control, job_args, replies, row, start, starts,
 };
-use super::{Harness, ask_brain, brain_turn, delta, done, events};
+use super::{Harness, ask_brain, brain_turn, delta, done, events, spoken};
 use crate::TimerKind;
 
 const GO_ON: &str = "You were stopped because the user's plan had reached its limit, not for \
@@ -478,6 +479,30 @@ fn a_yes_to_something_else_that_she_asks_puts_no_job_to_work() {
     assert!(brain_turn(&effects).is_some() && idle(&effects), "{effects:?}");
     assert_eq!(row(&h, job).status, JobStatus::Blocked);
     assert!(asks(&h).is_some(), "it waits for its own answer");
+}
+
+/// Talk that was not for her cut an answer whose last word the user had heard, so there is no rest of
+/// it to say. Only a "go on" of the user's has her ask again then.
+#[test]
+fn talk_that_was_not_for_her_is_no_reason_to_ask_again() {
+    let mut h = Harness::new();
+    let (_, session) = report(&mut h);
+    h.step(paid_in(session, true));
+    h.step(Input::Worker(session, interrupted()));
+    at_the_pause(&mut h);
+    h.wait(30_000);
+    let turn = ask_brain(&mut h, "Eileen, how far is the sea?");
+    let (speak, _) = spoken(&h.step(delta(turn, "Two miles. "))).remove(0);
+    h.step(done(turn));
+    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 10, samples: 1_000 }));
+    h.wait(500);
+    let mut effects = h.say("want some coffee");
+    let stopped = PlaybackEvent::Stopped { speak, clause: 0, samples_played: 1_000 };
+    effects.extend(h.step(Input::Playback(stopped)));
+    let (turn, _) = brain_turn(&effects).expect("the brain decides");
+    let effects = h.step(done(turn));
+    assert!(spoken(&effects).is_empty(), "it had nothing to say to that: {effects:?}");
+    assert!(asks(&h).is_some());
 }
 
 #[test]
