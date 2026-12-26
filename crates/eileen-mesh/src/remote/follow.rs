@@ -13,6 +13,9 @@ use super::wants::{Wanted, Wants, Who};
 use crate::agents::within;
 use crate::backend::Happened;
 
+#[cfg(test)]
+mod tests;
+
 /// The most agents followed on one computer. One keeps [`crate::agents::MAX_AGENTS`] today.
 pub(super) const MAX_FOLLOWED: usize = 1024;
 /// How many of the latest agents that are followed no more are remembered.
@@ -31,6 +34,8 @@ struct Followed {
     turn: u64,
     /// Whether its end was told.
     ended: bool,
+    /// Whether the computer said in any way that it has ended.
+    over: bool,
     /// Who it is, once the computer said so.
     who: Option<Who>,
 }
@@ -38,7 +43,7 @@ struct Followed {
 impl Followed {
     /// The computer says this of the agent.
     fn is(&mut self, agent: &Agent) {
-        self.last = self.last.max(agent.last);
+        self.over |= agent.state == AgentState::Ended;
         self.who.get_or_insert_with(|| Who::of(agent));
     }
 
@@ -46,6 +51,7 @@ impl Followed {
         self.have = entry.seq;
         self.last = self.last.max(entry.seq);
         self.ended |= matches!(entry.event, AgentEvent::Ended { .. });
+        self.over |= self.ended;
         let entry = AgentEntry { event: within(entry.event), ..entry };
         wants.told(agent, &entry);
         Happened::News(AgentNews { agent, entry })
@@ -98,6 +104,7 @@ impl Follow {
                 followed.have = wants.min(agent.last);
                 followed.ended = agent.state == AgentState::Ended;
             }
+            followed.last = followed.last.max(agent.last);
             followed.is(agent);
             self.wants.seen(agent);
         }
@@ -131,11 +138,16 @@ impl Follow {
         !self.agents.contains_key(&agent) && self.left.contains(&agent)
     }
 
+    /// Whether this agent is on that computer, or was.
+    pub(super) fn knows(&self, agent: AgentId) -> bool {
+        self.agents.contains_key(&agent) || self.left.contains(&agent)
+    }
+
     /// Takes an entry that came by itself. One that is further on than the next is told once those
     /// before it were read. So is one of an agent that wants something and of which nothing else is
     /// known: who it is comes with the page.
     pub(super) fn news(&mut self, AgentNews { agent, entry }: AgentNews) -> Option<Happened> {
-        if !self.listed || self.has_left(agent) || !self.has_place(agent) {
+        if !self.has_place(agent) {
             return None;
         }
         let followed = self.agents.entry(agent).or_default();
@@ -143,6 +155,20 @@ impl Follow {
         let known = followed.who.is_some() || !matches!(entry.event, AgentEvent::Wants(_));
         let next = known && followed.have.checked_add(1) == Some(entry.seq);
         next.then(|| followed.tell(agent, entry, &mut self.wants))
+    }
+
+    /// Takes what the computer answers of an agent, so that one it has just started is known by its
+    /// name. Its entries come by themselves, so none of them is missing yet.
+    pub(super) fn is(&mut self, agent: &Agent) {
+        if self.has_place(agent.id) {
+            self.agents.entry(agent.id).or_default().is(agent);
+        }
+    }
+
+    /// The agents that have not ended, and who each is.
+    pub(super) fn running(&self) -> Vec<(AgentId, Who)> {
+        let running = self.agents.iter().filter(|(_, followed)| !followed.over);
+        running.filter_map(|(id, followed)| Some((*id, followed.who.clone()?))).collect()
     }
 
     /// What the agents want.
@@ -179,6 +205,7 @@ impl Follow {
         let mut told = Vec::new();
         // Another agent's entries must not be told as this one's.
         if let Some(page) = page.filter(|page| page.agent.id == agent) {
+            followed.last = followed.last.max(page.agent.last);
             followed.is(&page.agent);
             // Any more than were asked for come with the next page.
             for entry in page.entries.into_iter().take(usize::from(MAX_ENTRIES)) {
@@ -225,8 +252,12 @@ impl Follow {
         }
     }
 
-    /// Whether there is a place for this agent, if need be that of the oldest that ended.
+    /// Whether this agent is followed, or can be from now on: not before the first list, nor once it
+    /// has left. If need be it gets the place of the oldest that ended.
     fn has_place(&mut self, agent: AgentId) -> bool {
+        if !self.listed || self.has_left(agent) {
+            return false;
+        }
         if self.agents.contains_key(&agent) || self.agents.len() < MAX_FOLLOWED {
             return true;
         }

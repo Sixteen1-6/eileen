@@ -21,6 +21,8 @@
 //!   at each a person says yes if it is the same on both. The one that showed the code is the
 //!   other's home from then on.
 //! - **Only a home gives orders.** Any other computer is refused ([`NOT_ALLOWED`]) whatever it asks.
+//! - **The bypass mode counts here only while something here shows it** ([`Node::modes`]). Home hears
+//!   at once when somebody here ends it.
 //! - **Orders come first.** What the other computer asks is settled before it is told more news, so
 //!   an agent that never stops writing can still be stopped.
 //! - A home that reads too slowly for what happens is cut off ([`End::Cut`]), since it would not
@@ -45,6 +47,7 @@ mod keep;
 mod link;
 mod listen;
 mod log;
+mod modes;
 mod net;
 mod node;
 mod pair;
@@ -56,12 +59,14 @@ mod tests;
 use std::time::Duration;
 
 pub use self::listen::MAX_STRANGERS;
+pub use self::modes::{Modes, Shown};
 pub use self::net::{Later, Listener, Network, Stream, Tcp, Way, Wire};
 pub use self::node::{Keep, Node, NodeError, Parts, Random, Service};
 pub use self::pair::{Candidate, Guest, Invite};
-pub use self::permits::{Permits, Request};
+pub use self::permits::{Permits, Request, Started};
 #[cfg(doc)]
 use crate::conn::End;
+pub use crate::remote::Shows;
 
 /// Refused: the asking computer is not one this computer takes orders from.
 pub const NOT_ALLOWED: &str = "not_allowed";
