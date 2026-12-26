@@ -35,6 +35,7 @@ use eileen_contracts::ids::{ConnectorId, JobId, SessionId, TraceCtx, Untrusted, 
 use eileen_contracts::jobs::{JobKind, Route, Tier};
 use eileen_contracts::mesh::{AgentEnd, AgentEvent, QuestionPart, RouteOffer, StartAgent};
 use eileen_contracts::tools::{ObservesRule, ResultBudget, TierRule, ToolSpec};
+use eileen_core::work_folder::WorkFolder;
 use eileen_core::worker_policy::{Worker, session_spec};
 use eileen_harness::HarnessConfig;
 use eileen_harness::models::is_full_id;
@@ -70,6 +71,9 @@ const MODEL: &str = "mid";
 /// [`refuses_what_other_runs_started`]: eileen_supervisor::ipc::refuses_what_other_runs_started
 #[derive(Debug)]
 pub struct Door {
+    /// The file by which they find it ([`ServerParts::session_file`]). On Windows only a node under
+    /// the one name of the owner's pipe may have one, so a test's own has none there.
+    pub session_file: Option<PathBuf>,
     /// The tools they get.
     pub tools: Vec<ToolSpec>,
     /// Takes their calls. [`Lines::send`] takes the answers.
@@ -113,7 +117,7 @@ pub fn make(
     let probe = Arc::clone(&brings.probe);
     let made = servers(root, brings)?;
     let registry = Registry { sessions: made.sessions, probe };
-    let Parts { mut config, endpoints } = parts(root, registry, routing, &doing, stub);
+    let Parts { mut config, endpoints } = parts(root, registry, routing, &doing, stub, None);
     adapt(&mut config);
     let mut components = made.components;
     components.push(eileen_harness::component(&config, endpoints, Arc::clone(root.redactor)));
@@ -133,10 +137,10 @@ fn fit(
     brings.tools = tools()?;
     // The servers make this pipe in any case. Without a door nobody is given its token.
     brings.owner_pipe = pipe;
-    Ok(door.map(|Door { tools, calls }| {
-        brings.tools.extend(tools);
-        calls
-    }))
+    let Some(Door { session_file, tools, calls }) = door else { return Ok(None) };
+    brings.tools.extend(tools);
+    brings.session_file = session_file;
+    Ok(Some(calls))
 }
 
 /// The model of an agent whose home names none: the person's own for coding. As for a job of the
@@ -261,7 +265,7 @@ impl Starter {
         let (session, job) = self.ids()?;
         let spec = session_spec(Worker {
             session,
-            folder: session,
+            folder: &WorkFolder::Session(session),
             kind: JobKind::Coding,
             route,
             model: &model,

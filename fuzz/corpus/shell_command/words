@@ -1,0 +1,1 @@
+ls -la 'a b' "c d" src/x.rs ~ ~/x HEAD~1 HEAD^2 --a=b '' ""

@@ -1,6 +1,6 @@
 //! `turn::exhaustive` (section 6.3 acceptance 2): every sequence of the twelve turn-taking
 //! inputs to depth 6 from each start, with invariants 2, 3, 9 and 10 checked after every
-//! input. The nightly lane sets `EILEEN_EXHAUSTIVE_DEPTH=8`.
+//! input. The nightly lane sets `EILEEN_EXHAUSTIVE_DEPTH=12`.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;

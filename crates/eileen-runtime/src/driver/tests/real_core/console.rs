@@ -1,12 +1,15 @@
 //! The console's mute key (`cli::run::view::keys`) against the real core: a press of `m` after the
 //! console has printed a spoken mute for a second unmutes it, and a press that saw a mute the core
-//! has since left, or saw it for less than the second, changes nothing.
+//! has since left, or saw it for less than the second, changes nothing. And why she has no voice, as
+//! the core words it and the console prints it.
 
 use eileen_contracts::connectors::{ConnectorManifest, Platform, RunsIn, SidecarEvent};
 use eileen_contracts::core_io::{AudioCmd, Effect, Input, UserInput};
 use eileen_contracts::hud::{HudState, MicState};
-use eileen_contracts::ids::{ConnectorId, MonoTime, Personal, TurnId};
-use eileen_contracts::speech::{TurnEndReason, VoiceEvent};
+use eileen_contracts::ids::{
+    ConnectorId, Envelope, MonoTime, Personal, TraceCtx, TurnId, WallTime,
+};
+use eileen_contracts::speech::{TurnEndReason, VoiceEvent, VoiceLoss};
 use eileen_core::{Core, CoreConfig, CorePorts};
 use eileen_stdx::rng::CoreRng;
 
@@ -14,7 +17,7 @@ use super::super::started;
 use super::{Limits, SidecarId, envelope, ports, setup};
 use crate::bootstrap::SliceResolver;
 use crate::cli::run::view::keys::Presses;
-use crate::console::Printed;
+use crate::console::{Console, Printed};
 
 /// The core, a clock the test moves, and the last state the core sent for the screen.
 struct Run {
@@ -96,7 +99,7 @@ impl Run {
 }
 
 /// The speech process's `Ready`, which serves no tools.
-fn ready() -> SidecarEvent {
+pub(super) fn ready() -> SidecarEvent {
     SidecarEvent::Ready {
         manifest: Box::new(ConnectorManifest {
             id: ConnectorId::new("pc.speech").unwrap(),
@@ -144,4 +147,45 @@ fn a_console_key_unmutes_a_spoken_mute_and_a_stale_press_does_nothing() {
     let stale = run.press(&mut presses);
     assert!(!capture_on(&stale), "a stale press: {stale:?}");
     assert_eq!(run.mic(), Some(&MicState::Muted), "still muted");
+}
+
+/// A command that a row's end cuts in two cannot be copied from the terminal.
+#[test]
+fn why_she_has_no_voice_is_printed_with_the_command_whole() {
+    let printed = |why| {
+        let mut console = Console::new(Vec::new());
+        for effect in Run::new().step(Input::Voice(VoiceEvent::VoiceLost { why })) {
+            if let Effect::Emit(body) = effect {
+                let (at, mono) = (WallTime(0), MonoTime(0));
+                let ctx = TraceCtx::default();
+                console.show(&Envelope { seq: 0, at, mono, ctx, body }).unwrap();
+            }
+        }
+        String::from_utf8(console.into_inner()).unwrap()
+    };
+    assert_eq!(
+        printed(VoiceLoss::FilesMissing).lines().collect::<Vec<_>>(),
+        [
+            "error  Files of my voice are missing, so I only show my answers: run",
+            "     | `eileen-speech setup` (the program is beside eileen, and if you gave this",
+            "     | run a data folder, set EILEEN_DATA_DIR to it for setup), then start me",
+            "     | again.",
+        ]
+    );
+    assert_eq!(
+        printed(VoiceLoss::NotLoaded).lines().collect::<Vec<_>>(),
+        [
+            "error  My voice did not load, so I only show my answers: start me again, and if",
+            "     | that does not help, run `eileen-speech setup`, which checks its files",
+            "     | (the program is beside eileen, and if you gave this run a data folder,",
+            "     | set EILEEN_DATA_DIR to it for setup).",
+        ]
+    );
+    assert_eq!(
+        printed(VoiceLoss::Stopped).lines().collect::<Vec<_>>(),
+        [
+            "error  My voice stopped working, so I only show my answers for now: I load it",
+            "     | again by myself once nobody has spoken for a moment.",
+        ]
+    );
 }

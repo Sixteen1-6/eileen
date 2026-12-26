@@ -22,4 +22,5 @@
   and `run_stop::e2e`'s hotkey case press again and see the microphone on. BUILD.md sections 2.5,
   2.6, 2.9, 3.3.3, 3.3.4, 3.3.6 and 7 and LINUX.md sections 3, 4, 6 and 7 follow. It closes point
   35 of Findings for other packages there on 26.04, not on 24.04 or KDE Plasma, and advances
-  BUILD.md 6.12 acceptance 3's mute piece against fakes: no GNOME 50 desktop has shown it.
+  BUILD.md 6.12 acceptance 3's mute piece against fakes. The hotkey has unmuted on GNOME Shell 50.1
+  since ([real-speech-record.md](real-speech-record.md)).

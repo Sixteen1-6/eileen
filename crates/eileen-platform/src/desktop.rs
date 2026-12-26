@@ -1,10 +1,12 @@
-//! Grounding, UI Automation, input, capture and text insertion (`eileen-desktop-win`).
+//! Grounding, UI Automation or Accessibility, input, capture and text insertion
+//! (`eileen-desktop-win`, `eileen-desktop-mac`).
 
 use eileen_contracts::core_io::Verification;
 use eileen_contracts::desktop::{
     DesktopChange, ElementInfo, Monitor, Point, PresentationState, Selection, Selector, WindowInfo,
     WindowRef,
 };
+use eileen_contracts::ids::Untrusted;
 use eileen_contracts::tools::desktop::{InsertTarget, MouseButton, ShotTarget};
 
 use crate::{Deadline, PlatformError, RgbaImage, Subscription, VirtualKey};
@@ -24,7 +26,8 @@ impl Default for TreeLimits {
     }
 }
 
-/// An element, by its window and UI Automation runtime id.
+/// An element, by its window and its runtime id: UI Automation's own on Windows, and on macOS, which
+/// gives elements none, the implementation's number for an element that it keeps.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ElementHandle {
     /// Its window.
@@ -51,6 +54,21 @@ pub struct ElementTree {
     pub nodes: Vec<ElementNode>,
     /// True when a limit cut the tree short.
     pub truncated: bool,
+}
+
+/// What an element holds and how it stands, which changes while the element stays the same.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ElementState {
+    /// Its value, as its app gives it: a field's text, a slider's place. Never what a password
+    /// field holds.
+    pub value: Option<Untrusted<String>>,
+    /// Whether it is greyed out and cannot be used.
+    pub is_disabled: bool,
+    /// For a box, a switch, an item, a tab or a radio button, whether it is ticked, on or chosen;
+    /// `None` for a box that is half ticked.
+    pub is_on: Option<bool>,
+    /// For one that opens and closes, such as a menu button or a row of a tree, whether it is open.
+    pub is_open: Option<bool>,
 }
 
 /// An element a selector matched, with how well.
@@ -195,6 +213,11 @@ pub trait Grounding: Send + Sync {
     fn presentation_state(&self) -> Result<PresentationState, PlatformError>;
     /// Whether another app is using the microphone.
     fn mic_in_use_elsewhere(&self) -> Result<bool, PlatformError>;
+    /// The app a window belongs to, as its system names it: an AUMID on Windows, a bundle
+    /// identifier on macOS. `None` when it has no such name.
+    fn app_id(&self, _window: WindowRef) -> Result<Option<String>, PlatformError> {
+        Err(PlatformError::Unavailable { what: "the name of a window's app" })
+    }
     /// Calls `sink` with every change.
     fn subscribe(
         &self,
@@ -239,6 +262,16 @@ pub trait Automation: Send + Sync {
         _deadline: Deadline,
     ) -> Result<Vec<Option<ElementInfo>>, PlatformError> {
         Err(PlatformError::Unavailable { what: "reading an element again" })
+    }
+    /// What these elements hold and how they stand, in the same order, with `None` for one that is
+    /// gone. A value is cut after `longest` characters, because a field can hold a whole document.
+    fn states(
+        &self,
+        _elements: &[ElementHandle],
+        _longest: u32,
+        _deadline: Deadline,
+    ) -> Result<Vec<Option<ElementState>>, PlatformError> {
+        Err(PlatformError::Unavailable { what: "reading what an element holds" })
     }
 }
 
@@ -293,12 +326,13 @@ mod fake {
         DesktopChange, ElementInfo, Monitor, Point, PresentationState, Selection, Selector,
         WindowInfo, WindowRef,
     };
+    use eileen_contracts::ids::Untrusted;
     use eileen_contracts::tools::desktop::{InsertTarget, ShotTarget};
 
     use super::{
-        Automation, Capture, ElementCandidate, ElementHandle, ElementTree, ForegroundGuard,
-        ForegroundOutcome, Grounding, Input, InputEvent, InsertMethod, InsertOutcome, RestoreToken,
-        SendOutcome, TextInsertion, TreeLimits,
+        Automation, Capture, ElementCandidate, ElementHandle, ElementState, ElementTree,
+        ForegroundGuard, ForegroundOutcome, Grounding, Input, InputEvent, InsertMethod,
+        InsertOutcome, RestoreToken, SendOutcome, TextInsertion, TreeLimits,
     };
     use crate::fake_util::{Sinks, lock};
     use crate::{Deadline, PlatformError, RgbaImage, Subscription};
@@ -320,6 +354,8 @@ mod fake {
         pub presentation: Mutex<PresentationState>,
         /// Another app is using the microphone.
         pub mic_elsewhere: AtomicBool,
+        /// The apps that windows belong to, by window.
+        pub app_ids: Mutex<BTreeMap<i64, String>>,
         sinks: Sinks<DesktopChange>,
     }
 
@@ -333,6 +369,7 @@ mod fake {
                 selection: Mutex::default(),
                 presentation: Mutex::default(),
                 mic_elsewhere: AtomicBool::new(false),
+                app_ids: Mutex::default(),
                 sinks: Sinks::new(),
             }
         }
@@ -404,6 +441,10 @@ mod fake {
             Ok(self.mic_elsewhere.load(Ordering::SeqCst))
         }
 
+        fn app_id(&self, window: WindowRef) -> Result<Option<String>, PlatformError> {
+            Ok(lock(&self.app_ids).get(&window.hwnd).cloned())
+        }
+
         fn subscribe(
             &self,
             sink: Box<dyn Fn(DesktopChange) + Send + Sync>,
@@ -418,6 +459,8 @@ mod fake {
     pub struct FakeAutomation {
         /// Trees by window.
         pub trees: Mutex<BTreeMap<i64, ElementTree>>,
+        /// What elements of the trees hold and how they stand. One that is not here holds nothing.
+        pub states: Mutex<Vec<(ElementHandle, ElementState)>>,
         /// What `find` answers.
         pub candidates: Mutex<Vec<ElementCandidate>>,
         /// What `invoke` and `set_value` answer; `None` gives `Unavailable`.
@@ -500,6 +543,29 @@ mod fake {
             let now = |element: &ElementHandle| {
                 let mut nodes = trees.get(&element.hwnd)?.nodes.iter();
                 Some(nodes.find(|node| node.handle == *element)?.info.clone())
+            };
+            Ok(elements.iter().map(now).collect())
+        }
+
+        fn states(
+            &self,
+            elements: &[ElementHandle],
+            longest: u32,
+            _: Deadline,
+        ) -> Result<Vec<Option<ElementState>>, PlatformError> {
+            self.check_hang("states")?;
+            let longest = usize::try_from(longest).unwrap_or(usize::MAX);
+            let cut = |value: &Untrusted<String>| {
+                Untrusted::new(value.get().chars().take(longest).collect())
+            };
+            let (trees, states) = (lock(&self.trees), lock(&self.states));
+            let now = |element: &ElementHandle| {
+                let nodes = &trees.get(&element.hwnd)?.nodes;
+                let node = nodes.iter().find(|node| node.handle == *element)?;
+                let state = states.iter().find(|(of, _)| of == element).map(|(_, state)| state);
+                let state = state.cloned().unwrap_or_default();
+                let value = state.value.as_ref().filter(|_| !node.info.is_password).map(cut);
+                Some(ElementState { value, ..state })
             };
             Ok(elements.iter().map(now).collect())
         }
@@ -617,8 +683,9 @@ mod tests {
     use eileen_contracts::ids::Untrusted;
 
     use super::{
-        Automation, ElementHandle, ElementNode, ElementTree, FakeAutomation, FakeInput,
-        ForegroundGuard, Input, InputEvent, SendOutcome, TreeLimits,
+        Automation, ElementHandle, ElementNode, ElementState, ElementTree, FakeAutomation,
+        FakeGrounding, FakeInput, ForegroundGuard, Grounding, Input, InputEvent, SendOutcome,
+        TreeLimits,
     };
     use crate::{Deadline, PlatformError, VirtualKey};
 
@@ -646,10 +713,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_few_elements_are_read_again_without_the_window() {
-        let handle = |id| ElementHandle { hwnd: 7, runtime_id: vec![42, id] };
-        let info = |name: &str| ElementInfo {
+    fn handle(id: i32) -> ElementHandle {
+        ElementHandle { hwnd: 7, runtime_id: vec![42, id] }
+    }
+
+    fn info(name: &str) -> ElementInfo {
+        ElementInfo {
             control_type: "Button".to_owned(),
             name: Untrusted::new(name.to_owned()),
             automation_id: None,
@@ -657,15 +726,53 @@ mod tests {
             patterns: Vec::new(),
             is_password: false,
             window: WindowRef { hwnd: 7, pid: 70 },
-        };
+        }
+    }
+
+    /// Window 7 with two elements.
+    fn approve_or_reject() -> FakeAutomation {
         let node = |id, name| ElementNode { handle: handle(id), parent: None, info: info(name) };
         let nodes = vec![node(1, "Approve"), node(2, "Reject")];
         let uia = FakeAutomation::default();
         uia.trees.lock().unwrap().insert(7, ElementTree { nodes, truncated: false });
+        uia
+    }
+
+    #[test]
+    fn a_few_elements_are_read_again_without_the_window() {
+        let uia = approve_or_reject();
         let again = uia.refresh(&[handle(2), handle(3), handle(1)], Deadline::UIA).unwrap();
         assert_eq!(again, [Some(info("Reject")), None, Some(info("Approve"))]);
         uia.hang.store(true, Ordering::SeqCst);
         let hung = Err(PlatformError::DeadlineExceeded { call: "refresh" });
         assert_eq!(uia.refresh(&[handle(1)], Deadline::UIA), hung);
+    }
+
+    #[test]
+    fn a_long_value_is_cut_and_a_gone_element_has_none() {
+        let uia = approve_or_reject();
+        let holds = |text: &str| Some(Untrusted::new(text.to_owned()));
+        let off = ElementState { is_on: Some(false), ..ElementState::default() };
+        let stands = |id, value| (handle(id), ElementState { value, ..off.clone() });
+        *uia.states.lock().unwrap() = vec![stands(2, holds("\u{e9}t\u{e9}s")), stands(3, None)];
+        let states = uia.states(&[handle(2), handle(3), handle(1)], 3, Deadline::UIA).unwrap();
+        let cut = ElementState { value: holds("\u{e9}t\u{e9}"), ..off.clone() };
+        assert_eq!(states, [Some(cut), None, Some(ElementState::default())]);
+
+        uia.trees.lock().unwrap().get_mut(&7).unwrap().nodes[1].info.is_password = true;
+        let secret = uia.states(&[handle(2)], 3, Deadline::UIA).unwrap();
+        assert_eq!(secret, [Some(off)], "a password field's value is never given");
+        uia.hang.store(true, Ordering::SeqCst);
+        let hung = Err(PlatformError::DeadlineExceeded { call: "states" });
+        assert_eq!(uia.states(&[handle(2)], 3, Deadline::UIA), hung);
+    }
+
+    #[test]
+    fn a_window_names_its_app_or_says_that_it_has_no_name() {
+        let grounding = FakeGrounding::default();
+        grounding.app_ids.lock().unwrap().insert(7, "com.apple.TextEdit".to_owned());
+        let window = |hwnd| WindowRef { hwnd, pid: 70 };
+        assert_eq!(grounding.app_id(window(7)), Ok(Some("com.apple.TextEdit".to_owned())));
+        assert_eq!(grounding.app_id(window(8)), Ok(None));
     }
 }

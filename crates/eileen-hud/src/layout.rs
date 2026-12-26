@@ -3,42 +3,51 @@
 //!
 //! The HUD is one column in the corner the user chose. The strip, the window that takes clicks,
 //! sits against the corner's edge and holds every control and the live thumbnail: the mic row
-//! nearest the corner (with a ring while the conversation window is open), the first run's row
-//! while it shows, the open approvals with Allow and Deny, the foreground lease, a "start it
-//! anyway" row per queued job, the open panel, Back and "Save a test", what was heard, then the
-//! window a job works in. The rest stacks away from the strip on the overlay, nearest first, until
-//! the work area runs out: the indicators and the machine chip, who holds the input lock, what
-//! Eileen is saying, the jobs, then the suggestions. Sizes are written in device-independent pixels
-//! at 100 percent and scaled by the monitor's DPI and the user's `hud.scale` together.
+//! nearest the corner (with a ring while the conversation window is open), the bypass mode's bar
+//! while it is on, the first run's row while it shows, the open approvals with Allow and Deny, the
+//! foreground lease, a "start it anyway" row per queued job, the open panel, Back and "Save a
+//! test", what was heard, then the window a job works in. The rest stacks away from the strip on
+//! the overlay, nearest first, until the work area runs out: the indicators and the machine chip,
+//! who holds the input lock, what Eileen is saying, the jobs, then the suggestions. Sizes are
+//! written in device-independent pixels at 100 percent and scaled by the monitor's DPI and the
+//! user's `hud.scale` together. While the HUD hides, only the bypass mode's bar stays
+//! ([`while_hidden`]).
 //!
 //! The layout has no fonts, so it asks the engine that draws how many lines each text that may wrap
 //! takes ([`crate::text`]), and gives the text that many up to a limit of its own.
 //!
 //! A click that allows, answers, fixes, approves or runs something shows only when the user sees
-//! all that says what it does: every text whole, with no hidden characters and not too faint, and
-//! the picture that a question asks about. Where it is missing, the strip says why. Three clicks
-//! stand beside a text that may be cut: one on a contact sheet's image, which is itself the answer,
-//! and "Start anyway" and "Continue", which let a job go on that the user asked for.
+//! all that says what it does, or saw it on the pages before ([`crate::pages`]): every text whole,
+//! with no hidden characters and not too faint, and the picture that a question asks about. Where
+//! it is missing, the strip says why. Three clicks stand beside a text that may be cut: one on a
+//! contact sheet's image, which is itself the answer, and "Start anyway" and "Continue", which let
+//! a job go on that the user asked for.
 //!
 //! The open panel sits on the strip too, after the controls, because every panel has one. The
 //! intent outline goes on the overlay around a target on the HUD's work area, and the overlay
 //! grows to hold it.
 
+mod bypass;
 mod first_run;
 mod intent;
 mod overlay;
+mod pager;
 mod panel;
+mod room;
 mod strip;
 mod unseen;
 mod words;
 
 use eileen_contracts::desktop::sanitize;
-use eileen_contracts::hud::{Corner, HudPanel, HudState, Indicators};
+use eileen_contracts::hud::{Corner, HudLayout, HudPanel, HudState, Indicators};
 use eileen_contracts::ids::WallTime;
 
+use self::bypass::Bypass;
 pub(crate) use self::first_run::CONSENT;
+pub(crate) use self::panel::asks;
 pub(crate) use self::unseen::blank;
 use crate::draw::{Align, Frame, Item, Keep, Layer, Rect, Rgba, Text, Weight};
+use crate::pages::Pages;
 use crate::text::TextMeasure;
 
 /// The monitor the HUD is drawn on.
@@ -58,9 +67,9 @@ pub const SCALE_RANGE: (u16, u16) = (75, 300);
 /// The range `hud.opacity` is held to, percent, so the HUD never turns invisible.
 pub const OPACITY_RANGE: (u8, u8) = (20, 100);
 
-/// The least opacity of the strip, percent, while it asks something, so a faint `hud.opacity`
-/// cannot hide what a click agrees to. At this one every text on it keeps the contrast of 4.5:1
-/// that WCAG 2.2 asks for, whatever is behind the HUD.
+/// The least opacity of the strip, percent, while it asks something or everything is allowed, so a
+/// faint `hud.opacity` hides neither what a click agrees to nor the bypass mode. At this one every
+/// text on it keeps the contrast of 4.5:1 that WCAG 2.2 asks for, whatever is behind the HUD.
 const ASKING_OPACITY: u8 = 85;
 
 /// The range of DPI scales the layout accepts, percent.
@@ -101,7 +110,8 @@ pub enum Standing {
 }
 
 /// Lays out one frame. `now` is the HUD's own wall clock, for the countdown to each approval's
-/// deadline between the core's updates. `text` is the engine that then draws the frame.
+/// deadline between the core's updates. `text` is the engine that then draws the frame. `pages`
+/// says where the user reads in a text that shows in pages.
 #[must_use]
 pub fn layout(
     state: &HudState,
@@ -109,12 +119,9 @@ pub fn layout(
     screen: &Screen,
     now: WallTime,
     text: &dyn TextMeasure,
+    pages: Pages,
 ) -> Frame {
-    let (theme, opacity_pct) = if state.layout.high_contrast {
-        (&HIGH_CONTRAST, OPACITY_RANGE.1)
-    } else {
-        (&NORMAL, state.layout.opacity_pct.clamp(OPACITY_RANGE.0, OPACITY_RANGE.1))
-    };
+    let (theme, opacity_pct) = look(state.layout);
     // While the first run's lines render, the voice indicator would say what "getting ready"
     // prepares, so it stays off (BUILD.md section 2.8: never what is being prepared).
     let getting_ready = state.first_run.as_ref().is_some_and(|view| view.progress_pct.is_some());
@@ -126,25 +133,23 @@ pub fn layout(
         &state.indicators
     };
     let at = |scale| {
-        let ctx = Ctx { scale, theme, standing, now, text };
+        let ctx = Ctx { scale, theme, standing, now, text, pages };
         let place = Place::new(state.layout.corner, screen, scale);
         let room = place.room().saturating_sub(overlay::indicators_room(indicators, ctx));
         (ctx, place, strip::rows(state, room, ctx))
     };
-    let mut fitted = at(Scale::new(state.layout.scale_pct, screen));
+    let always = always(indicators);
+    let mut fitted = at(Scale::new(state.layout.scale_pct, screen, always));
     if state.panel == Some(HudPanel::CommonSettings) && !strip::offers_sizes(&fitted.2) {
-        // Draws it at another size on offer that has room for them, or a click on a size could take
-        // away the click that takes it back.
-        let mut others = panel::sizes_instead_of(state.layout.scale_pct)
-            .map(|pct| at(Scale { fitted: true, ..Scale::new(pct, screen) }));
+        // Draws it at a smaller size on offer that has room for them, or a click on a size could
+        // take away the click that takes it back.
+        let mut others = panel::sizes_under(state.layout.scale_pct)
+            .map(|pct| at(Scale { fitted: true, ..Scale::new(pct, screen, always) }));
         fitted = others.find(|(.., rows)| strip::offers_sizes(rows)).unwrap_or(fitted);
     }
     let (ctx, place, rows) = fitted;
-    let strip_rect = place.strip(strip::height(&rows, ctx));
-    let least = if rows.iter().any(strip::Row::asks) { ASKING_OPACITY } else { 0 };
-    let mut strip =
-        Layer { bounds: strip_rect, opacity_pct: opacity_pct.max(least), items: Vec::new() };
-    strip::draw(&mut strip, &rows, place.up, ctx);
+    let strip = strip_of(&rows, &place, opacity_pct, ctx);
+    let strip_rect = strip.bounds;
 
     let gap = ctx.px(GAP);
     let start = if place.up {
@@ -178,8 +183,53 @@ pub fn layout(
     Frame { overlay, strip }
 }
 
-/// What every part needs: the scale, the colours, whether the state still holds, the HUD's clock
-/// and the engine that draws the text.
+/// Lays out what stays on the screen while the HUD hides, as for a presentation or a film: the bar
+/// of the bypass mode, by itself in the strip's corner, or `None` while the mode is off.
+#[must_use]
+pub fn while_hidden(
+    state: &HudState,
+    standing: Standing,
+    screen: &Screen,
+    now: WallTime,
+    text: &dyn TextMeasure,
+) -> Option<Frame> {
+    let mode = state.indicators.bypass.as_ref()?;
+    let (theme, opacity_pct) = look(state.layout);
+    let scale = Scale::new(state.layout.scale_pct, screen, always(&state.indicators));
+    let ctx = Ctx { scale, theme, standing, now, text, pages: Pages::default() };
+    let place = Place::new(state.layout.corner, screen, scale);
+    let rows = [strip::Row::Bypass(Bypass::new(mode, standing).by_itself())];
+    let strip = strip_of(&rows, &place, opacity_pct, ctx);
+    let overlay = Layer { bounds: Rect { h: 0, ..strip.bounds }, opacity_pct, items: Vec::new() };
+    Some(Frame { overlay, strip })
+}
+
+/// The colours, and the opacity in percent that the user set, held to its range.
+fn look(layout: HudLayout) -> (&'static Theme, u8) {
+    if layout.high_contrast {
+        (&HIGH_CONTRAST, OPACITY_RANGE.1)
+    } else {
+        (&NORMAL, layout.opacity_pct.clamp(OPACITY_RANGE.0, OPACITY_RANGE.1))
+    }
+}
+
+/// The strip with these rows, against the corner's edge.
+fn strip_of(rows: &[strip::Row<'_>], place: &Place, opacity_pct: u8, ctx: Ctx<'_>) -> Layer {
+    let bounds = place.strip(strip::height(rows, ctx));
+    let least = if rows.iter().any(strip::Row::must_be_read) { ASKING_OPACITY } else { 0 };
+    let mut strip = Layer { bounds, opacity_pct: opacity_pct.max(least), items: Vec::new() };
+    strip::draw(&mut strip, rows, place.up, ctx);
+    strip
+}
+
+/// The height in device-independent pixels of what the strip shows on every screen: the mic, and
+/// the bypass mode's bar while it is on.
+const fn always(indicators: &Indicators) -> u32 {
+    if indicators.bypass.is_some() { BUTTON + GAP + bypass::HEIGHT } else { BUTTON }
+}
+
+/// What every part needs: the scale, the colours, whether the state still holds, the HUD's clock,
+/// the engine that draws the text, and the page of it that shows.
 #[derive(Debug, Clone, Copy)]
 struct Ctx<'a> {
     scale: Scale,
@@ -187,6 +237,7 @@ struct Ctx<'a> {
     standing: Standing,
     now: WallTime,
     text: &'a dyn TextMeasure,
+    pages: Pages,
 }
 
 impl Ctx<'_> {
@@ -221,15 +272,15 @@ struct Scale {
 }
 
 impl Scale {
-    /// The user's scale times the monitor's, each held to its range, and lowered further when
-    /// the strip's mic row and its margins would not fit the work area, so a small screen gets
-    /// a smaller HUD rather than one that runs off it.
-    fn new(scale_pct: u16, screen: &Screen) -> Self {
+    /// The user's scale times the monitor's, each held to its range, and lowered further when what
+    /// the strip [`always`] shows and its margins would not fit the work area, so a small screen
+    /// gets a smaller HUD rather than one that runs off it.
+    fn new(scale_pct: u16, screen: &Screen, always: u32) -> Self {
         let scale = u64::from(scale_pct.clamp(SCALE_RANGE.0, SCALE_RANGE.1));
         let dpi = u64::from(screen.dpi_pct.clamp(DPI_RANGE.0, DPI_RANGE.1));
         let area = screen.work_area;
         let wide = u64::from(area.w) * 10_000 / u64::from(WIDTH + 2 * MARGIN);
-        let tall = u64::from(area.h) * 10_000 / u64::from(BUTTON + 2 * PAD + 2 * MARGIN);
+        let tall = u64::from(area.h) * 10_000 / u64::from(always + 2 * PAD + 2 * MARGIN);
         let product = (scale * dpi).min(wide).min(tall);
         Self { product, fitted: product < scale * dpi }
     }
@@ -357,6 +408,11 @@ const fn text(rect: Rect, content: String, size: u32, colour: Rgba) -> Item {
 /// Bold text on one line from the box's left edge.
 const fn bold(rect: Rect, content: String, size: u32, colour: Rgba) -> Item {
     one_line(rect, content, size, Weight::Bold, colour, Align::Start)
+}
+
+/// Text on one line in the middle of the box.
+const fn centred_line(rect: Rect, content: String, size: u32, colour: Rgba) -> Item {
+    one_line(rect, content, size, Weight::Regular, colour, Align::Centre)
 }
 
 /// Bold text on one line in the middle of the box, as on a button.

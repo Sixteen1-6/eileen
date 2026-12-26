@@ -148,7 +148,7 @@
 "RouteProposal.registry_id" = "a registry id in a validated format (section 3.3.13)"
 "Publisher.namespace" = "a registry-verified namespace in a validated format (section 3.3.13)"
 "Publisher.display" = "what Eileen derived from the verified namespace to show and speak"
-"McpPackage.version" = "an exact semantic version, validated (section 3.3.13)"
+"McpPackage.version" = "an exact version in the form of its registry, validated (section 3.3.13)"
 "RouteStat.app" = "a key of Eileen's app index"
 "RouteStat.app_major" = "the app's major version"
 "RouteStat.task" = "a task class key, enum-like"

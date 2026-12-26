@@ -1243,7 +1243,10 @@ impl Workers {
                 let exited = WorkerEvent::Exited { code: None };
                 due.schedule(now_ms.saturating_add(20), Input::Worker(session, exited));
             }
-            WorkerCmd::Recycle | WorkerCmd::RemoveWorktree | WorkerCmd::RestoreSnapshot { .. } => {}
+            WorkerCmd::SetBypass { .. }
+            | WorkerCmd::Recycle
+            | WorkerCmd::RemoveWorktree
+            | WorkerCmd::RestoreSnapshot { .. } => {}
         }
     }
 }

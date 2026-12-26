@@ -55,7 +55,8 @@
 - The tests of `it::shell_unmute`, `it::shell_inputs`, `it::core_mute` and `host::mute`, 24 in all,
   40 times on this machine, and 40 times more while 36 busy loops ran on its 12 logical cores, on
   2026-12-23: none failed, and no test took over 1.4 s.
-- Not yet verified: any of it on a GNOME 50 desktop, with its `AppIndicator` extension on or off.
+- Not yet verified: a GNOME 50 desktop with its `AppIndicator` extension off. With the tray's item
+  there, the hotkey unmuted ([real-speech-record.md](real-speech-record.md)).
 - A watcher with no host, as KDE's without a panel, has the item and shows it to no one, and a mute
   counts as shown there. Whether to ask the watcher for its host (`IsStatusNotifierHostRegistered`)
   is open.

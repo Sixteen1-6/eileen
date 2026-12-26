@@ -97,7 +97,8 @@ pub trait PersonCheck: Send + Sync {
     /// Whether the person could be asked now; it shows nothing. [`PlatformError::Unavailable`]
     /// where the system has no such check, and [`PlatformError::Refused`] where it will not ask
     /// now, with the reason: no password is set, an administrator turned it off, nobody is signed
-    /// in at the screen.
+    /// in at the screen. A question that is open, another program's too, is no such reason: the
+    /// person can be asked after it.
     fn can_ask(&self) -> Result<(), PlatformError>;
     /// A question in these words that takes this yes, not shown yet.
     fn question(&self, words: CheckWords, by: CheckBy) -> Arc<dyn CheckQuestion>;

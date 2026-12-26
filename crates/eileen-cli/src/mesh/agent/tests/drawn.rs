@@ -170,7 +170,10 @@ impl Out for World {
                 self.result(number, answered);
             }
             Act::Command(
-                WorkerCmd::Recycle | WorkerCmd::RemoveWorktree | WorkerCmd::RestoreSnapshot { .. },
+                WorkerCmd::SetBypass { .. }
+                | WorkerCmd::Recycle
+                | WorkerCmd::RemoveWorktree
+                | WorkerCmd::RestoreSnapshot { .. },
             )
             | Act::Report(_)
             | Act::Ask(..) => panic!("an agent has no use for it"),
@@ -325,6 +328,8 @@ impl World {
                 | AgentEvent::Said { .. }
                 | AgentEvent::ToolUsed { .. }
                 | AgentEvent::ToolDone { .. }
+                | AgentEvent::Wants(_)
+                | AgentEvent::Permitted { .. }
                 | AgentEvent::Ended { .. }
                 | AgentEvent::Other => {}
             }

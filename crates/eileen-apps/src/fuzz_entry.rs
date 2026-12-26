@@ -1,13 +1,16 @@
 //! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7): `resolve_reply`
 //! (what the Resolve bridge writes), `resolve_settings` (Resolve's settings file),
 //! `registry_reply` (MCP registry replies for `routes_lookup`), `media_link` (a link Eileen opens
-//! and the titles of its video) and `npm_lock` (what npm writes while it installs an approved
-//! server: its lockfile, its record of the folder and its errors).
+//! and the titles of its video), `npm_lock` (what npm writes while it installs an approved
+//! server: its lockfile, its record of the folder and its errors), `pypi_install` (what uv writes
+//! while it does) and `tool_list` (what that server writes when it is asked for its tools).
 //! Each returns `Err` naming the invariant an input broke, and its seed corpus replays in
 //! `it::fuzz_corpus`.
 
 mod lock;
 mod said;
+mod tools;
+mod uv;
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -27,7 +30,7 @@ use crate::resolve::bridge::methods::clip::{
 };
 use crate::resolve::bridge::methods::render::{IsRendering, RenderStart, RenderStatus};
 use crate::resolve::bridge::methods::timeline::{
-    CurrentItem, ExportStill, GotoTc, Marker, MarkerAdd, Markers, OpenPage, TimelineInfo,
+    CurrentItem, ExportStill, GotoTc, Marker, MarkerAdd, Markers, OpenPage, Timeline, TimelineInfo,
 };
 use crate::resolve::bridge::methods::{
     Hello, LoadProject, Method, ProjectsRecent, SetTimeline, Timelines,
@@ -36,6 +39,7 @@ use crate::resolve::bridge::{
     Bridge, Failure, MAX_LINE_BYTES, MAX_MESSAGE_CHARS, PROTOCOL, RequestId, Step,
 };
 use crate::resolve::settings::{MAX_SETTINGS_BYTES, Scripting, scripting};
+use crate::resolve::timecode::Ruler;
 use crate::routes::registry::{MAX_PACKAGES, MAX_REPLY_BYTES, MAX_TEXT_CHARS, version_ok};
 use crate::routes::search::MAX_SERVERS;
 use crate::routes::{AppVendors, Namespace, RegistryReplyError, Search, VendorsError, split_name};
@@ -155,9 +159,13 @@ fn each_method_reads(result: &Value) -> Result<(), &'static str> {
     if !result.is_array() && changes.iter().any(|(taken, shown)| *taken && !shown) {
         return Err("a change was taken for done that the result does not show");
     }
-    let timeline = TimelineInfo.read(Ok(result.clone()));
-    if timeline.is_ok_and(|timeline| !(1.0..=1_000.0).contains(&timeline.fps)) {
-        return Err("a timeline has a rate that nothing can count with");
+    if let Ok(timeline) = TimelineInfo.read(Ok(result.clone())) {
+        if !(1.0..=1_000.0).contains(&timeline.fps) {
+            return Err("a timeline has a rate that nothing can count with");
+        }
+        if let Ok(ruler) = Ruler::of(&timeline) {
+            each_place_leads_back(ruler, &timeline, result)?;
+        }
     }
     if status.read(Ok(result.clone())).is_ok_and(|render| render.percent() > 100) {
         return Err("a render is over 100 percent");
@@ -172,6 +180,49 @@ fn each_method_reads(result: &Value) -> Result<(), &'static str> {
     reads(&Versions { item: own() }, result)?;
     reads(&FusionComps { item: own() }, result)?;
     reads(&IsRendering, result)?;
+    Ok(())
+}
+
+/// Whatever time, timecode or frame is asked for, its place is the same one in each way of saying
+/// it, and one that is asked for by a time or a timecode is on the timeline.
+fn each_place_leads_back(
+    ruler: Ruler,
+    timeline: &Timeline,
+    result: &Value,
+) -> Result<(), &'static str> {
+    let number = |field: &str| result.get(field);
+    let time = number("offset_s").and_then(Value::as_f64).unwrap_or(930.0);
+    let frame = number("frame").and_then(Value::as_i64).unwrap_or(-1);
+    let tc = number("tc").and_then(Value::as_str).unwrap_or("00:15:30:00");
+    let first = ruler.frame(timeline.start_frame).map_err(|_| "a timeline has no first frame")?;
+    if first.from_start != 0 {
+        return Err("a timeline's first frame is another one");
+    }
+    let (said, other) = ruler.said(time).map_or((None, None), |(said, other)| (Some(said), other));
+    if other.is_some() && said == other {
+        return Err("the other place that a time can mean is the same one");
+    }
+    let asked = [ruler.at(time).ok(), ruler.at(-time).ok(), ruler.find(tc).ok(), said, other];
+    if asked.iter().flatten().any(|place| place.frame > timeline.end_frame) {
+        return Err("a place past the timeline's end was taken for the one that was asked for");
+    }
+    let given = [ruler.shown(tc), ruler.frame(frame.unsigned_abs()), ruler.marker(frame)];
+    let playhead = timeline.playhead_tc.as_deref().map(|tc| ruler.shown(tc));
+    let given = given.into_iter().chain(playhead).flatten();
+    for place in asked.into_iter().flatten().chain(given).chain([first]) {
+        let again = [ruler.frame(place.frame), ruler.marker(place.from_start.into())];
+        if again.iter().any(|again| again.as_ref() != Ok(&place)) {
+            return Err("a place's frame leads to another place");
+        }
+        let on_it = place.frame <= timeline.end_frame;
+        if on_it
+            && [ruler.at(place.offset_s), ruler.find(&place.tc)]
+                .iter()
+                .any(|again| again.as_ref() != Ok(&place))
+        {
+            return Err("a place's time or timecode leads to another place");
+        }
+    }
     Ok(())
 }
 
@@ -303,6 +354,23 @@ pub fn registry_reply(data: &[u8]) -> Result<(), &'static str> {
 pub fn npm_lock(data: &[u8]) -> Result<(), &'static str> {
     said::holds(data)?;
     lock::holds(data)
+}
+
+/// The name and version of an approved server on `PyPI`, and on the next lines what uv answered,
+/// which is read as each of its answers. A Python and a program that Eileen chooses must be on
+/// uv's list, by a name that is no option, path or address. A list of packages must be installed as
+/// it was checked, and have the server and nothing but packages with checksums. Of the reasons in
+/// uv's own words, the last is the one that counts.
+pub fn pypi_install(data: &[u8]) -> Result<(), &'static str> {
+    uv::holds(data)
+}
+
+/// What a server writes when it is asked for its tools, in the older protocols and in the newest.
+/// It must mean the same whatever pieces it comes in and whatever is logged between two lines, and
+/// a server that begins at last, or lists its tools at last, must be heard. Eileen may ask only so
+/// often, and answer only what the server asked, and may keep only names that the server gave.
+pub fn tool_list(data: &[u8]) -> Result<(), &'static str> {
+    tools::holds(data)
 }
 
 /// A link, the title expected of it and the title a session showed, one a line. Only a link to

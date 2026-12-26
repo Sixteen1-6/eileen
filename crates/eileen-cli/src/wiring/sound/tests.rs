@@ -15,7 +15,13 @@ use eileen_stdx::clock::{Clock, ManualClock};
 use eileen_trace::names;
 use eileen_trace::test_support::capture;
 
+use super::super::platform;
 use super::{ASKS, Asks, Devices, FIRST_BUFFER, MADE, Sound, asks, devices, is_test, lock, shared};
+
+/// This system's own devices, made on its own platform.
+fn here() -> Devices {
+    devices(&platform(&std::env::temp_dir()).unwrap())
+}
 
 /// A clock the test moves, as the run's.
 fn clock() -> Arc<ManualClock> {
@@ -212,7 +218,7 @@ fn a_normal_run_opens_the_default_devices_when_its_streams_start_and_not_before(
 
 #[test]
 fn this_system_s_devices_are_made_and_none_opened() {
-    let Devices { sound, privacy, asking } = devices();
+    let Devices { sound, privacy, asking } = here();
     // Asking for a format could reach the device on some systems, and a start would open it.
     let made = (sound.capture.is_some(), sound.playback.is_some());
     assert_eq!(made, MADE, "what this system's own `devices` says it makes");
@@ -337,7 +343,7 @@ fn a_microphone_never_asked_for_in_a_run_that_did_not_ask_says_how_to_be_asked()
 #[test]
 fn a_person_on_linux_is_sent_to_the_sound_settings_and_to_no_privacy_switch() {
     let (microphone, _, mut machine) = machine();
-    machine.privacy = devices().privacy;
+    machine.privacy = here().privacy;
     let at = clock();
     let sound = of_at(&at, &RunArgs::default(), Sound::default(), true, || machine);
     let mut hears = listen(&sound.capture.expect("a microphone"));
@@ -362,7 +368,7 @@ fn a_person_on_linux_is_sent_to_the_sound_settings_and_to_no_privacy_switch() {
 #[test]
 fn a_person_on_a_mac_is_sent_to_the_microphone_switch_of_the_app_that_started_the_run() {
     let (microphone, _, mut machine) = machine();
-    machine.privacy = devices().privacy;
+    machine.privacy = here().privacy;
     let sound = of(&RunArgs::default(), Sound::default(), true, || machine);
     let mut hears = listen(&sound.capture.expect("a microphone"));
     let ((), log) = capture(|| {
@@ -674,7 +680,8 @@ mod owner_pc {
     use eileen_trace::names;
     use eileen_trace::test_support::capture;
 
-    use super::super::{Sound, devices, lock, of};
+    use super::super::{Sound, lock, of};
+    use super::here;
 
     /// Run: `cargo xtask test --owner -p eileen-cli owner_pc::a_normal_run_on_a_mac`. Two seconds
     /// of silence; nobody has to be there. A microphone this Mac keeps from the terminal it runs
@@ -685,7 +692,7 @@ mod owner_pc {
         let (samples_in, samples_out) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
         let (counted_in, counted_out) = (Arc::clone(&samples_in), Arc::clone(&samples_out));
         let (health, log) = capture(|| {
-            let sound = of(&RunArgs::default(), Sound::default(), true, false, &clock, devices);
+            let sound = of(&RunArgs::default(), Sound::default(), true, false, &clock, here);
             let (Some(source), Some(sink)) = (sound.capture, sound.playback) else {
                 panic!("a Mac has both")
             };

@@ -28,6 +28,8 @@ impl Desk {
             state: AgentState::Working,
             since: None,
             question: None,
+            wants: None,
+            home: None,
             last: 1,
         };
         Self { label, agent, look }

@@ -7,8 +7,8 @@
 //! [`MAX_LINE_BYTES`] per line. `physical` is false unless the click passed the check of
 //! BUILD.md section 2.9, and always false on Linux; the core ignores non-physical approvals, mute
 //! changes, heard lines (`RunHeardLine`), draft and line approvals, accepted route proposals
-//! (`AcceptRoute`), "start it anyway" and first-run consent. Emptying the consent box only takes
-//! consent back, so it always counts.
+//! (`AcceptRoute`), "start it anyway" and first-run consent. Emptying the consent box and ending the
+//! bypass mode only take something back, so they always count.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -47,7 +47,7 @@ pub struct HudStateLine {
 pub struct HudInputLine {
     /// The protocol version, [`PROTOCOL_VERSION`].
     pub v: u16,
-    /// What was clicked or typed.
+    /// What was clicked or typed, or which ways the pages turn.
     pub input: HudInput,
     /// Whether the click passed the check of BUILD.md section 2.9 for the user's own hand;
     /// always false on Linux.
@@ -90,7 +90,7 @@ pub struct HudState {
     pub suggestions: Vec<String>,
     /// The first run's view, while it runs.
     pub first_run: Option<FirstRunView>,
-    /// The small indicators, and what the strip's Back and "Save a test" act on.
+    /// The small indicators, what the strip's Back and "Save a test" act on, and the bypass mode.
     pub indicators: Indicators,
 }
 
@@ -365,6 +365,15 @@ pub enum HudPanel {
     },
     /// The machine panel, for "Eileen, about this PC" (section 2.16).
     Machine(MachineView),
+    /// What the bypass mode let through since it was last off for everything, for "what did you let
+    /// through" and `HudInput::ShowBypassed` (section 2.20). Once it has ended, what it let through
+    /// until then.
+    Bypassed {
+        /// The calls, the newest first, as many as the line has room for.
+        calls: Vec<HudBypassedCall>,
+        /// How many older ones are left out.
+        older: u32,
+    },
 }
 
 /// The machine panel (section 2.16). A choice's "Back to automatic" control sends
@@ -466,7 +475,8 @@ pub struct FirstRunView {
     pub reveal: bool,
 }
 
-/// The small indicators, and what the strip's Back and "Save a test" act on.
+/// The small indicators, what the strip's Back and "Save a test" act on, the bypass mode, and the
+/// page that was turned by voice.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[expect(clippy::struct_excessive_bools, reason = "one flag per indicator")]
 pub struct Indicators {
@@ -494,6 +504,26 @@ pub struct Indicators {
     /// The last request, while "save that as a test" can save it, so the strip offers "Save a
     /// test" for it (section 1, E15). The offer ends once it is saved.
     pub save_test: Option<TurnId>,
+    /// The bypass mode while it is on, so the strip shows its bar, which stays when the rest of the
+    /// HUD hides (section 2.20).
+    pub bypass: Option<HudBypass>,
+    /// The last "next page" or "previous page" that was for the HUD (section 2.4). The HUD turns
+    /// one page for it, however many states carry it, as at the user's own click. So the core sends
+    /// it only for words that it takes for the user's: a click can agree to what the pages say.
+    pub turned: Option<HudTurned>,
+}
+
+/// A page that the user turned by voice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HudTurned {
+    /// What they said.
+    pub turn: TurnId,
+    /// Whether that was "next page", and not "previous page".
+    pub next: bool,
+    /// When they began to say it. The HUD turns only the text that the words were for then, and to
+    /// the next page only when they could have read this one by then, so words for one text never
+    /// turn another.
+    pub said: WallTime,
 }
 
 /// The machine chip (section 2.16): the plan's class, what the live re-check let go and why,
@@ -511,9 +541,46 @@ pub struct MachineChip {
     pub line: Personal<String>,
 }
 
+/// The bypass mode while it is on (section 2.20): for what, for how long yet, and how many calls it
+/// let through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HudBypass {
+    /// Each thing that it is on for.
+    pub covers: Vec<HudBypassCover>,
+    /// How many calls it let through that would have asked or been refused, since it was last off
+    /// for everything.
+    pub let_through: u32,
+}
+
+/// One thing that the bypass mode is on for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HudBypassCover {
+    /// What, as it is said after "for": a task's name, "everything on this computer", or the name of
+    /// another computer or of an outside agent.
+    pub what: String,
+    /// Seconds left, or `None` when it lasts until the user turns it off. It is no time of day,
+    /// because the mode's clock counts sleep and no program can set it. The core sends the state
+    /// again as the time runs down.
+    pub seconds_left: Option<u32>,
+}
+
+/// A call that the bypass mode let through, which without it would have asked or been refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HudBypassedCall {
+    /// When it went through.
+    pub at: WallTime,
+    /// What it did, as `HudApproval::summary` would have said it.
+    pub summary: String,
+    /// Its tier: the mode lets even one through that Eileen refuses without asking.
+    pub tier: Tier,
+    /// Whose call it was: a job's name, or that of an outside agent.
+    pub by: String,
+}
+
 /// What a HUD click or text box sends. Every variant a click can send has a grammar entry or a
-/// hotkey; spoken first-run choices and consent are recognised by the core from the microphone,
-/// never accepted from a HUD line. Unknown fields are refused.
+/// hotkey, or still waits for one (`Reach::Gap` in `eileen_hud::access`); spoken first-run choices
+/// and consent are recognised by the core from the microphone, never accepted from a HUD line.
+/// Unknown fields are refused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum HudInput {
@@ -615,6 +682,23 @@ pub enum HudInput {
         /// The call.
         show: CallId,
     },
+    /// Turn the bypass mode off, for everything that it is on for (section 2.20). Eileen then asks
+    /// again as it does without the mode, so this needs no physical click, and sent twice it changes
+    /// nothing more.
+    EndBypass,
+    /// Open the list of what the bypass mode let through, `HudPanel::Bypassed`.
+    ShowBypassed,
+    /// Which ways the pages of a long text on the HUD turn now, both false while nothing shows in
+    /// pages. No click sends it: the HUD does when it changes. While a page turns either way, "next
+    /// page" and "previous page" are for the HUD, and Eileen says so when it is the last page or the
+    /// first; else they are for the app in front (section 2.4). The core takes both as false when
+    /// the HUD starts.
+    Pages {
+        /// Whether one turns to the page before.
+        back: bool,
+        /// Whether one turns to the next page.
+        next: bool,
+    },
     /// An audio clip dropped on the strip: starts voice enrollment.
     DropFile {
         /// The file.
@@ -656,8 +740,12 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<Credit>();
     r.add::<FirstRunView>();
     r.add::<Indicators>();
+    r.add::<HudTurned>();
     r.add::<MachineView>();
     r.add::<MachineChip>();
+    r.add::<HudBypass>();
+    r.add::<HudBypassCover>();
+    r.add::<HudBypassedCall>();
     r.add::<HudInput>();
     r.add::<FirstRunChoice>();
 }

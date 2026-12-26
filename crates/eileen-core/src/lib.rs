@@ -21,8 +21,7 @@
 //!   snapshot's counters, and the compare and set of a `UserInput::MutePress`: it unmutes only
 //!   the mute whose number it names, every other press mutes, and the HUD state names the last
 //!   press taken (`HudState::mute`, `docs/wp/WP2-runtime.md`, `wp2/press-answer`).
-//! - [`handoff`]: the pure, cloneable machine of handoffs to screen drivers (section 2.18), which
-//!   `Core::step` does not use yet.
+//! - [`handoff`], pure and cloneable: handoffs to screen drivers (section 2.18), not used yet.
 //! - [`lifecycle`], pure and cloneable: the job registry `Core::step` keeps, with the job states
 //!   and their one legal graph, names, slugs and fan-out ordinals given at accept, the approval
 //!   deadline, which job a request names (names, ordinals, kind and route words, pronouns), the
@@ -32,11 +31,12 @@
 //!   cloneable: the key and the level of each, what becomes of its calls, and how a stop closes
 //!   the tools to it and tells it to stop. `Core::step` does not use it yet.
 //! - The `UserError`s the core builds, with their sentences (`user_error`), put on the bus: the
-//!   primary brain process stopped by itself, and `JobKindUnavailable`, the refusal of an
-//!   `ml_project` dispatch before routing and admission, its sentence also the call's result.
+//!   primary brain stopped by itself, speech has no voice, and `JobKindUnavailable`, the refusal of
+//!   an `ml_project` dispatch before routing and admission, its sentence also the call's result.
 //! - [`CorePorts`] and [`CoreConfig`]: what the runtime hands the core at start, with
 //!   [`LocalTime`], the PC's offsets from UTC and when they change.
-//! - The `shell_command` fuzz target's entry (`fuzz_entry`).
+//! - [`shell`], pure, not used yet: a worker's command line read as every shell reads it, with
+//!   its folders and paths (section 2.12), and the `shell_command` fuzz target (`fuzz_entry`).
 //!
 //! # Does not own
 //!
@@ -156,8 +156,8 @@
 //! - The heard prefix is mapped from the samples handed to the device in proportion to time,
 //!   by the core's own clause text, not by the speech process's character counts.
 //! - A worker session's `SessionSpec` leaves its hook and shim endpoints empty: the runtime
-//!   mints their tokens at spawn. Its working folder is `run/<session>/cwd`, relative to the
-//!   data directory, for every job, a coding job with a repository included, and it names no
+//!   mints their tokens at spawn. Its working folder is the relative path of [`work_folder`],
+//!   `run/<session>/cwd` for a coding job with a repository too, never a full one, and it names no
 //!   worktree and no snapshot: the harness does not yet record the in-place snapshot or create
 //!   worktrees, and the contract's `snapshot_ref` still reads as a snapshot to restore.
 //! - A restart interrupts queued jobs as well as running ones: the admission queue is not in
@@ -215,11 +215,13 @@ pub mod lifecycle;
 mod mute;
 mod route;
 mod router;
+pub mod shell;
 mod spans;
 mod speech;
 mod tool_answer;
 pub mod turn;
 mod user_error;
+pub mod work_folder;
 mod worker;
 pub mod worker_policy;
 
@@ -674,6 +676,10 @@ impl Core {
                 let mut out = Vec::new();
                 self.turns.speak_done(speak, &mut out);
                 self.apply(cx, out);
+            }
+            VoiceEvent::VoiceLost { why } => {
+                let error = user_error::voice_lost(why);
+                cx.emit(TraceCtx::default(), BusEvent::UserError(error));
             }
             VoiceEvent::SpeechEnded { .. }
             | VoiceEvent::Embedding { .. }

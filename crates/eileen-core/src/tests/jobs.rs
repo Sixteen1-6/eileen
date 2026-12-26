@@ -17,6 +17,8 @@ use eileen_contracts::jobs::{CallOrigin, Cost, Job, JobKind, JobStatus, Route, T
 use eileen_contracts::speech::VoiceEvent;
 use serde_json::{Value, json};
 
+use crate::{CoreConfig, LocalTime};
+
 use super::steering::{announcements, start};
 use super::{Harness, ask_brain, brain_turn, done, events, ready, speech, spoken, timer_set};
 
@@ -229,6 +231,10 @@ fn a_refusal_fails_the_job_once_with_its_own_reason() {
             "your organization does not let Claude Code use its plan",
         ),
         (WorkerRefusal::TimedOut, "the worker took too long to start"),
+        (
+            WorkerRefusal::PermissionMode,
+            "the worker's program did not confirm the permissions Eileen set",
+        ),
     ] {
         let mut h = Harness::new();
         let turn = ask_brain(&mut h, "Eileen, create a file");
@@ -656,6 +662,23 @@ fn a_second_job_of_the_same_name_gets_a_slug_of_its_own() {
     assert_eq!(name, "the hello file", "the name the user knows");
     let slugs: Vec<String> = h.core.snapshot().jobs.iter().map(|job| job.slug.clone()).collect();
     assert_eq!(slugs, ["hello-file", "hello-file-2"], "slugs never collide");
+}
+
+#[test]
+fn a_general_job_works_in_a_folder_of_its_own_named_for_the_day_and_its_task() {
+    // The core's clock starts at 15:05 UTC on 2026-01-01, when it is already the 2nd here.
+    let config = CoreConfig { local_time: LocalTime::fixed(600), ..CoreConfig::default() };
+    let mut h = Harness::with(config, Vec::new());
+    for name in ["2026-01-02-hello-file", "2026-01-02-hello-file-2"] {
+        let turn = ask_brain(&mut h, "Eileen, create a file called hello dot txt");
+        let effects = h.step(dispatch(turn));
+        let session = started_session(&effects).expect("a session");
+        let spec = start_spec(&effects).expect("its spec");
+        assert_eq!(spec.cwd, format!("jobs/{session}/{name}"), "the user's day and the task");
+        h.step(Input::Worker(session, worker_ready()));
+        h.step(done(turn));
+        h.step(Input::Worker(session, finished()));
+    }
 }
 
 /// FIXME(#5): an absolute repository works in place behind `refs/eileen/<job id>`, or in a

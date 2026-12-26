@@ -14,6 +14,7 @@ use std::time::Duration;
 use eileen_contracts::ids::{SpeakId, TraceCtx};
 use eileen_contracts::speech::{
     AUDIO_FRAME_SAMPLES, FrameBody, FrameReader, SpeechCmd, SpeechCommandFrame, VoiceEvent,
+    VoiceLoss,
 };
 use eileen_supervisor::{ChildClass, ChildSpec, spawn};
 use tokio::io::AsyncReadExt as _;
@@ -123,6 +124,52 @@ async fn as_the_core_on_the_models() {
     println!("its log:\n{log}");
     let status = timeout(HANG, child.wait()).await.expect("a hang").unwrap();
     assert!(status.success(), "it ends with its connection: {status:?}");
+}
+
+/// It needs `EILEEN_SPEECH_MODELS` alone.
+#[tokio::test]
+async fn without_a_file_of_its_voice_the_process_says_so_once_and_still_answers() {
+    if var_os("EILEEN_SPEECH_MODELS").is_none() {
+        println!("skipped: set EILEEN_SPEECH_MODELS (the module's doc says to what)");
+        return;
+    }
+    let entry = "core::owner_pc::as_the_core_without_the_voice";
+    Install::new("eileen").runs_within("eileen", entry, LOAD_MAX + HANG * 3).await;
+}
+
+/// The core's side; nothing unless the test above started it.
+#[tokio::test]
+async fn as_the_core_without_the_voice() {
+    let Some(folder) = var_os(FOLDER).map(PathBuf::from) else { return };
+    let from = PathBuf::from(var_os("EILEEN_SPEECH_MODELS").unwrap());
+    let (data, voice) = (folder.join("data"), Path::new("tts").join("phonon-31m-en"));
+    std::fs::create_dir_all(data.join("models").join(&voice)).unwrap();
+    for listening in ["vad", "turn", "asr"] {
+        link(&from.join(listening), &data.join("models").join(listening));
+    }
+    // The model itself is left out. The other three are under 1 MB together.
+    for file in ["config.json", "hadley.safetensors", "tokenizer.json"] {
+        let file = voice.join(file);
+        std::fs::copy(from.join(&file), data.join("models").join(&file)).unwrap();
+    }
+
+    let (mut server, _child) = start_with(&folder, Vec::new(), &[("EILEEN_DATA_DIR", data.into())]);
+    let pipe = timeout(LOAD_MAX, server.accept()).await.expect("no start within 120 s").unwrap();
+    let mut core = Core { pipe, reader: FrameReader::for_core(), unread: Vec::new() };
+    let FrameBody::Hello(_) = core.next().await else { panic!("not a hello") };
+    let lost = VoiceEvent::VoiceLost { why: VoiceLoss::FilesMissing };
+    assert_eq!(core.event().await, lost, "before anything is asked");
+    for n in 1..=2 {
+        let speak = SpeakId::from_parts(1, n);
+        let clauses = vec!["It is nine o'clock.".to_owned()];
+        let whole_line = clauses.concat();
+        let cmd = SpeechCmd::Speak { speak, voice: String::new(), clauses, whole_line };
+        let frame = SpeechCommandFrame { ctx: TraceCtx::default(), span: 0, cmd };
+        core.say(FrameBody::Command(frame), 0).await;
+        let ready = VoiceEvent::ClauseReady { speak, clause: 0, chars: 19, samples: 0 };
+        assert_eq!(core.event().await, ready, "shown, and nothing said of the voice again");
+        assert_eq!(core.event().await, VoiceEvent::SpeakDone { speak });
+    }
 }
 
 /// Puts `models` at `at` without copying hundreds of megabytes.

@@ -1,35 +1,12 @@
 //! Mergify's merge queue (`.mergify.yml`) tests queued pull requests on a draft pull request
 //! that it opens from a branch of its own, and reads every check that branch protection
-//! requires on that draft, `pr-meta` included. Mergify writes the draft's description, so a full
-//! `pr-meta` run would fail there and hold every queued pull request. Each rule is a function
-//! over the files' text, shown failing on a fixture and holding on the real file.
+//! requires on that draft, `pr-meta` included. Mergify writes the draft's description, so a
+//! `pr-meta` run would fail there and hold every queued pull request.
 
-use super::{CI, indent_of, job, steps};
+use super::{CI, job};
 
 const PR_META: &str = include_str!("../../../../.github/workflows/pr-meta.yml");
 const MERGIFY: &str = include_str!("../../../../.mergify.yml");
-
-/// The variable in the `pr-meta` job's own `env:` that is `true` on a merge queue draft.
-const FLAG: &str = "QUEUE_DRAFT";
-/// The checks branch protection requires on `main`.
-const REQUIRED: [&str; 2] = ["check-success = all-green", "check-success = pr-meta"];
-
-/// The trimmed `- ` items of a key such as `merge_conditions:` in `.mergify.yml`, without
-/// comments. Empty when the key is absent.
-fn items<'a>(config: &'a str, key: &str) -> Vec<&'a str> {
-    let lines: Vec<&str> = config.lines().collect();
-    let header = format!("{key}:");
-    let Some(at) = lines.iter().position(|line| line.trim() == header) else {
-        return Vec::new();
-    };
-    let indent = indent_of(lines[at]);
-    lines[at + 1..]
-        .iter()
-        .filter(|line| !line.trim().is_empty() && !line.trim().starts_with('#'))
-        .take_while(|line| indent_of(line) > indent)
-        .filter_map(|line| line.trim().strip_prefix("- "))
-        .collect()
-}
 
 /// The value of a `key: value` line in `.mergify.yml`, without quotes or a trailing comment.
 fn value<'a>(config: &'a str, key: &str) -> Option<&'a str> {
@@ -40,106 +17,61 @@ fn value<'a>(config: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
-/// The `pr-meta` job tells a merge queue draft by its author, its branch and its repository, so
-/// a pull request from a fork or from another branch never skips the check. Every step runs
-/// either on such a draft or on every other pull request, the check itself only on the others,
-/// and a draft runs one step, which neither builds nor fails.
-fn passes_queue_drafts(workflow: &str, prefix: &str) -> Result<(), String> {
-    let job = job(workflow, "pr-meta");
-    let definition = format!("{FLAG}: ${{{{");
-    let flag = job
-        .iter()
-        .map(|line| line.trim())
-        .find(|line| line.starts_with(&definition))
-        .ok_or_else(|| format!("the pr-meta job defines no `{FLAG}`"))?;
-    for part in [
-        format!("startsWith(github.head_ref, '{prefix}')"),
-        "github.event.pull_request.user.login == 'mergify[bot]'".to_owned(),
-        "github.event.pull_request.head.repo.full_name == github.repository".to_owned(),
-    ] {
-        if !flag.contains(&part) {
-            return Err(format!("`{FLAG}` does not test `{part}`: {flag}"));
-        }
-    }
-    let on_draft = format!("if: env.{FLAG} == 'true'");
-    let elsewhere = format!("if: env.{FLAG} != 'true'");
-    let steps = steps(&job);
-    let mut draft_steps = Vec::new();
-    for step in &steps {
-        let guards = step.lines().filter(|line| line.trim_start_matches("- ").starts_with("if:"));
-        match guards.collect::<Vec<_>>().as_slice() {
-            [guard] if guard.trim_start_matches("- ") == on_draft => draft_steps.push(step),
-            [guard] if guard.trim_start_matches("- ") == elsewhere => {}
-            _ => return Err(format!("a step runs on both or neither: {step}")),
-        }
-    }
-    match draft_steps.as_slice() {
-        [step] if !step.contains("cargo") && !step.contains("exit") => Ok(()),
-        [step] => Err(format!("the draft's step builds or can fail: {step}")),
-        others => Err(format!("{} steps run on a draft, not one", others.len())),
-    }
-}
-
-/// The queue enters a pull request once its own required checks pass, and merges it once the
-/// same checks pass on the draft. A merge condition that no draft can meet, such as `-draft` or
-/// a label, would hold the queue for good.
-fn queue_conditions_fit(config: &str) -> Result<(), String> {
-    let queue = items(config, "queue_conditions");
-    let merge = items(config, "merge_conditions");
-    for needed in REQUIRED.iter().chain(&["base = main", "-draft"]) {
-        if !queue.contains(needed) {
-            return Err(format!("the queue conditions lack `{needed}`: {queue:?}"));
-        }
-    }
-    for needed in REQUIRED {
-        if !merge.contains(&needed) {
-            return Err(format!("the merge conditions lack `{needed}`: {merge:?}"));
-        }
-    }
-    match merge.iter().find(|item| item.contains("draft") || item.contains("label")) {
-        Some(item) => Err(format!("no queue draft meets the merge condition `{item}`")),
-        None => Ok(()),
-    }
-}
-
-/// The queue's branch prefix, which `pr-meta` tests. Mergify's default, written in its file so
-/// that a change to one is a change to both.
-fn prefix() -> &'static str {
-    value(MERGIFY, "queue_branch_prefix").unwrap_or_else(|| panic!("no queue_branch_prefix"))
-}
-
+/// A draft of the queue is told by its author, its branch and its repository, so no pull request
+/// from a fork or from another branch goes unchecked. The queue merges what passes on its draft, so
+/// CI, which knows it by the same, runs every lane there, the macOS lane too.
 #[test]
-fn pr_meta_passes_merge_queue_drafts_at_once() {
-    let unguarded = "jobs:\n  pr-meta:\n    name: pr-meta\n    steps:\n      - name: Check\n        \
-                     run: cargo --locked xtask pr-meta --body-file body.md\n";
-    assert!(passes_queue_drafts(unguarded, prefix()).is_err());
-    let fork_too = PR_META.replace(" && github.event.pull_request.head.repo.full_name", " || x");
-    assert!(passes_queue_drafts(&fork_too, prefix()).is_err());
-    let building = PR_META.replacen("run: echo", "run: cargo xtask pr-meta; echo", 1);
-    assert!(passes_queue_drafts(&building, prefix()).is_err());
-    passes_queue_drafts(PR_META, prefix()).unwrap_or_else(|problem| panic!("{problem}"));
-}
-
-/// The queue merges what passes on that draft, so every lane runs there, the macOS lane too.
-#[test]
-fn ci_knows_a_merge_queue_draft_as_pr_meta_does() {
-    let known = |workflow: &str, name| {
-        let mut lines = job(workflow, name).into_iter().map(str::trim);
-        lines.find(|line| line.starts_with("QUEUE_DRAFT: ")).unwrap_or_default().to_owned()
-    };
-    let flag = known(PR_META, "pr-meta");
-    assert!(!flag.is_empty() && known(CI, "plan") == flag, "{flag}");
-}
-
-#[test]
-fn merge_queue_conditions_hold_on_its_draft() {
-    let labelled = MERGIFY.replacen(
-        "    merge_conditions:\n",
-        "    merge_conditions:\n      - label = automerge\n",
-        1,
+fn pr_meta_leaves_out_the_queues_draft_and_nothing_else() {
+    let prefix = value(MERGIFY, "queue_branch_prefix").expect("Mergify's default, written there");
+    let draft = format!(
+        "github.event.pull_request.user.login == 'mergify[bot]' && \
+         startsWith(github.head_ref, '{prefix}') && \
+         github.event.pull_request.head.repo.full_name == github.repository"
     );
-    assert!(queue_conditions_fit(&labelled).is_err());
-    let unchecked = MERGIFY.replace("      - check-success = pr-meta\n", "");
-    assert!(queue_conditions_fit(&unchecked).is_err());
-    queue_conditions_fit(MERGIFY).unwrap_or_else(|problem| panic!("{problem}"));
+    let conditions = |workflow: &'static str, name, key: &str| -> Vec<&str> {
+        let lines = job(workflow, name).into_iter().map(str::trim);
+        lines.filter(|line| line.trim_start_matches("- ").starts_with(key)).collect()
+    };
+    assert_eq!(conditions(PR_META, "pr-meta", "if: "), [format!("if: ${{{{ !({draft}) }}}}")]);
+    assert_eq!(
+        conditions(CI, "plan", "QUEUE_DRAFT: "),
+        [format!("QUEUE_DRAFT: ${{{{ {draft} }}}}")]
+    );
+}
+
+/// `main` requires a check by this name, and somebody can edit a description that has passed it.
+#[test]
+fn pr_meta_checks_a_description_again_when_it_is_edited() {
+    let job = job(PR_META, "pr-meta");
+    assert!(job.contains(&"    name: pr-meta"), "{job:#?}");
+    let check = "          cargo --locked xtask pr-meta --body-file \"$RUNNER_TEMP/pr-body.md\" ";
+    assert!(job.iter().any(|line| line.starts_with(check)), "{job:#?}");
+    assert!(PR_META.contains("\n    types: [opened, edited, synchronize, reopened, "));
+}
+
+/// A pull request enters the queue once its own required checks pass, and one that was skipped
+/// does not count. The queue merges it once they pass on the draft, where `pr-meta` has nothing to
+/// check and may be skipped. A condition that no draft can meet, such as `-draft` or a label,
+/// would hold the queue for good.
+#[test]
+fn a_skipped_pr_meta_counts_only_on_the_queues_draft() {
+    let rules = MERGIFY.lines().skip_while(|line| *line != "queue_rules:");
+    let rules = rules.take_while(|line| *line != "merge_queue:");
+    let conditions: Vec<&str> = rules
+        .filter(|line| line.trim().starts_with("- ") || line.ends_with("_conditions:"))
+        .collect();
+    let expected = [
+        "  - name: default",
+        "    queue_conditions:",
+        "      - base = main",
+        "      - -draft",
+        "      - check-success = all-green",
+        "      - check-success = pr-meta",
+        "    merge_conditions:",
+        "      - check-success = all-green",
+        "      - or:",
+        "          - check-success = pr-meta",
+        "          - check-skipped = pr-meta",
+    ];
+    assert_eq!(conditions, expected);
 }

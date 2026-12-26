@@ -672,6 +672,7 @@ mod by_frame;
 mod calls;
 mod cancels;
 mod fan_out;
+mod folders;
 mod ignored;
 mod jobs;
 mod life;

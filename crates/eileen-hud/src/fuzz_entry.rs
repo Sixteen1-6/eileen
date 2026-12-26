@@ -4,16 +4,16 @@
 //! an ordinary test (`it::fuzz_corpus`). It returns `Err` naming the invariant an input broke and
 //! never panics, because the HUD process links it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use eileen_contracts::hud::{HudInput, HudPanel, HudState, RoutePanel};
-use eileen_contracts::ids::WallTime;
+use eileen_contracts::hud::{HudInput, HudPanel, HudState, HudTurned, RoutePanel};
+use eileen_contracts::ids::{TurnId, WallTime};
 use eileen_contracts::learn::RouteKind;
 use eileen_contracts::record::BlobRef;
 use serde_json::Value;
 
-use crate::draw::{Frame, Item, Rect, Text};
+use crate::draw::{Frame, Item, Keep, Rect, Text};
 use crate::layout::{CONSENT, Screen, blank};
 use crate::protocol::{
     LineError, MAX_JOBS, MAX_LINE_BYTES, MAX_SUGGESTIONS, PROTOCOL_VERSION, decode_input,
@@ -33,6 +33,9 @@ const SCREENS: [Screen; 3] = [
 /// The least opacity of a strip that asks, percent.
 const READABLE: u8 = 85;
 
+/// The most pages that are read, so that one input stays quick.
+const PAGES: usize = 6;
+
 /// One HUD protocol line, read both ways.
 pub fn hud_line(data: &[u8]) -> Result<(), &'static str> {
     state_line_holds(data)?;
@@ -40,40 +43,100 @@ pub fn hud_line(data: &[u8]) -> Result<(), &'static str> {
     SCREENS.into_iter().try_for_each(|screen| frame_holds(data, screen))
 }
 
-/// A state the HUD accepts is drawn on the monitor and inside its two windows. No point of the
-/// strip has two things to click, so one click never has two meanings, a click on each control
-/// sends that control's input once it has settled, and one that agrees to something is offered only
-/// beside everything that says what.
+/// A state the HUD accepts is drawn on the monitor and inside its two windows, all of it and while
+/// the HUD hides. No point of the strip has two things to click, so one click never has two
+/// meanings, a click on each control sends that control's input once it has settled, and one that
+/// agrees to something is offered only beside everything that says what, or on a later page than
+/// the start of that. The bypass mode always shows while it is on, and is all that shows while the
+/// HUD hides.
 fn frame_holds(data: &[u8], screen: Screen) -> Result<(), &'static str> {
     let Ok(state) = decode_state(data) else { return Ok(()) };
+    [false, true].into_iter().try_for_each(|hidden| drawn_holds(data, &state, screen, hidden))
+}
+
+/// What the HUD draws of the `state` in `data`, all of it or while it is `hidden`.
+fn drawn_holds(
+    data: &[u8],
+    state: &HudState,
+    screen: Screen,
+    hidden: bool,
+) -> Result<(), &'static str> {
+    let now = WallTime(1_765_000_000_000_000);
     let mut session = Session::new(screen, MIN_SETTLE, FixedWidth);
-    if session.state_line(data, WallTime(1_765_000_000_000_000)).is_err() {
+    session.hide(hidden, now);
+    if session.state_line(data, Duration::ZERO, now).is_err() {
         return Ok(());
     }
-    let mut at = Duration::ZERO;
-    let mut drawn = None;
-    session.draw(|frame| {
-        let controls = controls(frame, screen)?;
-        let seen = Seen::new(frame);
-        if !controls.iter().all(|(_, input)| agrees_to_shown(input, &state, &seen)) {
-            return Err("a click agrees to a text or a picture that does not show whole");
+    let allowed = state.indicators.bypass.is_some();
+    if session.shows() != (allowed || !hidden) {
+        return Err("a HUD that hides shows only the bypass mode");
+    }
+    if !session.shows() {
+        return Ok(());
+    }
+    let (mut at, mut seen, mut told) = (Duration::ZERO, Seen::default(), [false; 2]);
+    for page in 0..PAGES {
+        let mut drawn = None;
+        session.draw(|frame| {
+            let controls = controls(frame, screen)?;
+            seen.read(frame);
+            if !controls.iter().all(|(_, input)| agrees_to_shown(input, state, &seen)) {
+                return Err("a click agrees to a text or a picture that does not show whole");
+            }
+            let ends = controls.iter().filter(|(_, input)| *input == HudInput::EndBypass).count();
+            if ends != usize::from(allowed) || (allowed && !seen.any("Everything allowed")) {
+                return Err("the bypass mode is on without its bar, or off with it");
+            }
+            if hidden && (controls.len() > ends || !frame.overlay.items.is_empty()) {
+                return Err("more than the bypass mode's bar shows while the HUD hides");
+            }
+            let turn = |next| frame.strip.turns().find(|(_, turn)| turn.next == next);
+            drawn = Some((controls, [false, true].map(|next| turn(next).map(|(rect, _)| *rect))));
+            Ok(at)
+        })?;
+        let (controls, turns) = drawn.ok_or("an accepted state or a turned page draws nothing")?;
+        let ways @ [back, next] = turns.map(|turn| turn.is_some());
+        let line = session.pages_line().map(|line| decode_input(&line).map(|line| line.input));
+        if line != (ways != told).then_some(Ok(HudInput::Pages { back, next })) {
+            return Err("the core does not hear which ways the pages turn");
         }
-        drawn = Some(controls);
-        Ok(at)
-    })?;
-    for (rect, input) in drawn.ok_or("an accepted state draws nothing")? {
+        told = ways;
+        for (rect, input) in controls {
+            at += UNMUTE_SETTLE;
+            let Click::Send(line) = session.click(rect.x, rect.y, true, at, now) else {
+                return Err("a settled control does not take a click");
+            };
+            if decode_input(&line).map_or(true, |line| line.input != input) {
+                return Err("a click does not send the control's input");
+            }
+        }
+        let [_, Some(next)] = turns else { break };
         at += UNMUTE_SETTLE;
-        let Click::Send(line) = session.click(rect.x, rect.y, true, at) else {
-            return Err("a settled control does not take a click");
-        };
-        if decode_input(&line).map_or(true, |line| line.input != input) {
-            return Err("a click does not send the control's input");
+        // Every other page turns by voice, which draws nothing more when it does not turn.
+        let said = said_next(state, page, now).filter(|_| page % 2 == 1);
+        if let Some(line) = said {
+            session
+                .state_line(&line, at, now)
+                .map_err(|_| "a state with a spoken turn is refused")?;
+        } else if session.click(next.x, next.y, true, at, now) != Click::Turned {
+            return Err("a settled \"Next\" does not turn the page");
         }
     }
     Ok(())
 }
 
-/// The strip's controls, in a frame that keeps to its monitor and its windows.
+/// The state's line once the user has said "next page" on this page at `now`, or `None` when that is
+/// too long to send.
+fn said_next(state: &HudState, page: usize, now: WallTime) -> Option<Vec<u8>> {
+    let turn = TurnId::from_parts(0, u128::try_from(page).ok()?);
+    let mut state = state.clone();
+    // A turn that the state had already is one that the HUD has seen.
+    let seen = state.indicators.turned.is_some_and(|said| said.turn == turn);
+    state.indicators.turned = Some(HudTurned { turn, next: true, said: now });
+    encode_state(&state).ok().filter(|_| !seen)
+}
+
+/// The strip's controls that send something, in a frame that keeps to its monitor and its windows.
 fn controls(frame: &Frame, screen: Screen) -> Result<Vec<(Rect, HudInput)>, &'static str> {
     for window in [&frame.overlay, &frame.strip] {
         if !inside(&window.bounds, &screen.work_area) {
@@ -86,21 +149,22 @@ fn controls(frame: &Frame, screen: Screen) -> Result<Vec<(Rect, HudInput)>, &'st
     if frame.overlay.hits().next().is_some() {
         return Err("the click-through window has something to click");
     }
-    let mut controls: Vec<(Rect, HudInput)> = Vec::new();
-    for (rect, input) in frame.strip.hits() {
-        if controls.iter().any(|(other, _)| overlap(rect, other)) {
+    let turns = frame.strip.turns().map(|(rect, _)| rect);
+    let mut places: Vec<&Rect> = Vec::new();
+    for rect in frame.strip.hits().map(|(rect, _)| rect).chain(turns) {
+        if places.iter().any(|other| overlap(rect, other)) {
             return Err("a point of the strip has two things to click");
         }
-        controls.push((*rect, input.clone()));
+        places.push(rect);
     }
-    Ok(controls)
+    Ok(frame.strip.hits().map(|(rect, input)| (*rect, input.clone())).collect())
 }
 
 /// Whether the strip shows what a click that sends `input` agrees to, as the core wrote it. A
 /// contact sheet's captions may be cut, because the user picks by the image. The words on Eileen's
 /// own buttons are not looked for, and a character that draws nothing counts as shown where it was
 /// drawn; the tests of `layout` cover both.
-fn agrees_to_shown(input: &HudInput, state: &HudState, seen: &Seen<'_>) -> bool {
+fn agrees_to_shown(input: &HudInput, state: &HudState, seen: &Seen) -> bool {
     match (input, &state.panel) {
         (HudInput::Approve(id), _) => {
             state.approvals.iter().any(|open| open.id == *id && seen.text(&open.summary))
@@ -147,55 +211,78 @@ fn agrees_to_shown(input: &HudInput, state: &HudState, seen: &Seen<'_>) -> bool 
     }
 }
 
-/// What the user sees on the strip: nothing when it is too faint to read.
+/// What the user has seen on the strip, page after page, and nothing of one too faint to read.
 #[derive(Default)]
-struct Seen<'f> {
-    /// The texts whose boxes have room for all of their lines, each as [`visible`] reads it.
+struct Seen {
+    /// The texts that showed to their end, each as [`visible`] reads it.
     texts: BTreeSet<String>,
+    /// How many lines showed, from the first on, of each text that goes on on the next page.
+    begun: BTreeMap<String, u32>,
     /// The images.
-    images: BTreeSet<&'f BlobRef>,
+    images: BTreeSet<BlobRef>,
 }
 
-impl<'f> Seen<'f> {
-    fn new(frame: &'f Frame) -> Self {
-        let mut seen = Self::default();
+impl Seen {
+    /// Reads the strip as `frame` shows it.
+    fn read(&mut self, frame: &Frame) {
         let readable = frame.strip.opacity_pct >= READABLE;
         for item in frame.strip.items.iter().filter(|_| readable) {
             match item {
-                Item::Text(text) if roomy(text) => {
-                    seen.texts.insert(visible(&text.content));
+                Item::Text(text) => {
+                    let said = visible(&text.content);
+                    let read = self.begun.get(&said).copied().unwrap_or(0);
+                    let (first, end, all) = lines(text);
+                    if first > read {
+                        continue;
+                    }
+                    if end >= all {
+                        self.texts.insert(said);
+                    } else if matches!(text.keep, Keep::From(_)) {
+                        self.begun.insert(said, end.max(read));
+                    }
                 }
                 Item::Image { blob, .. } => {
-                    seen.images.insert(blob);
+                    self.images.insert(blob.clone());
                 }
-                Item::Text(_)
-                | Item::Fill { .. }
+                Item::Fill { .. }
                 | Item::Stroke { .. }
                 | Item::Icon { .. }
                 | Item::Thumbnail { .. }
-                | Item::Hit { .. } => {}
+                | Item::Hit { .. }
+                | Item::Turn { .. } => {}
             }
         }
-        seen
     }
 
     /// Whether all of `text` shows.
     fn text(&self, text: &str) -> bool {
         self.texts.contains(&visible(text))
     }
+
+    /// Whether all of a text that begins with `start` shows.
+    fn any(&self, start: &str) -> bool {
+        let start = visible(start);
+        self.texts.iter().any(|text| text.starts_with(&start))
+    }
 }
 
-/// Whether a text's box has room for all of its lines.
-fn roomy(text: &Text) -> bool {
+/// The first line of a text that its box has room for, the one after the last, and how many it has.
+fn lines(text: &Text) -> (u32, u32, u32) {
     let extent = FixedWidth.measure(&text.content, text.rect.w, text.size, text.weight);
-    let lines = extent.map_or(u32::MAX, |extent| extent.lines);
-    lines <= u32::from(text.max_lines) && lines.saturating_mul(text.size) <= text.rect.h
+    let all = extent.map_or(u32::MAX, |extent| extent.lines);
+    let room = text.max_lines.min(text.rect.h / text.size.max(1));
+    let first = match text.keep {
+        Keep::First => 0,
+        Keep::Last => all.saturating_sub(room),
+        Keep::From(line) => line,
+    };
+    (first, first.saturating_add(room), all)
 }
 
 /// Whether the strip shows every field of a route proposal that can be accepted: a server has a
 /// package, and a guide has a link. Another field that says nothing may be left out, and so is the
 /// publisher of a route that no registry vouches for.
-fn route_shows(route: &RoutePanel, seen: &Seen<'_>) -> bool {
+fn route_shows(route: &RoutePanel, seen: &Seen) -> bool {
     let optional = |text: &str| blank(text) || seen.text(text);
     let (package, source) = (route.package.as_ref(), route.source_url.get());
     let package = match package {
@@ -321,13 +408,14 @@ mod tests {
     use eileen_contracts::ids::{RouteProposalId, SkillId, Untrusted};
 
     use super::*;
-    use crate::draw::{Align, Keep, Layer, Rgba, Weight};
+    use crate::draw::{Align, Layer, Rgba, Weight};
     use crate::layout::{Standing, layout};
+    use crate::pages::Pages;
 
     #[test]
     fn only_a_text_that_can_be_read_to_its_end_counts_as_shown() {
         // A character of size 18 is 10.8 pixels wide here, so nine of them fit on a line.
-        let text = |content: &str, max_lines: u8, h: u32| {
+        let text = |content: &str, max_lines: u32, h: u32| {
             Item::Text(Text {
                 rect: Rect { x: 0, y: 0, w: 100, h },
                 content: content.to_owned(),
@@ -343,7 +431,7 @@ mod tests {
             let layer =
                 |items| Layer { bounds: Rect { x: 0, y: 0, w: 100, h: 100 }, opacity_pct, items };
             let frame = Frame { overlay: layer(Vec::new()), strip: layer(vec![item]) };
-            !Seen::new(&frame).texts.is_empty()
+            !seen(&frame).texts.is_empty()
         };
         assert!(shown(text("send the file", 2, 36), 85));
         assert!(!shown(text("send the file", 1, 36), 85), "its last line is cut");
@@ -351,18 +439,26 @@ mod tests {
         assert!(!shown(text("send the file", 2, 36), 84), "it is too faint");
     }
 
+    /// What the user has seen when `frame` is all that showed.
+    fn seen(frame: &Frame) -> Seen {
+        let mut seen = Seen::default();
+        seen.read(frame);
+        seen
+    }
+
     /// What is on the strip of the seed `name` that a click on `input` needs to be there.
     fn needs(name: &str, input: &HudInput) -> Vec<String> {
         let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/corpus/hud_line/");
         let state = decode_state(&std::fs::read(format!("{corpus}{name}")).unwrap()).unwrap();
-        let frame = layout(&state, Standing::Latest, &SCREENS[0], WallTime(0), &FixedWidth);
+        let pages = Pages::default();
+        let frame = layout(&state, Standing::Latest, &SCREENS[0], WallTime(0), &FixedWidth, pages);
         assert!(frame.strip.hits().any(|(_, offered)| offered == input), "{name}: {input:?}");
-        assert!(agrees_to_shown(input, &state, &Seen::new(&frame)), "{name}: {input:?}");
+        assert!(agrees_to_shown(input, &state, &seen(&frame)), "{name}: {input:?}");
         let mut needed = Vec::new();
         for (at, item) in frame.strip.items.iter().enumerate() {
             let mut without = frame.clone();
             without.strip.items.remove(at);
-            if !agrees_to_shown(input, &state, &Seen::new(&without)) {
+            if !agrees_to_shown(input, &state, &seen(&without)) {
                 needed.push(match item {
                     Item::Text(text) => text.content.clone(),
                     Item::Image { .. } => "the picture".to_owned(),
@@ -370,7 +466,8 @@ mod tests {
                     | Item::Stroke { .. }
                     | Item::Icon { .. }
                     | Item::Thumbnail { .. }
-                    | Item::Hit { .. } => panic!("{name}: {input:?} needs {item:?}"),
+                    | Item::Hit { .. }
+                    | Item::Turn { .. } => panic!("{name}: {input:?} needs {item:?}"),
                 });
             }
         }

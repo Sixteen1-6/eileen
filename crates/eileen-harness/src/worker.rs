@@ -34,7 +34,9 @@ pub trait WorkerDriver: Send {
     fn bind(&mut self, binding: JobBinding)
     -> impl Future<Output = Result<(), DriverError>> + Send;
     /// Sends a command to the session. For Claude, sending `Start` reports the start result
-    /// through `next_event`. Calling `start` directly returns the result instead.
+    /// through `next_event`. Calling `start` directly returns the result instead. What came of a
+    /// `SetBypass` comes through `next_event` too, once the CLI has answered; for a session that
+    /// was not started under the bypass mode at once, and nothing is written.
     fn send(&mut self, cmd: WorkerCmd) -> impl Future<Output = Result<(), DriverError>> + Send;
     /// The next event; `None` once the session has ended and every event was delivered.
     /// Cancel-safe: a call dropped before it answers (in a `select!`, say) loses no event and
@@ -63,7 +65,7 @@ pub struct ClaudeWorker {
     /// The job has begun: its first init was passed on.
     gave_init: bool,
     /// One start result (at most two events) or one stdout line's blocks, drained before
-    /// the next line is read.
+    /// the next line is read, and at most one answer to a `SetBypass` that wrote nothing.
     pending: VecDeque<WorkerEvent>,
 }
 
@@ -139,6 +141,17 @@ impl WorkerDriver for ClaudeWorker {
                 self.cli.prompt(&text).await
             }
             WorkerCmd::Interrupt => self.cli.interrupt().await,
+            WorkerCmd::SetBypass { on } => {
+                if self.cli.may_bypass()? {
+                    return self.cli.set_bypass(on).await;
+                }
+                let stays = WorkerEvent::Bypass { on: false };
+                // Once, however often it is asked before the caller listens.
+                if self.pending.back() != Some(&stays) {
+                    self.pending.push_back(stays);
+                }
+                if on { Err(DriverError::BypassNotAllowed) } else { Ok(()) }
+            }
             WorkerCmd::Cancel => {
                 self.cli.kill().await;
                 Ok(())
@@ -167,6 +180,7 @@ impl WorkerDriver for ClaudeWorker {
             match self.cli.next(&self.redactor, begin_by).await? {
                 Output::Exited { code, .. } => return Some(WorkerEvent::Exited { code }),
                 Output::Refused(reason) => return Some(WorkerEvent::Refused { reason }),
+                Output::Bypass(on) => return Some(WorkerEvent::Bypass { on }),
                 Output::Line(line) => {
                     if matches!(line, Line::Init(_)) {
                         if self.gave_init {
@@ -245,6 +259,7 @@ const fn refusal_error(refusal: WorkerRefusal) -> DriverError {
         WorkerRefusal::CliTooOld => DriverError::CliTooOld,
         WorkerRefusal::Account(problem) => DriverError::Account(problem),
         WorkerRefusal::TimedOut => DriverError::TurnDeadline,
+        WorkerRefusal::PermissionMode => DriverError::PermissionMode,
     }
 }
 

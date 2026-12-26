@@ -10,7 +10,7 @@
 //! - `lint-repo` (checks 1, 2, 4, 6, 10, 12, 14, 16, 17, 20, 21 and 29 with
 //!   `xtask/tidy/*.toml`) and `pr-meta` (checks 7, 8, 30, 31 and the fix half of 19), with the
 //!   path classes of section 4.6; `fuzz`, which runs cargo-fuzz and says how to replay what it
-//!   finds; and `nightly-report`, the issues on what failed at night, whose logs `failures` reads.
+//!   finds; `nightly-report` (what failed, by the logs that `failures` reads) and `weekly-report`.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
 //!   `desktop-lock`, `fetch-native` (`native`), `lock`, `deps-age` and `tidy denylist-add`.
 //!
@@ -56,8 +56,8 @@
 //! - Layers: unit tests over in-memory trees and repositories for every check, the guard with
 //!   fake memory and a manual clock, and scratch git repositories (they need `git` on `PATH`).
 //!   On Unix, the workflow fixtures run the shell steps with Bash and `jq`.
-//! - `it::public_docs` runs rustdoc with the workspace's lints over a scratch crate (check 11), and
-//!   `it::fuzz_corpus` replays the seeds of the fuzz target `job_log`.
+//! - `it::public_docs` runs rustdoc over a scratch crate (check 11), `it::fuzz_corpus` replays the
+//!   seeds of the fuzz target `job_log`, and on Unix `it::reports` runs a report with a fake `gh`.
 //! - A bug here starts as a fixture test: a tree, description or memory reading misjudged.
 //!
 //! # Traps
@@ -88,6 +88,7 @@ mod failures;
 mod fuzz;
 #[doc(hidden)]
 pub mod fuzz_entry;
+mod github;
 mod guard;
 mod lint_repo;
 mod machine;
@@ -98,6 +99,7 @@ mod report;
 mod sha256;
 mod sim;
 mod tidy;
+mod weekly;
 mod workflows;
 
 use std::ffi::OsString;
@@ -118,6 +120,12 @@ pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
 fn repo_root() -> std::path::PathBuf {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     manifest_dir.parent().unwrap_or(manifest_dir).to_path_buf()
+}
+
+/// `cargo xtask lint-repo` over the tree at `root`, for the integration tests' scratch trees.
+#[doc(hidden)]
+pub fn lint_repo(root: &std::path::Path, out: &mut dyn Write) -> io::Result<ExitCode> {
+    lint_repo::main(root, out)
 }
 
 /// Runs one `cargo xtask` command with the arguments after the program name and returns the
@@ -165,7 +173,11 @@ where
         Ok(cli::Command::Lock) => machine::lock(out),
         Ok(cli::Command::Fuzz(command)) => fuzz::main(&repo_root(), &command, out),
         Ok(cli::Command::Failures { log }) => failures::main(&log, out),
-        Ok(cli::Command::NightlyReport(options)) => nightly::main(&options, out),
+        Ok(cli::Command::NightlyReport(options)) => github::main(&options, nightly::report, out),
+        Ok(cli::Command::WeeklyReport(options)) => {
+            let mutants = options.mutants.as_deref();
+            github::main(&options, |github, run| weekly::report(github, run, mutants), out)
+        }
         Ok(cli::Command::DepsAge { base }) => deps_age::main(&repo_root(), &base, out),
         Ok(cli::Command::TidyDenylistAdd) => {
             tidy::denylist_add(&repo_root(), &mut io::stdin().lock(), tidy::interactive(), out)

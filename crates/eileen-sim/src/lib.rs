@@ -73,7 +73,7 @@
 //!   speech process's life among them (`it::slice`), many jobs, invariant 4's deadline and a
 //!   core restart (`it::jobs`), barge-in's timing and heard prefix, and invariants 2, 3 and 9 in
 //!   the world's own check (`it::barge_in`), and
-//!   `it::turn::exhaustive` to depth 6, or to the depth in `EILEEN_EXHAUSTIVE_DEPTH` (8 nightly);
+//!   `it::turn::exhaustive` to depth 6, or to the depth in `EILEEN_EXHAUSTIVE_DEPTH` (12 nightly);
 //!   invariant 17 over handoffs (`it::handoff`, `it::pr_seeds::handoffs`), and invariant 18 over
 //!   outside agents (`it::guest`, `it::pr_seeds::guests`).
 //! - A bug here starts as a seed that fails only on one OS.

@@ -21,7 +21,7 @@ const BOX: u32 = 16;
 /// The getting-ready bar's height.
 const BAR: u32 = 4;
 /// The most lines of each text in the row.
-const MOST_LINES: u8 = 4;
+const MOST_LINES: u32 = 4;
 /// The consent box's sentence, worded so it does not spoil the surprise (BUILD.md section 2.8).
 pub(crate) const CONSENT: &str = "Let Eileen use my voice to personalise how she sounds and \
                                   listens. You can delete it any time.";

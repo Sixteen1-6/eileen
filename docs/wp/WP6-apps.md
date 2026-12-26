@@ -30,8 +30,9 @@ The rest, in wave W4:
 - Depends on: WP0 phase A, WP1 and WP2; step 0 depends on nothing.
 - Wave: step 0 in W1, the rest in W4. Desktop: yes.
 - Owns: `crates/eileen-apps` (including `models.toml`), `crates/eileen-apps-win`,
-  `adapters/resolve/`, `scenarios/apps/`, the fuzz targets `resolve_reply` and `registry_reply`
-  with their corpora and regressions, and this file.
+  `adapters/resolve/`, `scenarios/apps/`, the fuzz targets `resolve_reply`, `resolve_settings`,
+  `registry_reply`, `npm_lock`, `pypi_install`, `tool_list` and `media_link` with their corpora and
+  regressions, and this file.
 
 ## Done when
 
@@ -43,16 +44,18 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
 2. With Resolve closed no call stalls: the gate answers in under 50 ms, and after a launch `hello`
    is polled until ready.
 3. YuNet finds, picks, crops and tracks faces in committed synthetic images, and sharpness rises
-   after a known sharpen filter.
+   after a known sharpen filter and not after another change.
 4. SMTC pause, play and seek are confirmed by events, YouTube play-at and seek work on the owner's
    PC, and `reuse_playing` opens no second tab or window.
 5. Word selection and Excel's active cell read from test documents, `apps_open_path` opens a
    fixture, and `apps_open_uri` refuses a scheme outside the allowlist.
-6. The fuzz target `resolve_reply` runs clean for 10 minutes (`long.yml`).
+6. The fuzz targets `resolve_reply`, `resolve_settings` and `media_link` run clean for 10 minutes
+   (`long.yml`).
 7. `scenarios/apps/` covers the listed cases, and B1's deterministic phases run end to end with a
    stub worker.
 8. `routes_lookup` parses registry replies as `Untrusted` entries with their namespaces,
-   `registry_reply` fuzzes clean, and the installer refuses scripts, OCI and remote-only entries.
+   `registry_reply`, `npm_lock`, `pypi_install` and `tool_list` fuzz clean, and the installer
+   refuses servers that do not start without their install scripts, OCI and remote-only entries.
 
 Every pull request also meets the rules section 6.1 sets for every package.
 
@@ -157,7 +160,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   can be slow, fall silent or hang, and `it::resolve` follows one render that was asked for and one
   that the user started. Wiring the watch to the sidecar and the scenarios are still open.
 - 2026-12-25: every part that an npm server needs (acceptance 8, in part). npm goes on without an
-  optional package that it cannot have, and a server's own program is often one, so an install
+  optional package that it cannot have, and a server's whole program can be one, so an install
   could end well and leave a server that does not start. `install::platform` now has the question
   which platform the user's Node.js runs on, and reads its answer. `install::lock` goes from the
   server to each package that it needs there. One that npm lost refuses the server, and the
@@ -168,11 +171,41 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the folder holds every package of the checked lockfile, and starts the script that the server's
   own `package.json` names. `install::said` reads npm's errors by the code that npm gives, never by
   its texts, and `install::failure` has a sentence for each. The steps were played with real files
-  through six versions of npm, 7 to 12. The runner that does what they say, starting the server
-  once to see which tools it has, and installs from PyPI are still open.
+  through six versions of npm, 7 to 12. The runner that does what they say and installs from PyPI
+  are still open.
+- 2026-12-25: the names of a server's tools (acceptance 8, in part). The last step of an install
+  starts the server and asks it for its tools, as a session of the claude CLI does:
+  `install::tools` has Eileen's side of that talk, once in the older protocols of MCP and once in
+  the newest. What a server names in either counts, and one that names none is not installed.
+  `McpToolsCache` is what `cache\mcp-tools.json` holds, per app and server, and `McpToolName` is
+  what MCP allows as a name. When that file was lost, `install::run::ask` asks the servers again.
+  Thirteen servers from npmjs.org were asked in this way, and 92 made-up ones, most with one
+  mistake each, by Eileen and by a session of the claude CLI. The linter that reads the file is
+  WP7's.
+- 2026-12-25: installing from PyPI (acceptance 8, in part). `install::run` now takes such a server
+  from its plan to its setting too, all of it with uv: which Pythons there are, which packages the
+  server needs, an environment of its own for them, and which program starts it. `install::uv`
+  reads what uv says. Eileen checks the list of packages before any of them is installed, and where
+  one is not made for the newest Python, the next older one is tried. The steps were played with
+  eight versions of uv, 0.6 to 0.14, and with real servers. The runner is still open.
+- 2026-12-25: a time on a Resolve timeline (acceptance 1, in part). `resolve::timecode` gives the
+  frame, the timecode and the seconds of a place, from any one of them, at every frame rate that
+  Resolve has, with drop-frame timecode or without, also across midnight. "Go to 15:30" ends on the
+  frame that shows 15:30, on a timeline with a leader too, and "1:15:30" on the one that shows
+  1:15:30. `it::resolve` plays it against the made-up Resolve, from a page that has no playhead.
+  The tool handler that uses it is still open.
+- 2026-12-25: how sharp a face is (acceptance 3, in part). `eileen_apps::image` measures it on the
+  brightness of a still's pixels, as section 2.7 says. In its tests a sharpen filter raises the
+  number by more than 15 percent, also when half the contrast went with it or the light changed.
+  Other changes, such as more contrast, light from one side, more grain or sharper grain alone,
+  raise it by less. Reading the still from its file, YuNet on the committed synthetic image and the
+  tool handler are still open.
 - 2026-12-25: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
   inputs, `media_link` over 9,578,561, `npm_lock` over 2,647,908, `resolve_settings` over
-  20,192,403 and `resolve_reply` over 4,838,482, no failure.
+  20,192,403, `resolve_reply` over 4,931,230, `tool_list` over 131,023 and `pypi_install` over
+  7,982,852, no failure. The run of `tool_list` before that one stopped at a line with a raw tab in
+  a field's name, which JSON does not allow and `serde_json` passes where a name is read as bytes.
+  Now each line is checked as a whole first, and the line is in `fuzz/regressions/tool_list/`.
 
 ## Surprises
 
@@ -259,8 +292,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Next.** A video a worker opens by clicking on a results page has a title and no URL here. The
     browser's address bar, which WP5 is to read, names both without a model, but the URL rule
     (section 2.12) trusts the history's links more than visited ones, so that needs a decision.
-  - **Fuzzed** by `media_link` (a link, the title expected and the title shown), which section
-    4.7's table does not list yet.
+  - **Fuzzed** by `media_link` (a link, the title expected and the title shown).
 - The registry lookup (`wp6/registry-lookup`), after asking the real registry for 40 app names,
   reading how three clients search one and how Homebrew runs curl:
   - **Measured** on 2026-12-24. The registry matches the search term anywhere in a server's whole
@@ -402,8 +434,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     writes no lockfile the check can read, and the user hears that their npm is too old. A server
     with several scripts, none of them named after the package, is refused, as `npx` refuses it.
     Whether npmjs.org or the publisher's account was broken into cannot be seen in a lockfile.
-  - **Fuzzed** by `npm_lock`, which section 4.7's table does not list yet. Its entry reads the
-    written lockfile again without the check's own helpers.
+  - **Fuzzed** by `npm_lock`. Its entry reads the written lockfile again without the check's own
+    helpers.
 - Every part that an npm server needs (`wp6/npm-parts`), after trying how nine versions of npm go
   on without an optional package, and reading how Yarn and pnpm decide which ones a computer gets:
   - **The gap.** npm goes on without an optional package that it cannot have, whatever the reason,
@@ -557,6 +589,170 @@ Every pull request also meets the rules section 6.1 sets for every package.
     downloads of someone whose connection is slow. A server whose `package.json` gives its commands
     as a list, or only names a folder of them, is refused, though `npx` could start it. None of the
     packages above does that.
+- Asking a server for its tools (`wp6/tool-names`), after reading how seven programs do it, letting
+  the claude CLI ask 92 made-up servers, and asking 13 real ones:
+  - **Read.** The MCP SDKs: [TypeScript, client
+    2.6.0](https://www.npmjs.com/package/@modelcontextprotocol/client/v/2.6.0) (Apache-2.0) and
+    [1.32.3](https://www.npmjs.com/package/@modelcontextprotocol/sdk/v/1.32.3) (MIT), [Python
+    2.4.1](https://pypi.org/project/mcp/2.4.1/) (MIT) and [rmcp
+    3.17.0](https://crates.io/crates/rmcp/3.17.0) (Apache-2.0). VS Code's client, as [packed for
+    Monaco](https://www.npmjs.com/package/@codingame/monaco-vscode-mcp-service-override/v/41.0.0)
+    (MIT). [Snyk Agent Scan 0.7.5](https://pypi.org/project/snyk-agent-scan/0.7.5/) (Apache-2.0),
+    which starts each server on a computer to see what its tools say. [mcpm
+    2.15.0](https://pypi.org/project/mcpm/2.15.0/) (MIT). And WP3's recording of the claude CLI
+    with a server (`docs/research/fixtures/wp3-approval/`). Ideas only; no code was copied.
+  - **Taken.** From the TypeScript client, which the claude CLI is built on by the ids in that
+    recording, how a talk begins in each of the two protocols. From VS Code, that only a server
+    that says it has tools is asked for them. From all of them, that a line that is no message is
+    passed over: servers log to stdout.
+  - **Better here: asked as a session asks.** A server can answer each client in its own way, and
+    the list is only of use if it is the one that a session gets. MCP's reference server
+    "everything" lists 20 tools in the older protocols, 23 in the newest, and 16 to a client that
+    says it can neither name folders nor ask the user. The reference server for files, when it was
+    told of no folder, ends if the client cannot name one. So Eileen writes what the claude CLI
+    writes, with the same abilities and the same ids: the first is 0, and a server that takes 0 for
+    none answers most clients, but never that one. A test holds all of it against the recording.
+    Snyk's scan asks in the older protocol, says that it can do nothing, and reads the first page.
+  - **Better here: in both ways.** A session begins in the newest protocol, and goes on in the
+    older ones when that is refused, or when there was no answer for about 2.5 s. So on a busy
+    computer the same server can give it the other list, which none of the seven says. Here a
+    server is started twice and asked in both ways, and what it names in either counts: 25 tools
+    for "everything". The older way comes first, with more time, since the first start on a
+    computer is the slowest.
+  - **Better here: heard as a session hears.** What the claude CLI makes of a server that breaks a
+    rule is written down nowhere, and it is not what its SDK does. So a session of the real CLI
+    (2.1.358) was started with 92 made-up servers, most with one mistake each, and a stand-in for
+    the model, in a box without a network. A tool without a schema for its input is left out and
+    the others stay, where the SDK and rmcp refuse the list. A list that fails on a later page has
+    no tools at all. It ends after 20 pages, or at a cursor that was sent before. `install::tools`
+    does the same, and for 74 of the 92 it names the tools that the session had. The other 18 are
+    under "Limits". So the talk is not `eileen-mcp`'s: rmcp, which that crate wraps, also reads a
+    line of any length.
+  - **Better here: only what counts is read.** A server written in JavaScript that cuts a long
+    description short can leave one half of an emoji. JSON can say that and a text in Rust cannot,
+    so serde_json refuses the line, and with it a server that works in every session. It does the
+    same with a number that is too large and with 128 levels of nesting. A line of 8 MiB can also
+    take a hundred times that in memory. `install::tools::message` knows which fields count, by
+    where they stand, and passes over all others without keeping them or looking at what they say.
+  - **Better here: names, and nothing else.** MCP allows 1 to 128 ASCII letters, digits,
+    underscores, hyphens and dots. The SDKs only warn of another name, and VS Code and the claude
+    CLI change the letters. Here the names are data that a skill may use without the user's yes
+    (section 2.10), and a stranger wrote them. One that MCP does not allow is left out, and the
+    file does not read with one in it. What is left can still say something (`delete_everything`),
+    so the linter may only take it whole, and only where a tool is named. A session shows the dots
+    as underscores, so a name out of a session is compared in that spelling.
+  - **Better here: a server that does not work is not installed.** mcpm reports a server as
+    installed once its command is written down. Here one that ends, says nothing or has no tools
+    gets no setting, and the user hears what it may need: its app, a setting that Eileen cannot
+    give it yet, or an install script. What it wrote is in the log. The server is started with the
+    variables of a worker's session, not with the few that npm gets, because a session gives its
+    servers all that it has: behind a proxy one may need that variable to ask for its tools. And a
+    `$` in what starts a server is refused, in its folder or in the path of its script, since
+    `eileen-harness` starts no session with one.
+  - **Kept by the server's registry id,** which ends in its version, since another server for the
+    same app can have the same version. The names go into the file before the setting names the
+    server, so the file never lacks one that is in use. When Eileen starts, `tidy` drops the names
+    of servers that no setting names, as the folders of such installs go. It also says whose names
+    are not there, since a cache can be deleted at any time, and `install::run::ask` asks those
+    servers again.
+  - **Fuzzed** by `tool_list`. Its entry plays both talks with the lines it is given, and checks
+    the names, the ids and what is written back against a reading of its own.
+  - **Tried** on 2026-12-25 with servers by the MCP project, Microsoft, Google, Notion, MongoDB,
+    Upstash, Sentry, Stripe and Supabase, installed with npm 10.9.9, 11.21.3 and 12.2.3 and started
+    in a box without a network. Nine of the 13 named their tools within a second of each start, 1
+    to 38 of them. Notion's, Playwright's and Chrome DevTools' know only the older protocols.
+    Sentry's, Stripe's and Supabase's ended at once because they need a key, and Azure's because it
+    needs to be told what to do (`server start`).
+  - **Limits.** Those four cannot be installed until an entry's required arguments and variables
+    reach the plan, for which `RegistryPackage` has no fields. A server can ask the network which
+    tools it has, or tell a session later that they changed: a name that is not in the file is then
+    refused in a skill, and its calls still need the user's yes. It can also go by the name of who
+    asks, which is `eileen` here and `claude-code` in a session. A server that keeps its data in
+    its own folder, as the reference server for memory does, loses it with the next version.
+
+    The 18 made-up servers that came out otherwise: three had names that MCP does not allow, which
+    a session shows with underscores. Six had a wrong value in something that can be left out, such
+    as `null` for the server's instructions or a number for a tool's title: a session refuses the
+    server for it, or the tool, and Eileen takes it. One had a number that is too large, for which
+    a session refuses the list. One had tools in the older protocols only, but answered in the
+    newest. One failed when it was first asked, and a session asks up to four times. One had no
+    tools at first and told of one later. Two had half of an emoji in a name or a cursor, which
+    Eileen cannot say. And Eileen reads no more than 1,000 names and 8 MiB, which three of them
+    went over.
+- Installing from PyPI step by step (`wp6/pypi-install`), after reading how five programs install
+  tools and servers written in Python, looking at every PyPI package that the registry of MCP
+  servers names, and trying eight versions of uv:
+  - **Read.** [uv 0.14.0](https://pypi.org/project/uv/0.14.0/) (MIT or Apache-2.0), whose `uvx`
+    half of the entries ask for, [pipx 1.22.0](https://pypi.org/project/pipx/1.22.0/) (MIT), [shiv
+    1.0.8](https://pypi.org/project/shiv/1.0.8/) (BSD-2-Clause), [mcpm
+    2.15.0](https://pypi.org/project/mcpm/2.15.0/) (MIT) and [ToolHive
+    0.82.0](https://pkg.go.dev/github.com/stacklok/toolhive@v0.82.0) (Apache-2.0). Ideas only; no
+    code was copied.
+  - **Taken.** From uv and pipx, that each server gets an environment of its own, a folder with its
+    packages and the programs that they come with. A plain folder of packages, as shiv makes one
+    and `uv pip install --target` too, does not do: Python reads no `.pth` file in there, and on
+    Windows the MCP SDK for Python needs one.
+  - **Better here: the list comes first.** `uv pip compile` writes down every package that the
+    server needs, with its version and the checksums of its files. Eileen reads that list before
+    any of them is installed. It has to have the approved version, and nothing but names, versions
+    and checksums: such a file can also name another index, an address or a folder. Then `uv pip
+    install --require-hashes` installs from it and nothing else, and refuses a list that lacks a
+    package. The setting has the digest of the list. The five programs take the newest parts that
+    fit at that moment, and show no list. mcpm even keeps `uvx <package>` as the server's command,
+    so each start may fetch something new.
+  - **Better here: nothing is built.** A package that comes only as source code runs its own code
+    when it is built, so uv is told to take none. Of 300 entries drawn at random, uv works out 293
+    without one. Six need a part that is there only as source code, and one needs a newer Python.
+  - **Better here: another Python is tried.** `uvx` looks for another one only when a package says
+    that it is not for the first. uv's own source calls the rest a gap: a package can also lack
+    files for a Python that is still new, or for a 32-bit one. Eileen goes from the newest Python
+    on the computer to the oldest until one does, and when none does, says what was wrong with the
+    newest.
+  - **Better here: more servers start.** `uvx` and ToolHive start only the program that is named
+    just like the package. That does for 246 of the 300. Eileen also finds the program of 16 that
+    write that name in another way (such as `time_mcp` for time-mcp), of 17 that have a single one
+    with another name, and of 9 that have several, of which one ends in `-mcp` or `-mcp-server`.
+    Four have several and none of them stands out, and eight have none.
+  - **uv has no codes for what went wrong,** as npm does, and its exit code says little: a
+    certificate that it does not trust ended it with 1 in version 0.10 and with 2 in 0.14, and 1 is
+    also what it gives when a version does not exist. But each cause has a line of its own, which
+    begins with words of uv's or of the parts that it is made of, the same ones from 0.6 to 0.14.
+    The last cause that Eileen knows decides, and when there is none, the last error that has the
+    OS's number for a file that could not be written. Should a publisher's text get to the start of
+    such a line, the user hears another reason, or no older Python is tried.
+  - **The user's own settings do not count.** A `uv.toml` can name another index and hold a token
+    for it, so uv is told to read none, and gets only the variables that npm gets. It may not
+    download a Python either. Files are copied out of uv's cache, not linked to it, since a file
+    that both share changes for the server when it changes in the cache.
+  - **Fuzzed** by `pypi_install`: each of uv's answers is read out of whatever stands there, and
+    compared with a reading of its own.
+  - **Tried** by playing the steps with real uv and PyPI. The MCP project's time server was
+    installed with each of the eight versions, and with 0.14 fourteen more from their own makers:
+    AWS, ClickHouse, Couchbase, ElevenLabs, Microsoft, MotherDuck, Neo4j, PagerDuty, Qdrant, Redis,
+    Semgrep and the MCP project. All were started, in a box without a network. Eight of the 15
+    named their tools within 3 s, 1 to 53 of them. Of the other seven, three need a key or an
+    address, two an argument, one a model that it downloads first, and one does not work with the
+    newest version of a part. 80 of the sample, chosen for their odd cases, were installed and not
+    started. 66 were installed, one of them with Python 3.12, since a part of it has no file for
+    3.13. Eleven have no program that stands out, two need a part that has to be built, and one
+    needs Python 3.14.
+  - Each of the eight versions was also made to fail: with a version and a package that do not
+    exist, one that comes only as source code, no network, silence, a certificate that nobody
+    trusts, answers of 403, 404, 429 and 503, a wrong checksum and a full disk. Eileen gives the
+    same reason for each in all of them, though a 403 or 404 looks like a package that does not
+    exist.
+  - **Limits.** A computer without uv or without Python gets a sentence and no server. The server
+    keeps the Python that it was installed with, and does not start once that is gone. uv goes only
+    by the lowest Python that a package allows, not by the highest. `RegistryPackage` has no fields
+    yet for what an entry says of starting its server. About one in five entries on PyPI has
+    arguments that are always there, nearly as many have a variable that must be set, and one in 27
+    names an extra of its package, such as `x[mcp]`, without which a part is missing. On 2026-12-25
+    the registry had 24,074 packages on npm, of which 32 percent had one of the first two, and
+    7,179 on PyPI, of which 37 percent did. To say which files a package has, uv starts the
+    environment's Python if its notes on that one are gone or out of date. A package can bring that
+    about, with a program named `python` up to version 0.10 and with a `pyvenv.cfg` of its own in
+    0.14, so code of the packages can run there already, as it does at each start of the server,
+    which comes next.
 - Reaching Resolve (`wp6/resolve-gate`), after reading how six projects connect to it:
   - **Read.** [davinci-resolve-mcp 11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0)
     (`resolve_acquire.py`, `resolve_runtime.py`, `project_switch.py`, and `api_truth.py`, its notes
@@ -610,15 +806,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
     on only when Resolve answers True, and leave a never-saved project alone unless it is empty,
     since no script can save that one. Nor can Resolve say which projects are recent: 21.1's
     `GetProjectLastModifiedTime` was seen to give nothing for saved ones.
-  - **Fuzzed** by `resolve_settings`, which section 4.7's table does not list yet.
+  - **Fuzzed** by `resolve_settings`.
   - **Limits.** What `config.dat` holds was measured on macOS only, by davinci-resolve-mcp. On
     Windows and Linux the path is the documented one, and no file there reads as unknown. What a
     file without the line means was not measured there. So it ends a call early only when Resolve
     has been open for three minutes, and the sentence names a waiting window first and the setting
-    second. `AppHost::running` cannot say yet how long that is: an amendment adds it to
-    `AppProcess` before the sidecar is wired. Without it the first call waits for its whole minute,
-    and the next ones ask once each. The three minutes are a first choice. The free edition stays
-    out: external scripting [needs
+    second. `AppHost::running` cannot say yet how long that is: `AppProcess` gets it with the
+    wiring of the gate (section 3.4). Without it the first call waits for its whole minute, and the
+    next ones ask once each. The three minutes are a first choice. The free edition stays out:
+    external scripting [needs
     Studio](https://digitalproduction.com/2026/09/08/resolve-21-1-adds-mcp-and-finally-gets-presets/),
     and the two servers read here reach the free one through a script that the user starts from
     Resolve's own menu.
@@ -658,8 +854,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
     says that nothing has changed. So the script first takes back what it did before the no, such
     as a composition that was imported and then could not be renamed, and answers `other` when it
     cannot. A list may come as `{}`, which is how Lua writes an empty one.
-  - **Other than section 2.7 says**, which an amendment is to change: the first line, errors with a
-    code, and one request at a time.
   - **For the script**, from what davinci-resolve-mcp's users measured:
     - It flushes each line, writes a request's id back as a number, and NaN and infinity as null.
     - A change of timeline during a render can hang the render, and closing the project hangs all
@@ -712,19 +906,25 @@ Every pull request also meets the rules section 6.1 sets for every package.
     use. Its result is empty, and `false` in its place is no success. What a grade or a composition
     does to the picture shows in a still only, and whoever asked for the still looks whether its
     file is there.
-  - **Other than section 2.7 says**, for the same amendment: the clip's id; the version of a grade;
-    no `export_stills`, since one `export_still` after another does the same, "stop" ends it
-    between two of them, and each has its own 10 s; and `fusion_comps` names the current
-    composition only when there is just one, as Resolve cannot say which of several it is. So the
-    recipe for a sharper face has to look for the new name in `/names`, and not in `/current`. The
-    undo of an import knows which composition to go back to only when there was one before, and
-    otherwise the import is asked about first. A second `apply_drx` takes the place of the first,
-    where section 2.10 says that it adds a node.
-  - **For the contract.** `LoadVersion`, `LoadFusionComp` and `DeleteFusionComp` need the clip's id
-    to undo an edit, and `timeline_info` a page and a playhead that may be missing: Resolve 21 has
-    a page that Eileen does not know, and the Media and Fusion pages give no playhead.
-  - **For the undo of a grade.** It first asks for `versions`. When another version than Eileen's
+  - **No `export_stills`.** One `export_still` after another does the same, "stop" ends it between
+    two of them, and each has its own 10 s. The tool puts the playhead back afterwards.
+  - **Which composition is in use** Resolve can say only when there is just one. So the recipe for
+    a sharper face looks for the new name in `/names`, and not in `/current`. The undo of an import
+    knows which one to go back to only when there was a single one before. Whether there is has to
+    be known before the call, for its tier. So the job reads `fusion_comps` first, and without
+    that, or with several, the user is asked.
+  - **In the contract.** All eight ops about a clip take its id, `ApplyDrx` names the version too,
+    and `ExportStill` can name the time. Between the question "This face, on the right?" and the
+    edit the user may have moved the playhead, and the edit still goes to the clip that they said
+    yes to. The page and the playhead of `timeline_info` may be missing: Resolve 21 has a page that
+    Eileen does not know, and the Media and Fusion pages give no playhead. What `projects_recent`
+    gives says which of the user's projects is open. When none is, loading one can lose nothing, so
+    it needs no question.
+  - **For the undo.** That of a grade first asks for `versions`. When another version than Eileen's
     is current by then, the user has moved on, and loading the one before would undo that instead.
+    That of an import deletes Eileen's composition, and loads the one before it only when no other
+    is left, since the user may have added one that they use now. The version of a grade that was
+    undone stays on the clip, so a second try adds `eileen-<job>-2`.
   - **For the script**, from what davinci-resolve-mcp's users measured:
     - It looks for a clip in the current timeline first and then in the project's others, since the
       user may have opened another by the time an edit is undone. For an edit there it opens the
@@ -792,15 +992,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Better here: no render replaces a file unasked.** Resolve does so without a word.
     davinci-resolve-mcp notes which file was there before, to tell the two apart afterwards. Here
     `render_start` answers `exists` and renders nothing, until it is sent again with `overwrite`.
-  - **Other than section 2.7 says**, for the same amendment: what `render_start` takes and answers
-    about a file that is there.
   - **For the contract.** `RenderDone` can say that a render was done or that it was not, and the
     core calls the second failed. One that the user stopped did not fail, and what became of one
     whose job is gone nobody knows, so `AppEvent` needs an end for these. Until it has one, the
-    watch says of each that it was not done. `RenderStart` needs the `overwrite`. The core
-    remembers a render's job once it has ended and does not open another for it. So it does not
-    follow a job that the user has rendered again, nor one that shows a sign of life after it was
-    given up.
+    watch says of each that it was not done. The core remembers a render's job once it has ended
+    and does not open another for it. So it does not follow a job that the user has rendered again,
+    nor one that shows a sign of life after it was given up.
   - **For the script**, from what davinci-resolve-mcp's users measured:
     - `render_start` answers `rendering` when a render runs. It loads the preset, sets the name and
       queues the job, and then reads the job's entry in the list, which is the only place that says
@@ -834,6 +1031,197 @@ Every pull request also meets the rules section 6.1 sets for every package.
     has. In a Resolve that never shows a time, a render ends as not done when its percentage stands
     for 10 minutes, and one that is stopped at 100 percent counts as done; no such version is
     known. A Quick Export may not be in the list of jobs, and is not followed then.
+
+- What a time on a Resolve timeline means (section 2.7), settled before a tool takes one:
+  - **Read.** [davinci-resolve-mcp
+    11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0) (`server.py`,
+    `api_truth.py`, its change log; MIT), and why [tapes for television started at
+    00:58:30:00](https://larryjordan.com/articles/why-did-timecode-use-to-start-at-1000000-and-should-it-today/).
+    Ideas only.
+  - **Taken.** A timecode that the timeline has is that place, and one before its first is a time
+    from the start. Where a number of frames can be meant in two ways, davinci-resolve-mcp names
+    both and refuses it.
+  - **Better here: "15:30" is a time.** davinci-resolve-mcp takes no seconds for the playhead, so
+    the model has to write the timecode. Seconds that it takes elsewhere it turns into frames as a
+    clock would, and after fifteen and a half minutes at 23.976 that is 22 frames off. Here every
+    time in seconds is the timecode's, since the user reads times off Resolve's window.
+  - **Better here: a leader does not count.** Tapes had bars, a slate and a countdown before the
+    programme, which began at 01:00:00:00. Film work still has one: a cut that davinci-resolve-mcp
+    was tried with starts at 00:59:50:00, and a second reel at 01:59:52:00. It counts from the
+    first frame, so its own example `00:00:21:03` ends at 01:00:11:03 on the first of them. Here it
+    ends at 01:00:21:03, which is what the window shows. Ten minutes is a choice, longer than any
+    leader that was read about.
+  - **Better here: "1:15:30" on a long timeline.** On two hours that start at one hour it can be
+    01:15:30:00 or 02:15:30:00. Someone who looks at Resolve means the first, and someone who
+    watched the finished film the second. Going there changes nothing, so Eileen goes to the one in
+    the window and names the other, and does not stop to ask. Only a time that is said as the
+    window shows it is read this way (`as_shown`). "An hour in" counts from the start, and what one
+    op gives and another takes has to lead back to the same frame.
+  - **Limits.** On a timeline that starts at no whole hour the window shows another time than the
+    one that was said: after a start at 14:23:17:00, "15:30" is 14:38:47:00. One that starts in the
+    ten minutes before an hour, but not with a leader, counts from that hour too. Eileen names the
+    timecode where a time ended. A replayed recipe does not name the second place, but it shows the
+    face and asks before it changes anything.
+- Where a time is on a timeline (`wp6/resolve-timecode`), by the rule above and after reading how
+  eight programs count timecode:
+  - **Read.** [davinci-resolve-mcp
+    11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0) (`frame_math.py`,
+    `server.py`), [davinci-resolve-ai-bridge-mcp
+    1.15.1](https://www.npmjs.com/package/davinci-resolve-ai-bridge-mcp/v/1.15.1)
+    (`operations.py`), [resolve-mcp 0.1.0](https://www.npmjs.com/package/resolve-mcp/v/0.1.0)
+    (`resolve_bridge.py`; all three MIT) and [@motionharness/bridge-davinci
+    0.4.1](https://www.npmjs.com/package/@motionharness/bridge-davinci/v/0.4.1) (GPL-3.0). Of the
+    libraries for timecode, [OpenTimelineIO
+    0.18.1](https://pypi.org/project/OpenTimelineIO/0.18.1/) (`rationalTime.cpp`; Apache-2.0),
+    [timecode 1.5.1](https://pypi.org/project/timecode/1.5.1/), [vtc
+    0.1.14](https://crates.io/crates/vtc/0.1.14) and [video-timecode
+    0.6.1](https://crates.io/crates/video-timecode/0.6.1) (all three MIT). Ideas only; no code was
+    copied.
+  - **Taken.** Frames count from the timeline's own first one, whatever it is. Drop-frame timecode
+    shows in the rate, in a `;` or in a setting.
+  - **Better here: every frame has its number.** resolve-mcp cuts 23.976 down to 23 frames in a
+    second and 29.97 to 29, so its timecodes are wrong there from the first second on.
+    @motionharness/bridge-davinci knows drop-frame timecode at 29.97 only. The library timecode
+    gives 27,900 frames for 930 s of it, where 27,872 is right. vtc multiplies before it divides,
+    and gives half of an hour's frames a number that is one too high, the first of them after 30 s.
+    video-timecode does not count the first minute after each tenth, which moves a tenth of an
+    hour's frames by two. OpenTimelineIO is right, but ends at 60 frames a second. Here a test
+    counts through a whole day at 29.97 as a counter with four wheels does, and through more than
+    an hour at 59.94 and 119.88.
+  - **Better here: a number that is left out is no error.** At 29.97, 01:01:00;00 and ;01 name no
+    frame. davinci-resolve-mcp and davinci-resolve-ai-bridge-mcp refuse them, and OpenTimelineIO
+    ends two frames before the minute's first. But a user who says "go to one minute" means that
+    minute, so here it is its first frame.
+  - **Better here: the first frame can say which kind it is.** The others go by the rate, the `;`
+    or the setting, and which of them holds depends on the version of Resolve. The setting can also
+    be the project's, which this timeline does not follow. A `;` settles it here. After that comes
+    the first frame. At 29.97 a count of 107,892 for 01:00:00:00 fits drop-frame timecode only, and
+    a start such as 00:01:00:00 is one that it leaves out. When neither is so, the `DF` of the rate
+    says yes, and so does the setting, but that one only at 29.97, 59.94 and 119.88. A count of
+    108,000 says nothing: nobody has measured how Resolve counts the first frame of a timeline with
+    drop-frame timecode.
+  - **For the script**, from what davinci-resolve-mcp's users measured: after a change of page
+    `SetCurrentTimecode` said yes without moving the playhead. So the script reads the playhead
+    back up to 8 times, 0.1 s apart, and compares the digits only, since Resolve writes a `;` where
+    a `:` was asked for. If the playhead has not moved by then, it is set once more. `end_frame` in
+    `timeline_info` is Resolve's `GetEndFrame`, which is one past the last frame.
+  - **Limits.** To be measured are how Resolve counts the first frame of a timeline with drop-frame
+    timecode, how its timecode goes on after midnight, and how it writes the frame at rates above
+    100. Until then it is taken to start again at 00:00:00:00, and a timecode has as many digits as
+    the timeline's first one, and the same mark before the frame. A timeline longer than a day is
+    known for its first day only, since later timecodes would name two frames.
+- What counts as a sharper face (section 2.7), settled before the op that measures it, after
+  reading how eight programs look for blur and one for grain:
+  - **Read.** [sharp-frames 0.4.0](https://pypi.org/project/sharp-frames/0.4.0/)
+    (`focus_scoring.py`), [Katna 0.9.2](https://pypi.org/project/katna/0.9.2/)
+    (`image_selector.py`), [stellarsort_core
+    0.1.0](https://crates.io/crates/stellarsort_core/0.1.0) (`image_analysis.rs`; all three MIT),
+    [facecore 0.3.5](https://crates.io/crates/facecore/0.3.5) (`engine.rs`; MIT or Apache-2.0),
+    [oximedia-quality 0.2.1](https://crates.io/crates/oximedia-quality/0.2.1)
+    (`sharpness_score.rs`, `blur_detector.rs`) and [oximedia-analysis
+    0.2.1](https://crates.io/crates/oximedia-analysis/0.2.1) (`facial_analysis.rs`; both
+    Apache-2.0). These six take the variance of the Laplacian. [scikit-image
+    0.26.0](https://pypi.org/project/scikit-image/0.26.0/) (`_blur_effect.py`; BSD-3-Clause) and
+    [FFmpeg 8.0](https://ffmpeg.org/doxygen/8.0/vf__blurdetect_8c_source.html) (`vf_blurdetect.c`;
+    LGPL) go other ways. For the grain, [av1-grain 0.5.0](https://crates.io/crates/av1-grain/0.5.0)
+    (`estimate.rs`; BSD-2-Clause). Ideas only; no code was copied.
+  - **Taken.** The variance of the Laplacian. facecore and oximedia-analysis measure the face and
+    not the whole picture. sharp-frames and facecore first bring every picture to one size, and
+    sharp-frames and stellarsort_core smooth it, against grain. scikit-image compares a picture
+    with a blurrier copy of itself, so its contrast drops out. That is the idea behind comparing a
+    face's fine detail with its coarse detail. av1-grain tells how much grain a frame has by the
+    second differences along its rows of those down its columns, after
+    [Immerkær](https://doi.org/10.1006/cviu.1996.0060).
+  - **Better here: contrast and light do not count.** The six tell a blurry picture from a sharp
+    one. Eileen asks whether an edit made a face sharper, and a grade changes contrast and light
+    too. In none of the six does the contrast drop out of that variance: with a tenth more of it,
+    the variance is a fifth higher. Here it is divided by the same variance for cells of a tenth of
+    the face. The variance of the brightness was tried first. Contrast drops out with it too, but
+    not light: when the light that came from one side was taken away, 90 of 100 pictures counted as
+    sharper, and when it was added to a sharpened one, 78 of 100 did not.
+  - **Better here: most grain does not count.** On a soft face most of the finest detail is grain,
+    and a filter that is too fine for the blur sharpens nothing else. Here the face is averaged
+    down to cells, and what grain still adds, as far as it differs from cell to cell, is worked out
+    from the face itself and taken off. Left in, it made 67 of 100 pictures count as sharper that
+    only got more of it, and without it 13 do. av1-grain leaves out the edges when it looks for
+    grain, by a fixed threshold. With one, the number would go by contrast again, so here the edges
+    stay in. To take the plainest parts of the face for its grain was tried too, and was no better.
+  - **Better here: one mark for every size.** The shorter side of a face has 4 times the square
+    root of its pixels in small cells. With 32 for every face, 99 of 100 sharpened faces below 64
+    pixels count as sharper, but only 83 of 100 that are 200 pixels wide or more. With 64, 10 of
+    100 other changes count on faces between those sizes and not 5, and 11 of 100 small faces have
+    no number. With the square root, 97 of 100 sharpened faces count at either size. A sum over
+    several sizes of cells was tried as well. It was hardly better, and lost some of the sharpened
+    big faces.
+  - **Better here: only the middle of the face.** Behind a soft face the background is often sharp,
+    so the corners of its box must not count. And an edit inside a mask can make an edge where the
+    mask ends. With the whole oval in the box, 29 of 100 other changes inside a mask with a hard
+    edge counted as sharper, and with the middle of it 2 of 100 do.
+  - **Better here: no detail is no number.** facecore, sharp-frames and oximedia-quality give a
+    black frame a 0. As a baseline that would let every later number pass, so here it is an error.
+    So is an even gradient, or a face so faint that the rounding to whole tones decides. By that
+    rounding alone 67 of 100 even gradients had a number, and 41 of 100 one above 1, while 95 of
+    100 blurry faces are below 0.5. So the fine and the coarse detail each have to be above 1, the
+    square of one tone. After the edit such an error means that the edit has taken the detail away,
+    and it is taken back. A face of fewer than 32 pixels is an error too: on those of 20 to 27 only
+    67 of 100 sharpened ones counted as sharper. A small cell is half as wide as a coarse one
+    there, so sharpening raises the detail of both.
+  - **Tried** on 1,566 pictures from 36 to 900 pixels wide, 933 of them drawn faces and the others
+    parts of ten photographs without people that come with scikit-image. Each was blurred, as by a
+    lens out of focus, a moving camera or a filter, by a pixel or more and up to 3 percent of its
+    width. Most got grain, some of it softer or compressed as in footage. Then each was sharpened
+    in 19 ways and changed in 41 others, or in 42 where the grain is finer than the blur. 29 faces
+    were so soft that they had no number to begin with. Of 100 others, so many rise by 15 percent:
+
+    | | Edits | The usual measure | Here |
+    |---|---|---|---|
+    | Sharpened by the blur's own radius or more | 7,685 | 93 | 98 |
+    | Sharpened by half of it | 1,537 | 100 | 81 |
+    | Sharpened, with other light or contrast | 6,148 | 100 | 98 |
+    | Sharpened inside an oval mask | 13,833 | 100 | 98 |
+    | Other contrast, brightness or curve | 10,759 | 47 | 1 |
+    | The same inside an oval mask | 21,518 | 43 | 1 |
+    | So much more exposure that it clips | 3,074 | 97 | 10 |
+    | Light from one side, a vignette, softer light | 7,685 | 4 | 2 |
+    | Only the grain sharpened | 643 | 99 | 3 |
+    | More grain that differs from pixel to pixel | 3,074 | 100 | 13 |
+    | More grain that is softer, compressed or coarse | 4,611 | 61 | 36 |
+    | Smoothed | 7,685 | 1 | 2 |
+    | Compressed again, moved half a pixel, or 3 percent bigger | 4,611 | 11 | 9 |
+
+    The mark of 15 percent stays, since it fits: 95 of 100 that were sharpened rise by 22 percent
+    or more. A second trial, on 1,522 such pictures, had the other programs' measures as well. At
+    the mark that 95 of 100 sharpened pictures reach, 3 of 100 others do too with the number here.
+    With the usual measure they are 18, with facecore's 19, stellarsort_core's 31, sharp-frames'
+    40, and scikit-image's 33 to 37, by how its value is made into a gain. oximedia-quality has a
+    second measure, which divides by the contrast around each pixel, and there they are 16. With
+    FFmpeg's filter they are 73. That one was run itself, in version 6.1, and the others were
+    written again from their code.
+  - **What follows for the edit.** Its mask has to be at least as large as the face's box. When it
+    gave 20 percent more light inside a smaller one with a hard edge, of 60 or 75 percent of the
+    box, the number rose by 15 percent in 42 to 75 of 100 pictures, depending on the size and the
+    blur of the face, and with one as large as the box in at most 1. And the sharpening needs a
+    size that goes with the face. A filter of 3 by 3 pixels passes the check on 5 to 7 of 100 faces
+    of 200 pixels or more, since it sharpens hardly more than their grain. Fusion's [Sharpen
+    node](https://jayaretv.com/fusion/sharpen-node/) has an amount but no size, so the edit takes
+    its [unsharp mask](https://jayaretv.com/fusion/unsharp-mask-node/), which has both. With a blur
+    of 3 percent of the box's width, one passes on 95 to 100 of 100 pictures when it adds all that
+    the blur would take away, and on 89 to 100 with half of that. With 30 percent it does on only
+    67 of 100 faces below 64 pixels (2,678 pictures), so half is what `subtle` means. What size and
+    gain stand for in Fusion is still to be measured on the owner's PC.
+  - **Limits.** Grain that is soft itself looks like detail, and so do the edges of what clips.
+    When an edit takes such grain away as well, that can hide its sharpening, which then counts on
+    about 90 of 100 pictures, and after a strong blur on about 40. A blur of less than a third of a
+    small cell, which is 1.7 pixels on a face of 400, can be too slight for the number to rise by
+    15 percent when it is taken away. A close-up can be too soft for a number: of 121 faces of 480
+    pixels or more with a blur of 1.5 to 3 percent of the width, 23 had none, and of 317 of 220 to
+    430 pixels with a blur of 3 to 8 percent, 63. After such a strong blur the number also tells
+    less, as 1,436 more pictures showed. A filter that made the face without its grain at most 3
+    percent steeper counted on 56 of 100 faces below 200 pixels, and smoothing on 17 of 100 bigger
+    ones. Everything with detail counts, also an error message across the frame. None of the
+    pictures was a real face, so benchmark B1 is the first check on one, and there the owner has to
+    agree as well. An op that takes both stills could compare them pixel by pixel and see more, but
+    the contract has none.
 
 ## Outcome
 
