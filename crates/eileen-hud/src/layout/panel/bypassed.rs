@@ -3,13 +3,17 @@
 //! The list stays when the mode ends, so the user can look at what was done while they were away,
 //! and a page of it stays at the same calls when new ones come in at its top.
 
+use std::time::Duration;
+
 use eileen_contracts::hud::{HudBypass, HudBypassedCall};
 use eileen_contracts::ids::WallTime;
 use eileen_contracts::jobs::Tier;
 
 use super::super::Standing;
 use super::super::bypass::{longest_first, time};
-use super::{Block, Ctx, FINE, ON_PAGES, Panel, START_LINES, Tone, Words, indent};
+use super::{
+    Block, Ctx, FINE, ON_PAGES, Panel, START_LINES, Tone, Words, indent, minutes_since, until,
+};
 
 /// The list's title and blocks. While the display is out of date it does not say what is allowed
 /// now, because nobody knows: the bar says that much.
@@ -65,11 +69,28 @@ fn call(call: &HudBypassedCall, ctx: Ctx<'_>) -> Block {
 /// How long ago `at` was, in whole minutes, hours or days, whichever is the first that has two
 /// digits or fewer.
 fn ago(at: WallTime, now: WallTime) -> String {
-    let minutes = now.0.saturating_sub(at.0).max(0) / 60_000_000;
+    let minutes = minutes_since(at, now);
     match (minutes, minutes / 60) {
         (0, _) => "Just now".to_owned(),
         (minutes, _) if minutes < 100 => format!("{minutes} min ago"),
         (_, hours) if hours < 100 => format!("{hours} h ago"),
         (_, hours) => format!("{} d ago", hours / 24),
     }
+}
+
+/// How long the list says the same of when each call was.
+pub(in crate::layout) fn let_through_for(
+    calls: &[HudBypassedCall],
+    now: WallTime,
+) -> Option<Duration> {
+    let next = |call: &HudBypassedCall| {
+        let minutes = minutes_since(call.at, now);
+        let next = match (minutes, minutes / 60) {
+            (minutes, _) if minutes < 100 => minutes + 1,
+            (_, hours) if hours < 100 => (hours + 1) * 60,
+            (_, hours) => (hours / 24 + 1) * 24 * 60,
+        };
+        until(call.at, next, now)
+    };
+    calls.iter().filter_map(next).min()
 }

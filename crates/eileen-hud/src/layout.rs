@@ -38,6 +38,8 @@ mod strip;
 mod unseen;
 mod words;
 
+use std::time::Duration;
+
 use eileen_contracts::desktop::sanitize;
 use eileen_contracts::hud::{Corner, HudLayout, HudPanel, HudState, Indicators};
 use eileen_contracts::ids::WallTime;
@@ -218,6 +220,21 @@ fn strip_of(rows: &[strip::Row<'_>], place: &Place, opacity_pct: u8, ctx: Ctx<'_
 /// the bypass mode's bar while it is on.
 const fn always(indicators: &Indicators) -> u32 {
     if indicators.bypass.is_some() { BUTTON + GAP + bypass::HEIGHT } else { BUTTON }
+}
+
+/// How long the frame of `state` stays as it is while the core says nothing: until the next step of
+/// an approval's countdown, of how long something has been paused, or of how long ago the bypass
+/// mode let a call through. `None` when nothing in it goes on with the time.
+#[must_use]
+pub fn changes_in(state: &HudState, now: WallTime) -> Option<Duration> {
+    let declines =
+        state.approvals.iter().filter_map(|open| strip::declines_for(open.deadline, now));
+    let panel = match &state.panel {
+        Some(HudPanel::Machine(view)) => panel::paused_for(view, now),
+        Some(HudPanel::Bypassed { calls, .. }) => panel::let_through_for(calls, now),
+        _ => None,
+    };
+    declines.chain(panel).min()
 }
 
 /// What every part needs: the scale, the colours, whether the state still holds, the HUD's clock,
