@@ -1,16 +1,16 @@
 //! The pure half of Eileen's learning loop (BUILD.md sections 2.10 and 3.3.13): the ladder, the
 //! success verdict, shadow checks, route lines, template grammar, linting, provenance and the
-//! replay state machine, as pure functions the core calls through the `SkillEngine` port. A stub
-//! until WP7 builds it.
+//! replay state machine, as pure functions the core calls through the `SkillEngine` port. Only
+//! the verdict is implemented so far.
 //!
 //! # Owns
 //!
 //! - [`Engine`], the implementation of `eileen_contracts::ports::SkillEngine`.
-//! - The pure functions of section 3.3.13. The stub has those the `SkillEngine` port calls
-//!   ([`ladder::next_level`], [`verdict::success`], [`shadow::checks`], [`shadow::agree`],
-//!   [`routes::facts_line`]); WP7 adds the rest with the argument types it designs (`template`,
-//!   `lint`, `provenance`, `slots`, `facts`, `routes::rank`, `sources`, `forget`, `notes`,
-//!   `faults`, `ReplayMachine`).
+//! - The pure functions of section 3.3.13. [`verdict::classify`] judges the evidence and
+//!   [`verdict::success`] checks the recorded outcome. [`ladder::next_level`], [`shadow::checks`],
+//!   [`shadow::agree`] and [`routes::facts_line`] are stubs. WP7 adds the rest (`template`, `lint`,
+//!   `provenance`, `slots`, `facts`, `routes::rank`, `sources`, `forget`, `notes`, `faults`,
+//!   `ReplayMachine`).
 //! - The `skill_record` fuzz target's entry (`fuzz_entry`).
 //!
 //! # Does not own
@@ -23,9 +23,9 @@
 //! - Pure: no IO, no clock, no native library (check 24).
 //! - A replayed skill never raises a tier, skips a confirmation or calls a tool its origin does
 //!   not allow (simulator invariant 7; WP7 acceptance 8).
-//! - The stub engine knows no skill: it refuses every replay and counts nothing as a success
-//!   (unit tests `tests::the_stub_engine_refuses_every_replay` and
-//!   `tests::the_stub_engine_counts_nothing_as_a_success`).
+//! - A completed job needs a passed check or praise and no negative signal to count as a
+//!   success (`tests::success_needs_a_passed_check_or_praise`).
+//! - The engine still refuses every replay (`tests::the_stub_engine_refuses_every_replay`).
 //!
 //! # Boundaries
 //!
@@ -42,8 +42,8 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-skills`.
-//! - Layers: table tests for the ladder and the linter, property tests for replay, and the
-//!   `skill_record` fuzz target.
+//! - Layers: table tests for verdicts, the ladder and the linter, property tests for replay,
+//!   and the `skill_record` fuzz target.
 //! - A bug here starts as a skill promoted on too little evidence, or a replay that ran on an
 //!   ambiguous slot.
 //!
@@ -90,15 +90,43 @@ pub mod ladder {
     }
 }
 
-/// The success verdict.
+/// What a job's status and the evidence from its regret window say about the result.
 pub mod verdict {
-    use eileen_contracts::learn::Outcome;
+    use eileen_contracts::jobs::JobStatus;
+    use eileen_contracts::learn::{Outcome, Signal, Verdict};
 
-    /// Whether an outcome counts as a success. The stub counts none.
+    /// Judge the signals the core attributed to this job. An unfinished job is still
+    /// unclear. A verification hint can pass without a separate postcheck signal.
     #[must_use]
-    #[expect(clippy::missing_const_for_fn, reason = "a stub until WP7's verdict rules")]
-    pub fn success(_outcome: &Outcome) -> bool {
-        false
+    pub fn classify(status: JobStatus, signals: &[Signal], objective_check: bool) -> Verdict {
+        if !status.is_terminal() {
+            return Verdict::Unclear;
+        }
+        if status != JobStatus::Completed {
+            return Verdict::Failure;
+        }
+
+        let mut passed_or_praised = objective_check;
+        for signal in signals {
+            match signal {
+                Signal::Accepted => {}
+                Signal::Praised | Signal::PostcheckPassed => passed_or_praised = true,
+                Signal::Corrected { .. }
+                | Signal::Undone { .. }
+                | Signal::Retried
+                | Signal::Cancelled
+                | Signal::PostcheckFailed { .. } => return Verdict::Failure,
+            }
+        }
+        if passed_or_praised { Verdict::Success } else { Verdict::Unclear }
+    }
+
+    /// Count a success toward promotion only if the final verdict and its evidence agree.
+    #[must_use]
+    pub fn success(outcome: &Outcome) -> bool {
+        outcome.verdict == Verdict::Success
+            && classify(outcome.status, &outcome.signals, outcome.objective_check)
+                == Verdict::Success
     }
 }
 
@@ -148,7 +176,7 @@ pub mod routes {
     }
 }
 
-/// The skill engine the core drives replay and the ladder through. The stub knows no skill.
+/// The skill engine the core calls for verdicts. Replay and the ladder are still stubs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Engine;
 
@@ -211,13 +239,13 @@ impl SkillEngine for Engine {
 #[cfg(test)]
 mod tests {
     use eileen_contracts::connectors::AppCapability;
-    use eileen_contracts::ids::SkillId;
+    use eileen_contracts::ids::{Personal, SkillId};
     use eileen_contracts::intent::SlotValues;
     use eileen_contracts::jobs::JobStatus;
-    use eileen_contracts::learn::{Outcome, ReplayRefusal, SkillRef, Transition, Verdict};
+    use eileen_contracts::learn::{Outcome, ReplayRefusal, Signal, SkillRef, Transition, Verdict};
     use eileen_contracts::ports::SkillEngine;
 
-    use super::Engine;
+    use super::{Engine, verdict};
 
     fn skill() -> SkillRef {
         SkillRef { id: SkillId::new("resolve-sharpen-face").unwrap(), version: 1 }
@@ -230,15 +258,83 @@ mod tests {
         assert_eq!(Engine.next_level(&skill().id, &[]), Transition::Stay, "no level changes");
     }
 
-    #[test]
-    fn the_stub_engine_counts_nothing_as_a_success() {
-        let worked = Outcome {
+    fn reported_success(signals: Vec<Signal>, objective_check: bool) -> Outcome {
+        Outcome {
             status: JobStatus::Completed,
-            signals: Vec::new(),
+            signals,
             verdict: Verdict::Success,
-            objective_check: true,
-        };
-        assert!(!Engine.success(&worked), "not even a job that says it worked");
+            objective_check,
+        }
+    }
+
+    #[test]
+    fn silence_is_unclear_and_a_correction_means_failure() {
+        let status = JobStatus::Completed;
+        assert_eq!(verdict::classify(status, &[], false), Verdict::Unclear, "silence");
+        let corrected = Signal::Corrected { text: Personal::new("that's wrong".to_owned()) };
+        assert_eq!(verdict::classify(status, &[corrected], false), Verdict::Failure, "correction");
+    }
+
+    #[test]
+    fn success_needs_a_passed_check_or_praise() {
+        for (signals, checked, expected) in [
+            (vec![], false, false),
+            (vec![Signal::Accepted], false, false),
+            (vec![], true, true),
+            (vec![Signal::PostcheckPassed], false, true),
+            (vec![Signal::Praised], false, true),
+            (vec![Signal::Praised, Signal::Accepted], false, true),
+        ] {
+            let outcome = reported_success(signals, checked);
+            assert_eq!(Engine.success(&outcome), expected, "{outcome:?}");
+        }
+    }
+
+    #[test]
+    fn negative_signals_outweigh_positive_evidence_in_either_order() {
+        for negative in [
+            Signal::Corrected { text: Personal::new("that's wrong".to_owned()) },
+            Signal::Undone { after_ms: 119_999 },
+            Signal::Retried,
+            Signal::Cancelled,
+            Signal::PostcheckFailed { step: "position".to_owned() },
+        ] {
+            let mut outcome =
+                reported_success(vec![Signal::Praised, Signal::PostcheckPassed, negative], true);
+            assert_eq!(
+                verdict::classify(outcome.status, &outcome.signals, outcome.objective_check),
+                Verdict::Failure,
+                "{outcome:?}"
+            );
+            assert!(!Engine.success(&outcome), "{outcome:?}");
+            outcome.signals.reverse();
+            assert!(!Engine.success(&outcome), "{outcome:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_completed_job_can_succeed() {
+        for (status, expected) in [
+            (JobStatus::Queued, Verdict::Unclear),
+            (JobStatus::Running, Verdict::Unclear),
+            (JobStatus::Blocked, Verdict::Unclear),
+            (JobStatus::AwaitingApproval, Verdict::Unclear),
+            (JobStatus::Failed, Verdict::Failure),
+            (JobStatus::Cancelled, Verdict::Failure),
+            (JobStatus::Interrupted, Verdict::Failure),
+        ] {
+            let outcome = Outcome { status, ..reported_success(vec![Signal::Praised], true) };
+            assert_eq!(verdict::classify(status, &outcome.signals, true), expected, "{status:?}");
+            assert!(!Engine.success(&outcome), "{status:?}");
+        }
+    }
+
+    #[test]
+    fn a_check_cannot_upgrade_a_failed_or_unclear_verdict() {
+        for verdict in [Verdict::Failure, Verdict::Unclear] {
+            let outcome = Outcome { verdict, ..reported_success(vec![], true) };
+            assert!(!Engine.success(&outcome), "{verdict:?}");
+        }
     }
 
     #[test]
