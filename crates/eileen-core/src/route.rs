@@ -326,7 +326,7 @@ impl Core {
 
     /// The user addressed Eileen with `turn`: the conversation window stays open for longer, and
     /// the turn is the current topic.
-    pub(crate) fn engaged(&mut self, now: MonoTime, turn: TurnId, authority: TurnAuthority) {
+    pub(crate) const fn engaged(&mut self, now: MonoTime, turn: TurnId, authority: TurnAuthority) {
         self.window.addressed(now);
         if matches!(authority, TurnAuthority::Addressed) {
             self.hud.asked(turn, now);
