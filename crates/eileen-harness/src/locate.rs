@@ -14,7 +14,10 @@
 //!
 //! The native layout, from the installer's documentation: the binary at
 //! `~/.local/bin/claude.exe` (on Unix `~/.local/bin/claude`, a link), and each downloaded
-//! release under `~/.local/share/claude/versions/<version>`.
+//! release under `~/.local/share/claude/versions/<version>`. Seen on a Mac and in the updater,
+//! not documented: a release for macOS can be an app bundle, as 2.1.358 is and 2.1.351 was not,
+//! and `versions/<version>` is then a link to
+//! `versions/bundles/<version>@<build>/claude.app/Contents/MacOS/claude`.
 
 use std::fmt;
 use std::fs::{self, File};
@@ -180,13 +183,26 @@ pub enum LocateError {
         windows: bool,
     },
     /// Every `claude` found was passed over.
-    #[error("no usable claude CLI was found ({} passed over){}", .refused.len(), native_route(*.windows))]
+    #[error("no usable claude CLI was found{}{}", passed_over(.refused), native_route(*.windows))]
     NoUsableCli {
         /// What was found, and why each was passed over.
         refused: Vec<Refusal>,
         /// As in [`Self::NotFound`].
         windows: bool,
     },
+}
+
+/// The copies passed over, and why, for the message: the first three, and how many more. A run's
+/// log has only this, so a copy whose layout is new to Eileen can be told from none at all.
+fn passed_over(refused: &[Refusal]) -> String {
+    const NAMED: usize = 3;
+    let named = |Refusal { path, reason }: &Refusal| format!("{} ({reason})", path.display());
+    let mut copies: Vec<String> = refused.iter().take(NAMED).map(named).collect();
+    let more = refused.len().saturating_sub(NAMED);
+    if more > 0 {
+        copies.push(format!("{more} more"));
+    }
+    if copies.is_empty() { String::new() } else { format!(": passed over {}", copies.join(", ")) }
 }
 
 /// Where to install the CLI so that Eileen finds it whatever its `PATH`, off Windows.
@@ -332,7 +348,8 @@ enum Reached {
 fn install_kind(found: &Path, exe: &Path, reached: Reached) -> Option<InstallKind> {
     if in_npm_package(exe) {
         Some(InstallKind::NpmShim { shim: found.to_path_buf() })
-    } else if is_native_release(exe) || (reached == Reached::Directly && is_native_bin(exe)) {
+    } else if native_release(exe).is_some() || (reached == Reached::Directly && is_native_bin(exe))
+    {
         Some(InstallKind::Native)
     } else {
         None
@@ -491,31 +508,44 @@ fn is_native_bin(path: &Path) -> bool {
         && from_end.next().is_some_and(|local| local.eq_ignore_ascii_case(".local"))
 }
 
-/// Whether `path` is one of the native installer's releases,
-/// `.local/share/claude/versions/<version>`.
-fn is_native_release(path: &Path) -> bool {
+/// The version of the native installer's release `path` is, when it is one: the file
+/// `.local/share/claude/versions/<version>`, or on macOS the program of the app bundle that
+/// `versions/<version>` links to,
+/// `.local/share/claude/versions/bundles/<version>@<build>/claude.app/Contents/MacOS/claude`.
+/// The build is the installer's own (two hashes in 2.1.358), so nothing is asked of its form.
+fn native_release(path: &Path) -> Option<ClaudeVersion> {
+    const BUNDLED: [&str; 4] = ["claude.app", "Contents", "MacOS", "claude"];
+    const VERSIONS: [&str; 4] = [".local", "share", "claude", "versions"];
     let names = names(path);
-    let mut from_end = names.iter().rev();
-    let wanted = ["versions", "claude", "share", ".local"];
-    from_end.next().is_some_and(|release| ClaudeVersion::parse(release).is_some())
-        && wanted.iter().all(|want| from_end.next().is_some_and(|name| named(name, want)))
+    let (folder, version) = if let Some(bundle) = under(&names, &BUNDLED) {
+        let (release, bundles) = bundle.split_last()?;
+        let (version, _) = release.split_once('@').filter(|(_, build)| !build.is_empty())?;
+        (under(bundles, &["bundles"])?, version)
+    } else {
+        let (release, versions) = names.split_last()?;
+        (versions, *release)
+    };
+    under(folder, &VERSIONS)?;
+    ClaudeVersion::parse(version)
+}
+
+/// `names` without the last ones, when those are `end`.
+fn under<'a, 'n>(names: &'a [&'n str], end: &[&str]) -> Option<&'a [&'n str]> {
+    let (above, last) = names.split_at_checked(names.len().checked_sub(end.len())?)?;
+    last.iter().zip(end).all(|(name, want)| named(name, want)).then_some(above)
 }
 
 /// The version the layout records: `version` in npm's `package.json` for the package's binary,
-/// or the name of the native installer's release a Unix link leads to
-/// (`~/.local/share/claude/versions/<version>`). `None` when the layout says nothing, as for
-/// the native installer's `claude.exe` on Windows: it is a copy of a release, and the newest
-/// release in the versions folder need not be the one copied (after a rollback, or while an
-/// update waits), so the doctor asks the CLI itself.
+/// or the name of the native installer's release a Unix link leads to ([`native_release`]).
+/// `None` when the layout says nothing, as for the native installer's `claude.exe` on Windows: it
+/// is a copy of a release, and the newest release in the versions folder need not be the one
+/// copied (after a rollback, or while an update waits), so the doctor asks the CLI itself.
 fn layout_version(exe: &Path) -> Option<ClaudeVersion> {
     if in_npm_package(exe) {
         let package = exe.parent()?.parent()?.join("package.json");
         return package_version(&read_small(&package).ok()?);
     }
-    if is_native_release(exe) {
-        return exe.file_name()?.to_str().and_then(ClaudeVersion::parse);
-    }
-    None
+    native_release(exe)
 }
 
 /// Read the package's own version only from valid JSON. Lossy decoding could repair a

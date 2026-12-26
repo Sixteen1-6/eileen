@@ -319,10 +319,11 @@ fn user(bytes: &mut Unstructured<'_>) -> arbitrary::Result<Input> {
 }
 
 /// A playback fault. The device's own reports (played, paused, stopped, drained) come from the
-/// world's device, which makes them true of the samples it handed.
+/// world's device, which makes them true of the samples it handed. One that is lost plays nothing
+/// until another comes, so few draws lose it: most of a run is heard.
 fn playback(bytes: &mut Unstructured<'_>) -> arbitrary::Result<Input> {
-    let event =
-        if bytes.arbitrary()? { PlaybackEvent::Stalled } else { PlaybackEvent::DeviceChanged };
+    let lost = bytes.int_in_range(0_u8..=7)? == 7;
+    let event = if lost { PlaybackEvent::Stalled } else { PlaybackEvent::DeviceChanged };
     Ok(Input::Playback(event))
 }
 

@@ -1,4 +1,5 @@
 up 1
+ok 0 {"bypass":[]}
 ok 0 {"routes":[{"route":"claude","version":null}],"agents":[]}
 agent.start {"agent":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
 ok 0 {"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"wants":null,"home":null,"last":1}

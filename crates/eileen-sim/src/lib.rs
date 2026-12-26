@@ -90,7 +90,7 @@
 //! - Hash with [`hash::TraceHash`], never std's `DefaultHasher`, whose algorithm may change.
 //! - A playback report the device did not make (a drain it never reached) breaks invariant 3
 //!   by construction, so the generator injects only the faults the device cannot contradict,
-//!   a stall and a device change; the device makes its own reports. Barge-in windows are paced
+//!   its loss and a device change; the device makes its own reports. Barge-in windows are paced
 //!   at 32 ms, never drawn at random times ([`inputs`]), or invariant 2 fails on the input.
 //! - The device's callbacks run between steps, so a callback can break invariant 2, 3 or 9
 //!   after a test's last step: the next step reports it, and `World::pending_violation` shows

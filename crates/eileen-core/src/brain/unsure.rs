@@ -135,8 +135,7 @@ impl Core {
             Some(AfterStop::Brain(waiting)) => Some(waiting.as_mut()),
             _ => self.brain.live.as_mut(),
         };
-        let unsure = live.filter(|live| matches!(live.addressee, Addressee::Unsure { .. }));
-        let Some(live) = unsure else { return };
+        let Some(live) = live.filter(|live| live.unsure()) else { return };
         let (turn, words) = (live.turn, live.take_words());
         self.unsure_routed(cx, turn, TurnRoute::Brain, "no_answer");
         self.grey_words(cx, turn, words);

@@ -257,6 +257,13 @@ impl Core {
         self.turns.audio_allowed() && self.life.up()
     }
 
+    /// Whether a speaker works too, as far as the core knows. News of a job waits for that and is
+    /// on the HUD meanwhile, but a reply is tried aloud all the same: a device can be back
+    /// unreported, and the first sound it takes is what tells the core.
+    pub(crate) const fn can_be_heard(&self) -> bool {
+        self.can_speak() && !self.no_speaker
+    }
+
     /// The microphone as the HUD shows it.
     pub(crate) const fn mic_state(&self) -> MicState {
         if self.turns.muted() {

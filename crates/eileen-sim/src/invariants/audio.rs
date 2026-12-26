@@ -1,12 +1,11 @@
-//! Invariants 2, 3, 9 and 10 over the audio path (BUILD.md section 4.7): what reached the core,
-//! what it emitted, and each playback callback, in time order ([`AudioRecord`]).
+//! Invariants 2, 9 and 10 over the audio path (BUILD.md section 4.7): what reached the core,
+//! what it emitted, and each playback callback, in time order ([`AudioRecord`]). Invariant 3
+//! ([`super::heard`]) follows the same records.
 //!
 //! Each invariant is a watch that follows the records one at a time, so `turn::exhaustive`
 //! ([`crate::exhaustive`]) can carry it in every state it enumerates and prune by state, and a
 //! named function that runs the watch over a whole trace. A watch's `aged` copy replaces every
 //! time it holds by its age, so two states that differ only in when they happened hash alike.
-
-use std::cmp::Ordering;
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Effect, Input, UserInput};
@@ -30,11 +29,6 @@ pub const ONSET_TO_SILENCE_MS: u64 = 150;
 pub const PAUSE_RESOLVES_MS: u64 = 600;
 /// The longest from a mute the user asks for to capture off, ms: one 10 ms frame.
 pub const CAPTURE_STOPS_MS: u64 = 10;
-/// What comes before the heard prefix in a brain turn's message, up to the closing quote at
-/// the end of its line. `eileen-core`'s brain module writes it; the simulator's barge-in tests
-/// read it from the real core's message, so a change of wording fails there first.
-pub const HEARD_MARKER: &str = "[interrupted] they heard: \"";
-
 /// Samples of one clause handed to the device in one callback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Handed {
@@ -80,18 +74,6 @@ pub fn barge_in_pauses_in_time(records: &[AudioRecord], now_ms: u64) -> Result<(
         watch.see(record.at_ms, &record.event)?;
     }
     watch.by(now_ms)
-}
-
-/// Invariant 3 over a trace: what the brain is told the user heard of an interrupted
-/// utterance, and the `heard_chars` of its `SpeakingStopped`, equal the text mapped from the
-/// samples handed to the device: the clauses played in full, then the playing clause's
-/// characters in proportion to its samples played (section 2.8, "What was heard").
-pub fn heard_prefix_matches_playback(records: &[AudioRecord]) -> Result<(), Violation> {
-    let mut watch = HeardWatch::default();
-    for record in records {
-        watch.see(&record.event)?;
-    }
-    Ok(())
 }
 
 /// Invariant 9's mute and microphone parts over a trace that ends at `now_ms`: capture is off
@@ -318,143 +300,6 @@ impl BargeInWatch {
         }
         Ok(())
     }
-}
-
-/// One clause of the utterance on the floor, as invariant 3 follows it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct Clause {
-    text: String,
-    /// Its samples, once the speech process reported it ready.
-    samples: Option<u32>,
-    /// Its samples handed to the device so far.
-    handed: u32,
-}
-
-/// Invariant 3, record by record.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
-pub struct HeardWatch {
-    floor: Option<SpeakId>,
-    clauses: Vec<Clause>,
-    /// What the next brain turn must be told the user heard, after an interruption.
-    owed: Option<String>,
-}
-
-impl HeardWatch {
-    const N: u8 = 3;
-    pub(crate) const NAME: &'static str = "heard_prefix_matches_playback";
-
-    fn fail(detail: String) -> Result<(), Violation> {
-        Err(Violation::new(Self::N, Self::NAME, detail))
-    }
-
-    /// Follows one record.
-    pub fn see(&mut self, event: &AudioEvent) -> Result<(), Violation> {
-        match event {
-            AudioEvent::Effect(Effect::Emit(BusEvent::Speaking { speak, .. })) => {
-                *self = Self { floor: Some(*speak), ..Self::default() };
-            }
-            AudioEvent::Effect(Effect::Speech(SpeechCmd::Speak { speak, clauses, .. }))
-                if self.floor == Some(*speak) =>
-            {
-                self.clauses.extend(clauses.iter().map(|text| Clause {
-                    text: text.clone(),
-                    samples: None,
-                    handed: 0,
-                }));
-            }
-            AudioEvent::Input(Input::Voice(VoiceEvent::ClauseReady {
-                speak,
-                clause,
-                samples,
-                ..
-            })) if self.floor == Some(*speak) => {
-                if let Some(entry) = self.clauses.get_mut(usize::from(*clause)) {
-                    entry.samples = Some(*samples);
-                }
-            }
-            AudioEvent::Callback(handed) => {
-                for part in handed.iter().filter(|part| self.floor == Some(part.speak)) {
-                    if let Some(entry) = self.clauses.get_mut(usize::from(part.clause)) {
-                        entry.handed = entry.handed.saturating_add(part.samples);
-                    }
-                }
-            }
-            AudioEvent::Effect(Effect::Emit(BusEvent::SpeakingStopped {
-                speak,
-                heard_chars,
-                interrupted,
-                ..
-            })) if self.floor == Some(*speak) => {
-                let heard = self.heard();
-                *self = Self::default();
-                if *interrupted {
-                    let count = heard.chars().count();
-                    if usize::try_from(*heard_chars).ok() != Some(count) {
-                        return Self::fail(format!(
-                            "{speak} stopped with {heard_chars} characters heard, and the \
-                             samples handed to the device carry {count}"
-                        ));
-                    }
-                    self.owed = Some(heard).filter(|heard| !heard.is_empty());
-                }
-            }
-            AudioEvent::Effect(Effect::Brain(BrainCmd::Turn { message, .. })) => {
-                let told = told_heard(message);
-                let owed = self.owed.take();
-                if told != owed.as_deref() {
-                    return Self::fail(format!(
-                        "the brain was told the user heard {told:?}, and the samples handed to \
-                         the device carry {owed:?}"
-                    ));
-                }
-            }
-            AudioEvent::Input(_) | AudioEvent::Effect(_) => {}
-        }
-        Ok(())
-    }
-
-    /// The text mapped from the samples handed so far: the clauses before the one playing in
-    /// full, then the playing clause's characters in proportion to its samples.
-    fn heard(&self) -> String {
-        let playing = self.clauses.iter().rposition(|clause| clause.handed > 0).unwrap_or(0);
-        let mut pieces: Vec<String> = Vec::new();
-        for (index, clause) in self.clauses.iter().enumerate() {
-            match index.cmp(&playing) {
-                Ordering::Less => pieces.push(clause.text.clone()),
-                Ordering::Equal => {
-                    let chars = clause.text.chars().count();
-                    let cut = in_proportion(chars, clause.handed, clause.samples);
-                    pieces.push(clause.text.chars().take(cut).collect());
-                }
-                Ordering::Greater => break,
-            }
-        }
-        join(&pieces)
-    }
-}
-
-/// The heard prefix a brain turn's message carries, if any.
-fn told_heard(message: &str) -> Option<&str> {
-    let start = message.find(HEARD_MARKER)?.saturating_add(HEARD_MARKER.len());
-    let line = message.get(start..)?.lines().next()?;
-    let end = line.rfind('"')?;
-    line.get(..end)
-}
-
-/// The characters of a clause of `chars` characters heard after `played` of its `total`
-/// samples, in proportion to time.
-fn in_proportion(chars: usize, played: u32, total: Option<u32>) -> usize {
-    let Some(total) = total.filter(|total| *total > 0) else { return 0 };
-    let chars = u64::try_from(chars).unwrap_or(u64::MAX);
-    let heard = chars.saturating_mul(u64::from(played.min(total))) / u64::from(total);
-    usize::try_from(heard).unwrap_or(usize::MAX)
-}
-
-/// The non-empty pieces, trimmed, joined with single spaces.
-fn join(pieces: &[String]) -> String {
-    let kept: Vec<&str> =
-        pieces.iter().map(|piece| piece.trim()).filter(|piece| !piece.is_empty()).collect();
-    kept.join(" ")
 }
 
 /// Invariant 9's addressing rule. Follow voice inputs independently of the core's gate.
