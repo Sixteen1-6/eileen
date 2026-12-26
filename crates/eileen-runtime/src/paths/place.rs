@@ -15,8 +15,9 @@
 //!   (`C:x`) is `Unknown`. The probe's `full_path` then applies `..`, `.` and trailing dots and
 //!   spaces, except to a `\\?\` or `\??\` path, which Windows takes as written.
 //! - **Shares first.** A UNC path in any spelling goes to `share`, which never contacts the
-//!   host: another machine's is `Elsewhere` and another share of this machine `Unknown`, both
-//!   unopened; an administrative drive share (`C$`) is placed as the local path it names.
+//!   host. One of another machine is classed by its name alone, `Elsewhere` but for a folder of
+//!   tier 3 there, and another share of this machine is `Unknown`, both unopened; an
+//!   administrative drive share (`C$`) is placed as the local path it names.
 //! - **Allow-list.** Anything but a drive or volume path is `Unknown` and never opened (a pipe,
 //!   `GLOBALROOT`, a device).
 //! - **One reading.** A spelling that `full_path` and the tool opening it could read as two
@@ -70,7 +71,9 @@ use eileen_contracts::ids::Personal;
 use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind};
 use serde_json::Value;
 
-use super::{Located, PathForm, PathScope, classify_new, separator};
+use super::{
+    Classified, Located, PathForm, PathScope, classify, classify_new, is_short_name, separator,
+};
 
 /// The most components of a final path the git-directory test walks.
 pub const MAX_DEPTH: usize = 64;
@@ -146,12 +149,20 @@ pub struct Placed {
     pub class: PathClass,
     /// A component of it is a git directory or pointer file.
     pub git_component: bool,
+    /// A name in it stands for settings from which a program may start by itself.
+    pub program_settings: bool,
     /// The name: its final path, or the furthest form reached before it became `Unknown` or
     /// `Elsewhere`.
     pub canonical: String,
 }
 
 impl Placed {
+    /// The name `canonical`, of the class `found`.
+    const fn new(found: Classified, canonical: String) -> Self {
+        let Classified { class, git_component, program_settings } = found;
+        Self { class, git_component, program_settings, canonical }
+    }
+
     /// The fact of the argument `arg` that this name gives, used as `access` says.
     pub(super) fn fact(self, arg: &str, access: PathAccess) -> PathFact {
         PathFact {
@@ -162,6 +173,7 @@ impl Placed {
             runs_code: false,
             opens_web: false,
             git_component: self.git_component,
+            program_settings: self.program_settings,
         }
     }
 }
@@ -267,19 +279,15 @@ pub(super) fn place_one(
     };
     let located = Located { written: &written, final_path: &final_path, under_git_dir };
     let classified = classify_new(located, found.missing.len(), at.scope, at.form);
-    all.push(Placed {
-        class: classified.class,
-        git_component: classified.git_component,
-        canonical: final_path.clone(),
-    });
+    all.push(Placed::new(classified, final_path.clone()));
     if follow && found.missing.is_empty() {
         other_names(&final_path, ask, all);
     }
 }
 
 /// The full path of `path`, a fully qualified one that is read one way, and where that leads. What
-/// may not be opened or cannot be settled has its name as the error: another machine's share is
-/// `Elsewhere`, and everything else `Unknown`.
+/// may not be opened or cannot be settled is the error, by its name: a path on another machine's
+/// share has the class of that name, and everything else is `Unknown`.
 pub(super) fn settle(path: String, ask: Ask<'_>) -> Result<(String, FinalPath), Placed> {
     let Ask { at, probe, deadline } = ask;
     let written = if is_verbatim(&path) {
@@ -292,10 +300,19 @@ pub(super) fn settle(path: String, ask: Ask<'_>) -> Result<(String, FinalPath), 
         Some((host, share, rest)) => match probe.share(host, share, deadline) {
             Ok(ShareKind::AdminDrive(drive)) => format!(r"{drive}:\{}", rest.replace('/', "\\")),
             Ok(ShareKind::NotThisMachine) => {
-                return Err(Placed {
-                    class: PathClass::Elsewhere,
-                    git_component: false,
-                    canonical: written,
+                let named =
+                    Located { written: &written, final_path: &written, under_git_dir: false };
+                let found = classify(named, at.scope, at.form);
+                let is_refused = matches!(
+                    found.class,
+                    PathClass::Credential | PathClass::BrowserProfile | PathClass::EileenData
+                );
+                // Nobody asks the other machine which name a short one stands for.
+                let may_be_another = written.split(['\\', '/']).any(is_short_name);
+                return Err(if may_be_another && !is_refused {
+                    unknown(&written)
+                } else {
+                    Placed::new(found, written)
                 });
             }
             Ok(ShareKind::OtherShare) | Err(_) => return Err(unknown(&written)),
@@ -347,7 +364,9 @@ fn other_names(final_path: &str, ask: Ask<'_>, all: &mut Vec<Placed>) {
 
 /// An `Unknown` name.
 pub(super) fn unknown(canonical: &str) -> Placed {
-    Placed { class: PathClass::Unknown, git_component: false, canonical: canonical.to_owned() }
+    let class = PathClass::Unknown;
+    let found = Classified { class, git_component: false, program_settings: false };
+    Placed::new(found, canonical.to_owned())
 }
 
 /// The text as written and, when it names a variable or starts with `~`, the text expanded;

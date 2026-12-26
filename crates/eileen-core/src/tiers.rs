@@ -183,8 +183,9 @@ pub enum Why {
     Unplaced,
     /// It writes, or may write, what git keeps for itself.
     GitInternals,
-    /// It writes, or may write, settings of the project's from which a program starts by itself
-    /// later: an agent's, an editor's, a shell's or those of a commit's hooks.
+    /// It writes, or may write, settings from which a program may start by itself later: those of
+    /// the project's for an agent, an editor, a shell or a commit's hooks, and outside the job's
+    /// folders the user's own and the system's.
     ProgramSettings,
     /// A git command that sets which configuration, repository or program git uses.
     GitSetting,
@@ -451,6 +452,9 @@ impl Found {
             self.at_least(Tier::Reversible);
             if fact.git_component {
                 self.because(Why::GitInternals, path);
+            }
+            if fact.program_settings {
+                self.because(Why::ProgramSettings, path);
             }
         }
         self.private_read |= reads && is_private(fact.class);

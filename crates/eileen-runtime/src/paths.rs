@@ -19,8 +19,10 @@
 //! another job's worktree's `.git` file is `EileenData`.
 //!
 //! A path whose final path lies inside the job's folders is `ProgramSettings` when it has a name
-//! from which programs start by themselves, such as `.vscode` or `.envrc`. `program_settings` has
-//! the list with its reasons and says which names of either string count.
+//! from which programs start by themselves, such as `.vscode` or `.envrc`. One that is `Elsewhere`
+//! keeps that class with such a name and sets the flag `program_settings`, and there more names
+//! count, such as `~/.config/nvim` and `/etc`. The module `program_settings` has both lists with
+//! their reasons and says which names of either string count.
 //!
 //! How a path matches a folder errs strict both ways. The classes that can give a lower tier
 //! than `Elsewhere` (the job's folders, its temporary folders, its git directories, the
@@ -140,6 +142,9 @@ pub struct Classified {
     /// A component is `.git` by section 2.12's rule; outside `GitInternals` a write takes at
     /// least tier 2, HUD only.
     pub git_component: bool,
+    /// A name in it stands for settings from which a program may start by itself: the class
+    /// `ProgramSettings`, or a path `Elsewhere`, where a write is HUD only for it.
+    pub program_settings: bool,
 }
 
 /// The class of `path` in `scope`, both written in `form`, decided on its final path.
@@ -162,6 +167,8 @@ pub(crate) fn classify_new(
         || at.root == Root::Other
         || linux_refuses(path, form)
         || scope.problem(form).is_some();
+    let written = Parsed::new(path.written, form);
+    let there = at.parts.len().saturating_sub(new);
     let class = if names_a_process(path, form) {
         PathClass::Credential
     } else {
@@ -169,8 +176,6 @@ pub(crate) fn classify_new(
             Some(class) => class,
             None if unclear => PathClass::Unknown,
             None => {
-                let written = Parsed::new(path.written, form);
-                let there = at.parts.len().saturating_sub(new);
                 let class = class_in(&at, there, &written, git_component, scope, form);
                 if !short_name_hides(&at, there, scope, form) {
                     class
@@ -182,7 +187,12 @@ pub(crate) fn classify_new(
             }
         }
     };
-    Classified { class, git_component }
+    // A write to what git keeps for itself is as strict already.
+    let program_settings = class == PathClass::ProgramSettings
+        || class == PathClass::Elsewhere
+            && !git_component
+            && settings_outside(&at, there, &written, scope, form);
+    Classified { class, git_component, program_settings }
 }
 
 /// Whether Linux's form refuses `path`: either string is off its allow-list, or lossy.
@@ -341,6 +351,32 @@ fn job_class(
     }
 }
 
+/// Whether a path outside the job's folders has a name from which programs start by themselves.
+/// Where the path as `written` goes through a link in one of the job's folders, that folder's own
+/// path counts for nothing, since it only says where the user has put the job. A path with dot
+/// components counts as it stands and with them applied: from a job in `~/.config/sway`,
+/// `../nvim/init.lua` is Neovim's file, wherever `~/.config/nvim` leads.
+fn settings_outside(
+    at: &Parsed,
+    there: usize,
+    written: &Parsed,
+    scope: &PathScope,
+    form: PathForm,
+) -> bool {
+    // Only Linux's form asks which parts exist, and there no path is on a share.
+    let last = at.with_share();
+    let has_one = |spelled: &Parsed, starts: &Parsed| {
+        // No path on a share is one in a job's folder, so nothing is counted from the share's name.
+        let job = depth(starts, &scope.job_folders, form).max(depth(starts, &scope.job_temp, form));
+        let from = job.unwrap_or_default();
+        program_settings::has_one_outside(&spelled.with_share(), from, &last, there, form)
+    };
+    // The first form has the dot components applied, and the last one ends before them.
+    let forms = written.forms();
+    forms.first().is_some_and(|applied| has_one(applied, applied))
+        || forms.last().is_some_and(|start| has_one(written, start))
+}
+
 /// The components of the deepest of `folders` that holds `at` by a strict match.
 fn depth(at: &Parsed, folders: &[String], form: PathForm) -> Option<usize> {
     folders
@@ -497,6 +533,16 @@ impl Parsed {
             .into_iter()
             .map(|parts| Self { root: self.root.clone(), parts, dotted: false, lossy: self.lossy })
             .collect()
+    }
+
+    /// The components, and before them the name of the share that they are on, which is a folder's
+    /// like any other: `\\nas\etc` is somebody's `/etc`.
+    fn with_share(&self) -> Vec<String> {
+        let share = match &self.root {
+            Root::Share { share, .. } => Some(share),
+            Root::Drive(_) | Root::Volume | Root::Unix | Root::Other => None,
+        };
+        share.into_iter().chain(&self.parts).cloned().collect()
     }
 
     /// Whether this path is `folder` or lies below it, matched `how`.

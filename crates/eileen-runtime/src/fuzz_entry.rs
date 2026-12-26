@@ -25,7 +25,7 @@ use crate::cli::incident;
 use crate::loopback::hooks::{self, HookEvent};
 use crate::loopback::http;
 use crate::paths::place::{Grounds, place};
-use crate::paths::{Located, PathForm, PathScope, classify, separator};
+use crate::paths::{Classified, Located, PathForm, PathScope, classify, separator};
 
 mod lines;
 
@@ -257,6 +257,9 @@ fn path_class(path: &str) -> Result<(), &'static str> {
     if share && strict.contains(&found.class) {
         return Err("a share took a class that matches drive paths only");
     }
+    if !share && !flags_settings(found, rest.split('\\')) {
+        return Err("settings that start programs were not flagged, or something else was");
+    }
     // A tail Windows drops or reads as a stream on the last name never lowers the class.
     let last = path.rsplit(['\\', '/']).next().unwrap_or_default();
     if path.len() > last.len() && !last.is_empty() && last != "." && last != ".." {
@@ -336,6 +339,11 @@ pub(crate) fn linux_class(path: &str) -> Result<(), &'static str> {
     if !held {
         return Err("a Linux path took a class that its folder or its name does not have");
     }
+    if !flags_settings(found, names.iter().copied()) {
+        return Err(
+            "settings that start programs were not flagged on Linux, or something else was",
+        );
+    }
     if absolute && (at(&path.replace('/', "//")) != found || at(&format!("{path}/")) != found) {
         return Err("a repeated or trailing slash changed a Linux path's class");
     }
@@ -364,6 +372,26 @@ const fn tier_three(class: PathClass) -> bool {
 /// Whether a component is one of the names on the list of settings that start programs.
 const fn starts_programs(name: &str) -> bool {
     name.eq_ignore_ascii_case(".vscode")
+}
+
+/// Whether the flag of `found` says of settings that start programs what its class and `names`, its
+/// components, say.
+fn flags_settings<'a>(found: Classified, mut names: impl Iterator<Item = &'a str>) -> bool {
+    match found.class {
+        PathClass::ProgramSettings => found.program_settings,
+        // What git keeps for itself has a flag of its own.
+        PathClass::Elsewhere if found.git_component => !found.program_settings,
+        PathClass::Elsewhere => found.program_settings || !names.any(starts_programs),
+        PathClass::JobFolder
+        | PathClass::JobTemp
+        | PathClass::GitInternals
+        | PathClass::SkillSnapshot
+        | PathClass::Toolchain
+        | PathClass::EileenData
+        | PathClass::Credential
+        | PathClass::BrowserProfile
+        | PathClass::Unknown => !found.program_settings,
+    }
 }
 
 /// The folders the class invariants test against: a job on a drive and on a share, a temporary
@@ -585,6 +613,7 @@ mod tests {
             ("class-git-dir-in-job", PathClass::GitInternals, false),
             ("class-settings", PathClass::ProgramSettings, false),
             ("class-settings-tree", PathClass::JobFolder, false),
+            ("class-settings-elsewhere", PathClass::Elsewhere, false),
         ];
         for (seed, class, git_component) in rows {
             let path = String::from_utf8(std::fs::read(folder.join(seed)).unwrap()).unwrap();
@@ -594,6 +623,8 @@ mod tests {
                 PathForm::Windows,
             );
             assert_eq!((found.class, found.git_component), (class, git_component), "{seed}");
+            let settings = matches!(seed, "class-settings" | "class-settings-elsewhere");
+            assert_eq!(found.program_settings, settings, "{seed}");
         }
     }
 
@@ -614,6 +645,7 @@ mod tests {
             ("linux-settings", PathClass::ProgramSettings, false),
             ("linux-settings-backslash", PathClass::JobFolder, false),
             ("linux-settings-short-name", PathClass::ProgramSettings, false),
+            ("linux-settings-elsewhere", PathClass::Elsewhere, false),
             ("linux-not-utf8", PathClass::Unknown, false),
             ("linux-proc-self-root", PathClass::Credential, false),
             ("linux-dev-fd", PathClass::Unknown, false),
@@ -625,6 +657,9 @@ mod tests {
             let located = Located { written: &path, final_path: &path, under_git_dir: false };
             let found = classify(located, &linux_scope(), PathForm::Linux);
             assert_eq!((found.class, found.git_component), (class, git_component), "{seed}");
+            let elsewhere = seed == "linux-settings-elsewhere";
+            let settings = elsewhere || class == PathClass::ProgramSettings;
+            assert_eq!(found.program_settings, settings, "{seed}");
         }
     }
 

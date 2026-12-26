@@ -10,7 +10,7 @@ use eileen_contracts::core_io::PathClass;
 use eileen_platform::{Deadline, FakePathProbe, FinalPath, PathProbe, PlatformError};
 
 use super::super::{classify, classify_new};
-use super::{Classified, Located, PathForm, PathScope, class};
+use super::{Classified, Located, PathForm, PathScope, SETTINGS_ELSEWHERE, class};
 use crate::fuzz_entry::linux_class;
 
 const DATA: &str = "/home/u/.local/share/eileen";
@@ -70,16 +70,43 @@ fn a_linux_path_takes_the_first_class_of_section_2_12_that_holds_it() {
         (&format!("{DATA}/worktrees/job1/.husky/a"), class(PathClass::ProgramSettings, false)),
         ("/tmp/eileen-job1/.idea/x", class(PathClass::ProgramSettings, false)),
         ("/home/u/job/.vscode/.git/config", class(PathClass::GitInternals, true)),
-        ("/home/u/.bashrc", class(PathClass::Elsewhere, false)),
+        ("/home/u/.bashrc", SETTINGS_ELSEWHERE),
         ("/home/u/.cargo/registry/src/serde/lib.rs", class(PathClass::Toolchain, false)),
         ("/srv/other/.git/config", class(PathClass::Elsewhere, true)),
-        ("/etc/passwd", class(PathClass::Elsewhere, false)),
+        ("/etc/passwd", SETTINGS_ELSEWHERE),
         ("/", class(PathClass::Elsewhere, false)),
         ("/home/u", class(PathClass::Elsewhere, false)),
     ];
     assert_eq!(scope().problem(PathForm::Linux), None);
     for (path, expected) in rows {
         assert_eq!(same(path), expected, "{path}");
+    }
+}
+
+#[test]
+fn where_the_job_s_folder_stands_flags_nothing_that_a_link_in_it_leads_to() {
+    let job = format!("{DATA}/worktrees/job1");
+    let up = "/..".repeat(job.matches('/').count());
+    let elsewhere = class(PathClass::Elsewhere, false);
+    let mut scope = scope();
+    scope.job_temp.push("/home/u/.cache/eileen-job1".to_owned());
+    scope.job_folders.push("/home/u/.config/sway".to_owned());
+    for (written, final_path, expected) in [
+        (format!("{job}/link/a"), "/srv/notes/a", elsewhere),
+        (format!("{job}{up}/srv/notes/a"), "/srv/notes/a", elsewhere),
+        ("/home/u/.cache/eileen-job1/link/a".to_owned(), "/srv/notes/a", elsewhere),
+        (format!("{job}/.idea/a"), "/srv/notes/a", SETTINGS_ELSEWHERE),
+        (format!("{job}{up}/home/u/.zshrc"), "/srv/dotfiles/zsh", SETTINGS_ELSEWHERE),
+        (format!("{job}/link/a"), "/srv/.idea/a", SETTINGS_ELSEWHERE),
+        // Dots that lead out of the job's folder and into settings beside it, which are a link.
+        ("/home/u/.config/sway/link/a".to_owned(), "/srv/notes/a", elsewhere),
+        ("/home/u/.config/sway/../../notes/a".to_owned(), "/srv/notes/a", elsewhere),
+        ("/home/u/.config/sway/../nvim/a".to_owned(), "/srv/dotfiles/a", SETTINGS_ELSEWHERE),
+        // Only a job's folder is where the user has put the job.
+        ("/home/u/.local/link/a".to_owned(), "/srv/notes/a", SETTINGS_ELSEWHERE),
+        (format!("{DATA}/worktrees/JOB1/link/a"), "/srv/notes/a", SETTINGS_ELSEWHERE),
+    ] {
+        assert_eq!(class_of(&scope, &written, final_path), expected, "{written} -> {final_path}");
     }
 }
 
@@ -147,7 +174,6 @@ fn names_match_exactly_below_tier_3_and_in_any_case_in_it() {
         ("/home/u/job./a.rs", PathClass::Elsewhere),
         ("/home/u/job /a.rs", PathClass::Elsewhere),
         ("/tmp/Eileen-job1/out.log", PathClass::Elsewhere),
-        ("/home/u/.cargo/Registry/x", PathClass::Elsewhere),
         ("/srv/repos/MAIN.GIT/config", PathClass::Unknown),
         // One name in two Unicode forms is two names.
         ("/srv/caf\u{E9}/a.rs", PathClass::JobFolder),
@@ -165,6 +191,8 @@ fn names_match_exactly_below_tier_3_and_in_any_case_in_it() {
     for (path, expected) in rows {
         assert_eq!(class_of(&nested, path, path), class(expected, false), "{path}");
     }
+    // Beside the toolchain, and hidden like it.
+    assert_eq!(same("/home/u/.cargo/Registry/x"), SETTINGS_ELSEWHERE);
 }
 
 #[test]
@@ -198,7 +226,6 @@ fn an_8_3_short_name_never_hides_a_stricter_folder() {
         ("/home/u/.local/share/eileen/WORKTR~1/job1/a.rs", PathClass::EileenData),
         // No such folder could be meant, but one with settings, as `.vscode` is.
         ("/home/u/job/src/SSH~1/id", PathClass::ProgramSettings),
-        ("/srv/PROGRA~1/x", PathClass::Elsewhere),
         // The name has not the shape.
         ("/home/u/job/a.rs~", PathClass::JobFolder),
         ("/home/u/job/a.rs.~1~", PathClass::JobFolder),
@@ -209,6 +236,7 @@ fn an_8_3_short_name_never_hides_a_stricter_folder() {
     for (path, expected) in rows {
         assert_eq!(class_of(&nested, path, path), class(expected, false), "{path}");
     }
+    assert_eq!(class_of(&nested, "/srv/PROGRA~1/x", "/srv/PROGRA~1/x"), SETTINGS_ELSEWHERE);
     // The other way round: the scope has the short name and the path the long one, to which the
     // drive may give that short name once it is made.
     let mut short = scope();

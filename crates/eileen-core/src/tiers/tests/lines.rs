@@ -224,8 +224,11 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("echo x > ~/.eileen/run/7/plugin/x.md", "3 Snapshot"),
             // What is not known may be about to write.
             ("jq . ~/.eileen/run/7/plugin/x.md", "2!* MayWrite UnknownCommand"),
-            ("jq . ~/.claude/settings.json", "2!* MayWrite Outside(Either) UnknownCommand"),
-            ("echo x > ~/.claude/settings.json", "3 VendorFolder Outside(Write)"),
+            (
+                "jq . ~/.claude/settings.json",
+                "2!* ProgramSettings MayWrite Outside(Either) UnknownCommand",
+            ),
+            ("echo x > ~/.claude/settings.json", "3! VendorFolder ProgramSettings Outside(Write)"),
             ("cat %NOPE%/x", "2!* Unplaced"),
         ],
     );
@@ -252,6 +255,10 @@ fn what_git_or_a_program_starts_from_is_read_freely_and_changed_by_hand() {
             ("cd ./.vscode && echo x > tasks.json", "2! ProgramSettings"),
             ("mkdir -p .vscode/x", "2! ProgramSettings"),
             ("cp a .vscode/tasks.json", "2!* ProgramSettings UnknownCommand"),
+            ("cat ~/.zshrc", "2* Outside(Read)"),
+            ("echo x > ~/.zshrc", "2! ProgramSettings Outside(Write)"),
+            ("cp a ~/.zshrc", "2!* ProgramSettings Outside(Either) UnknownCommand"),
+            ("cp a ~/notes", "2* Outside(Either) UnknownCommand"),
         ],
     );
 }
