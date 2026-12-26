@@ -1152,16 +1152,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   until the user allows this limit's window. Taken: one yes for each limit, until it resets. Better
   here: the question that was refused is kept and sent with the yes. clodfarm (matank001/clodfarm at
   2c839ec9, `governor.py`) starts no agent while the account draws on credits. Taken for the lookup
-  that begins ahead of time; jobs come next.
+  that begins ahead of time; jobs come next, below.
   Chosen where the plan leaves it open: what waited is not sent at the reset, which can be hours
-  later, when nobody waits for its answer any more. Talk without her name is greyed while questions
-  wait, as it may not be for her. A restart forgets the yes, so she asks again at the first question.
-  Not covered: a job still starts and goes on while credits pay (`wp1/jobs-ask-credits`, below). Media
   later, when nobody waits for its answer any more. A restart forgets the yes, so she asks again at
   the first question.
-  Not covered: a job still starts and goes on while credits pay (`wp1/jobs-ask-credits`, next). Media
-  is not paused for her question, and other sound does not turn the voice off, since nothing in the
-  core does that for any approval yet (section 2.5).
+  Not covered: media is not paused for her question, and other sound does not turn the voice off,
+  since nothing in the core does that for any approval yet (section 2.5).
   Tests: `eileen-core::tests::credits::*`, `eileen-sim::invariants::tests::credits::*` and
   `eileen-sim::it::world::questions_wait_for_a_yes_once_paid_credits_go_on`.
 - No job goes on to paid usage credits without the user's yes either (`wp1/jobs-ask-credits`, BUILD.md

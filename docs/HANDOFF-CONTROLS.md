@@ -43,7 +43,7 @@ A task can be held by one of three:
 | | Control | Eileen's own job | Another coding AI | A screen driver |
 |---|---|---|---|---|
 | 1 | Each action is checked before it happens | **Built** | Planned, for an AI that passes Eileen's own test of it. Any other works on a copy of your files | **No** |
-| 2 | Sending, deleting, pushing and spending wait for your okay | Planned. Until then they are refused, which is **built** | Planned. An AI that could do them unchecked is not started | **No** |
+| 2 | Sending, deleting, pushing and spending wait for your okay | **Built** for going on once Claude bills usage credits. The rest is planned, and refused until then, which is **built** too | Planned. An AI that could do them unchecked is not started | **No** |
 | 3 | Only the job's own files are in reach | **Built** | Planned: your files change only when you accept the result. What keeps it from writing elsewhere is still to be designed | **No.** It reaches whatever you can reach |
 | 4 | Credentials, payments and security settings are off limits | **Built**: credential files are refused, and no tool can sign in, pay or change a setting | Planned | **No.** Planned: Eileen never types a password or a key for it |
 | 5 | Text on a page or screen cannot start or approve anything | **Built** for starting, changing and cancelling a job, and for your yes to usage credits. Approving what a job does is not built | Planned | Planned in Eileen. In the driver, **no**: a page can mislead it |
@@ -137,6 +137,9 @@ maker. Reading the screen, clicking and typing take a second yes.
   (`eileen-core::tests::jobs::hooks_pass_only_file_tools_in_the_job_folder_and_never_allow`).
   Nothing Eileen can answer to the CLI's check says "allow"
   (`eileen-runtime::loopback::tests::the_guard_s_replies_are_the_recorded_shapes_and_never_allow`).
+  A job at work stops once Claude bills usage credits for it, and goes on with your yes or when your
+  plan's limit resets (`eileen-core::tests::job_credits::a_running_job_stops_at_once_and_goes_on_with_the_yes`).
+  The step that told Eileen is already billed.
 - **3.** `eileen-core::tests::jobs::hooks_pass_only_file_tools_in_the_job_folder_and_never_allow`.
   A path that could be read two ways counts as the stricter one
   (`eileen-runtime::paths::tests::a_doubtful_spelling_takes_the_stricter_class`). A job gets a new
