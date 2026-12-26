@@ -226,6 +226,10 @@ impl Core {
                 self.hud.lead(owner, rest);
             }
         }
+        if approval {
+            // "Go on" has her ask it whole, and listen for the answer.
+            self.turns.forget_rest();
+        }
         self.last_spoken =
             Some(LastSpoken { at: cx.now, words: content_words(&text), job: owner.job });
         let conversation = self.config.config.conversation;

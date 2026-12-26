@@ -4,16 +4,16 @@
 //! limit that runs out: until the user says yes, no question goes to the brain. A yes holds until
 //! that limit resets, and so does a no.
 //!
-//! A question for the brain meanwhile gets the reason and hers in its place (`brain`'s `credits`),
-//! and the yes sends the newest one. It is not sent by itself once the limit resets, since that can
-//! be hours later, when nobody waits for its answer any more.
+//! A question for the brain meanwhile gets the reason and hers in its place (`brain`'s `waiting`),
+//! and the yes sends the newest one. So does the reset, when it comes before her question is over:
+//! hours later nobody waits for that answer any more.
 //!
 //! Only the user says yes: with a click on the HUD, with the key, or aloud. Aloud it counts for
 //! [`ECHO_NS`] after her question has ended and as long as `approvals.voice_window_s` from there,
 //! by when the words began, and only when they are nothing but a yes or a no ([`yes_or_no`]). Typed
-//! words and `eileen say` never count, since a program can send them. A question that nobody
-//! answered leaves the HUD after `approvals.deadline_min` and nothing goes on for it. The next one
-//! for the brain brings it back.
+//! words and `eileen say` never count, since a program can send them. Her question leaves the HUD
+//! `approvals.deadline_min` after the user's last one that waits for the answer, and nothing goes on
+//! for it then. The next one for the brain brings it back.
 
 use eileen_contracts::bus::{
     ApprovalSource, BusEvent, HudOnlyReason, SpeakCause, TurnRoute, VoiceApproval,
@@ -21,7 +21,7 @@ use eileen_contracts::bus::{
 use eileen_contracts::core_io::{ApprovalRow, Effect, Record};
 use eileen_contracts::hud::HudApproval;
 use eileen_contracts::ids::{ApprovalId, MonoTime, TraceCtx, TurnId, WallTime};
-use eileen_contracts::jobs::{PlanUsage, Tier, TurnSource};
+use eileen_contracts::jobs::{PaidCredits, PlanUsage, Tier, TurnSource};
 
 use crate::addressee::words;
 use crate::clock::{LocalTime, spoken_end};
@@ -278,9 +278,21 @@ impl Core {
         self.config.config.routing.models.get(name).map_or(name, String::as_str)
     }
 
-    /// A core that goes on from a snapshot asks again: whether the user said yes is not in it, nor
-    /// which model a limit counted, so she takes it for the brain's. She waits with that until
-    /// somebody asks her something.
+    /// How much of the plan is used, for the snapshot. It has room for one limit, and no name of a
+    /// model, so it has one that the brain waits for or would wait for: the plan's own first.
+    pub(crate) fn plan_to_keep(&self) -> PlanUsage {
+        let brain = self.model_id(&self.config.config.routing.brain.model);
+        let limits = self.credits.limits.iter().filter(|limit| limit.counts(brain));
+        let limit = limits.min_by_key(|limit| limit.model.is_some());
+        let on_credits = limit.map(|limit| PaidCredits {
+            model_only: limit.model.is_some(),
+            resets_at: limit.resets_at,
+        });
+        PlanUsage { on_credits, ..self.plan_usage }
+    }
+
+    /// A core that goes on from a snapshot asks again: whether the user said yes is not in it. She
+    /// waits with that until somebody asks her something.
     pub(crate) fn resume_credits(&mut self, cx: &Cx<'_>) {
         let brain = self.config.config.routing.brain.model.clone();
         self.credit(self.plan_usage, &brain, cx.at);
@@ -315,18 +327,20 @@ impl Core {
 
     /// Before every step: a limit has reset, or nobody answered in time.
     pub(crate) fn credits_due(&mut self, cx: &mut Cx<'_>) {
-        self.credits.limits.retain(|limit| limit.until > cx.at);
-        let waits = self.brain_waits();
-        self.credits.news &= waits;
-        let Some(open) = &self.credits.open else { return };
-        if !waits {
-            self.close_question(cx, None, None);
-        } else if open.deadline <= cx.at {
+        let open = self.credits.open.as_ref().map(|open| open.deadline);
+        // One that ends with its limit is not out of time.
+        if let Some(deadline) = open.filter(|deadline| *deadline <= cx.at)
+            && self.brain_limit().is_some_and(|limit| limit.until > deadline)
+        {
             self.close_question(cx, Some(false), Some(ApprovalSource::Deadline));
-        } else {
-            return;
+            self.forget_waiting();
         }
-        self.brain.forget_waiting();
+        self.credits.limits.retain(|limit| limit.until > cx.at);
+        if !self.brain_waits() {
+            self.credits.news = false;
+            self.close_question(cx, None, None);
+            self.send_after_reset(cx);
+        }
     }
 
     /// After every step: asks once the answer that told her of the limit is over, at the next pause,
@@ -360,9 +374,7 @@ impl Core {
             return;
         }
         let Some(summary) = self.credits_question(cx.at) else { return };
-        let Some(until) = self.brain_limit().map(|limit| limit.until) else { return };
-        let wait_us = i64::from(self.config.config.approvals.deadline_min) * 60_000_000;
-        let deadline = until.min(WallTime(cx.at.0.saturating_add(wait_us)));
+        let Some(deadline) = self.question_deadline(cx.at) else { return };
         let id = ApprovalId::from_parts(cx.mint(), cx.random());
         let open = Question { id, asked: cx.at, deadline, summary, voice: None };
         cx.emit(
@@ -379,6 +391,24 @@ impl Core {
         persist(cx, &open, None, None, None);
         self.credits.open = Some(open);
         self.wait_for_deadline(cx, deadline);
+    }
+
+    /// Until when a question can be answered that is asked now.
+    fn question_deadline(&self, now: WallTime) -> Option<WallTime> {
+        let wait_us = i64::from(self.config.config.approvals.deadline_min) * 60_000_000;
+        Some(self.brain_limit()?.until.min(WallTime(now.0.saturating_add(wait_us))))
+    }
+
+    /// The user asked something that waits for the answer to the open question, which is no older
+    /// than that.
+    pub(crate) fn renew_question(&mut self, cx: &mut Cx<'_>) {
+        let deadline = self.question_deadline(cx.at);
+        if let Some(open) = &mut self.credits.open
+            && let Some(deadline) = deadline.filter(|deadline| *deadline != open.deadline)
+        {
+            open.deadline = deadline;
+            self.wait_for_deadline(cx, deadline);
+        }
     }
 
     /// The timer of the open question. A computer that slept is late for it, and the first step
@@ -436,6 +466,23 @@ impl Core {
         }
     }
 
+    /// The user says "go on" in `turn`, which is no answer now, with nothing else to go on with.
+    pub(crate) fn ask_again_aloud(&mut self, cx: &mut Cx<'_>, turn: TurnId, during_call: bool) {
+        let Some(open) = &self.credits.open else { return };
+        if during_call || self.turns.speaking().is_some() || self.brain.is_asked() {
+            return;
+        }
+        let words = if open.voice.is_some() {
+            Some(AGAIN.to_owned())
+        } else {
+            self.credits.that_answer = false;
+            self.credits_question(cx.at)
+        };
+        if let Some(words) = words {
+            self.asks(cx, Owner::turn(turn), &words);
+        }
+    }
+
     fn asks(&mut self, cx: &mut Cx<'_>, owner: Owner, words: &str) {
         if let Some(open) = &mut self.credits.open {
             open.voice = None;
@@ -444,14 +491,20 @@ impl Core {
     }
 
     /// `turn` is for the brain and waits: she says why, and asks. Not again in full when it was only
-    /// an `answer` that does not count. What was asked in a call is answered on the HUD alone.
-    pub(crate) fn why_it_waits(&mut self, cx: &mut Cx<'_>, turn: TurnId, call: bool, answer: bool) {
+    /// an `answer` that does not count. `quietly`, as in a call, that is on the HUD alone.
+    pub(crate) fn why_it_waits(
+        &mut self,
+        cx: &mut Cx<'_>,
+        turn: TurnId,
+        quietly: bool,
+        answer: bool,
+    ) {
         self.credits.news = false;
         self.credits.that_answer = false;
         let Some(words) = self.credits_question(cx.at) else { return };
         self.open_question(cx);
         let words = if answer { AGAIN } else { words.as_str() };
-        if call {
+        if quietly {
             self.hud.show(Owner::turn(turn), words);
         } else {
             self.announcements.ask(false);
@@ -551,7 +604,7 @@ impl Core {
             let brain = self.model_id(&self.config.config.routing.brain.model).to_owned();
             self.credits.allow(&brain);
         } else {
-            self.brain.forget_waiting();
+            self.forget_waiting();
         }
     }
 
