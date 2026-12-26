@@ -1003,6 +1003,15 @@ has to allow Accessibility.
   close it, and unlike a film in a small window it has the level of the others.
 - **Without the permission** there is an answer that tells the user where to give it, and nothing
   makes macOS ask for it. Which window is in front is known all the same.
+- **With the permission for some apps alone.** From macOS 27.3 on the user can
+  [choose the apps](https://developer.apple.com/documentation/macos-release-notes/macos-27_3-release-notes)
+  that a program may control. It then counts as allowed, and each question to any other app fails at
+  once. The windows of such an app stay listed, without titles, and whoever wants to change one hears
+  which setting is in the way. While it is in front nobody knows whether it is in full-screen mode, so
+  nobody but the user changes anything. No Mac of GitHub's has that macOS yet, so this is not tried on
+  a screen. Rectangle
+  ([the apps it may move](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/AccessibilityAuthorization/AppControlAccess.swift#L5-L42),
+  MIT) asks macOS about the app in front before each change, and shows a question of its own.
 - **Not read yet.** The address of a browser's page and what is in a window.
 - **Read** in code: cua
   ([an app's list with the window in use beside it](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L1370-L1420),
