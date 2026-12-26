@@ -226,6 +226,18 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("jq . ~/.eileen/run/7/plugin/x.md", "2!* MayWrite UnknownCommand"),
             ("jq . ~/.claude/settings.json", "2!* MayWrite Outside(Either) UnknownCommand"),
             ("echo x > ~/.claude/settings.json", "3 VendorFolder Outside(Write)"),
+            ("cat %NOPE%/x", "2!* Unplaced"),
+        ],
+    );
+    let verdict = line(CLEAN, "cat keys/id_rsa");
+    assert_eq!(about(&verdict), ["/home/u/.ssh/id_rsa"], "the final path, not the link's");
+}
+
+#[test]
+fn what_git_or_a_program_starts_from_is_read_freely_and_changed_by_hand() {
+    lines(
+        CLEAN,
+        &[
             ("cat .git/config", "0*"),
             ("cat hooks/pre-commit", "0*"),
             ("cd ./.git && ls", "0*"),
@@ -233,11 +245,15 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("echo x > hooks/pre-commit", "2! GitInternals"),
             ("cd ./.git && echo x > config", "2!* GitInternals"),
             ("cp a .git/config", "2!* GitInternals UnknownCommand"),
-            ("cat %NOPE%/x", "2!* Unplaced"),
+            ("cat .vscode/tasks.json", "0"),
+            ("cd ./.vscode && ls", "0"),
+            ("git add .vscode/tasks.json", "1"),
+            ("echo x > .vscode/tasks.json", "2! ProgramSettings"),
+            ("cd ./.vscode && echo x > tasks.json", "2! ProgramSettings"),
+            ("mkdir -p .vscode/x", "2! ProgramSettings"),
+            ("cp a .vscode/tasks.json", "2!* ProgramSettings UnknownCommand"),
         ],
     );
-    let verdict = line(CLEAN, "cat keys/id_rsa");
-    assert_eq!(about(&verdict), ["/home/u/.ssh/id_rsa"], "the final path, not the link's");
 }
 
 #[test]
@@ -287,9 +303,9 @@ fn git_is_judged_by_the_repository_it_finds() {
     assert_eq!(show(&line(TAINTED, nested)), "2 OtherRepository");
     assert_eq!(about(&line(TAINTED, nested)), ["/job/nested/.git"]);
 
-    let with = |text: &str, repositories: &[GitFact]| {
+    let within = |folder: &str, text: &str, repositories: &[GitFact]| {
         let line = shell::bash(text).expect("plain");
-        let mark = |mark: &shell::Mark| placed(&mark.name, "/job", PathAccess::Read);
+        let mark = |mark: &shell::Mark| placed(&mark.name, folder, PathAccess::Read);
         let paths: Vec<_> = line.marks().iter().map(mark).collect();
         judge(CLEAN, "Bash", &json!({ "command": text }), &paths, repositories)
     };
@@ -301,6 +317,11 @@ fn git_is_judged_by_the_repository_it_finds() {
         has_hooks: false,
         names_programs: false,
     };
+    let with = |text: &str, repositories: &[GitFact]| within("/job", text, repositories);
+    // A folder with settings may be the job's own, and so is the repository in it.
+    let its_own = Personal::new("/job/.vscode/.git".to_owned());
+    let its_own = GitFact { git_dir: its_own, job_repo: false, ..its(0, 0) };
+    assert_eq!(show(&within("/job/.vscode", "git log -1", &[its_own])), "0");
     // One around the job's folder that is not its own holds files that are not the job's.
     let around =
         GitFact { git_dir: Personal::new("/.git".to_owned()), job_repo: false, ..its(0, 0) };
