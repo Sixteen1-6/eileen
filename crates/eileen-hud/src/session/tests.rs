@@ -8,22 +8,25 @@ use eileen_contracts::hud::{
     HudLease, HudPanel, HudState, Indicators, MicState, MuteMark, RoutePanel,
 };
 use eileen_contracts::ids::{
-    ApprovalId, JobId, Personal, RouteProposalId, TurnId, Untrusted, WallTime,
+    ApprovalId, CallId, JobId, Personal, RouteProposalId, TurnId, Untrusted, WallTime,
 };
 use eileen_contracts::jobs::Tier;
 use eileen_contracts::learn::RouteKind;
 use eileen_contracts::record::BlobRef;
 use serde_json::json;
 
-use super::{Click, Control, MIN_SETTLE, means_the_same, settles_in};
+use super::{Click, Control, Does, MIN_SETTLE, means_the_same, settles_in};
 use crate::draw::{Frame, Item, Rect};
 use crate::layout::{Screen, Standing, layout};
+use crate::pages::Pages;
 use crate::protocol::samples::every_input;
 use crate::protocol::{LineError, MAX_LINE_BYTES, decode_input, encode_state};
 use crate::text::FixedWidth;
 
+mod bypass;
 mod every_order;
 mod mic;
+mod pages;
 mod panels;
 
 /// Every test's session, whose texts the stand-in for an engine measures.
@@ -167,6 +170,17 @@ fn not_for_eileen(words: &str) -> HudState {
     HudState { heard: Some(heard), ..state() }
 }
 
+/// The strip offers Back from the window that `show` brought forward.
+fn shown(show: CallId) -> HudState {
+    HudState { indicators: Indicators { go_back: Some(show), ..Indicators::default() }, ..state() }
+}
+
+/// The strip offers to save the last request as a test.
+fn savable(turn: TurnId) -> HudState {
+    let indicators = Indicators { save_test: Some(turn), ..Indicators::default() };
+    HudState { indicators, ..state() }
+}
+
 fn first_run(ticked: bool) -> HudState {
     let choices = vec![FirstRunChoice::Tour, FirstRunChoice::Skip, FirstRunChoice::Surprise];
     let view =
@@ -183,7 +197,7 @@ fn showing(state: &HudState) -> Session {
 
 /// The core sends `state` at `ms`, and nothing is drawn yet.
 fn say(session: &mut Session, state: &HudState, ms: u32) {
-    session.state_line(&encode_state(state).unwrap(), at(ms)).unwrap();
+    session.state_line(&encode_state(state).unwrap(), up(ms), at(ms)).unwrap();
 }
 
 /// The windows draw what there is to draw, and the user sees it from `ms` on.
@@ -220,14 +234,14 @@ fn find(session: &Session, input: &HudInput) -> (i32, i32) {
 
 /// A physical click at `ms`: what it sent, or `None` when it did not count.
 fn click(session: &mut Session, (x, y): (i32, i32), ms: u32) -> Option<HudInput> {
-    match session.click(x, y, true, up(ms)) {
+    match session.click(x, y, true, up(ms), at(0)) {
         Click::Send(line) => {
             let line = decode_input(&line).unwrap();
             assert!(line.physical, "a physical click is sent as one");
             Some(line.input)
         }
         Click::Held => None,
-        other @ (Click::Nothing | Click::Refused(_)) => panic!("{other:?}"),
+        other @ (Click::Turned | Click::Nothing | Click::Refused(_)) => panic!("{other:?}"),
     }
 }
 
@@ -257,16 +271,19 @@ fn how_long_every_input_waits_and_whether_it_counts_while_out_of_date() {
 #[test]
 fn a_line_the_hud_cannot_read_leaves_the_last_state_marked_out_of_date() {
     let mut session = Session::new(DESKTOP, MIN_SETTLE, FixedWidth);
-    assert_eq!(session.state_line(b"  \n", at(0)), Err(LineError::Blank));
+    assert_eq!(session.state_line(b"  \n", up(0), at(0)), Err(LineError::Blank));
     assert_eq!(undrawn(&session), None, "nothing to draw before the core sends a state");
 
     let open = HudState { approvals: asking(&[email()]).approvals, ..muted() };
     show(&mut session, &open, 0);
     let good = frame(&session).clone();
-    assert_eq!(good, layout(&open, Standing::Latest, &DESKTOP, at(0), &FixedWidth));
+    assert_eq!(
+        good,
+        layout(&open, Standing::Latest, &DESKTOP, at(0), &FixedWidth, Pages::default())
+    );
     assert!(words(&good).contains(&"Muted"));
 
-    let refused = session.state_line(b"{\"v\":2}", at(100));
+    let refused = session.state_line(b"{\"v\":2}", up(100), at(100));
     assert_eq!(refused, Err(LineError::Version { found: 2 }));
     draws(&mut session, 100);
     let stale = words(frame(&session));
@@ -282,6 +299,7 @@ fn a_line_the_hud_cannot_read_leaves_the_last_state_marked_out_of_date() {
 fn while_out_of_date_only_a_click_that_names_all_it_acts_on_counts() {
     let skill = || "open-report".parse().unwrap();
     let turn = TurnId::from_parts(1, 1);
+    let call = CallId::from_parts(1, 1);
     let words = "coffee before the meeting";
     for (shows, input, names_all) in [
         (asking(&[email()]), HudInput::Approve(email()), true),
@@ -298,10 +316,12 @@ fn while_out_of_date_only_a_click_that_names_all_it_acts_on_counts() {
         (error(1, "Open Resolve"), HudInput::Fix { error: 1 }, false),
         (server("com.example"), HudInput::AcceptRoute { proposal: route_id() }, false),
         (took_over(1), HudInput::ContinueDesktopJobs, false),
+        (savable(turn), HudInput::SaveScenario { turn }, true),
+        (shown(call), HudInput::Back { show: call }, true),
     ] {
         for drawn in [false, true] {
             let mut session = showing(&shows);
-            session.state_line(b"{", at(900)).unwrap_err();
+            session.state_line(b"{", up(900), at(900)).unwrap_err();
             if drawn {
                 draws(&mut session, 900);
             }
@@ -322,13 +342,15 @@ fn a_click_sends_what_it_hits_with_its_physical_flag() {
     let mut session = showing(&asking(&[email()]));
     let (x, y) = find(&session, &HudInput::Deny(email()));
     for (physical, ms) in [(true, 1_000), (false, 2_000)] {
-        let Click::Send(line) = session.click(x, y, physical, up(ms)) else { panic!("not sent") };
+        let Click::Send(line) = session.click(x, y, physical, up(ms), at(0)) else {
+            panic!("not sent")
+        };
         let line = decode_input(&line).unwrap();
         assert_eq!((line.input, line.physical), (HudInput::Deny(email()), physical));
     }
-    assert_eq!(session.click(0, 0, true, up(3_000)), Click::Nothing, "no control there");
+    assert_eq!(session.click(0, 0, true, up(3_000), at(0)), Click::Nothing, "no control there");
     let mut silent = Session::new(DESKTOP, MIN_SETTLE, FixedWidth);
-    assert_eq!(silent.click(x, y, true, up(3_000)), Click::Nothing, "no state yet");
+    assert_eq!(silent.click(x, y, true, up(3_000), at(0)), Click::Nothing, "no state yet");
 }
 
 #[test]
@@ -363,7 +385,7 @@ fn a_program_s_clicks_wait_for_each_other_and_never_hold_back_the_user_s() {
     let allow = find(&session, &HudInput::Approve(email()));
     let mic = find(&session, &UNMUTE);
     let counts = |session: &mut Session, (x, y): (i32, i32), ms: u32| {
-        matches!(session.click(x, y, false, up(ms)), Click::Send(_))
+        matches!(session.click(x, y, false, up(ms), at(0)), Click::Send(_))
     };
     assert!(counts(&mut session, allow, 1_600));
     assert!(!counts(&mut session, allow, 1_900), "300 ms after the last");
@@ -379,7 +401,7 @@ fn a_click_is_judged_by_what_was_on_screen_when_the_button_went_down() {
     let mut session = showing(&state());
     say(&mut session, &asking(&[email()]), 5_000);
     let (x, y) = find(&session, &HudInput::Approve(email()));
-    assert_eq!(session.click(x, y, true, up(5_600)), Click::Nothing, "not drawn yet");
+    assert_eq!(session.click(x, y, true, up(5_600), at(0)), Click::Nothing, "not drawn yet");
     draws(&mut session, 6_000);
     assert_eq!(click(&mut session, (x, y), 5_990), None, "the button went down on the desktop");
     assert_eq!(click(&mut session, (x, y), 6_499), None, "499 ms on screen");
@@ -405,7 +427,7 @@ fn a_click_told_of_late_does_not_shorten_the_wait_after_a_later_one() {
         let mut session = showing(&asking(&[email()]));
         let (x, y) = find(&session, &HudInput::Approve(email()));
         for (ms, counts) in [(2_000, true), (1_000, false), (2_400, false), (2_900, true)] {
-            let sent = matches!(session.click(x, y, physical, up(ms)), Click::Send(_));
+            let sent = matches!(session.click(x, y, physical, up(ms), at(0)), Click::Send(_));
             assert_eq!(sent, counts, "at {ms} ms, physical: {physical}");
         }
     }
@@ -448,10 +470,10 @@ fn a_frame_is_offered_until_it_is_drawn_and_again_only_when_it_changes() {
     assert!(undrawn(&session).unwrap().strip.bounds.x >= 1920, "another monitor");
     draws(&mut session, 1_100);
 
-    session.hide(true);
-    session.tick(at(5_000));
+    session.hide(true, at(5_000));
+    session.tick(at(6_000));
     assert_eq!(undrawn(&session), None, "nothing to draw while hidden");
-    session.hide(false);
+    session.hide(false, at(7_000));
     assert!(undrawn(&session).is_some());
 }
 
@@ -489,15 +511,15 @@ fn a_countdown_does_not_hold_a_button_back_and_a_move_does() {
 }
 
 #[test]
-fn a_question_comes_back_as_a_new_one_after_the_windows_were_hidden() {
+fn a_question_comes_back_as_a_new_one_after_the_hud_was_hidden() {
     let mut session = showing(&asking(&[email()]));
     let (x, y) = find(&session, &HudInput::Approve(email()));
-    session.hide(false);
-    assert_eq!(undrawn(&session), None, "they were not hidden");
+    session.hide(false, at(0));
+    assert_eq!(undrawn(&session), None, "it was not hidden");
     assert_eq!(click(&mut session, (x, y), 1_000), Some(HudInput::Approve(email())));
-    session.hide(true);
-    assert_eq!(session.click(x, y, true, up(5_000)), Click::Nothing);
-    session.hide(false);
+    session.hide(true, at(4_000));
+    assert_eq!(session.click(x, y, true, up(5_000), at(0)), Click::Nothing);
+    session.hide(false, at(8_000));
     draws(&mut session, 9_000);
     assert_eq!(click(&mut session, (x, y), 9_300), None);
     assert_eq!(click(&mut session, (x, y), 9_900), Some(HudInput::Approve(email())));
@@ -544,7 +566,7 @@ fn a_click_meant_for_what_a_control_said_before_does_not_count() {
     let accept = || HudInput::AcceptRoute { proposal: route_id() };
     let first = HudInput::Answer { id: 1, option: 0 };
     let send = asks("Send the email to Sam", Tier::Consequential);
-    for (input, seen, now) in [
+    for (input, seen, now) in vec![
         (
             HudInput::Approve(email()),
             send.clone(),
@@ -592,13 +614,13 @@ fn a_click_meant_for_what_a_control_said_before_does_not_count() {
 
 #[test]
 fn a_change_the_user_could_not_see_makes_a_control_new_all_the_same() {
-    // The draft's held line is the same, and the part that changed is cut from the panel.
+    // The draft's held line is the same, and what changed is on its last page.
     let long = |last: &str| draft(&format!("Open it\n{}{last}", "and wait\n".repeat(300)), &[1]);
     let input = HudInput::ApproveSkillLine { skill: "open-report".parse().unwrap(), line: 1 };
     let mut session = showing(&long("then close it"));
     let seen = frame(&session).clone();
     let button = find(&session, &input);
-    say(&mut session, &long("then send it"), 1_000);
+    say(&mut session, &long("then start it"), 1_000);
     assert_eq!(frame(&session), &seen, "it looks the same");
     assert!(undrawn(&session).is_some(), "it is drawn again all the same");
     draws(&mut session, 1_000);
@@ -627,12 +649,65 @@ fn a_double_click_on_a_setting_changes_one() {
             assert_eq!(click(&mut session, (x, y), 1_000), Some(input.clone()));
             show(&mut session, &changed, 1_050);
             // The panel moves and changes size with the HUD, so another choice can be there now.
-            let second = session.click(x, y, true, up(1_200));
+            let second = session.click(x, y, true, up(1_200), at(0));
             assert!(matches!(second, Click::Held | Click::Nothing), "{input:?}, then {second:?}");
             others += usize::from(second == Click::Held);
         }
     }
     assert!(others > 0, "a control comes under the pointer after a click on another");
+}
+
+#[test]
+fn save_a_test_names_the_request_aimed_at_and_a_double_click_saves_once() {
+    let [first, second] = [1, 2].map(|turn| TurnId::from_parts(turn, 0));
+    let save = |turn| HudInput::SaveScenario { turn };
+    let mut session = showing(&savable(first));
+    let button = find(&session, &save(first));
+    assert_eq!(click(&mut session, button, 1_000), Some(save(first)));
+    assert_eq!(click(&mut session, button, 1_200), None, "the second click of a double click");
+
+    say(&mut session, &savable(second), 5_000);
+    assert_eq!(click(&mut session, button, 5_010), Some(save(first)), "the one still on screen");
+    draws(&mut session, 5_020);
+    assert_eq!(find(&session, &save(second)), button, "the button stays where it was");
+    assert_eq!(click(&mut session, button, 5_519), None, "aimed while it still meant the first");
+    assert_eq!(click(&mut session, button, 6_100), Some(save(second)));
+}
+
+#[test]
+fn a_click_on_back_never_takes_back_a_later_show() {
+    let [first, second] = [1, 2].map(|call| CallId::from_parts(call, 0));
+    let back = |show| HudInput::Back { show };
+    let mut session = showing(&shown(first));
+    let button = find(&session, &back(first));
+    // The user moves to another window, and then Eileen brings a second one forward.
+    say(&mut session, &state(), 5_000);
+    say(&mut session, &shown(second), 5_010);
+    assert_eq!(click(&mut session, button, 5_015), Some(back(first)), "the one still on screen");
+    draws(&mut session, 5_020);
+    assert_eq!(find(&session, &back(second)), button, "in the same place");
+    assert_eq!(click(&mut session, button, 5_519), None, "aimed at the first");
+    assert_eq!(click(&mut session, button, 6_100), Some(back(second)));
+}
+
+#[test]
+fn a_double_click_on_an_answer_does_not_go_back() {
+    let back = HudInput::Back { show: CallId::from_parts(1, 0) };
+    for answer in [HudInput::Approve(email()), HudInput::Deny(email())] {
+        // In a bottom corner Back comes down to where the question had its buttons.
+        let [asks, answered] = [asking(&[email()]), state()].map(|mut state| {
+            state.layout.corner = Corner::BottomRight;
+            state.indicators.go_back = Some(CallId::from_parts(1, 0));
+            state
+        });
+        let mut session = showing(&asks);
+        let place = find(&session, &answer);
+        assert_eq!(click(&mut session, place, 1_000), Some(answer));
+        show(&mut session, &answered, 1_050);
+        assert_eq!(click(&mut session, place, 1_200), None);
+        let later = click(&mut session, place, 1_800);
+        assert_eq!(later.as_ref(), Some(&back), "it is there now");
+    }
 }
 
 #[test]
@@ -652,8 +727,9 @@ fn an_input_too_long_for_one_line_is_refused_not_sent() {
     let path = Personal::new("C:\\".to_owned() + &"a".repeat(MAX_LINE_BYTES));
     let rect = Rect { x: 10, y: 10, w: 10, h: 10 };
     let input = HudInput::DropFile { path };
-    session.controls.push(Control { rect, input, since: up(0), still: true });
-    let refused = session.click(12, 12, true, up(1_000));
+    let does = Does::Send(input);
+    session.controls.push(Control { rect, does, since: up(0), still: true });
+    let refused = session.click(12, 12, true, up(1_000), at(0));
     assert!(matches!(refused, Click::Refused(LineError::TooLong { .. })), "{refused:?}");
 }
 

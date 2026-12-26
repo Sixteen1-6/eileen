@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 
 use eileen_contracts::hud::{FirstRunChoice, HudInput};
-use eileen_contracts::ids::{ApprovalId, JobId, Personal, RouteProposalId, SkillId, TurnId};
+use eileen_contracts::ids::{
+    ApprovalId, CallId, JobId, Personal, RouteProposalId, SkillId, TurnId,
+};
 use eileen_contracts::schema::catalogue;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -27,7 +29,7 @@ pub(crate) fn every_input() -> Vec<HudInput> {
         HudInput::CancelJob(job),
         HudInput::PauseDesktopJobs,
         HudInput::ContinueDesktopJobs,
-        HudInput::SaveScenario,
+        HudInput::SaveScenario { turn: TurnId::from_parts(7, 3) },
         HudInput::DismissPanel,
         HudInput::ApproveSkillLine { skill: skill.clone(), line: 3 },
         HudInput::ApproveDraft { skill },
@@ -50,7 +52,10 @@ pub(crate) fn every_input() -> Vec<HudInput> {
         first_run(FirstRunChoice::Surprise),
         HudInput::StartAnyway(job),
         HudInput::Fix { error: 2 },
-        HudInput::Back,
+        HudInput::Back { show: CallId::from_parts(8, 5) },
+        HudInput::EndBypass,
+        HudInput::ShowBypassed,
+        HudInput::Pages { back: true, next: false },
         HudInput::DropFile { path: Personal::new(r"C:\Users\me\clip.wav".to_owned()) },
     ]
 }

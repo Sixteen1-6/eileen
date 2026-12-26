@@ -1,6 +1,6 @@
 # The pull request lane of BUILD.md section 4.6. `all-green` is the one required check from this
 # workflow: it fails unless every blocking job succeeded or was skipped. Jobs whose inputs do not
-# exist yet are absent; later work packages add them (scenarios, claude-plugin, mutants-diff).
+# exist yet are absent; later work packages add them (scenarios, claude-plugin).
 name: CI
 
 on:
@@ -12,9 +12,12 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request ends the run of the one before. On `main` a run goes on to its end, and
+# only the newest of those that wait stays: the merge queue has tested most of these commits just
+# before, and the newest saves the caches for all of them.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_INCREMENTAL: 0
@@ -199,6 +202,11 @@ jobs:
             echo "::error::Remove the pending snapshot files listed above: move a .snap.new over its .snap, or write a .pending-snap's new value into its inline literal (AGENTS.md, Testing)."
             exit 1
           fi
+      - name: Repository checks (cargo xtask lint-repo)
+        # The fast checks of BUILD.md section 4b.3. The problems main had when this step joined are
+        # listed in xtask/tidy/baseline.toml: a new one fails, and so does a listed one that is
+        # fixed, until its entry is removed (xtask test `hygiene_runs_the_repository_checks`).
+        run: cargo --locked xtask lint-repo
 
   logic-linux:
     name: logic-linux
@@ -639,7 +647,7 @@ jobs:
               continue
             fi
             while read -r id key; do
-              # A concurrent push to main may have deleted it first.
+              # GitHub may have evicted it since it was listed.
               if gh cache delete "$id"; then
                 echo "$shared: deleted $key"
               else

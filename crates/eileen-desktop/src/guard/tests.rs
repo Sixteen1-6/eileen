@@ -91,6 +91,34 @@ fn some_windows_take_no_input() {
 }
 
 #[test]
+fn an_app_is_the_one_that_the_user_named_when_it_reads_the_same() {
+    for (named, process) in [
+        ("Signal", "\u{200e}Signal.exe"),
+        ("\u{feff}Signal.exe ", "signal"),
+        ("Signal", "Sig\u{2060}nal"),
+        ("Signal\u{200b}", "Signal.exe"),
+        ("Signal", "S\u{ad}ig\u{200c}n\u{200d}a\u{180e}l\u{3164}.exe"),
+        ("Signal\u{fe0f}", "SIGNAL"),
+        ("Mail\u{a0}App", "mail app.exe"),
+        ("\u{fc}bersicht", "\u{dc}bersicht.exe"),
+    ] {
+        let guard = Guard::new(&[named.to_owned()]);
+        let window = window(1, 10, process);
+        assert!(guard.is_private(&window), "{named:?} {process:?}");
+        assert_eq!(guard.protects(&window), Some(Refusal::PrivateWindow));
+    }
+}
+
+#[test]
+fn an_app_whose_name_cannot_be_read_may_be_one_that_the_user_named() {
+    let unreadable = window(1, 10, "\u{200e}");
+    assert!(guard().is_private(&unreadable));
+    assert!(!Guard::new(&[]).is_private(&unreadable), "the user named none");
+    let tab = WindowInfo { is_private: true, ..window(1, 10, "chrome.exe") };
+    assert!(Guard::new(&[]).is_private(&tab));
+}
+
+#[test]
 fn only_the_cores_stop_reaches_claude_or_a_private_app_and_never_eileen() {
     let guard = guard();
     let stop = |window: &WindowInfo| guard.check(&event(window, Delivery::Stop));

@@ -1,8 +1,8 @@
 //! The minimal core through `Core::step`, with a scripted resolver: the gate, the fast path,
 //! one brain turn and mute. Barge-in is in `barge_in`, one job in `jobs`, many jobs in
 //! `steering`, `fan_out`, `router`, `apps` and `refusals`, who a cancel is recorded as in
-//! `cancels`, turns that may not be for Eileen in `ignored`, the speech process in `life`, and a
-//! mute press that names what it saw in `mute`.
+//! `cancels`, turns that may not be for Eileen in `ignored`, turns the brain ends with nothing said
+//! in `no_answer`, the speech process in `life`, and a mute press that names what it saw in `mute`.
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::connectors::{ConnectorManifest, Platform, RunsIn, SidecarEvent, SidecarId};
@@ -91,6 +91,20 @@ impl Harness {
             }
         }
         rest
+    }
+
+    /// Plays what a step began to speak to its end; returns its clauses.
+    fn hear(&mut self, effects: &[Effect]) -> Vec<String> {
+        let mut heard = Vec::new();
+        for (speak, clauses) in spoken(effects) {
+            for clause in 0..u16::try_from(clauses.len()).unwrap() {
+                let ready = VoiceEvent::ClauseReady { speak, clause, chars: 10, samples: 100 };
+                self.step(Input::Voice(ready));
+            }
+            self.step(Input::Playback(PlaybackEvent::Drained { speak }));
+            heard.extend(clauses);
+        }
+        heard
     }
 
     /// What the HUD shows instead of Eileen saying it.
@@ -657,10 +671,12 @@ mod by_frame;
 mod calls;
 mod cancels;
 mod fan_out;
+mod folders;
 mod ignored;
 mod jobs;
 mod life;
 mod mute;
+mod no_answer;
 mod refusals;
 mod router;
 mod screen;

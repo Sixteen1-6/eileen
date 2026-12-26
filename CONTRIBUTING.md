@@ -63,8 +63,8 @@ A small fix inside a settled design needs no survey.
 5. Run `cargo xtask pre-push` before you push, and `cargo xtask pr-meta --body-file <file>` on the
    description. Keep logic changes under about 500 lines and one topic per pull request.
 6. Mark the pull request ready when it is. CI then runs what it left out on the draft.
-7. A pull request merges only when `all-green` and `pr-meta` pass on a branch that is up to date
-   with `main`. Merges are squashed, and history on `main` is linear.
+7. A pull request merges only when `all-green` and `pr-meta` pass. The merge queue then tests it on
+   top of `main` and squashes it, and history on `main` is linear.
 
 **A draft waits for macOS.** GitHub runs at most five macOS jobs at once for this account, so a
 draft that changes code is tested on Linux and Windows only. Its checks end with `draft-green`, and

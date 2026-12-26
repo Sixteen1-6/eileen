@@ -205,6 +205,12 @@ names! {
     /// The driver dropped an effect no running component serves, logged once per family per
     /// run; `component` names the one that served it before it ended, or is `none`.
     EFFECT_UNSERVED = "effect.unserved", Event, "core", parents: [Any], outlives: false, fields: ["family", "component"];
+    /// A turn the person spoke was answered aloud, once, at the answer's first sound: how long that
+    /// took from the end of their speech, and its parts, which `eileen-runtime`'s
+    /// `driver/answer.rs` defines. The two that need the time of the speech are left out when it is
+    /// not known.
+    TURN_ANSWERED = "turn.answered", Event, "core", parents: [Any], outlives: false,
+        fields: ["turn_id", "route", "first_sound_ms", "silence_ms", "settle_ms", "words_ms", "voice_ms"];
     /// A component's task ended other than by stopping when asked: with an error, a panic, by
     /// returning early, or aborted when it did not stop in time. A component's error text can
     /// quote a path, so it goes in `pii.message`.
@@ -247,8 +253,9 @@ names! {
     /// A run's real microphone and speakers, in words for the person at it: one line at start
     /// without fields, then one each time the `device` stops working or works again.
     SOUND_DEVICE = "sound.device", Event, "core", parents: [Any], outlives: false, fields: ["device", "state"];
-    /// A part of the harness's configuration could not be found at start (the shim or the
-    /// `claude` executable), so a session's start refuses until it is.
+    /// A part of the harness's configuration could not be found at start: the shim or the
+    /// `claude` executable, without which a session's start refuses, or the jobs folder, without
+    /// which general jobs work in Eileen's data folder.
     HARNESS_UNSET = "harness.unset", Event, "core", parents: [Any], outlives: false, fields: ["part", "error"];
     /// The run-wide folders were read in part: variables that could not be used, and folders
     /// whose final path could not be read.

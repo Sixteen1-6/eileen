@@ -6,6 +6,8 @@
 #[cfg(test)]
 mod brain;
 #[cfg(test)]
+mod bypass;
+#[cfg(test)]
 mod component;
 #[cfg(test)]
 mod component_brain;

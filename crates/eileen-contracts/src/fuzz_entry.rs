@@ -30,6 +30,25 @@ pub fn uia_text(data: &[u8]) -> Result<(), &'static str> {
     if out.chars().any(|c| is_bidi_control(c) || is_invisible_format(c)) {
         return Err("sanitize kept a bidirectional or invisible formatting character");
     }
+    // How many more could follow: none at the start, after a space or in a word of ASCII letters.
+    let mut room = 0;
+    for c in out.chars() {
+        let shows = !matches!(
+            c,
+            '\u{180B}'..='\u{180F}'
+                | '\u{200B}'..='\u{200D}'
+                | '\u{FE00}'..='\u{FE0F}'
+                | '\u{E0100}'..='\u{E01EF}'
+        );
+        room = match (shows, room) {
+            (true, _) if c.is_whitespace() || c.is_ascii_alphabetic() => 0,
+            (true, _) => 2,
+            (false, 0) => {
+                return Err("sanitize kept a character that shows nothing and joins nothing");
+            }
+            (false, more) => more - 1,
+        };
+    }
     if sanitize(&out, max).into_inner() != out {
         return Err("sanitize is not idempotent");
     }

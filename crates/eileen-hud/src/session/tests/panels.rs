@@ -91,6 +91,7 @@ fn panels() -> Vec<[Option<Value>; 3]> {
     let voices = |id: u64, voices: &[&str]| json!({"voice_picker": {"id": id, "voices": voices, "samples": []}});
     let lines = |kind: &str, lines: &[&str]| json!({kind: {"lines": lines}});
     let preview = |count: u32| json!({"scenario_preview": {"files": [], "redactions": count}});
+    let bypassed = |older: u32| json!({"bypassed": {"calls": [], "older": older}});
     let machine = |summary: &str| {
         json!({"machine": {"summary": summary, "class": "tight", "choices": [], "staged": [],
             "paused": [], "facts": [], "endpoints": [], "benches": []}})
@@ -103,7 +104,7 @@ fn panels() -> Vec<[Option<Value>; 3]> {
         ),
         (lines("learned", &["a"]), lines("learned", &["b"]), None),
         (lines("facts", &["a"]), lines("facts", &["b"]), None),
-        (preview(1), preview(2), None),
+        (preview(1), preview(1), Some(preview(2))),
         (confirm(1, "a"), confirm(1, "b"), Some(confirm(2, "a"))),
         (sheet(1, "a"), sheet(1, "b"), Some(sheet(2, "a"))),
         (diff(job, "a"), diff(job, "b"), Some(diff(other_job, "a"))),
@@ -120,6 +121,7 @@ fn panels() -> Vec<[Option<Value>; 3]> {
         (about("a"), about("b"), None),
         (asks(1, "a"), asks(1, "b"), Some(asks(2, "a"))),
         (machine("a"), machine("b"), None),
+        (bypassed(1), bypassed(2), None),
     ];
     kinds.into_iter().map(|(seen, same, other)| [Some(seen), Some(same), other]).collect()
 }

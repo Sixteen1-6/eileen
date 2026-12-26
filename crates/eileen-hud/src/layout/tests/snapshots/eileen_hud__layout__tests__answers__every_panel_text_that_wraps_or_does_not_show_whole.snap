@@ -25,9 +25,9 @@ strip 1584,16 320x202 opacity 90%
   hit 1592,178 304x32 {"answer":{"id":41,"option":1}}
 
 # an answer too long to show
-overlay 1584,252 320x0 opacity 90%
-strip 1584,16 320x230 opacity 90%
-  fill 1584,16 320x230 r10 #18181ce6
+overlay 1584,764 320x0 opacity 90%
+strip 1584,16 320x742 opacity 90%
+  fill 1584,16 320x742 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -41,9 +41,9 @@ strip 1584,16 320x230 opacity 90%
   text 1592,162 26x16 12px #b4b4bcff lines 1 "1"
   text 1624,162 272x16 12px #f2f2f2ff lines 1 "Yes"
   text 1592,184 26x16 12px #b4b4bcff lines 1 "2"
-  text 1624,184 272x32 12px #f2f2f2ff lines 2 "rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r bu"
-  text 1592,222 26x16 12px #b4b4bcff lines 1 "3"
-  text 1624,222 272x16 12px #f2f2f2ff lines 1 "No"
+  text 1624,184 272x544 12px #f2f2f2ff lines 34 "rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build "
+  text 1592,734 26x16 12px #b4b4bcff lines 1 "3"
+  text 1624,734 272x16 12px #f2f2f2ff lines 1 "No"
 
 # a smaller picture
 overlay 1030,320 320x0 opacity 90%
@@ -64,10 +64,10 @@ strip 1030,16 320x298 opacity 90%
   text 1070,274 266x32 12px bold #f2f2f2ff lines 1 "Yes"
   hit 1038,274 304x32 {"answer":{"id":41,"option":0}}
 
-# no room for it
-overlay 1030,258 320x0 opacity 90%
-strip 1030,16 320x236 opacity 90%
-  fill 1030,16 320x236 r10 #18181ce6
+# a picture on a page of its own
+overlay 1030,320 320x0 opacity 90%
+strip 1030,16 320x298 opacity 90%
+  fill 1030,16 320x298 r10 #18181ce6
   fill 1038,24 32x32 r16 #3a3a44ff
   icon 1044,30 20x20 Mic #f2f2f2ff
   hit 1038,24 32x32 "mute"
@@ -76,15 +76,41 @@ strip 1030,16 320x236 opacity 90%
   fill 1278,62 64x32 r6 #3a3a44ff
   text 1278,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
   hit 1278,62 64x32 "dismiss_panel"
-  text 1038,100 304x16 12px #ffb020ff lines 1 "The picture does not fit here."
-  text 1038,122 304x18 14px #f2f2f2ff lines 1 "Sharpen this face?"
-  text 1038,146 304x32 12px #ffb020ff lines 2 "There is no room for all of it here, so answer by voice."
-  text 1038,184 26x16 12px #b4b4bcff lines 1 "1"
-  text 1070,184 272x16 12px #f2f2f2ff lines 1 "Yes"
-  text 1038,206 26x16 12px #b4b4bcff lines 1 "2"
-  text 1070,206 272x16 12px #f2f2f2ff lines 1 "No"
-  text 1038,228 26x16 12px #b4b4bcff lines 1 "3"
-  text 1070,228 272x16 12px #f2f2f2ff lines 1 "Neither"
+  image 1038,100 304x168 b3:0101010101010101010101010101010101010101010101010101010101010101
+  fill 1278,274 64x32 r6 #3a3a44ff
+  text 1278,274 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
+  turn 1278,274 64x32 next to block 1 line 0 by hand
+  text 1102,274 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 2"
+
+# what it is asked about on the next one
+overlay 1030,320 320x0 opacity 90%
+strip 1030,16 320x298 opacity 90%
+  fill 1030,16 320x298 r10 #18181ce6
+  fill 1038,24 32x32 r16 #3a3a44ff
+  icon 1044,30 20x20 Mic #f2f2f2ff
+  hit 1038,24 32x32 "mute"
+  text 1076,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1038,62 234x32 14px bold #f2f2f2ff lines 1 "Question"
+  fill 1278,62 64x32 r6 #3a3a44ff
+  text 1278,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1278,62 64x32 "dismiss_panel"
+  text 1038,100 304x18 14px #f2f2f2ff lines 1 "Sharpen this face?"
+  fill 1038,124 304x32 r6 #3a3a44ff
+  text 1044,124 26x32 12px bold #f2f2f2ff lines 1 "1"
+  text 1070,124 266x32 12px bold #f2f2f2ff lines 1 "Yes"
+  hit 1038,124 304x32 {"answer":{"id":41,"option":0}}
+  fill 1038,162 304x32 r6 #3a3a44ff
+  text 1044,162 26x32 12px bold #f2f2f2ff lines 1 "2"
+  text 1070,162 266x32 12px bold #f2f2f2ff lines 1 "No"
+  hit 1038,162 304x32 {"answer":{"id":41,"option":1}}
+  fill 1038,200 304x32 r6 #3a3a44ff
+  text 1044,200 26x32 12px bold #f2f2f2ff lines 1 "3"
+  text 1070,200 266x32 12px bold #f2f2f2ff lines 1 "Neither"
+  hit 1038,200 304x32 {"answer":{"id":41,"option":2}}
+  fill 1038,274 64x32 r6 #3a3a44ff
+  text 1038,274 64x32 12px bold centre #f2f2f2ff lines 1 "Back"
+  turn 1038,274 64x32 back to block 0 line 0
+  text 1102,274 176x32 12px centre #b4b4bcff lines 1 "Page 2 of 2"
 
 # a fix on two lines
 overlay 1584,208 320x0 opacity 90%

@@ -1,7 +1,7 @@
 //! The deterministic simulator (BUILD.md section 4.7): a `World` of simulated parts around the
 //! real core, inputs drawn from an `arbitrary::Unstructured` buffer, and invariants checked
 //! after every step. Development only. WP0's `wp0/xtask` built this skeleton; WP1 owns it from
-//! phase A's merge and grows it to every part, every fault and all sixteen invariants.
+//! phase A's merge and grows it to every part, every fault and every invariant.
 //!
 //! # Owns
 //!
@@ -13,16 +13,18 @@
 //!   `Ready`, a heartbeat a second, and the hangs, crashes, slow loads and loads that never
 //!   finish a test or a fault injects), the playback device in 10 ms callbacks, a scripted
 //!   brain ([`BrainReply`]) with one process per slot, each with its own instance number, at
-//!   the profile's pace, that can stall and fail, and scripted worker sessions that can crash
-//!   or run slow; the PC ([`pc`]): available memory, commit headroom and paging read into
-//!   `Input::Memory` every 5 s, `MachineEvent::Load`'s CPU load, power and build slot, and a
-//!   heavy app that grows and closes; and [`SimResolver`], the scripted intent resolver beside
-//!   its own settings validator.
+//!   the profile's pace, that can stall, fail, say nothing, crash and not start, and scripted
+//!   worker sessions that can crash or run slow; the PC ([`pc`]): available memory, commit
+//!   headroom and paging read into `Input::Memory` every 5 s, `MachineEvent::Load`'s CPU load,
+//!   power and build slot, and a heavy app that grows and closes; and [`SimResolver`], the
+//!   scripted intent resolver beside its own settings validator.
 //! - The world's fault points ([`faults`]), switched per run through `eileen_stdx::buggify`,
 //!   each fire recorded with its step, and fired exactly from those records in a replay; one
 //!   restarts the core from its snapshot, with its children gone.
 //! - The profiles `default`, `barge-in-heavy`, `many-jobs`, `flaky-sidecars`, `media-playing`
 //!   and `low-memory` (`heavy-app` and `roomy` follow with the machine's facts).
+//! - Outside agents (section 2.19) on a bench of their own: every state of a few scenes, and
+//!   seeded runs over years ([`guest`]). They join the world once the core serves them.
 //! - The `eileen-sim` binary ([`cli`]) and the `sim` fuzz target's entry (`fuzz_entry`).
 //!
 //! # Does not own
@@ -71,8 +73,9 @@
 //!   speech process's life among them (`it::slice`), many jobs, invariant 4's deadline and a
 //!   core restart (`it::jobs`), barge-in's timing and heard prefix, and invariants 2, 3 and 9 in
 //!   the world's own check (`it::barge_in`), and
-//!   `it::turn::exhaustive` to depth 6, or to the depth in `EILEEN_EXHAUSTIVE_DEPTH` (8 nightly);
-//!   and invariant 17 over handoffs (`it::handoff`, `it::pr_seeds::handoffs`).
+//!   `it::turn::exhaustive` to depth 6, or to the depth in `EILEEN_EXHAUSTIVE_DEPTH` (12 nightly);
+//!   invariant 17 over handoffs (`it::handoff`, `it::pr_seeds::handoffs`), and invariant 18 over
+//!   outside agents (`it::guest`, `it::pr_seeds::guests`).
 //! - A bug here starts as a seed that fails only on one OS.
 //!
 //! # Traps
@@ -111,6 +114,7 @@ pub mod exhaustive;
 pub mod faults;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod guest;
 pub mod handoff;
 pub mod hash;
 pub mod inputs;

@@ -49,15 +49,15 @@ use crate::shortcuts::{FakeShortcuts, Mode, Modes, Report, listed, press, respon
 use crate::tray::{ITEM, ITEM_PATH, Registration, Rig};
 
 /// The title the fake refuses.
-const REFUSED: &str = "Refused";
+pub(super) const REFUSED: &str = "Refused";
 /// The title the fake never answers.
 const SILENT: &str = "Silent";
 /// The title the fake answers once the test lets it.
-const HELD: &str = "Held";
+pub(super) const HELD: &str = "Held";
 /// The tray's tooltip while the core's snapshots say muted.
 pub(super) const MUTED: &str = "Microphone off";
 /// A title the fake shows, and every toast's body.
-const SHOWN: &str = "Build finished";
+pub(super) const SHOWN: &str = "Build finished";
 const BODY: &str = "All 12 tests passed";
 /// How the config names Eileen, unlike the notifier's defaults.
 const DESKTOP_ENTRY: &str = "org.eileen.Eileen";
@@ -78,7 +78,7 @@ pub(super) struct Asked {
     app_name: String,
     replaces_id: u32,
     app_icon: String,
-    summary: String,
+    pub(super) summary: String,
     body: String,
     actions: Vec<String>,
     desktop_entry: Option<String>,
@@ -88,7 +88,7 @@ pub(super) struct Asked {
 /// A notification server that reports each `Notify` as it comes and answers it by the toast's
 /// title: [`REFUSED`] with an error, [`SILENT`] never, [`HELD`] once the test lets it, any other
 /// with an id. Every method takes `&self`, so a call that never ends holds no other back.
-struct Desktop {
+pub(super) struct Desktop {
     asked: mpsc::Sender<Asked>,
     /// True, or dropped, once the test lets [`HELD`] be answered.
     released: watch::Receiver<bool>,
@@ -96,7 +96,7 @@ struct Desktop {
 
 impl Desktop {
     /// A server, what it is asked, and the switch that lets it answer [`HELD`].
-    fn new() -> (Self, mpsc::Receiver<Asked>, watch::Sender<bool>) {
+    pub(super) fn new() -> (Self, mpsc::Receiver<Asked>, watch::Sender<bool>) {
         let (asked, reports) = mpsc::channel(8);
         let (release, released) = watch::channel(false);
         (Self { asked, released }, reports, release)
@@ -223,15 +223,15 @@ impl InputSink for Inputs {
 }
 
 /// A started component: its run, and what the test drives it with.
-struct Started {
-    run: Pin<Box<dyn Future<Output = Result<(), ComponentError>> + Send>>,
-    effects: mpsc::Sender<Envelope<Effect>>,
-    shutdown: watch::Sender<bool>,
+pub(super) struct Started {
+    pub(super) run: Pin<Box<dyn Future<Output = Result<(), ComponentError>> + Send>>,
+    pub(super) effects: mpsc::Sender<Envelope<Effect>>,
+    pub(super) shutdown: watch::Sender<bool>,
     inputs: Inputs,
 }
 
 /// The component of `config`, started, with a queue that takes every input.
-fn start(config: ShellConfig) -> Started {
+pub(super) fn start(config: ShellConfig) -> Started {
     start_with(config, Inputs::refusing(0).0)
 }
 
@@ -301,7 +301,7 @@ pub(super) fn config_on(bus: &PrivateBus, deadline: Deadline) -> ShellConfig {
     ShellConfig { bridge, notifier, deadline, ..ShellConfig::default() }
 }
 
-/// The one input the mute hotkey and the tray's mute item ask for.
+/// What the tray's mute item and a press that cannot unmute ask for.
 pub(super) fn muted() -> Input {
     Input::User(UserInput::SetMute(true))
 }
@@ -314,7 +314,7 @@ pub(super) fn desktop_on(bus: &PrivateBus, fakes: &mut Fakes) -> mpsc::Receiver<
 }
 
 /// The effect of a toast titled `title`, as the core sends it.
-fn notify(title: &str) -> Envelope<Effect> {
+pub(super) fn notify(title: &str) -> Envelope<Effect> {
     let toast = Toast { title: title.to_owned(), body: BODY.to_owned(), job: None };
     effect(Effect::Notify(toast))
 }

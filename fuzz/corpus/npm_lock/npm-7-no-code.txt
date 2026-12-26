@@ -1,0 +1,4 @@
+npm ERR! unsupported proxy protocol: 'closed:'
+
+npm ERR! A complete log of this run can be found in:
+npm ERR!     /home/ana/.npm/_logs/2026-12-25T00_58_54_393Z-debug.log

@@ -140,7 +140,7 @@ fn the_page_stays_where_it_is() {
     assert_one(&repo(TRUE_PAGE).deleted(PAGE), Place::Files, "is deleted or renamed");
 }
 
-/// The merge queue passes `pr-meta` at once and runs the tests on the pull requests it puts
+/// The merge queue leaves `pr-meta` out and runs the tests on the pull requests it puts
 /// together, so this notices two that are true apart and not together, unless they change
 /// nothing but documents.
 #[test]

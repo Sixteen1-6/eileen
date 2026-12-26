@@ -1,3 +1,5 @@
+mod pairing;
+
 use std::collections::BTreeMap;
 use std::future::ready;
 
@@ -8,7 +10,7 @@ use tokio::net::{TcpListener, TcpSocket};
 use tokio::time::Instant;
 
 use super::*;
-use crate::link::{Desk, HANDSHAKE_DEADLINE, MAGIC};
+use crate::link::{Desk, MAGIC};
 use crate::node::{GREETING_DEADLINE, MachineId, NOT_SUPPORTED, RunId};
 
 const SERVES: &[&str] = &["agent.start"];
@@ -163,60 +165,6 @@ async fn two_computers_pair_then_link_over_tcp_and_one_asks_the_other() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_person_who_does_not_approve_ends_the_pairing_at_both_ends() {
-    for (here, there) in [(false, true), (true, false), (false, false)] {
-        let (near, far) = duplex(4096);
-        let (one, two) = (roster(1), roster(2));
-        // The other person takes a minute, which is longer than machines are given.
-        let slowly = async {
-            tokio::time::sleep(60 * SECOND).await;
-            there
-        };
-        let ends = tokio::join!(
-            async {
-                let meeting = dial_pairing(near, one.keys(), code(), None, fresh(3)).await?;
-                meeting.settle(ready(here)).await
-            },
-            async {
-                match accept(far, &two, about(), offer, fresh(4)).await? {
-                    Accepted::Meeting(meeting) => meeting.settle(slowly).await,
-                    Accepted::Linked(_) => panic!("it asked to pair"),
-                }
-            },
-        );
-        assert_eq!(ends, (Err(End::Refused), Err(End::Refused)), "{here} and {there}");
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_yes_after_a_sleep_pairs_only_while_the_question_is_open() {
-    let (one, two) = (roster(1), roster(2));
-    // The other person said yes before this computer went to sleep, so this yes is the last word.
-    // Chance decides whether it or the time is looked at first.
-    for (slept, pairs) in [(60 * SECOND, true), (3600 * SECOND, false)].repeat(20) {
-        let (near, far) = duplex(4096);
-        let (near, far) = tokio::join!(
-            dial_pairing(near, one.keys(), code(), None, fresh(3)),
-            accept(far, &two, about(), offer, fresh(4)),
-        );
-        let (mut near, Ok(Accepted::Meeting(far))) = (near.unwrap(), far) else {
-            panic!("it asked to pair");
-        };
-        let sleeps = async {
-            near.pipe.step(&mut near.line, None, &mut near.events).await?;
-            near.pipe.sleep(slept);
-            near.settle(ready(true)).await
-        };
-        let (near, far) = tokio::join!(sleeps, far.settle(ready(true)));
-        if pairs {
-            assert_eq!((near, far), (Ok(two.keys().public()), Ok(one.keys().public())));
-        } else {
-            assert_eq!((near, far), (Err(End::Link(LinkError::Late)), Err(End::Cut)));
-        }
-    }
-}
-
-#[tokio::test(start_paused = true)]
 async fn whoever_is_not_accepted_learns_only_that() {
     let (one, two) = paired();
     let pair = async |typed: PairingCode, offer: Option<Offer>| {
@@ -235,32 +183,6 @@ async fn whoever_is_not_accepted_learns_only_that() {
     let (near, far) = connect(&one, &roster(2), 4096).await;
     assert_eq!(near.unwrap_err(), End::TurnedAway);
     assert_eq!(far.unwrap_err(), End::Link(LinkError::NotPaired), "forgotten there");
-}
-
-#[tokio::test(start_paused = true)]
-async fn only_a_computer_that_holds_the_code_uses_it_up() {
-    let (one, two) = (roster(1), roster(2));
-    let mut desk = Desk::default();
-    desk.open(code(), None, Duration::ZERO);
-    let accepts = |far| accept(far, &two, about(), || desk.offer(Duration::ZERO), fresh(4));
-    let version = LinkError::NoCommonVersion;
-    for (hello, end) in [([3, 1, 1, 1], End::Cut), ([3, 1, 1, 9], End::Link(version))] {
-        let (mut stranger, far) = duplex(4096);
-        stranger.write_all(&[MAGIC.as_slice(), &hello].concat()).await.unwrap();
-        drop(stranger);
-        assert_eq!(accepts(far).await.unwrap_err(), end, "it asks to pair and says no more");
-    }
-    let tries = async |typed| {
-        let (near, far) = duplex(4096);
-        let dials = dial_pairing(near, one.keys(), typed, None, fresh(3));
-        tokio::join!(dials, accepts(far)).1.err()
-    };
-    let wrong = tries(PairingCode::from_random([8; 20])).await;
-    assert_eq!(wrong, Some(End::Link(LinkError::WrongCode)));
-    // Two that hold it at the same moment, and one after them.
-    let both = tokio::join!(tries(code()), tries(code()));
-    assert!(matches!(both, (None, Some(End::NoOffer)) | (Some(End::NoOffer), None)), "{both:?}");
-    assert_eq!(tries(code()).await, Some(End::NoOffer));
 }
 
 #[tokio::test(start_paused = true)]

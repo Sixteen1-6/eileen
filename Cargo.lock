@@ -1176,11 +1176,16 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "eileen-contracts",
+ "eileen-mcp",
  "eileen-platform",
+ "eileen-rt",
+ "eileen-stdx",
  "eileen-trace",
  "proptest",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
+ "tokio",
  "toml",
 ]
 
@@ -1306,6 +1311,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "eileen-contracts",
+ "eileen-mcp",
  "eileen-rt",
  "eileen-stdx",
  "eileen-supervisor",
@@ -1424,6 +1430,7 @@ dependencies = [
  "proptest",
  "rustix",
  "secrecy",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

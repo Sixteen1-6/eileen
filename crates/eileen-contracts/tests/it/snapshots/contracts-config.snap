@@ -719,7 +719,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "properties": {
         "lease_idle_s": {
           "default": 5,
-          "description": "A lease ends after this much idle time, seconds.",
+          "description": "Seconds without mouse or keyboard input before a job may take the screen without asking.",
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
@@ -1199,7 +1199,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "McpServerConfig": {
-      "description": "One approved server, installed once at its exact version in\n`%LOCALAPPDATA%\\eileen\\mcp\\<app>\\`. The tool names it lists go to `cache\\mcp-tools.json`,\nnot here.",
+      "description": "One approved server, installed once at its exact version, in a folder of its own below\n`%LOCALAPPDATA%\\eileen\\mcp\\<app>\\`. The tool names it lists go to `cache\\mcp-tools.json`,\nnot here.",
       "properties": {
         "args": {
           "default": [],
@@ -1210,11 +1210,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "array"
         },
         "command": {
-          "description": "The command.",
+          "description": "The command: a program in that folder or in the app's own, or `node` for a server on npm.",
           "type": "string"
         },
         "digest": {
-          "description": "The install's lockfile or file digest.",
+          "description": "The digest of the lockfile, of the list of packages from `PyPI`, or of the app's executable.",
           "type": "string"
         },
         "job_kinds": {

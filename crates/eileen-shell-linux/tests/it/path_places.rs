@@ -2,10 +2,10 @@
 //! run's hooks endpoint places each path with [`LinuxPathProbe`] against the session's own job
 //! folders, and `eileen-core`'s core, with a live job, passes the call or refuses it. What is
 //! played here is the CLI, which posts the hook, the caller check, whose real form is
-//! `run_admission`'s, and `eileen-cli`'s wiring, whose grounds [`Session::open`] builds the same
-//! way: the job works in `run/<session>/cwd` under Eileen's data folder, with the run-wide
-//! lists of the home. The same rules as data, on every OS, are `eileen-runtime`'s
-//! (`paths::place::tests::linux`).
+//! `run_admission`'s, and `eileen-cli`'s wiring, whose grounds [`grounds`] builds the same way:
+//! the job works in `run/<session>/cwd` under Eileen's data folder, or in its own folder in the
+//! home's jobs folder, with the run-wide lists of the home. The same rules as data, on every OS,
+//! are `eileen-runtime`'s (`paths::place::tests::linux`).
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -82,6 +82,26 @@ fn grounds(tree: &Tree, probe: &LinuxPathProbe, cwd: &str, job_folders: Vec<Stri
     Grounds { form: PathForm::Linux, cwd: cwd.to_owned(), env, scope: wide.into_scope(scope) }
 }
 
+/// Where a general job's folder is, as the harness makes it from the core's `cwd` (section 2.15).
+#[derive(Clone, Copy)]
+enum Jobs {
+    /// A run with no jobs folder: `run/<session>/cwd` under Eileen's data folder.
+    InEileensData,
+    /// The jobs folder in the home.
+    InTheHome,
+}
+
+impl Jobs {
+    /// The folder in the home `u` that `cwd`, `jobs/<session>/<name>`, names.
+    fn folder(self, cwd: &str) -> String {
+        let (session, name) = cwd.strip_prefix("jobs/").unwrap().split_once('/').unwrap();
+        match self {
+            Self::InEileensData => format!("u/.local/share/eileen/run/{session}/cwd"),
+            Self::InTheHome => format!("u/.eileen/jobs/{name}"),
+        }
+    }
+}
+
 /// The core, stepped by the test.
 struct Stepped {
     core: Core,
@@ -101,7 +121,7 @@ impl Stepped {
     }
 
     /// A core whose one job, asked for in words, has a session that is ready for its tools;
-    /// with that session and its working folder, under Eileen's data folder.
+    /// with that session and its working folder, as the core names it.
     fn working() -> (Self, WorkerSessionId, String) {
         let ports = CorePorts { resolver: Box::new(SliceResolver), ..core_ports::ports() };
         let core = Core::new(CoreConfig::default(), ports, None);
@@ -193,11 +213,12 @@ async fn answer(mut conn: TcpStream) -> String {
 /// the answer the CLI gets. `lay` puts files in the job's folder, given its path.
 async fn answers(
     tree: &Tree,
+    jobs: Jobs,
     lay: impl FnOnce(&str),
     calls: &[(&str, &str)],
 ) -> Vec<(String, String)> {
     let (mut core, session, cwd) = Stepped::working();
-    let cwd = tree.at(&format!("u/.local/share/eileen/{cwd}"));
+    let cwd = tree.at(&jobs.folder(&cwd));
     fs::create_dir_all(&cwd).unwrap();
     lay(&cwd);
     let listener = bind().unwrap();
@@ -263,8 +284,30 @@ async fn a_file_call_in_the_jobs_own_folder_passes_the_core() {
         ("Grep", "{job}/new folder"),
     ];
     let keys = tree.at("u/.ssh");
-    for (call, answer) in answers(&tree, |cwd| lay(cwd, &keys), &calls).await {
-        assert_eq!(answer, "{}", "{call}: no decision, so the CLI's own rules let it run");
+    for jobs in [Jobs::InEileensData, Jobs::InTheHome] {
+        for (call, answer) in answers(&tree, jobs, |cwd| lay(cwd, &keys), &calls).await {
+            assert_eq!(answer, "{}", "{call}: no decision, so the CLI's own rules let it run");
+        }
+    }
+}
+
+/// The core refuses what it would ask about until it can ask.
+#[tokio::test]
+async fn a_job_in_the_jobs_folder_is_not_let_into_another_jobs_folder_or_the_rest_of_it() {
+    let tree = home("place-jobs");
+    tree.folder("u/.eileen/jobs/2026-01-02-other").file("u/.eileen/jobs/2026-01-02-other/a.txt");
+    let calls = [
+        ("Write", "{home}/.eileen/jobs/2026-01-02-other/b.txt"),
+        ("Write", "../2026-01-02-other/b.txt"),
+        ("Read", "{home}/.eileen/jobs/2026-01-02-other/a.txt"),
+        ("Edit", "../2026-01-02-other/a.txt"),
+        ("Write", "{home}/.eileen/jobs/new.txt"),
+        ("Write", "{job}-2/new.txt"),
+        ("Grep", "{home}/.eileen/jobs"),
+        ("Read", "{home}/.ssh/id"),
+    ];
+    for (call, answer) in answers(&tree, Jobs::InTheHome, |_| (), &calls).await {
+        assert!(answer.contains(r#""permissionDecision":"deny""#), "{call}: {answer}");
     }
 }
 
@@ -297,7 +340,8 @@ async fn a_file_call_anywhere_else_keeps_the_cores_refusal() {
         ("Write", "\u{feff}/etc/x"),
     ];
     let keys = tree.at("u/.ssh");
-    for (call, answer) in answers(&tree, |cwd| lay(cwd, &keys), &calls).await {
+    let jobs = Jobs::InEileensData;
+    for (call, answer) in answers(&tree, jobs, |cwd| lay(cwd, &keys), &calls).await {
         assert!(answer.contains(r#""permissionDecision":"deny""#), "{call}: {answer}");
     }
 }

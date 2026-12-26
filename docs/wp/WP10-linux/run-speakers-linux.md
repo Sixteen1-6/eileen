@@ -9,19 +9,20 @@
   pipe has no speakers, and nothing is opened before the audio component starts. `--audio-sink
   capture:<file>` is played to in their place, as before. They are the real part, so no
   `test.route` warning names them. With no audio server or no output device the run goes on, and
-  the device thread asks again after waits of at most 4 s. A run on Windows or macOS still plays
-  nowhere, and no run on any OS has its microphone.
+  the device thread asks again after waits of at most 4 s. Windows' runs have their devices since
+  #889, and a Mac's with Apple silicon since #1108.
   - Since `wp2/real-sound` the Linux arm is `wiring::sound::devices`, called after the run's files
     are made, with the same effect; Windows' runs have their microphone and speakers there too, and
     Linux's their microphone since `wp10/run-microphone-linux`
     ([run-microphone-linux.md](run-microphone-linux.md)).
-  - What is heard today is the tone of `--stub-speech` alone, which sounded nowhere without a sink
-    before: `eileen-speech` without `--stub` is not built, so a normal run is silent and holds an
-    open, silent stream from its start to its stop, muted or not (Findings for other packages).
-  - The stream's thread, `eileen-playback`, runs at normal priority, so on a loaded machine the
-    sound can drop out. Nothing registers it for real time yet: that is asked of WP4 in point 22 of
-    [the record](../WP10-linux.md)'s Findings for other packages, and needs the D-Bus bridge, which
-    nothing gives the audio component.
+  - What is heard is the voice, since #1005 and once `eileen-speech setup` has fetched its models,
+    or the tone of `--stub-speech`, which sounded nowhere without a sink before. Between replies the
+    run holds an open, silent stream from its start to its stop, muted or not (Findings for other
+    packages).
+  - The stream's thread, `eileen-playback`, ran at normal priority until
+    `wp10/audio-priority-linux`, which registers it with RealtimeKit over the platform's bridge
+    ([audio-priority-linux.md](audio-priority-linux.md)). A thread that rtkit does not raise still
+    runs so, and on a loaded machine its sound can drop out.
   - The choice, that Linux's run has its speakers ahead of `wp2/s1-live`, is WP10's, merged under
     the owner's word of 2026-12-20 that an amendment may merge once its checks pass; not an owner
     decision, and open to the owner's word. BUILD.md section 6.4 has `wp2/s1-live` wire the real
@@ -40,8 +41,8 @@
 - **An open, silent playback stream keeps the machine's sink from resting** (WP4). The component
   holds the render stream open for as long as it runs, so that a reply's first sample waits for no
   device; WP4's record chose that and names resting it after some minutes of silence as the next
-  step, with the idle budget measured first. On Linux every run now pays for it, while nothing in a
-  normal run can speak. The cost measured here (Measured, below) is some 200 wake-ups of `eileen`'s
+  step, with the idle budget measured first. On Linux every run now pays for it.
+  The cost measured here (Measured, below) is some 200 wake-ups of `eileen`'s
   threads a second in place of 4, about 1.2 percent of one logical core in a debug build, where
   BUILD.md section 4.5 gives the whole of `eileen.exe` under 2 percent, and a sink that never
   suspends. Both servers suspend a sink 5 s after its last stream that is not corked has gone
@@ -77,7 +78,7 @@
   not kept. The server was sent 8.9 s of sound, 0.71 s of it the stub's tone, as the run's console
   said the time. With the arm taken out it was sent nothing, and the console said the same.
 - Not yet verified: the CPU time in a release build, which the owner's PC makes; the wake-ups on
-  Ubuntu 26.04's `pipewire-pulse`, whose requests may come in larger pieces; a run heard through a
-  real desktop's speakers, or through any speakers at all, since this machine's are Ayham's own and
-  were sent silence alone; and that the run's speakers follow a new default sink, which
-  `wp10/audio-linux-host` measured of the device alone.
+  Ubuntu 26.04's `pipewire-pulse`, whose requests may come in larger pieces; the voice heard
+  through a real desktop's speakers, which have played the stub's tones alone
+  ([real-speech-record.md](real-speech-record.md)); and that the run's speakers follow a new
+  default sink, which `wp10/audio-linux-host` measured of the device alone.

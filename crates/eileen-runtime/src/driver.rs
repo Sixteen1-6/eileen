@@ -70,6 +70,7 @@ use tokio::task::{JoinError, JoinHandle};
 use tokio::time::Instant;
 use tracing::field::Empty;
 
+mod answer;
 mod recorder;
 mod start;
 mod timing;
@@ -291,6 +292,7 @@ impl Driver {
             routes,
             timers: Timers::default(),
             hud: HudPace::default(),
+            answers: answer::Answers::default(),
             origin,
             seq: 0,
             last: MonoTime(0),
@@ -423,6 +425,7 @@ struct Run {
     routes: Routes,
     timers: Timers,
     hud: HudPace,
+    answers: answer::Answers,
     /// Tokio's clock and the monotonic clock at the start, to turn a timer's `at` into a
     /// deadline.
     origin: (Instant, MonoTime),
@@ -540,8 +543,10 @@ impl Run {
         let mut effects = std::mem::take(&mut self.effects);
         let input = Envelope { seq, at, mono, ctx, body };
         self.recorder.capture(&input);
+        self.answers.heard(&input);
         span.in_scope(|| self.machine.step(mono, input, &mut effects));
         span.record("effects", effects.len());
+        self.answers.asked(&effects);
         effects
     }
 

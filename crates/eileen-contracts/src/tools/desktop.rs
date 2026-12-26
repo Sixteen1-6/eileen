@@ -7,6 +7,9 @@
 //! [`sanitize`](crate::desktop::sanitize). Capture results describe the image mapping here.
 //! The model receives just text and image content (BUILD.md section 2.6).
 //! Result serialization clears private windows' hosts, which the cache keeps for the URL rule.
+//! The caps on typed text, waits and conditions are bounds in the input schemas, so a caller
+//! learns them before a call. Deserializing does not check a schema bound: the handler that
+//! serves a tool must refuse a call past one (`eileen_desktop::wait` does for `desktop_wait_for`).
 //!
 //! Provisional: WP5 pins this module (BUILD.md section 3.3).
 
@@ -33,6 +36,16 @@ pub use outputs::{
 };
 
 const MODULE: &str = "tools/desktop";
+
+/// The most characters `desktop_type_text` types and `desktop_insert_text` inserts in one call,
+/// counted as the schema's `maxLength` counts them, in Unicode scalar values.
+pub const TEXT_MAX_CHARS: usize = 2_000;
+/// The longest `desktop_launch_app` waits for the main window, in ms.
+pub const LAUNCH_WAIT_MAX_MS: u32 = 60_000;
+/// The most conditions one `desktop_wait_for` has; it has at least one.
+pub const WAIT_FOR_MAX_CONDITIONS: usize = 4;
+/// The longest one `desktop_wait_for` waits, in ms.
+pub const WAIT_FOR_MAX_MS: u32 = 30_000;
 
 /// `desktop_windows`. Tier 0.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -77,6 +90,16 @@ impl fmt::Display for SnapshotId {
     }
 }
 
+/// An element that `desktop_tree` or `desktop_wait_for` listed. An index means nothing without the
+/// read it is from: in the next one it can be another element's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub struct ElementRef {
+    /// The `snapshot_id` of that answer.
+    pub snapshot_id: SnapshotId,
+    /// The element's index in it.
+    pub index: u32,
+}
+
 /// `desktop_screenshot`. Tier 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DesktopScreenshot {
@@ -118,9 +141,10 @@ pub enum ShotTarget {
 pub struct DesktopClickElement {
     /// The window.
     pub hwnd: i64,
-    /// The element's index from `desktop_tree`.
-    pub element: u32,
-    /// How to find it again if the index moved.
+    /// The element, which only a replay may leave out. When it no longer reads as it did, the call
+    /// is refused.
+    pub element: Option<ElementRef>,
+    /// The element as a recorded step knows it, in place of `element`. Only a replay may give one.
     pub selector: Option<Selector>,
 }
 
@@ -129,8 +153,11 @@ pub struct DesktopClickElement {
 pub struct DesktopSetValue {
     /// The window.
     pub hwnd: i64,
-    /// The element's index.
-    pub element: u32,
+    /// The element, which only a replay may leave out. When it no longer reads as it did, the call
+    /// is refused.
+    pub element: Option<ElementRef>,
+    /// The element as a recorded step knows it, in place of `element`. Only a replay may give one.
+    pub selector: Option<Selector>,
     /// The value.
     pub value: String,
 }
@@ -140,9 +167,12 @@ pub struct DesktopSetValue {
 pub struct DesktopTypeText {
     /// The window.
     pub hwnd: i64,
-    /// The element to focus first.
-    pub element: Option<u32>,
-    /// The text.
+    /// The element to focus first. When it no longer reads as it did, the call is refused.
+    pub element: Option<ElementRef>,
+    /// The same as a recorded step knows it, in place of `element`. Only a replay may give one.
+    pub selector: Option<Selector>,
+    /// The text, at most 2,000 characters.
+    #[schemars(length(max = TEXT_MAX_CHARS))]
     pub text: String,
 }
 
@@ -300,7 +330,10 @@ pub struct DesktopLaunchApp {
     /// Only resolve the name.
     #[serde(default)]
     pub dry_run: bool,
-    /// Wait for its main window, ms.
+    /// Wait for its main window, ms, 60,000 at most.
+    // One schema serves the desktop and act toolsets. BUILD.md section 2.3 gives the brain a
+    // shorter wait, 10 s, which its path is to clamp, so a turn cannot hang on a slow app.
+    #[schemars(range(max = LAUNCH_WAIT_MAX_MS))]
     pub wait_main_window_ms: Option<u32>,
 }
 
@@ -309,8 +342,10 @@ pub struct DesktopLaunchApp {
 pub struct DesktopWaitFor {
     /// What to wait for: 1 to 4 conditions. The first that holds ends the wait, so name what may
     /// go wrong too, such as the window of an error. Those about elements name one window.
+    #[schemars(length(min = 1, max = WAIT_FOR_MAX_CONDITIONS))]
     pub conditions: Vec<WaitCondition>,
-    /// How long, ms.
+    /// How long, ms, 30,000 at most.
+    #[schemars(range(max = WAIT_FOR_MAX_MS))]
     pub timeout_ms: u32,
 }
 
@@ -367,7 +402,8 @@ pub struct DesktopSelection {
 /// `desktop_insert_text`: the insertion ladder. Tier 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DesktopInsertText {
-    /// The text.
+    /// The text, at most 2,000 characters.
+    #[schemars(length(max = TEXT_MAX_CHARS))]
     pub text: String,
     /// Where it goes.
     pub target: InsertTarget,
@@ -385,8 +421,8 @@ pub enum InsertTarget {
     Element {
         /// The window.
         hwnd: i64,
-        /// The element's index.
-        element: u32,
+        /// The element. When it no longer reads as it did, the call is refused.
+        element: ElementRef,
     },
     /// A window's focused element.
     Window {
@@ -446,6 +482,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<DesktopWindows>();
     r.add::<DesktopTree>();
     r.add::<SnapshotId>();
+    r.add::<ElementRef>();
     r.add::<DesktopScreenshot>();
     r.add::<ShotTarget>();
     r.add::<DesktopClickElement>();

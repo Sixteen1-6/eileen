@@ -199,8 +199,81 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ],
       "type": "object"
     },
+    "HudBypass": {
+      "description": "The bypass mode while it is on (section 2.20): for what, for how long yet, and how many calls it\nlet through.",
+      "properties": {
+        "covers": {
+          "description": "Each thing that it is on for.",
+          "items": {
+            "$ref": "#/$defs/HudBypassCover"
+          },
+          "type": "array"
+        },
+        "let_through": {
+          "description": "How many calls it let through that would have asked or been refused, since it was last off\nfor everything.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "covers",
+        "let_through"
+      ],
+      "type": "object"
+    },
+    "HudBypassCover": {
+      "description": "One thing that the bypass mode is on for.",
+      "properties": {
+        "seconds_left": {
+          "description": "Seconds left, or `None` when it lasts until the user turns it off. It is no time of day,\nbecause the mode's clock counts sleep and no program can set it. The core sends the state\nagain as the time runs down.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "what": {
+          "description": "What, as it is said after \"for\": a task's name, \"everything on this computer\", or the name of\nanother computer or of an outside agent.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "what"
+      ],
+      "type": "object"
+    },
+    "HudBypassedCall": {
+      "description": "A call that the bypass mode let through, which without it would have asked or been refused.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/WallTime",
+          "description": "When it went through."
+        },
+        "by": {
+          "description": "Whose call it was: a job's name, or that of an outside agent.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "What it did, as `HudApproval::summary` would have said it.",
+          "type": "string"
+        },
+        "tier": {
+          "$ref": "#/$defs/Tier",
+          "description": "Its tier: the mode lets even one through that Eileen refuses without asking."
+        }
+      },
+      "required": [
+        "at",
+        "summary",
+        "tier",
+        "by"
+      ],
+      "type": "object"
+    },
     "HudInput": {
-      "description": "What a HUD click or text box sends. Every variant a click can send has a grammar entry or a\nhotkey; spoken first-run choices and consent are recognised by the core from the microphone,\nnever accepted from a HUD line. Unknown fields are refused.",
+      "description": "What a HUD click or text box sends. Every variant a click can send has a grammar entry or a\nhotkey, or still waits for one (`Reach::Gap` in `eileen_hud::access`); spoken first-run choices\nand consent are recognised by the core from the microphone, never accepted from a HUD line.\nUnknown fields are refused.",
       "oneOf": [
         {
           "const": "mute",
@@ -282,9 +355,27 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         },
         {
-          "const": "save_scenario",
-          "description": "Save the last request as a scenario.",
-          "type": "string"
+          "additionalProperties": false,
+          "description": "Save a request as a scenario. It names the turn that the strip offered, so a click cannot\nsave a request that came in after the user aimed. The core ignores a turn that it has saved\nalready or can no longer save.",
+          "properties": {
+            "save_scenario": {
+              "additionalProperties": false,
+              "properties": {
+                "turn": {
+                  "$ref": "#/$defs/TurnId",
+                  "description": "The turn."
+                }
+              },
+              "required": [
+                "turn"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "save_scenario"
+          ],
+          "type": "object"
         },
         {
           "const": "dismiss_panel",
@@ -541,9 +632,65 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "object"
         },
         {
-          "const": "back",
-          "description": "Return the foreground.",
+          "additionalProperties": false,
+          "description": "Return the foreground to the window that had it before a `Show`. It names the `Show` that\nthe strip offered to go back from, so a click cannot take back a later one. The core ignores\nit once the window that call brought forward is no longer in front, so sent twice it changes\nnothing more.",
+          "properties": {
+            "back": {
+              "additionalProperties": false,
+              "properties": {
+                "show": {
+                  "$ref": "#/$defs/CallId",
+                  "description": "The call."
+                }
+              },
+              "required": [
+                "show"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "back"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "end_bypass",
+          "description": "Turn the bypass mode off, for everything that it is on for (section 2.20). Eileen then asks\nagain as it does without the mode, so this needs no physical click, and sent twice it changes\nnothing more.",
           "type": "string"
+        },
+        {
+          "const": "show_bypassed",
+          "description": "Open the list of what the bypass mode let through, `HudPanel::Bypassed`.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Which ways the pages of a long text on the HUD turn now, both false while nothing shows in\npages. No click sends it: the HUD does when it changes. While a page turns either way, \"next\npage\" and \"previous page\" are for the HUD, and Eileen says so when it is the last page or the\nfirst; else they are for the app in front (section 2.4). The core takes both as false when\nthe HUD starts.",
+          "properties": {
+            "pages": {
+              "additionalProperties": false,
+              "properties": {
+                "back": {
+                  "description": "Whether one turns to the page before.",
+                  "type": "boolean"
+                },
+                "next": {
+                  "description": "Whether one turns to the next page.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "back",
+                "next"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "pages"
+          ],
+          "type": "object"
         },
         {
           "additionalProperties": false,
@@ -576,7 +723,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "properties": {
         "input": {
           "$ref": "#/$defs/HudInput",
-          "description": "What was clicked or typed."
+          "description": "What was clicked or typed, or which ways the pages turn."
         },
         "physical": {
           "description": "Whether the click passed the check of BUILD.md section 2.9 for the user's own hand;\nalways false on Linux.",
@@ -1219,6 +1366,38 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "machine"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What the bypass mode let through since it was last off for everything, for \"what did you let\nthrough\" and `HudInput::ShowBypassed` (section 2.20). Once it has ended, what it let through\nuntil then.",
+          "properties": {
+            "bypassed": {
+              "properties": {
+                "calls": {
+                  "description": "The calls, the newest first, as many as the line has room for.",
+                  "items": {
+                    "$ref": "#/$defs/HudBypassedCall"
+                  },
+                  "type": "array"
+                },
+                "older": {
+                  "description": "How many older ones are left out.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "calls",
+                "older"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "bypassed"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1266,7 +1445,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "indicators": {
           "$ref": "#/$defs/Indicators",
-          "description": "The small indicators."
+          "description": "The small indicators, what the strip's Back and \"Save a test\" act on, and the bypass mode."
         },
         "input_lock": {
           "description": "The name of the job holding the mouse and keyboard.",
@@ -1396,6 +1575,29 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ],
       "type": "object"
     },
+    "HudTurned": {
+      "description": "A page that the user turned by voice.",
+      "properties": {
+        "next": {
+          "description": "Whether that was \"next page\", and not \"previous page\".",
+          "type": "boolean"
+        },
+        "said": {
+          "$ref": "#/$defs/WallTime",
+          "description": "When they began to say it. The HUD turns only the text that the words were for then, and to\nthe next page only when they could have read this one by then, so words for one text never\nturn another."
+        },
+        "turn": {
+          "$ref": "#/$defs/TurnId",
+          "description": "What they said."
+        }
+      },
+      "required": [
+        "turn",
+        "next",
+        "said"
+      ],
+      "type": "object"
+    },
     "HudWatch": {
       "description": "The live thumbnail of a window a job works in.",
       "properties": {
@@ -1416,15 +1618,37 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "Indicators": {
-      "description": "The small indicators.",
+      "description": "The small indicators, what the strip's Back and \"Save a test\" act on, the bypass mode, and the\npage that was turned by voice.",
       "properties": {
         "brain_warming": {
           "description": "The brain is warming up.",
           "type": "boolean"
         },
+        "bypass": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HudBypass"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The bypass mode while it is on, so the strip shows its bar, which stays when the rest of the\nHUD hides (section 2.20)."
+        },
         "desktop_jobs_paused": {
           "description": "Desktop jobs are paused.",
           "type": "boolean"
+        },
+        "go_back": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last `Show`, by its call, while the window it brought forward is still in front and the\none that had the front before is still open, so the strip offers Back (section 2.6, \"Showing\nthe user something\"). Once the user has moved to another window the offer ends, because going\nback would take them away from it."
         },
         "learning": {
           "description": "The learning loop is working.",
@@ -1462,6 +1686,28 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "rendering_voice": {
           "description": "A voice is rendering.",
           "type": "boolean"
+        },
+        "save_test": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last request, while \"save that as a test\" can save it, so the strip offers \"Save a\ntest\" for it (section 1, E15). The offer ends once it is saved."
+        },
+        "turned": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HudTurned"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last \"next page\" or \"previous page\" that was for the HUD (section 2.4). The HUD turns\none page for it, however many states carry it, as at the user's own click. So the core sends\nit only for words that it takes for the user's: a click can agree to what the pages say."
         }
       },
       "required": [

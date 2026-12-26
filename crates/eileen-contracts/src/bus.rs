@@ -430,6 +430,9 @@ pub enum UserErrorKind {
     /// The brain's process ended by itself or could not start, and the core starts it again. The
     /// sentence and the fix come from the reason its exit gave.
     BrainStopped,
+    /// The speech process has no voice, so replies are only shown. The sentence comes from the
+    /// reason it gave.
+    VoiceLost,
     /// An unexpected failure with no template: the sentence says what failed and offers
     /// "explain that" (section 2.13).
     Unexpected,

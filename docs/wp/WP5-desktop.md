@@ -24,12 +24,14 @@ builds the medium-integrity helper the hosted desktop lane needs.
 
 - Branch: `wp5/<topic>`.
 - Depends on: WP0 phase A, WP1 and WP2, and so on slice S1 having passed. Wave: W3. Desktop: yes.
+- Its first part, the ten tools that need no mouse, no keyboard and no picture of the screen,
+  depends on WP0 phase A alone and comes ahead of S1 (decision D112).
 - Owns: `crates/eileen-desktop`, `crates/eileen-desktop-win` (including the `testpad` fixture as
   an example binary), `scenarios/desktop/`, and this file.
 
 ## Done when
 
-The acceptance list of BUILD.md section 6.7, items 1 to 13, each recorded under Progress with its
+The acceptance list of BUILD.md section 6.7, items 1 to 14, each recorded under Progress with its
 evidence when it holds. The lines below are reminders; the full text in BUILD.md is the bar.
 
 1. On owned fixtures: background Invoke and SetValue, the unsaved-state check, the refusals,
@@ -57,6 +59,9 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
     restarts, and the session-role shim rule holds.
 13. The address bar gives `WindowInfo.url_host` and the focus-change URL in normal and private
     windows, and an unknown host when the bar cannot be read.
+14. The first part on GitHub's Macs and Windows computers, with windows that the test opened: each
+    tool's effect shown by the window itself, the refusals, a hang, and macOS without its
+    permission.
 
 Every pull request also meets the rules section 6.1 sets for every package.
 
@@ -128,8 +133,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   when it is written as a browser writes a loaded web page's address, so a focused bar, a search, a
   page of another scheme and a user name in front give nothing. The `address_bar` fuzz target and
   its seeds guard both. Taking the readings, the rest of acceptance 13, needs the backend.
-- `eileen_desktop::state` holds the `DesktopState` cache: filled from the platform's reads, kept
-  current by its changes, and served by `desktop_state` from memory. A field it cannot vouch for is
+- `eileen_desktop::state` holds the `DesktopState` cache: filled from the platform's reads and kept
+  current by its changes, for whoever follows the desktop between calls. A field it cannot vouch for is
   listed in `degraded` with its last value kept: every field until its first value, a field the
   backend reports lost, and one that newer facts contradict. One rule decides which: when two facts
   disagree, the older one lapses, and a read is as old as its beginning, so a slow one never undoes
@@ -161,12 +166,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   backend.
 - `eileen_desktop::wait` judges what `desktop_wait_for` waits for: a window that is open, closed or
   in front, and an element that is there or gone, up to four of them at once, of which the first
-  that holds ends the wait. Windows are judged from the changes the platform reports, without a
-  look at the screen. For an element it says when to read the window: at once, then further and
-  further apart, sooner after a change to the window, and once more when the time is up. A property
-  test runs it on windows that answer fast and slowly: it leaves a window three quarters of the time
-  to itself and finds what is there when the time is up. Reading the window and the handler need the
-  backend.
+  that holds ends the wait. It says what it needs next. That is the list of the windows, soon after
+  the start and then four times a second, or a read of the window whose elements are waited for: at
+  once, then further and further apart, and sooner after a new title. When the time is up it looks
+  once more. A property test runs it on windows that answer fast and slowly: it leaves a window
+  three quarters of the time to itself and finds what is there when the time is up.
 - `eileen_desktop::intent` says where input is about to land and names it (`Click "Send"`, `Type 42
   characters into "Subject"`) for the HUD to show, and runs the wait in which the user can stop it.
   A window the user cannot see shows nothing and does not wait, and what is typed never shows.
@@ -187,15 +191,46 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - `eileen_desktop::selection` gives `desktop_selection` its answer: the marked text, or the text on
   the clipboard when nothing is marked and the call allows it. It says when the selection may hold
   more than the answer, keeps the line breaks of Word and Outlook, gives nothing of a password
-  field, a private window or copied data that asks to be left alone, and covers secrets before the
-  cut. A property test checks that the clipboard is opened only when it is allowed and needed.
-  Reading both needs the backend.
+  field, a window that is left alone or copied data that asks for it, and covers secrets before the
+  cut, in the marked text too. A property test checks that the clipboard is opened only when it is
+  allowed and needed. Reading both needs the backend.
 - `eileen_desktop::hangs` says when an app that did not answer UI Automation is asked again, and
   when the process needs a restart. An app that hangs is left alone for 5 s, then twice as long
   after each further hang, up to five minutes, unless a call that was given up on comes back with an
   answer. A restart takes three apps whose calls never came back, or 32 such calls, and does not
   come within three minutes of the start. Abandoning the worker, saying that its call came back, and
   the heartbeat need the backend and the server.
+- The input schemas carry the desktop caps as bounds, from consts in
+  `eileen_contracts::tools::desktop`: `text` of `desktop_type_text` and `desktop_insert_text` at
+  most 2,000 characters (`TEXT_MAX_CHARS`), `desktop_launch_app`'s `wait_main_window_ms` at most
+  60,000 ms (`LAUNCH_WAIT_MAX_MS`), and `desktop_wait_for` 1 to 4 conditions
+  (`WAIT_FOR_MAX_CONDITIONS`) and at most 30,000 ms (`WAIT_FOR_MAX_MS`), so a caller learns a cap
+  before it calls. `eileen_desktop::wait` keeps caps of its own with the same values, which can
+  take them from those consts in a WP5 pull request. The act toolset serves the same launch
+  schema; BUILD.md section 2.3's 10 s wait for the brain is a clamp its path is to apply. Nothing in
+  the workspace validates a call against its schema, so the handlers must refuse what is past a
+  cap; the text and launch refusals arrive with the tool specs. Test
+  `it::schemas::desktop_input_caps_reach_the_input_schemas`.
+- `eileen_desktop::recheck` says after the last wait whether the element that a call names by its
+  index is still the one its caller saw. `Chosen` holds all that the caller can have chosen it by;
+  `witnesses` and `is_unchanged` tell from at most 64 elements that nothing of that has changed,
+  `find` decides from a second read of the window, and `look_again` gives the caller of a refused
+  action what is there now. `deciding-words.toml` adds the words of controls that answer what a
+  window shows (`Approve`, `Yes`, `Remove`) to the send-like ones, in the same 13 languages: for
+  these all of the window counts, and they raise no tier. In the contract a call names an element
+  by the read and its index (`ElementRef`), or, in a replay only, by its selector (`named`).
+  Reading a few elements again needs a port method, which the amendment proposes, and calling all
+  this needs the server.
+- `eileen_desktop::server` answers calls over the platform's traits, and `eileen_desktop::specs`
+  lists the tools it has, the five that only look: `desktop_state`, `desktop_windows`,
+  `desktop_tree`, `desktop_selection` and `desktop_wait_for`. An answer is text for the model,
+  within the tool's budget, and the tool's result struct. Each call reads the desktop anew, and what
+  it tells was so at one moment. A private window shows its app and its place alone, and what could
+  not be read is named. A property test compares it with a user who turns to other windows, pages
+  and fields while it reads. A state has a number, and a caller who gives it back learns whether
+  anything has changed. What was read of a window is kept for its caller, and an app that hangs is
+  left alone for a while. A wait goes on listing the windows meanwhile. Next come the actions, and
+  the sidecar's wire. Until then the binary says that it is not built yet.
 
 ## Surprises
 
@@ -508,10 +543,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Better here.** The five that read other apps' windows look again every 90 to 250 ms for as
     long as they wait. An app answers on the thread that draws its window, so that slows down the
     work that is waited for. In 30 seconds without a change this reads the window 34 times, where a
-    gap of 100 ms makes up to 300, and a change to the window's title or focus still brings a read
-    at once. A condition about a window needs none. No call of the others can name both a window and
-    an element, so a wait for a finished export sits out its whole time while the window of an error
-    is on the screen. Playwright's `hidden` also holds before the thing has appeared. Here an element
+    gap of 100 ms makes up to 300, and a new title of the window still brings a read soon. A
+    condition about a window needs none. No call of the others can name both a window and an
+    element, so a wait for a finished export sits out its whole time while the window of an error is
+    on the screen. Playwright's `hidden` also holds before the thing has appeared. Here an element
     that was there has to stay away for 100 ms, because a window can be empty for a moment while it
     is drawn anew, and one that never was gets 500 ms to appear. The answer says which it was. A
     window on another virtual desktop is cloaked like one that was started ahead of time, so it is
@@ -527,12 +562,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **What stays open.** `ElementInfo` does not say whether an element is greyed out, so a wait
     cannot be for a button to become usable. A structure-changed event for the window that is
     waited on would replace most of the reads.
-  - For the backend: before the first check, ask the system whether each window the call names is
-    there, and report a missing one as closed. Keep the last tree in `Snapshots`, and give the
-    outline of what matched as the text of the answer. Read with
-    `tree::MAX_READ` elements for `ElementGone`, because a read cut short does not show that
-    something is gone. A Chromium window shows only its frame until its page has been asked for, so
-    mark such a read `truncated`.
+  - For the backend: a read cut short does not show that something is gone. A Chromium window shows
+    only its frame until its page has been asked for, so mark such a read `truncated`.
 - What the user sees before input (`wp5/intent`), after reading how six projects show what they do:
   - **Read.** cua
     ([when an action waits for its cursor](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs#L443-L449),
@@ -716,6 +747,234 @@ Every pull request also meets the rules section 6.1 sets for every package.
     for an answer), so that most hangs cost no worker. Ask `IsHungAppWindow` before each call. NVDA
     looks after half a second whether the window in front is still the same and has a focus, and
     gives up then. That is worth trying, because 5 s are long for someone who speaks.
+- An element that changed after it was read (`wp5/recheck`), after reading how five projects tell:
+  - **Read.** cua
+    ([a row number counts only while its caller has read the window once](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/snapshot_store.rs#L319-L369),
+    [what it compares before a repeated step](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/fast_path/fingerprint.rs#L71-L118),
+    MIT), NOCA
+    ([a state id that any action on the window makes stale](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/computer_controller/core/reconciler.py#L501-L700),
+    Apache-2.0), Playwright
+    ([a reference belongs to an element with its role and name](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/injected/src/ariaSnapshot.ts#L249-L254),
+    [and is only checked to be still there](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/injected/src/injectedScript.ts#L774-L780),
+    Apache-2.0), chrome-devtools-mcp
+    ([the same](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/264c4c889c22aea63ea6f0b068f6f547ca756e43/src/McpPage.ts#L1399-L1428),
+    Apache-2.0) and Windows-MCP
+    ([it clicks where the element was](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/desktop/service.py#L1184-L1199),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From cua, that an index says which read it is from, and that type, name, id and what
+    holds an element are compared with it. From NOCA, that a caller acts on the state it saw. From
+    Playwright, that an element is what its type and name say, not which object it is.
+  - **Better here.** None of them looks at what stands around the element. But a caller chooses
+    `Approve` by the request above it and a message box by the name over the chat, and apps keep
+    these controls and change only what is around them. NOCA's states go stale through its own
+    actions, and on Windows it does not compare what an element is called, so what the user or the
+    app changed goes unnoticed. cua refuses every element that the app built anew and every changed
+    name, a clock's too. Here one rule decides: everything that the caller can have chosen the
+    element by still stands there, in the same order. That is what the element and all that hold it
+    are called, the names nearest to it in its row or its part of the window, what heads each larger
+    part, and for an item the one next to it. For one that sends, deletes or decides it is all that
+    the window shows, on buttons, in fields and in lists of up to 10 items too. A new name costs
+    nothing, so a list or a chat may go on. An element that was built anew is found when it is the
+    only one with all of that and with nothing new between. A clock may go on by the time that has
+    passed, and a percentage may move, unless that is all that tells two rows apart. A refusal shows
+    the part of the window where the element was, so that the next call needs no read of its own.
+    What had changed there may do so again, a number after one refusal and a word after two. Only in
+    the name of a row, and beside what sends, deletes or decides, a word never may.
+  - **When one could be wrong.** A property test changes lists of rows in the three shapes that apps
+    give them, with elements that stay with their item, with their place, or are new each time,
+    under a heading that may change too. In 80,000 of them a button was never taken for that of an
+    item with another name or under another heading. It leaves out three cases: a row whose name was
+    not there yet at the first read, numbers that the caller has seen change, and, for a button that
+    does not decide, a row that stands alone, is no item, and is named by neither its first text nor
+    one of the 16 nearest.
+  - **Stays open: a change that goes unnoticed.** What no element shows, such as which row is marked
+    behind a toolbar's `Delete`, or the record in a form whose heading and labels stay the same. The
+    contract's `ElementInfo` has neither state nor value, and three open pull requests for Linux
+    build it field by field, so these two wait for them. That the elements that count only changed
+    places, all of them still there and with the same names. For what decides: what stands in a
+    longer list, in a tree or on a tab, and a number beside it after two refusals. For all else:
+    what only a button or a short list says, such as the month over a calendar or the device over a
+    volume, and column heads that are a plain row. A copy whose title only adds ` - Copy`, a picture
+    in a title, an item with the same three before it in a tree without levels, and an appointment
+    that moves by just the time that has passed.
+  - **Stays open: a refusal that nobody needs.** Words beside what sends or decides that change at
+    every look, such as `online` and `typing` over a chat's `Send`, and a title that does. An item
+    whose only neighbour changes, and rows that the app gives to other items each time that it sorts
+    them. A clock near what decides stops it once. When either read was cut short, an element that
+    was built anew is not found. A key or a click at a point has to do there. The latter has its own
+    check, `guard`, which does not compare what is drawn, as cua and NOCA can.
+  - For the server: after the last wait, right before the action, read the `witnesses` again. When
+    there are none or `is_unchanged` is false, read the window whole, keep that read with
+    `Refused::moving` as its `Read::moving`, and act on what `find` gives or answer with
+    `look_again`. Put each field that the caller writes into on the `Read::typed` of its read, or
+    its own text stops it. The port's `TextInsertion::insert` takes an `InsertTarget`, whose
+    `ElementRef` only the server can look up, so it needs the element's handle beside it.
+- What the user is looking at (`wp5/server-state`), after reading how two projects tell a model:
+  - **Read.** cua
+    ([its list of the windows](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/os_backend/window.rs#L183-L254),
+    [on a Mac](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/list_windows.rs#L14-L63),
+    MIT) and Peekaboo
+    ([what it reads before a turn](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooCore/Sources/PeekabooAgentRuntime/Support/DesktopContextService.swift#L51-L133),
+    [and how it marks that](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooCore/Sources/PeekabooAgentRuntime/Agent/PeekabooAgentService%2BEnhancements.swift#L245-L271),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From cua, that a window's line has the number that the other tools take, and that
+    the program's own windows are left out. From Peekaboo, that one short answer says which window
+    is in front, and that text from the screen is marked as such on each line.
+  - **Better here.** Both write a title into the line as it is, so one that holds a quote or a line
+    break can pass for the program's own words. Here text from the screen, and a program's name
+    that is more than a word, stand in quotes with their quotes and line breaks escaped, and
+    without the characters that hide text. Peekaboo puts the name of the app in front and the title
+    of the window with the focus on one line, each from a question of its own, so a user who turns
+    to another app between the two gives it a line that was never true. When it cannot read the app
+    in front, its model reads that the desktop is. Here an answer was true at one moment, and names
+    what could not be read, and why when the system refused it. Neither knows a private window. Here
+    an answer has its app and its place, and nothing else of it.
+  - **Read at every call.** BUILD.md section 2.6 has the state served from a cache that the events
+    keep current. They never keep it true alone: an app that crashes closes its windows without one,
+    a browser sends none when the focus moves inside a page, and a window can be reported before it
+    is known to be private. So a call would have to ask again anyway, and to say for each answer and
+    each report which of them is right. One that only asks has a single rule. What is inside the
+    window in front counts when the same element has the focus before the marked text is read and
+    after it, and the windows, listed before and after, have the same one in front with the same
+    title. The title has to be the same too, because the fields of two notes can read the same. When
+    any of that has changed, the look is taken anew, and after the third one only the windows are
+    told. It costs about eight questions a call, which acceptance 2 measures with the backend. The
+    cache stays for whoever follows the desktop between calls: `Show`, and the changes that go to
+    the core. An amendment brings section 2.6 in line.
+  - For the backend: `windows` lists the windows on other desktops too, as `is_cloaked`, and marks
+    the one in front unless none of them is. A window of a browser is private until the backend
+    knows that it is not, and one that it once knew to be private stays so until it closes. The
+    server remembers neither. `process` names the app itself, not the `ApplicationFrameHost.exe`
+    that draws the frame of a packaged one, or nobody sees that the user keeps that app private. The
+    focused element, a menu's or a drop-down's too, names the window that the list has. Two lists,
+    one `app_id` for each window and two questions about the focus are part of every look, so all of
+    them have to be quick. The app in front has 500 ms for each question. One that takes longer is
+    not left alone for it as `hangs` has it, so a backend that gives up on a worker there has to say
+    so.
+  - For the sidecar: `Grounding::windows` has no deadline in the port. When it hangs, its caller has
+    an answer after 7.5 s and others are not held up, but the thread stays, so the sidecar limits
+    how many calls run at once. An amendment should give the port a deadline there.
+  - **Stays open.** A user who goes to another window or page and is back in the same field when the
+    next question comes: the marked text can be from where they were, from a private window too. The
+    port has to say whose it is, and until it does, the backend gives none unless the same app was
+    in front before and after it read. `Recording` while an app of the recorder category runs, which
+    `Show` needs. The host of the page in a browser window, which decides the tier of an action
+    there. The caret and what the user referred to last (`recent_references`), which only reports
+    tell.
+
+- What is inside a window, and the marked text (`wp5/server-inside`), after reading how the same two
+  projects read them:
+  - **Read.** cua
+    ([its answer to a repeated read](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/window_state_view.rs#L1-L45),
+    [the number of what a window shows](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/ui_tree_revision.rs#L4-L24),
+    [an app that does not answer](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/responsiveness.rs#L4-L32),
+    [why a window reads as empty](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs#L1319-L1344),
+    MIT) and Peekaboo
+    ([the field with the focus, read before and after its text](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/DetachedExactWindowFocusReader.swift#L255-L299),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From cua, a number that stays while a read shows the same and goes up when it does
+    not, and an answer of one line when it is still the one that the caller has. Also from cua,
+    that a window which gave no elements is never told as an empty one. From Peekaboo, that a field
+    counts only when it is the same one before and after its text is read.
+  - **Better here.** cua counts its reads from 1 in every process, so a number from before a restart
+    comes to mean another read. Here the host draws the first one at random, for reads and for
+    states. An app that hangs costs cua's caller the whole wait again at each call. Here the next one
+    is told at once that the app is not answering, and other apps are read meanwhile. A read of
+    Eileen's own window, of the Claude app's or of a private one is refused before anybody asks for
+    it. So is one that is hidden or on another desktop, which would read as an empty window. What
+    was read counts only when the window it starts with is the one that the call named.
+  - **The number of a state** is the owner's wish: they use the same computer at the same time. It
+    is one for all callers and compares all that a look found, but for the time. A change is told as
+    the whole state again, which is short, and not as a list of changes: nobody would keep that true
+    between two looks. The contract still says that `since_seq` gives the changes alone. An
+    amendment corrects it.
+  - **What is never told.** Nobody asks what has the focus or what is marked in a window that is not
+    read: Eileen's own, the Claude app's, a private one, or one whose app is not known. A window can
+    turn private while it is read, because a browser names it as such a moment after it opened. So
+    each read looks at the window again when it ends, and nothing of it is told if it may not be
+    read any more, has closed, or belongs to another app by then. Secrets in the marked text are
+    covered like those from the clipboard, although the user marked them: a worker can ask at a time
+    when a key is marked for something else. The answer then says that it holds a part, and a part
+    must not be written back in the place of the whole. It also names the window that the text is
+    in. When the focus is in a panel over the window in front, the call is told so.
+  - **Bounds.** A read that is kept has about a million characters of names, because a page can give
+    an element any name. One name takes at most half of the room that is left, so a long log leaves
+    some to what comes after it, and each keeps 120. A read that had to cut one says that the window
+    holds more, since nothing finds what was cut off.
+  - For the backend: a window that cannot be read is an error, never a tree without elements, and a
+    tree starts with the window itself. What has the focus is an error too, and not nothing, when
+    the app has not said. `Automation::tree` and the marked text give an app's own words, already
+    through `sanitize`. The kind of an element and what it can do are the backend's own words, never
+    the app's, because nothing here bounds them. A backend that cuts a name says `truncated`. The
+    server asks `hangs` before each question to an app and notes how it ended, by the process alone,
+    since the port does not say which thread answers for a window. The app in front has 2 s for each
+    question about the marked text when a call asks for that alone. For `desktop_state` it has half
+    a second, which does not tell an app that hangs from one that is busy: such a question is not
+    asked while the app is left alone, and it notes nothing.
+  - **Stays open.** The clipboard: the port has to give the marks that keep copied data private with
+    the text, in one open, and until it does a call that allows the clipboard is told that it cannot
+    be read. Whose the marked text is: a method that takes the window, or the element that had the
+    focus, would let the backend read the text from that element alone, as Peekaboo does. Until
+    then, a user who turns to a private window and back within one question can have its marked text
+    told as that of the window in front. So this one comes before any backend is connected. Both are
+    for the amendment that comes with the backend.
+- How the server waits (`wp5/server-wait`), after reading how the same two projects do it:
+  - **Read.** cua
+    ([one look at what is waited for](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/batch_tools/locate.rs#L824-L889),
+    [the pause after it](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/batch_tools/locate.rs#L932-L950),
+    [what ends the pause](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/desktop_state/background/mod.rs#L285-L293),
+    MIT) and Peekaboo
+    ([its loop](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/UIAutomationService%2BElementLookup.swift#L201-L236),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From cua, that the first looks are close together, because what an action does is
+    mostly there within a moment, and that a pause grows with the time that the look before it took.
+  - **Better here.** Both wait for an element alone and read one window after the other, so while an
+    app does not answer, nobody sees the window of its error. Here the windows are listed beside the
+    read. cua gives up before its time when another read would not end in time, and Peekaboo does
+    not look again once the time is up. Here a last list and a last read begin then. cua's pause
+    grows to 100 ms at most, so a window whose read takes a second has about a tenth of the time to
+    itself. Here it has three quarters.
+  - **Lists, and no reports.** As with the state, what the system reports can miss a change, so a
+    wait would have to ask anyway. One that only asks has a single rule, and it finds a window
+    within about a quarter of a second. A report could bring the next list forward once a backend
+    has them.
+  - **What the caller learns.** Which condition holds, and of an element 20 lines of the outline, so
+    that the next call can press the button that came. A condition that held at the first look is
+    told as such, since an old window of the same app also is "open". Only the last read is kept for
+    the caller, under its `snapshot_id`, because a wait takes up to 34 and a caller has room for
+    four. Eileen's own windows are not told.
+  - **When the time is up,** the answer says that nothing happened only when somebody could tell. An
+    element that was not found while the window holds more than was read may be there all the same,
+    and a window that closed can bring nothing more. The answer names the condition for each, and
+    says why the last look failed, if it did.
+  - **A look that fails is made again,** because an app that hangs may come back, and so may a window
+    that is on another desktop. A refusal ends the wait at once, and so does a platform that hangs:
+    each further question would cost one more of the 16 threads that all calls share.
+  - **A read is searched whole,** before its long texts are cut to be kept: a terminal gives all of
+    its lines as one text. The search runs on the thread of the read, and the lists go on meanwhile.
+  - For the backend: 30 seconds take 123 lists, so a list must not wait for an app. A title that
+    does not come in time stays the one that was known.
+  - For the sidecar: a wait can take 54 s, the 30 s of the call and three reads. It has a thread
+    only while it looks. When the wire drops a call, its wait ends with it, and a read under way
+    ends by its own deadline. The gap between two reads is each wait's own, so four waits for one
+    app read it four times as often: how many calls run at once has to be limited there.
+
+- **What nobody sees is no part of a text** (`eileen_contracts::desktop::sanitize`). A character that
+  shows nothing still reaches a model, and a row of them can spell out a message in a window's title.
+  - **Read** on 2026-12-26: [Imperceptible Jailbreaking against Large Language
+    Models](https://arxiv.org/html/2510.05025v1), whose rows of variation selectors change what a
+    model answers and nothing on the screen; [zeph-common
+    0.20.1](https://docs.rs/zeph-common/0.20.1/src/zeph_common/patterns.rs.html),
+    `strip_format_chars` (MIT or Apache-2.0); and the README of [agent-input-sanitizer
+    1.47.14](https://cdn.jsdelivr.net/npm/agent-input-sanitizer@1.47.14/README.md). Ideas only; no
+    code was copied.
+  - **Better here.** zeph-common takes every joiner out, so Persian words run together and an emoji
+    made of several falls apart, and it leaves the variation selectors in. Here all that Unicode says
+    may be ignored in display goes, and what emoji and scripts need stays where they need it: behind
+    one character that shows, at most one that chooses its form and one that joins or parts. ASCII
+    needs none, so a "Send" with a joiner inside it reads as "Send" everywhere.
+  - **What it costs.** A rare form of an ideograph, as some Japanese names have it, reads as the
+    common one, because 240 of those marks are enough to write any byte.
 
 ## Outcome
 

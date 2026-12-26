@@ -8,12 +8,13 @@
 //!   outer, under any depth of `cfg_attr`) only in a `-mac` crate's `ffi` module, the crate
 //!   directly under `crates/`, and only for one of `MAC_LINKS` (its `name` and `kind` in any order
 //!   and spacing, no other key): Apple's `CoreAudio`, `AudioToolbox` or `AVFoundation` framework,
-//!   or the Objective-C runtime (BUILD.md sections 3.1 and 4.1). No build script may print
-//!   `rustc-link-lib`, `rustc-link-arg` or `rustc-flags`, and no `.cargo/config` may pass `-l` or a
-//!   `link-arg` in `rustflags` or set a build script's link output. Any other native library needs
-//!   a crate and a row in section 4.1's table (check 15, not built yet). Not seen: a `link` that a
-//!   macro pastes into an attribute (`#[$($t)*]` called with `link(...)`), and flags that come from
-//!   the `RUSTFLAGS` environment of a workflow.
+//!   one that the table keeps for certain crates, or the Objective-C runtime (BUILD.md
+//!   sections 3.1 and 4.1). No build script may print `rustc-link-lib`, `rustc-link-arg` or
+//!   `rustc-flags`, and no `.cargo/config` may pass `-l` or a `link-arg` in `rustflags` or set a
+//!   build script's link output. Any other native library needs a crate and a row in section 4.1's
+//!   table (check 15, not built yet). Not seen: a `link` that a macro pastes into an attribute
+//!   (`#[$($t)*]` called with `link(...)`), and flags that come from the `RUSTFLAGS` environment of
+//!   a workflow.
 //! - Check 14: no source names a vendor credential path or the persistent MCP registration
 //!   command; `Command::new` and `#[expect(clippy::disallowed_methods)]` only at the sites
 //!   `xtask/tidy/disallowed-methods.toml` lists (section 4b.2's exemptions).
@@ -125,21 +126,24 @@ fn check_unsafe(path: &str, code: &str, findings: &mut Vec<Finding>) {
     }
 }
 
-/// The native libraries a `-mac` crate's `ffi` module may link: a `name` and its `kind`.
-const MAC_LINKS: [(&str, Option<&str>); 4] = [
-    ("\"CoreAudio\"", Some("\"framework\"")),
-    ("\"AudioToolbox\"", Some("\"framework\"")),
-    ("\"AVFoundation\"", Some("\"framework\"")),
-    ("\"objc\"", None),
+/// The native libraries a `-mac` crate's `ffi` module may link: a `name`, its `kind`, and the one
+/// crate that may, or `None` for each of them. A library that two crates may link has two rows.
+const MAC_LINKS: [(&str, Option<&str>, Option<&str>); 9] = [
+    ("\"CoreAudio\"", Some("\"framework\""), None),
+    ("\"AudioToolbox\"", Some("\"framework\""), None),
+    ("\"AVFoundation\"", Some("\"framework\""), None),
+    ("\"LocalAuthentication\"", Some("\"framework\""), Some("eileen-shell-mac")),
+    ("\"ApplicationServices\"", Some("\"framework\""), Some("eileen-desktop-mac")),
+    ("\"AppKit\"", Some("\"framework\""), Some("eileen-desktop-mac")),
+    ("\"CoreFoundation\"", Some("\"framework\""), Some("eileen-desktop-mac")),
+    ("\"CoreGraphics\"", Some("\"framework\""), Some("eileen-desktop-mac")),
+    ("\"objc\"", None, None),
 ];
 
-/// Whether `path` is an `ffi` module in the sources of a crate named `-mac`, directly under
-/// `crates/`.
-fn is_mac_ffi(path: &str) -> bool {
-    let crate_module = path.strip_prefix("crates/").and_then(|rest| rest.split_once("/src/"));
-    crate_module.is_some_and(|(name, module)| {
-        !name.contains('/') && name.ends_with("-mac") && is_ffi(module)
-    })
+/// The crate named `-mac`, directly under `crates/`, whose `ffi` module `path` is.
+fn mac_ffi_crate(path: &str) -> Option<&str> {
+    let (name, module) = path.strip_prefix("crates/")?.split_once("/src/")?;
+    (!name.contains('/') && name.ends_with("-mac") && is_ffi(module)).then_some(name)
 }
 
 /// Whether the word at `at` sits where an attribute does: right after `#[` or `#![` however
@@ -169,9 +173,9 @@ fn in_attribute(code: &str, at: usize) -> bool {
     false
 }
 
-/// Whether a link's arguments, each `key = value`, are one of `MAC_LINKS` in any order and
-/// spacing, with no other key.
-fn is_mac_link(args: &[&str]) -> bool {
+/// Whether a link's arguments, each `key = value`, are one of the `MAC_LINKS` of `crate_name` in
+/// any order and spacing, with no other key.
+fn is_mac_link(args: &[&str], crate_name: &str) -> bool {
     let (mut name, mut kind) = (None, None);
     for arg in args {
         let slot = match arg.split_once('=').map(|(key, value)| (key.trim(), value.trim())) {
@@ -183,7 +187,9 @@ fn is_mac_link(args: &[&str]) -> bool {
             return false;
         }
     }
-    name.is_some_and(|name| MAC_LINKS.contains(&(name, kind)))
+    MAC_LINKS.iter().any(|&(library, its_kind, only)| {
+        (name, kind) == (Some(library), its_kind) && only.is_none_or(|only| only == crate_name)
+    })
 }
 
 fn check_links(path: &str, text: &str, code: &str, findings: &mut Vec<Finding>) {
@@ -194,7 +200,7 @@ fn check_links(path: &str, text: &str, code: &str, findings: &mut Vec<Finding>) 
             continue;
         }
         let line = Some(line_of(code, at));
-        if !is_mac_ffi(path) {
+        let Some(crate_name) = mac_ffi_crate(path) else {
             findings.push(Finding::new(
                 Check::Unsafe,
                 path,
@@ -204,7 +210,7 @@ fn check_links(path: &str, text: &str, code: &str, findings: &mut Vec<Finding>) 
                  table; only a `-mac` crate's private `ffi` module links Apple's frameworks",
             ));
             continue;
-        }
+        };
         // The lexer blanks each character of a literal to one space, so the code and the text
         // agree by characters, not by bytes.
         let close = matching_paren(code, open);
@@ -214,7 +220,7 @@ fn check_links(path: &str, text: &str, code: &str, findings: &mut Vec<Finding>) 
         let args = inner.trim_end_matches(']').trim_end_matches(')');
         let args: Vec<&str> =
             args.split(',').map(str::trim).filter(|arg| !arg.is_empty()).collect();
-        if !is_mac_link(&args) {
+        if !is_mac_link(&args, crate_name) {
             findings.push(Finding::new(
                 Check::Unsafe,
                 path,
@@ -224,8 +230,10 @@ fn check_links(path: &str, text: &str, code: &str, findings: &mut Vec<Finding>) 
                     args.join(", ")
                 ),
                 "link only CoreAudio, AudioToolbox or AVFoundation with `kind = \"framework\"`, \
-                 or `name = \"objc\"`; any other native library needs a crate and a row in \
-                 BUILD.md section 4.1's native table",
+                 LocalAuthentication so in `eileen-shell-mac` alone and ApplicationServices, \
+                 AppKit, CoreFoundation or CoreGraphics in `eileen-desktop-mac` alone, or \
+                 `name = \"objc\"`; any other native library needs a crate and a row in BUILD.md \
+                 section 4.1's native table",
             ));
         }
     }

@@ -100,6 +100,43 @@ fn a_native_link_outside_a_mac_crates_ffi_module_or_list_fails() {
     );
 }
 
+/// Some frameworks are for one crate: the user's yes is the overlay's to ask for, and other apps'
+/// windows are desktop control's to touch.
+#[test]
+fn a_framework_that_only_another_mac_crate_may_link_fails() {
+    let link = |name: &str| format!("#[link(name = \"{name}\", kind = \"framework\")]\n");
+    let check = link("LocalAuthentication");
+    let windows =
+        ["ApplicationServices", "AppKit", "CoreFoundation", "CoreGraphics"].map(link).concat();
+    let mut tree = MemTree::clean();
+    for (dir, holds) in [("shell", &check), ("desktop", &windows)] {
+        tree.set(&format!("crates/eileen-{dir}-mac/src/ffi.rs"), holds);
+    }
+    assert_eq!(found(&tree, Check::Unsafe), Vec::<String>::new());
+
+    let problem = |path: &str, line: usize, name: &str| {
+        format!(
+            "{path}:{line} links `name = \"{name}\", kind = \"framework\"`, not one of the \
+             libraries a `-mac` crate may link"
+        )
+    };
+    tree.set("crates/demo-mac/src/ffi.rs", &format!("{check}{windows}"));
+    tree.set("crates/eileen-desktop-mac/src/ffi/check.rs", &check);
+    tree.set("crates/eileen-shell-mac/src/ffi/windows.rs", &link("AppKit"));
+    assert_eq!(
+        found(&tree, Check::Unsafe),
+        [
+            problem("crates/demo-mac/src/ffi.rs", 1, "LocalAuthentication"),
+            problem("crates/demo-mac/src/ffi.rs", 2, "ApplicationServices"),
+            problem("crates/demo-mac/src/ffi.rs", 3, "AppKit"),
+            problem("crates/demo-mac/src/ffi.rs", 4, "CoreFoundation"),
+            problem("crates/demo-mac/src/ffi.rs", 5, "CoreGraphics"),
+            problem("crates/eileen-desktop-mac/src/ffi/check.rs", 1, "LocalAuthentication"),
+            problem("crates/eileen-shell-mac/src/ffi/windows.rs", 1, "AppKit"),
+        ]
+    );
+}
+
 #[test]
 fn a_build_script_or_cargo_config_that_links_fails() {
     let mut tree = MemTree::clean();
@@ -143,18 +180,30 @@ fn a_build_script_or_cargo_config_that_links_fails() {
     );
 }
 
-#[test]
-fn the_mac_audio_crates_own_links_pass() {
+/// How many links the crate's own `ffi` files have, which all pass.
+fn own_links(crate_name: &str, modules: &[&str]) -> usize {
     let mut tree = MemTree::clean();
     let mut links = 0;
-    for module in ["hal", "objc", "unit"] {
-        let path = format!("crates/eileen-audio-mac/src/ffi/{module}.rs");
+    for module in modules {
+        let path = format!("crates/{crate_name}/src/ffi/{module}.rs");
         let text = std::fs::read_to_string(crate::repo_root().join(&path)).unwrap();
         links += text.matches("#[link(").count();
         tree.set(&path, &text);
     }
+    assert_eq!(found(&tree, Check::Unsafe), Vec::<String>::new(), "{crate_name}");
+    links
+}
+
+#[test]
+fn the_mac_audio_crates_own_links_pass() {
+    let links = own_links("eileen-audio-mac", &["hal", "objc", "unit"]);
     assert_eq!(links, 4, "CoreAudio, AudioToolbox, AVFoundation and objc");
-    assert_eq!(found(&tree, Check::Unsafe), Vec::<String>::new());
+}
+
+#[test]
+fn the_mac_shell_crates_own_links_pass() {
+    let links = own_links("eileen-shell-mac", &["local_auth"]);
+    assert_eq!(links, 2, "LocalAuthentication and objc");
 }
 
 #[test]

@@ -1,12 +1,15 @@
-//! Replay the `registry_reply`, `media_link`, `npm_lock`, `resolve_reply` and `resolve_settings`
-//! seeds and any minimised crashes on every OS (BUILD.md section 4.7), and read the recorded
-//! replies, lockfiles and settings the way `routes_lookup`, the installer (WP6 acceptance 8) and
-//! the Resolve gate will.
+//! Replay the `registry_reply`, `media_link`, `npm_lock`, `pypi_install`, `tool_list`,
+//! `resolve_reply` and `resolve_settings` seeds and any minimised crashes on every OS (BUILD.md
+//! section 4.7), and read the recorded replies, lockfiles and settings the way `routes_lookup`, the
+//! installer (WP6 acceptance 8) and the Resolve gate will.
 
 use std::path::{Path, PathBuf};
 
 use eileen_apps::fuzz_entry;
+use eileen_apps::install::failure::InstallFailure;
 use eileen_apps::install::lock::{LockRefusal, NpmInstall, check_lock};
+use eileen_apps::install::platform::Platform;
+use eileen_apps::install::uv::check_list;
 use eileen_apps::resolve::settings::{Scripting, scripting};
 use eileen_apps::routes::{AppVendors, Lookup, Namespace, Search};
 use eileen_contracts::learn::PublisherKind;
@@ -70,6 +73,16 @@ fn npm_lock_corpus_replays() {
 }
 
 #[test]
+fn pypi_install_corpus_replays() {
+    replay("pypi_install", fuzz_entry::pypi_install);
+}
+
+#[test]
+fn tool_list_corpus_replays() {
+    replay("tool_list", fuzz_entry::tool_list);
+}
+
+#[test]
 fn resolve_reply_corpus_replays() {
     replay("resolve_reply", fuzz_entry::resolve_reply);
 }
@@ -77,6 +90,31 @@ fn resolve_reply_corpus_replays() {
 #[test]
 fn resolve_settings_corpus_replays() {
     replay("resolve_settings", fuzz_entry::resolve_settings);
+}
+
+/// The first line of each has what was approved.
+#[test]
+fn a_recorded_list_of_uvs_has_the_server_and_only_packages_with_checksums() {
+    let packages = |name: &str| {
+        let seed = String::from_utf8(seed("pypi_install", name)).unwrap();
+        let (approved, list) = seed.split_once('\n').unwrap();
+        let (identifier, version) = approved.split_once("==").unwrap();
+        check_list(list.as_bytes(), identifier, version).map(|install| install.packages)
+    };
+    for (name, count) in
+        [("list.txt", 3), ("list-one-package.txt", 1), ("list-odd-versions.txt", 2)]
+    {
+        assert_eq!(packages(name), Ok(count), "{name}");
+    }
+    for name in [
+        "list-another-version.txt",
+        "list-another-index.txt",
+        "list-from-an-address.txt",
+        "list-without-checksums.txt",
+        "list-with-origins.txt",
+    ] {
+        assert_eq!(packages(name), Err(InstallFailure::NoList), "{name}");
+    }
 }
 
 #[test]
@@ -170,13 +208,24 @@ fn malformed_and_remote_only_seeds_read_as_expected() {
     assert_eq!(older.output.servers[0].status.get(), "deprecated");
 }
 
-/// What the installer makes of this seed, a lockfile for `package`.
+/// What the installer makes of this seed, a lockfile for `package`, on a Mac.
 fn install(name: &str, package: &str, version: &str) -> Result<NpmInstall, LockRefusal> {
-    check_lock(&seed("npm_lock", name), package, version, "/eileen/mcp/files")
+    install_on("darwin arm64", name, package, version)
+}
+
+/// The same on a computer whose Node.js answers this.
+fn install_on(
+    answer: &str,
+    name: &str,
+    package: &str,
+    version: &str,
+) -> Result<NpmInstall, LockRefusal> {
+    let platform = Platform::read(answer).unwrap();
+    check_lock(&seed("npm_lock", name), package, version, "/eileen/mcp/files", &platform)
 }
 
 #[test]
-fn recorded_lockfiles_start_with_node_from_their_folder() {
+fn recorded_lockfiles_name_the_script_that_starts_the_server() {
     let cases = [
         (
             install(
@@ -191,16 +240,59 @@ fn recorded_lockfiles_start_with_node_from_their_folder() {
             "@mindstone/mcp-server-slack/dist/index.js",
         ),
         (install("alias.json", "@apigit/cli", "0.9.4"), "@apigit/cli/dist/bin.js"),
+        (
+            install("alias-for-all.json", "@example/files-mcp", "1.0.0"),
+            "@example/files-mcp/dist/index.js",
+        ),
     ];
     for (install, script) in cases {
         let install = install.unwrap();
-        assert_eq!(install.command, "node");
+        // Each server's own `package.json` names the script as npm's lockfile does, which stands
+        // in for it here.
+        let lock: serde_json::Value = serde_json::from_str(&install.lockfile).unwrap();
+        let own = install.own.strip_prefix("/eileen/mcp/files").unwrap().to_str().unwrap();
+        let manifest = lock["packages"][own.replace('\\', "/")].to_string();
         let script = Path::new("/eileen/mcp/files/node_modules").join(script);
-        assert_eq!(install.args.iter().map(Path::new).collect::<Vec<_>>(), [script]);
+        assert_eq!(install.script(manifest.as_bytes()), Some(script));
         assert_eq!(install.skipped, Vec::new());
     }
     let scripted = install("install-script.json", "esbuild", "0.24.0").unwrap();
     assert_eq!(scripted.skipped[0].name, "esbuild", "its script will not run");
+}
+
+/// npm lists the program of `sharp` for every platform, and all as optional. The one for browsers,
+/// `@img/sharp-wasm32`, says of none that it is not for it, but only the one for FreeBSD needs it.
+#[test]
+fn a_server_gets_its_program_for_this_computer_and_no_other() {
+    let cases = [
+        ("darwin arm64", vec!["@img/sharp-darwin-arm64"]),
+        ("win32 x64", vec!["@img/sharp-win32-x64"]),
+        ("linux x64 glibc", vec!["@img/sharp-linux-x64"]),
+        ("linux x64 musl", vec!["@img/sharp-linuxmusl-x64"]),
+        ("freebsd x64", vec!["@img/sharp-freebsd-wasm32", "@img/sharp-wasm32"]),
+        // None is listed for it, and as all are optional that shows only when the server starts.
+        ("win32 arm64", vec![]),
+    ];
+    for (answer, programs) in cases {
+        let install = install_on(answer, "sharp-platforms.json", "sharp", "0.35.6").unwrap();
+        let written: serde_json::Value = serde_json::from_str(&install.lockfile).unwrap();
+        let packages = written["packages"].as_object().unwrap().keys();
+        let names: Vec<_> = packages.filter_map(|key| key.strip_prefix("node_modules/")).collect();
+        let expected: Vec<_> = programs.into_iter().chain(["sharp"]).collect();
+        assert_eq!((answer, names), (answer, expected));
+    }
+}
+
+/// npm 10 writes no word of a program that it did not find, whether that is for this computer or
+/// for others.
+#[test]
+fn a_server_is_refused_only_for_a_lost_program_that_is_for_this_computer() {
+    let install = |answer| install_on(answer, "lost-npm-10.json", "@example/files-mcp", "1.0.0");
+    assert_eq!(install("darwin arm64").unwrap().packages, 2);
+    for answer in ["linux x64 glibc", "linux x64 musl", "win32 x64"] {
+        assert_eq!(install(answer), Err(LockRefusal::LeftOut), "{answer}");
+    }
+    assert_eq!(install("linux arm64 glibc").unwrap().packages, 1, "it has none for this one");
 }
 
 /// npm takes this file for one with merge conflicts, drops some of its lines, and then reads
@@ -219,10 +311,16 @@ fn lockfiles_that_break_the_rules_are_refused_with_a_sentence() {
     assert_eq!(refusal("shrinkwrap-lies.json"), LockRefusal::NotFromRegistry(1));
     assert_eq!(
         refusal("linked-folder.json").to_string(),
-        "Part of that server (2 of its packages) does not come from npmjs.org as it should, so \
+        "Part of that server (1 of its packages) does not come from npmjs.org as it should, so \
          Eileen will not install it."
     );
     assert_eq!(refusal("bin-escapes.json"), LockRefusal::NoEntryPoint);
-    assert_eq!(refusal("lockfile-v1.json"), LockRefusal::Unreadable);
+    assert_eq!(refusal("lockfile-v1.json"), LockRefusal::OldNpm);
+    // Two versions of npm that did not find the package that an optional one needs, and one that
+    // found another version of it.
+    assert_eq!(refusal("lost-npm-11.6.json"), LockRefusal::LeftOut);
+    assert_eq!(refusal("lost-npm-12.json"), LockRefusal::LeftOut);
+    assert_eq!(refusal("another-version.json"), LockRefusal::LeftOut);
+    assert_eq!(refusal("extraneous.json"), LockRefusal::Unreadable);
     assert_eq!(refusal("not-json"), LockRefusal::Unreadable);
 }

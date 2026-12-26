@@ -426,6 +426,8 @@ impl Record {
             state: self.state,
             since: Some(self.since),
             question: self.open.keys().next().copied(),
+            wants: None,
+            home: None,
             last: self.journal.last(),
         };
         if self.ending && self.state != AgentState::Ended {
@@ -487,6 +489,9 @@ impl Record {
             | AgentEvent::Said { .. }
             | AgentEvent::ToolUsed { .. }
             | AgentEvent::ToolDone { .. }
+            // Nothing here makes one yet.
+            | AgentEvent::Wants(_)
+            | AgentEvent::Permitted { .. }
             | AgentEvent::Other => {}
         }
         if self.state != before {
@@ -537,7 +542,11 @@ fn listed(folder: &Untrusted<String>) -> Untrusted<String> {
 }
 
 fn fits(text: &str, limit: usize) -> Result<(), Refusal> {
-    if text.len() <= limit { Ok(()) } else { Err(Refusal::new(TOO_LARGE, "a text is too long")) }
+    let long = text.len();
+    if long <= limit {
+        return Ok(());
+    }
+    Err(Refusal::new(TOO_LARGE, &format!("a text has {long} bytes, and {limit} is the most")))
 }
 
 fn remember<T>(latest: &mut VecDeque<T>, item: T) {

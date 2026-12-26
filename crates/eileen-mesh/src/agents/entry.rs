@@ -1,9 +1,14 @@
 //! One agent's numbered entries, bounded.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::{BTreeMap, VecDeque};
 
 use eileen_contracts::ids::{Untrusted, WallTime};
-use eileen_contracts::mesh::{AgentEntry, AgentEvent, MAX_TEXT_BYTES, QuestionPart};
+use eileen_contracts::mesh::{
+    AgentEntry, AgentEvent, MAX_TEXT_BYTES, MAX_WANT_BYTES, MAX_WANT_ITEMS, QuestionPart, Want,
+};
 use serde_json::Value;
 
 use super::{KEPT_BYTES, KEPT_ENTRIES};
@@ -18,6 +23,10 @@ const MAX_ID_BYTES: usize = 256;
 /// The deepest nesting of a tool's input. A reader takes 128 levels, those of the message around it
 /// among them, and a message past that ends the connection.
 const MAX_NESTING: usize = 32;
+/// How long each text in a tool's input may still be when the whole is too long, and how many items
+/// each list may have: the most that makes it fit.
+const MOST_IN_INPUT: [(usize, usize); 5] =
+    [(4096, usize::MAX), (1024, usize::MAX), (128, usize::MAX), (128, 32), (128, 4)];
 
 #[derive(Debug, Default)]
 pub(super) struct Journal {
@@ -89,8 +98,8 @@ fn weight(event: &AgentEvent) -> usize {
     serde_json::to_vec(event).map_or(MAX_TEXT_BYTES, |json| json.len())
 }
 
-/// The event within the limits of the contract. Words are kept whole, in several entries; the
-/// rest is cut.
+/// The event within the limits of the contract. What an agent says is kept whole, in several
+/// entries; the rest is cut, and says so.
 fn bounded(event: AgentEvent) -> Vec<AgentEvent> {
     if let AgentEvent::Said { text } = &event {
         let said = |text: &str| AgentEvent::Said { text: Untrusted::new(text.to_owned()) };
@@ -119,9 +128,9 @@ pub(crate) fn within(event: AgentEvent) -> AgentEvent {
         AgentEvent::Asked { parts } => {
             let mut left = PAGE_BYTES;
             let mut cut = |text: &Untrusted<String>| {
-                let text = head(text.get(), MAX_TEXT_BYTES.min(left));
+                let text = cut_to(text.get(), MAX_TEXT_BYTES.min(left));
                 left = left.saturating_sub(text.len());
-                Untrusted::new(text.to_owned())
+                Untrusted::new(text)
             };
             let part = |part: &QuestionPart| QuestionPart {
                 text: cut(&part.text),
@@ -129,10 +138,25 @@ pub(crate) fn within(event: AgentEvent) -> AgentEvent {
             };
             AgentEvent::Asked { parts: parts.iter().take(MAX_PARTS).map(part).collect() }
         }
-        event @ (AgentEvent::Settled { .. } | AgentEvent::Ended { .. } | AgentEvent::Other) => {
-            event
-        }
+        // A part of it is nothing that anybody can say yes to.
+        AgentEvent::Wants(want) if !is_within(&want) => AgentEvent::Other,
+        event @ (AgentEvent::Settled { .. }
+        | AgentEvent::Wants(_)
+        | AgentEvent::Permitted { .. }
+        | AgentEvent::Ended { .. }
+        | AgentEvent::Other) => event,
     }
+}
+
+/// Whether a want is within the limits of the contract.
+fn is_within(want: &Want) -> bool {
+    let Want { tool, folder, shows, needs, covers: _, why, waits_s: _ } = want;
+    let shown = shows.iter().flat_map(|part| [&part.what, &part.text]);
+    let reasons = why.iter().flat_map(|why| [&why.rule, &why.text].into_iter().chain(&why.about));
+    let texts = [tool, folder].into_iter().chain(shown).chain(reasons);
+    let bytes = texts.map(|text| text.get().len()).fold(0_usize, usize::saturating_add);
+    let items = [shows.len(), needs.len(), why.len()];
+    bytes <= MAX_WANT_BYTES && items.iter().all(|items| *items <= MAX_WANT_ITEMS)
 }
 
 /// `text` in pieces that fit an entry; none for an empty one.
@@ -149,21 +173,70 @@ fn head(text: &str, limit: usize) -> &str {
 }
 
 fn cut(text: &Untrusted<String>) -> Untrusted<String> {
-    Untrusted::new(head(text.get(), MAX_TEXT_BYTES).to_owned())
+    Untrusted::new(cut_to(text.get(), MAX_TEXT_BYTES))
+}
+
+/// `text` within `limit` bytes. Of a longer one its start and its end, which says what a report
+/// came to, and between them how much is left out, so that nobody takes that for all of it.
+fn cut_to(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_owned();
+    }
+    let mark = |left_out| format!(" [... {left_out} characters left out ...] ");
+    let all = text.chars().count();
+    // No mark is longer than the one that says that all is left out.
+    let Some(rest) = limit.checked_sub(mark(all).len()) else { return "…".to_owned() };
+    let start = head(text, rest.div_ceil(2));
+    let end = text.ceil_char_boundary(text.len().saturating_sub(rest / 2));
+    let end = text.get(end..).unwrap_or_default();
+    let kept = start.chars().count() + end.chars().count();
+    format!("{start}{}{end}", mark(all.saturating_sub(kept)))
 }
 
 fn cut_id(id: &Untrusted<String>) -> Untrusted<String> {
     Untrusted::new(head(id.get(), MAX_ID_BYTES).to_owned())
 }
 
-/// A tool's input as it is, or the start of its text when it is too long or nested too deeply.
+/// A tool's input as it is. When it is too long, its long texts are cut, and then its long lists,
+/// so that the short ones still say what the tool was used on. When that is not enough, or it is
+/// nested too deeply, it is its JSON text, cut like any other. So is an input that is one text.
 fn cut_value(input: Untrusted<Value>) -> Untrusted<Value> {
-    // A text counts without its quotes and escapes, so that one that was cut is not cut again.
-    let text = input.get().as_str().map_or_else(|| input.get().to_string(), str::to_owned);
-    if text.len() <= MAX_TEXT_BYTES && fits_in(input.get(), MAX_NESTING) {
-        input
-    } else {
-        Untrusted::new(Value::String(head(&text, MAX_TEXT_BYTES).to_owned()))
+    // It counts without its quotes and escapes, so that one that was cut is not cut again.
+    if let Value::String(text) = input.get() {
+        return Untrusted::new(Value::String(cut_to(text, MAX_TEXT_BYTES)));
+    }
+    let text = input.get().to_string();
+    if fits_in(input.get(), MAX_NESTING) {
+        if text.len() <= MAX_TEXT_BYTES {
+            return input;
+        }
+        for most in MOST_IN_INPUT {
+            let shorter = shortened(input.get(), most);
+            if shorter.to_string().len() <= MAX_TEXT_BYTES {
+                return Untrusted::new(shorter);
+            }
+        }
+    }
+    Untrusted::new(Value::String(cut_to(&text, MAX_TEXT_BYTES)))
+}
+
+/// `value` with the start of each text of more than `bytes` and of each list of more than `items`,
+/// and a mark where it is cut.
+fn shortened(value: &Value, (bytes, items): (usize, usize)) -> Value {
+    let inside = |value: &Value| shortened(value, (bytes, items));
+    match value {
+        Value::String(text) if text.len() > bytes => {
+            Value::String(format!("{}…", head(text, bytes)))
+        }
+        Value::Array(list) => {
+            let mark = (list.len() > items).then(|| Value::String("…".to_owned()));
+            Value::Array(list.iter().take(items).map(inside).chain(mark).collect())
+        }
+        Value::Object(fields) => {
+            let field = |(name, field): (&String, &Value)| (name.clone(), inside(field));
+            Value::Object(fields.iter().map(field).collect())
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => value.clone(),
     }
 }
 

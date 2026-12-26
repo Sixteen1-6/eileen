@@ -38,7 +38,7 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
 | Test one crate | `cargo xtask test -p <crate>` (nextest; add a test name to filter) |
 | Lint one crate | `cargo xtask clippy -p <crate>` |
 | Snapshot tests | `cargo xtask insta` (`--review` to accept), or take them from CI (Testing) |
-| Simulator, pull request seeds | `cargo xtask sim` (one run: `--seed <n> --profile <name>`) |
+| Simulator, pull request seeds; fuzz a target (Linux, macOS) | `cargo xtask sim` (one run: `--seed <n> --profile <name>`); `cargo xtask fuzz <target> --minutes <n>` |
 | Fast repository checks | `cargo xtask lint-repo` |
 | Check a pull request description | `cargo xtask pr-meta --body-file <file>` |
 | Before pushing (the git hook runs it) | `cargo xtask pre-push` |
@@ -87,8 +87,8 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
 - Inner loop on `-p <crate>`; build only the binary you need. No language server during build
   work: its background `cargo check` compiles outside the slots.
 - Session's end: start no long build, simulation, soak or benchmark; stop every process you started.
-- A target folder per worktree, deleted when its branch merges. Keep every open pull request up to
-  date with `main` (merge `main` in); branch protection requires it.
+- A target folder per worktree, deleted when its branch merges. Merge `main` into a pull request
+  only when the two conflict (no check runs then) or it needs what merged; the queue does the rest.
 
 ## Making a change
 

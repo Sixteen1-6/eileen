@@ -203,14 +203,20 @@ impl Roster {
             (peer.label, peer.home, peer.reach) = (label, home.is_some(), reach);
             return Ok(());
         }
-        // Counted in keys, since a listener tries that many.
-        if self.pinned().len() >= MAX_PEERS || self.paired.len() >= MAX_PEERS {
+        if self.is_full() {
             return Err(RosterError::Full);
         }
         let key = Key { kind: X25519.to_owned(), text: hex(key.as_bytes()) };
         let home = home.is_some();
         self.paired.push(Paired { machine: None, label, home, reach, keys: vec![key] });
         Ok(())
+    }
+
+    /// Whether [`MAX_PEERS`] computers are paired, so that [`Roster::pair`] takes none but these.
+    /// Counted in keys too, since a listener tries that many.
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.pinned().len() >= MAX_PEERS || self.paired.len() >= MAX_PEERS
     }
 
     /// Holds the computer that `key` is pinned for to the id it greeted with, from the first
@@ -352,7 +358,8 @@ fn paired(peer: &Value) -> Result<Paired, RosterError> {
 }
 
 /// Whether `place` is a `host:port` to dial. The host may be a name or an address.
-fn is_place(place: &str) -> bool {
+#[must_use]
+pub fn is_place(place: &str) -> bool {
     let port = |port: &str| port.parse::<u16>().is_ok_and(|port| port > 0);
     let printable = |host: &str| !host.is_empty() && host.bytes().all(|b| b.is_ascii_graphic());
     place.len() <= MAX_REACH_BYTES
