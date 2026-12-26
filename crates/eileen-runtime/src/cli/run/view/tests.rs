@@ -70,7 +70,7 @@ async fn give(component: Box<dyn Component>, effects: Vec<Effect>) {
 /// Runs the components of a view over `out` with `events`, as the driver does, to their end.
 async fn show(out: impl Write + Send + 'static, events: Vec<BusEvent>) -> View {
     let mut components: Vec<Box<dyn Component>> = Vec::new();
-    let view = start(&mut components, out, None).unwrap();
+    let view = start(&mut components, out, None, false).unwrap();
     let bus = components.pop().expect("the view brings the bus");
     assert_eq!(bus.accepts(), [EffectFamily::Emit]);
     let shown = components.pop().expect("and takes the HUD's state, which no part here does");
@@ -156,7 +156,7 @@ async fn a_part_that_shows_and_says_keeps_its_effects_and_the_console_tells_them
         components.push(Box::new(Part(families, Arc::clone(&kept))));
     }
     let screen = Screen::default();
-    let view = start(&mut components, screen.clone(), None).unwrap();
+    let view = start(&mut components, screen.clone(), None, false).unwrap();
     let claimed: Vec<_> = components.iter().map(|part| (part.name(), part.accepts())).collect();
     let parts = FAMILIES.map(|families| ("part", families));
     assert_eq!(claimed[..3], parts, "each part keeps its name and its families");

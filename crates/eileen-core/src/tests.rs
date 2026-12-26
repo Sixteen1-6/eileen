@@ -686,6 +686,7 @@ mod life;
 mod mute;
 mod no_answer;
 mod no_speaker;
+mod pauses;
 mod refusals;
 mod router;
 mod screen;

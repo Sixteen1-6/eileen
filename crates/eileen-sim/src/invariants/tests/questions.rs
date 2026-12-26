@@ -553,11 +553,16 @@ fn a_question_is_taken_back_only_for_something_else() {
 
 /// "Go on" plays the rest of a reply that was stopped, at once or when the device has reported
 /// where. With nothing to play it changes nothing, nor does it with an answer on the HUD already,
-/// where the rest would only take its place. Neither do "unmute" and a refused command.
+/// where the rest would only take its place. Neither do "unmute" and a refused command. Her name
+/// said alone changes something only when it stops her talking.
 #[test]
 fn a_command_that_changes_nothing_takes_no_questions_place() {
     let command = |reason: &str| vec![routed(2, TurnRoute::FastPath, reason), takes_back(1)];
-    for reason in ["unmute", "unmute_by_hand", "cancel_by_user_only", "go_on"] {
+    let mut stopped_by_name = command("called");
+    stopped_by_name.push(stops_reply(1));
+    let stopped_her = History::asked().step(&other(), stopped_by_name);
+    assert_eq!(stopped_her, Ok(()), "her answer ends where she was called");
+    for reason in ["unmute", "unmute_by_hand", "cancel_by_user_only", "go_on", "called"] {
         let taken_back = History::asked().step(&other(), command(reason));
         broken(taken_back, "taken back from the brain for nothing");
     }
