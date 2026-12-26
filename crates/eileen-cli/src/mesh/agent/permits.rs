@@ -240,7 +240,7 @@ impl Permits {
                 // The model reads this if the CLI asks nobody.
                 let reason = ask.refusal.clone();
                 self.held.push(*ask);
-                HookDecision::Ask { reason }
+                HookDecision::Ask { reason, words: None }
             }
         }
     }

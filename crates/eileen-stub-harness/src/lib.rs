@@ -5,14 +5,16 @@
 //!
 //! The stub takes `--stub-script <path>` ([`SCRIPT_ARG`]), then `EILEEN_STUB_SCRIPT` ([`SCRIPT_ENV`]),
 //! then `stub.ndjson` in the session's scratch folder. This lets the brain keep its usual argv
-//! and environment allowlist. Of the CLI's own arguments it heeds only the one that lets a
-//! session enter the CLI's bypass ([`ALLOW_BYPASS_ARG`]). The whole script is
+//! and environment allowlist. Of the CLI's own arguments it heeds the one that lets a session enter
+//! the CLI's bypass ([`ALLOW_BYPASS_ARG`]) and the four that its tier guard needs (`guard.rs`), and
+//! ignores the others. The whole script is
 //! loaded and checked before anything plays. Then each line plays in order: an `Event` is
 //! written as one stream-json line, its `json` text exactly as the script holds it (key order
 //! and number digits included); a `Delay` waits, a `Crash` exits with its code, `Malformed`
 //! writes its bytes as one line, a `Narration` is written as an assistant text message whose
-//! lines start with `> `, and `AwaitUser` holds until the next `user` line arrives on stdin.
-//! After the last line it waits for stdin to close, as the CLI waits for its next turn.
+//! lines start with `> `, a `PermissionRequest` goes to the session's tier guard, and `AwaitUser`
+//! holds until the next `user` line arrives on stdin. After the last line it waits for stdin to
+//! close, as the CLI waits for its next turn.
 //!
 //! When `EILEEN_STUB_ENV_FILE` ([`ENV_FILE_ENV`]) names a file, the stub first appends its own
 //! environment to it as one JSON object per run, so a test reads back exactly what the driver
@@ -37,6 +39,10 @@
 //!   `sent_to_cli`). No reply the CLI wrote to an interrupt, to `mcp_status` or to
 //!   `set_permission_mode` has been recorded; WP3 acceptance 3's owner-run check records them,
 //!   and they replace these.
+//! - Asking the tier guard about a `PermissionRequest` line, as the CLI does before a tool runs:
+//!   the `PreToolUse` hook of the session's settings file (`guard.rs`). When the CLI would run the
+//!   call the script goes on, whose next lines say what it did. While the stub waits for the guard,
+//!   for the hook's timeout at most, it answers nothing on stdin.
 //! - The `stub_script` fuzz target's entry (`fuzz_entry`): scripts and stdin lines, both
 //!   untrusted input (section 3.3.16 asks a fuzz target of every parser of its formats).
 //! - The binary `eileen run --stub-harness` starts in place of the claude CLI ([`run`]).
@@ -46,9 +52,9 @@
 //!
 //! - The scripts (`tests/harness-scripts/`, recorded and redacted from real sessions), the
 //!   driver it stands in for (`eileen-harness`), or the script format (`eileen-contracts`).
-//! - Playing a `PermissionRequest` line, which `wp3/approval-contract` adds (the guard over
-//!   loopback HTTP and `approve` through the shim, section 4.7). Until then such a line ends the
-//!   run with [`RunError::NotPlayed`], and nothing after it plays: never a silent allow.
+//! - Playing what follows a guard's `ask` or `deny`, which `wp3/approval-contract` adds (`approve`
+//!   through the shim, and the refusal the model reads, section 4.7). Until then a call that does
+//!   not run ends the run, and nothing after it plays: never a silent allow.
 //!
 //! # Invariants
 //!
@@ -71,14 +77,16 @@
 //!   dev-dependencies only.
 //! - Must not depend on `eileen-trace` (it writes only the protocol on stdout), `eileen-rt`,
 //!   `eileen-runtime` or rmcp (section 3.1), or on a `-win` or `-linux` crate (check 15).
-//! - Wire types: stream-json and the stdio control lines, as the claude CLI writes them.
+//! - Wire types: stream-json, the stdio control lines and the `PreToolUse` hook's request, as the
+//!   claude CLI writes them.
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-stub-harness`.
 //! - Layers: unit tests of the player on in-memory stdio; integration tests that start the
-//!   binary through the supervisor and read its stdout with `eileen_harness::stream`; a corpus
-//!   test over `tests/harness-scripts/`; the `stub_script` corpus replay (`it::fuzz_corpus`);
+//!   binary through the supervisor and read its stdout with `eileen_harness::stream`; the same
+//!   with a tier guard and a session's own settings (`it::guard`); a corpus test over
+//!   `tests/harness-scripts/`; the `stub_script` corpus replay (`it::fuzz_corpus`);
 //!   the Claude drivers running against it (`it::worker` and `it::brain`, WP3 acceptance 2)
 //!   and the model-alias probe (`it::models`, acceptance 6), which live here because Cargo
 //!   names this package's binary only to its own tests.
@@ -89,8 +97,9 @@
 //!
 //! - A script holds redacted text only; the `Redactor` runs before a recording becomes one, and
 //!   the corpus test checks it leaves every script line unchanged.
-//! - A user line that arrives during a turn is kept for the next `AwaitUser`, as the CLI queues
-//!   it; one that arrives after the script's last line is [`RunError::ScriptEnded`].
+//! - A user line that arrives during a turn is kept for the next `AwaitUser`, where the CLI can
+//!   also read it in that turn; one that arrives after the script's last line is
+//!   [`RunError::ScriptEnded`].
 //!
 //! # Logs and tracing
 //!
@@ -105,6 +114,7 @@
 
 #[doc(hidden)]
 pub mod fuzz_entry;
+mod guard;
 mod play;
 mod script;
 
@@ -116,12 +126,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc;
 
+use guard::Guard;
 pub use play::{Ending, InputError, MAX_INPUT_LINE_BYTES};
 pub use script::{Script, ScriptError, load};
 
-/// The argument that names the script: `--stub-script <path>` or `--stub-script=<path>`. Every
-/// other argument but [`ALLOW_BYPASS_ARG`] is ignored, so the stub takes the claude CLI's own
-/// argv beside it.
+/// The argument that names the script: `--stub-script <path>` or `--stub-script=<path>`. The stub
+/// takes the claude CLI's own argv beside it.
 pub const SCRIPT_ARG: &str = "--stub-script";
 
 /// The claude CLI's argument without which a session never enters its bypass.
@@ -209,7 +219,9 @@ pub fn run() -> Result<Ending, RunError> {
     })
     .map_err(RunError::Thread)?;
     let may_bypass = std::env::args_os().any(|arg| arg == ALLOW_BYPASS_ARG);
-    play::play(&script, may_bypass, &input, &mut io::stdout().lock())
+    let guard = Guard::of_session(std::env::args_os());
+    let guard = guard.as_ref().map_err(|why| *why);
+    play::play(&script, may_bypass, &input, guard, &mut io::stdout().lock())
 }
 
 /// Appends `vars` to `file` as one JSON object, names and values decoded lossily, so a file
@@ -262,15 +274,52 @@ pub enum RunError {
     /// The script did not load.
     #[error(transparent)]
     Script(#[from] ScriptError),
-    /// A `PermissionRequest` line, which this stub does not play yet: the run ends there, and
-    /// nothing is allowed.
+    /// A `PermissionRequest` line in a session with no guard that the stub can ask.
     #[error(
-        "line {line} is a PermissionRequest, which the stub does not play yet; the run ends \
-         here and nothing was allowed"
+        "line {line} is a PermissionRequest, and {why}; the run ends here and nothing was allowed"
+    )]
+    NoGuard {
+        /// The 1-based line number.
+        line: usize,
+        /// Why there is none.
+        why: &'static str,
+    },
+    /// The guard gave no answer about a `PermissionRequest` line, or one that the CLI takes for a
+    /// failure.
+    #[error(
+        "line {line} is a PermissionRequest, and its guard gave no answer that the CLI takes: \
+         {source}; the run ends here and nothing was allowed"
+    )]
+    Guard {
+        /// The 1-based line number.
+        line: usize,
+        /// Why.
+        source: io::Error,
+    },
+    /// The guard decided about a `PermissionRequest` line, and this stub does not play what comes
+    /// of that yet: the run ends there, and nothing is allowed.
+    #[error(
+        "line {line} is a PermissionRequest, and the stub does not play yet what comes of the \
+         guard's {decision}; the run ends here and nothing was allowed"
     )]
     NotPlayed {
         /// The 1-based line number.
         line: usize,
+        /// What the guard decided, as it wrote it.
+        decision: String,
+    },
+    /// The guard decided nothing about a call of a tool that the session does not list or does not
+    /// have, so the CLI does not run it.
+    #[error(
+        "line {line} is a PermissionRequest that its guard left to the CLI, which does not run it: \
+         --disallowedTools names {tool}, or the mode is dontAsk and --allowedTools does not list \
+         it; the run ends here and nothing was allowed"
+    )]
+    NotListed {
+        /// The 1-based line number.
+        line: usize,
+        /// The tool.
+        tool: String,
     },
     /// Stdin carried a line that is not the protocol, or could not be read.
     #[error("stdin: {0}")]
