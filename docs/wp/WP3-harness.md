@@ -1378,6 +1378,18 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   [glibc-locales]: https://github.com/bminor/glibc/blob/a6eb8285d9bfb7ec0875b85ca356e833ff964d4f/localedata/SUPPORTED
   [gbk]: https://github.com/apple-oss-distributions/Libc/blob/71bbe350ab79eef58113991d817ccc6165061a64/locale/FreeBSD/gbk.c
 
+- `eileen_harness::locate` accepts the native installer's macOS app bundles. Claude Code 2.1.358
+  updated itself on a Mac between two live runs (2026-12-25), and the second run found no CLI:
+  `versions/2.1.358` had become a link to
+  `versions/bundles/2.1.358@2e91923ba1d1.7b359c16/claude.app/Contents/MacOS/claude`, where 2.1.351
+  was a file, and the search follows links to their end before it judges the layout. Now that
+  path is a release of its version, read before the `@`. Read for it: the updater inside the
+  2.1.358 package, which recognizes its own bundles by
+  `versions/bundles/<version>@<12 hex digits>.<8 hex digits>/claude.app/Contents/MacOS/claude`.
+  Taken from it: every folder's name and place. Looser on purpose: the digits after the `@` are
+  not checked, since they are the installer's to change and say nothing that Eileen relies on,
+  and a wrong guess would lose the CLI again.
+
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line
