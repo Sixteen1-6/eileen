@@ -14,7 +14,15 @@ use crate::worker_policy::refusal;
 
 /// A cause outside the job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Cause {
+pub(crate) struct Cause {
+    /// Whose worker the job had, which every sentence about the trouble names.
+    pub(crate) route: Route,
+    pub(crate) trouble: Trouble,
+}
+
+/// What the trouble is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Trouble {
     /// Its worker's calls to the model got no answer.
     Service(ServiceProblem),
     /// The CLI is missing or too old, or the vendor does not serve the account.
@@ -23,8 +31,8 @@ pub(crate) enum Cause {
     SignedOut,
 }
 
-impl Cause {
-    /// The two as one, if they are the same trouble. Of a limit that was told with two times, the
+impl Trouble {
+    /// The two as one, if they are the same. Of a limit that was told with two times, the
     /// later one counts, and one that was told without any is no other limit.
     fn and(self, other: Self) -> Option<Self> {
         use ServiceProblem::LimitReached;
@@ -37,18 +45,27 @@ impl Cause {
             _ => (self == other).then_some(self),
         }
     }
+}
+
+impl Cause {
+    /// The two as one, if they are the same trouble with the same vendor.
+    fn and(self, other: Self) -> Option<Self> {
+        let trouble = self.trouble.and(other.trouble)?;
+        (self.route == other.route).then_some(Self { trouble, ..self })
+    }
 
     /// Why the job failed, as said at `now`, after "The report failed: ".
     pub(crate) fn why(self, now: WallTime, local: &LocalTime) -> String {
-        let problem = match self {
-            Self::Service(problem) => problem,
-            Self::Refused(reason) => return refusal(reason).to_owned(),
-            Self::SignedOut => return format!("{} is not signed in", Route::CLAUDE.display_name()),
+        let name = self.route.display_name();
+        let problem = match self.trouble {
+            Trouble::Service(problem) => problem,
+            Trouble::Refused(reason) => return refusal(reason, self.route),
+            Trouble::SignedOut => return format!("{name} is not signed in"),
         };
         let (model_only, resets_at) = match problem {
             ServiceProblem::LimitReached { model_only, resets_at } => (model_only, resets_at),
-            ServiceProblem::Unreachable => return "Claude could not be reached".to_owned(),
-            ServiceProblem::Busy => return "Claude was having trouble".to_owned(),
+            ServiceProblem::Unreachable => return format!("{name} could not be reached"),
+            ServiceProblem::Busy => return format!("{name} was having trouble"),
         };
         let of = if model_only { " for its model" } else { "" };
         let used_up = match resets_at {
@@ -56,7 +73,7 @@ impl Cause {
             Some(_) => "was used up".to_owned(),
             None => "is used up".to_owned(),
         };
-        format!("your Claude plan's limit{of} {used_up}")
+        format!("your {name} plan's limit{of} {used_up}")
     }
 }
 
