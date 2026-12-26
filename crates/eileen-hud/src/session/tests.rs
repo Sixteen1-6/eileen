@@ -69,6 +69,7 @@ pub(crate) fn state() -> HudState {
         lease: None,
         watch: None,
         panel: None,
+        hint: None,
         suggestions: Vec::new(),
         first_run: None,
         indicators: Indicators::default(),

@@ -70,6 +70,7 @@ fn busy_state() -> HudState {
             sentence: "The speech models are missing.".to_owned(),
             fix_label: Some("Download them".to_owned()),
         }),
+        hint: Some("Also looked up the rivers.".to_owned()),
         suggestions: vec!["mute".to_owned(), "what am I looking at".to_owned()],
         first_run: Some(FirstRunView {
             choices: vec![FirstRunChoice::Tour, FirstRunChoice::Skip, FirstRunChoice::Surprise],
