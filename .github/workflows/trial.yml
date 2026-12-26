@@ -1,0 +1,26 @@
+name: Trial
+on:
+  push:
+    branches: [claude/project-thread-lls9br]
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: macos-15, part: desktops }
+          - { image: macos-26, part: desktops }
+          - { image: xcode-27, part: desktops }
+          - { image: macos-15, part: apps }
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look
+        env:
+          PART: ${{ matrix.part }}
+        run: bash trial/run.sh $PART
