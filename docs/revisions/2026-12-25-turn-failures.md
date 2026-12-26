@@ -14,13 +14,19 @@ nothing.
 - It also says what she does when a call fails in the middle of the answer: she goes on where the
   CLI goes on, and says "Let me start again." when it asks for the whole answer anew.
 - Section 3.3.3 gains a `Service` event for the brain and for a worker, with `FailedCall` and
-  `ServiceProblem`, and `PlanUsage.on_credits`, which says that an answer costs paid usage credits.
+  `ServiceProblem`, and `PlanUsage.on_credits` with `PaidCredits`, which says that answers cost paid
+  usage credits, for which models and until when.
   Section 3.3.4 gains the error kind `NoAnswer`.
 - Section 2.3 says what happens once credits pay: Eileen gives the answer that told her so, then stops
   and asks, and goes on only after the user's yes (the owner's choice, OWNER-DIRECTION.md 2026-12-25).
-  It is built last, in a pull request of its own.
-- Section 3.3.8 says what gives each problem, when a retry starts the answer over, and that one no
-  longer extends the 30 seconds of silence of a turn that was interrupted.
+  A job that runs is interrupted and waits, since holding its next tool call as for an approval would
+  end in a no after two minutes, and so in another call to pay for. It is built last, in a pull
+  request of its own.
+- A brain gives a call ten seconds to get any answer (section 2.3), in place of the CLI's three
+  minutes, so that a network that swallows calls is named too.
+- Section 3.3.8 says what gives each problem, when a retry starts the answer over, and that a retry
+  no longer extends the 30 seconds of silence of a turn that was interrupted, or that fails for
+  something the core is not told of.
 - A worker whose CLI is missing gets a refusal of its own, `CliNotFound` (sections 3.3.3 and 3.3.8),
   as a brain has. Its job was told only that the worker stopped before it finished.
 - Section 2.3 also says how a job names the cause, and that a fan-out whose agents fail for one cause

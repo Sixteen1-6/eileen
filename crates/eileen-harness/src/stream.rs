@@ -344,7 +344,7 @@ impl PlanWindows {
                 .filter_map(|window| window?.resets_at)
                 .min(),
             // `overageStatus` and `isUsingOverage` say it, and are not read yet.
-            on_credits: false,
+            on_credits: None,
         }
     }
 }

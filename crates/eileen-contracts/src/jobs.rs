@@ -491,10 +491,19 @@ pub struct PlanUsage {
     pub seven_day_pct: Option<u8>,
     /// When the nearer window resets.
     pub resets_at: Option<WallTime>,
-    /// Whether a limit is used up and paid usage credits go on in its place. Usage recorded before
-    /// this was known reads as `false`.
+    /// Paid usage credits, if they go on in the place of a limit that is used up. Usage recorded
+    /// before this was known reads as `None`.
     #[serde(default)]
-    pub on_credits: bool,
+    pub on_credits: Option<PaidCredits>,
+}
+
+/// Paid usage credits that go on in the place of a limit of the plan that is used up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PaidCredits {
+    /// Whether the limit counts the calls to one model alone, so the others cost nothing extra.
+    pub model_only: bool,
+    /// When calls cost nothing extra again, which is when the last such limit resets.
+    pub resets_at: Option<WallTime>,
 }
 
 /// The machine's memory, sampled every 5 s.
@@ -535,6 +544,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<ObservedSource>();
     r.add::<Taint>();
     r.add::<PlanUsage>();
+    r.add::<PaidCredits>();
     r.add::<MemoryPressure>();
 }
 

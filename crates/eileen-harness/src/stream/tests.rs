@@ -595,7 +595,7 @@ fn plan_windows_keep_both_windows_and_the_nearer_reset() {
         five_hour_pct,
         seven_day_pct,
         resets_at: Some(at(resets_at)),
-        on_credits: false,
+        on_credits: None,
     };
     assert_eq!(plan.update(five, at(1_000)), usage(Some(83), None, 5_000), "one window");
     assert_eq!(

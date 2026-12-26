@@ -844,6 +844,30 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       ]
     },
+    "PaidCredits": {
+      "description": "Paid usage credits that go on in the place of a limit of the plan that is used up.",
+      "properties": {
+        "model_only": {
+          "description": "Whether the limit counts the calls to one model alone, so the others cost nothing extra.",
+          "type": "boolean"
+        },
+        "resets_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WallTime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When calls cost nothing extra again, which is when the last such limit resets."
+        }
+      },
+      "required": [
+        "model_only"
+      ],
+      "type": "object"
+    },
     "PlanUsage": {
       "description": "The user's plan usage, from the vendor's rate-limit events.",
       "properties": {
@@ -858,9 +882,16 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           ]
         },
         "on_credits": {
-          "default": false,
-          "description": "Whether a limit is used up and paid usage credits go on in its place. Usage recorded before\nthis was known reads as `false`.",
-          "type": "boolean"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PaidCredits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Paid usage credits, if they go on in the place of a limit that is used up. Usage recorded\nbefore this was known reads as `None`."
         },
         "resets_at": {
           "anyOf": [
