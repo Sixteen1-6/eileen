@@ -1,5 +1,5 @@
-//! What the crate reads of the real screen and does there, against apps that each test opens and closes.
-//! The terminal or the job that runs them has to have the permission for Accessibility.
+//! What the crate reads of the real screen, against apps that each test opens and closes there. The
+//! terminal or the job that runs them has to have the permission for Accessibility.
 
 use std::time::Duration;
 
@@ -11,8 +11,6 @@ use eileen_stdx::clock::{Clock as _, system};
 use app::{App, until};
 
 mod app;
-mod changing;
-mod presenting;
 
 static SCREEN: MacGrounding = MacGrounding::system();
 
@@ -30,11 +28,6 @@ async fn windows_of(app: &App, count: usize) -> Vec<WindowInfo> {
 
 fn titles(windows: &[WindowInfo]) -> Vec<&str> {
     windows.iter().map(|window| window.title.get().as_str()).collect()
-}
-
-/// Which windows are minimized, and which of them hidden.
-fn states(windows: &[WindowInfo]) -> Vec<(i64, bool, bool)> {
-    windows.iter().map(|window| (window.hwnd, window.is_minimized, window.is_cloaked)).collect()
 }
 
 fn front() -> Option<WindowRef> {
@@ -86,6 +79,10 @@ async fn the_window_in_front_is_the_one_of_now() {
 async fn a_minimized_window_is_listed_as_one_and_a_hidden_one_too() {
     let mut app =
         App::open("Put Away", &["window:100,120,500,400", "window:160,180,500,400"]).await;
+    let states = |windows: &[WindowInfo]| {
+        let state = |window: &WindowInfo| (window.hwnd, window.is_minimized, window.is_cloaked);
+        windows.iter().map(state).collect::<Vec<_>>()
+    };
     let [first, second] = [app.windows[0], app.windows[1]];
     let frame = windows_of(&app, 2).await[0].frame_rect;
     app.have("minimize 0").await;
@@ -106,10 +103,9 @@ async fn a_minimized_window_is_listed_as_one_and_a_hidden_one_too() {
     app.quit().await;
 }
 
-/// Its main thread is busy with the picture of a window on its way to the Dock or back, now and then for
-/// longer than anybody waits for a title.
+/// Its main thread is busy with the picture of a window on its way to the Dock or back.
 #[tokio::test]
-async fn an_app_whose_window_is_on_its_way_keeps_both() {
+async fn an_app_whose_window_is_on_its_way_keeps_its_titles() {
     let mut app =
         App::open("On Its Way", &["window:100,120,500,400", "window:160,180,500,400"]).await;
     windows_of(&app, 2).await;
@@ -117,8 +113,7 @@ async fn an_app_whose_window_is_on_its_way_keeps_both() {
         app.order(order);
         let arrives = || {
             let listed = of(&app);
-            let is_one = |title: &&str| title.is_empty() || *title == "window";
-            assert!(listed.len() == 2 && titles(&listed).iter().all(is_one), "{order}: {listed:?}");
+            assert_eq!(titles(&listed), ["window", "window"], "{order}");
             (listed.iter().any(|window| window.is_minimized) == is_away).then_some(())
         };
         until(arrives).await;
@@ -150,7 +145,7 @@ async fn an_app_that_hangs_keeps_nobody_waiting() {
     let mut hangs = App::open("Hangs", &["window:100,120,500,400"]).await;
     let other = App::open("Answers", &["window:160,180,500,400"]).await;
     windows_of(&other, 1).await;
-    hangs.hang(4).await;
+    hangs.order("hang 4");
     let took = |look: &dyn Fn() -> bool| {
         let from = system().mono();
         let is_so = look();
@@ -159,58 +154,10 @@ async fn an_app_that_hangs_keeps_nobody_waiting() {
     let is_silent = || titles(&of(&hangs)) == [""];
     until(|| is_silent().then_some(())).await;
     let (is_so, time) = took(&|| is_silent() && titles(&of(&other)) == ["window"]);
-    // Less than one question to the app that hangs would take.
-    assert!(is_so && time < Duration::from_millis(600), "{is_so} {time:?}");
+    assert!(is_so && time < Duration::from_millis(300), "{is_so} {time:?}");
     until(|| (titles(&of(&hangs)) == ["window"]).then_some(())).await;
     hangs.quit().await;
     other.quit().await;
-}
-
-/// It names none, and to whoever waits for a window to close, one that is not listed has.
-#[tokio::test]
-async fn an_app_that_hangs_keeps_the_windows_that_it_had() {
-    let windows = ["window:100,120,500,400", "window:160,180,500,400"];
-    let mut app = App::open("Hangs Later", &windows).await;
-    let [first, second] = [app.windows[0], app.windows[1]];
-    app.have("minimize 0").await;
-    let away = [(second, false, false), (first, true, false)];
-    until(|| (states(&of(&app)) == away).then_some(())).await;
-    app.hang(4).await;
-    let silent = until(|| Some(of(&app)).filter(|listed| titles(listed) != ["window"; 2])).await;
-    assert_eq!((titles(&silent), states(&silent)), (vec![""; 2], away.to_vec()));
-    until(|| (titles(&of(&app)) == ["window"; 2]).then_some(())).await;
-    app.quit().await;
-}
-
-/// Its app names it no more, and keeps it when it has closed there.
-#[tokio::test]
-async fn a_window_on_a_desktop_that_the_user_has_left_is_listed_until_it_closes() {
-    let windows = ["window:100,120,500,400", "window:160,180,500,400"];
-    let mut app = App::open("Left There", &windows).await;
-    windows_of(&app, 2).await;
-    let mut other = App::open("Goes Away", &["window:220,240,500,400"]).await;
-    other.have("fill 0").await;
-    let is_hidden = |window: &WindowInfo| window.is_cloaked && !window.is_minimized;
-    until(|| of(&app).iter().all(is_hidden).then_some(())).await;
-    assert_eq!(titles(&of(&app)), ["window", "window"]);
-    app.have("close 0").await;
-    let left = windows_of(&app, 1).await.remove(0);
-    assert!(left.hwnd == app.windows[1] && is_hidden(&left), "{left:?}");
-    other.quit().await;
-    until(|| (states(&of(&app)) == [(left.hwnd, false, false)]).then_some(())).await;
-    app.quit().await;
-}
-
-/// Nobody asks such an app about windows that do not show, but for those that did.
-#[tokio::test]
-async fn an_app_without_a_place_in_the_dock_keeps_a_minimized_window() {
-    let mut app = App::open("Not In The Dock", &["window:100,120,500,400"]).await;
-    app.have("undock 0").await;
-    windows_of(&app, 1).await;
-    app.have("minimize 0").await;
-    until(|| (states(&of(&app)) == [(app.windows[0], true, false)]).then_some(())).await;
-    assert_eq!(titles(&of(&app)), ["window"]);
-    app.quit().await;
 }
 
 /// The list knows such an app by its name alone, and the user can turn to another one while it asks.
@@ -224,29 +171,6 @@ async fn a_question_for_the_person_is_listed_behind_another_app_too() {
     assert_eq!(there, [("coreautha", Rect { x: 100, y: 120, w: 300, h: 200 })]);
     other.quit().await;
     asks.quit().await;
-}
-
-/// The first one is on nobody's list of browsers, and came after the first look at what is open. The
-/// second one does not say which app it is.
-#[tokio::test]
-async fn an_app_that_may_open_web_pages_keeps_its_titles_to_itself() {
-    let app = App::open("Reads Files", &["window:100,120,500,400"]).await;
-    let seen = |app| {
-        let one = |listed: WindowInfo| (listed.title.get().clone(), listed.is_private);
-        of(app).into_iter().map(one).collect::<Vec<_>>()
-    };
-    assert_eq!(seen(&app), [("window".to_owned(), false)]);
-    let browser = App::open_browser("Opens Pages", &["window:160,180,500,400"]).await;
-    let unnamed = App::open_unnamed("Says Nothing", &["window:220,240,500,400"]).await;
-    let kept_to_itself = [(String::new(), true)];
-    assert_eq!(seen(&browser), kept_to_itself);
-    assert_eq!(seen(&unnamed), kept_to_itself);
-    let window = WindowRef { hwnd: unnamed.windows[0], pid: unnamed.pid };
-    assert_eq!(SCREEN.app_id(window).unwrap(), None);
-    assert_eq!(seen(&app), [("window".to_owned(), false)]);
-    unnamed.quit().await;
-    browser.quit().await;
-    app.quit().await;
 }
 
 /// While nothing asks for the user's finger or password, no window says that something does: such a

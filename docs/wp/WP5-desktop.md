@@ -850,13 +850,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
     the core. An amendment brings section 2.6 in line.
   - For the backend: `windows` lists the windows on other desktops too, as `is_cloaked`, and marks
     the one in front unless none of them is. A window of a browser is private until the backend
-    knows that it is not, at every look anew, because the server remembers nothing of it. `process`
-    names the app itself, not the `ApplicationFrameHost.exe` that draws the frame of a packaged one,
-    or nobody sees that the user keeps that app private. The focused element, a menu's or a
-    drop-down's too, names the window that the list has. Two lists, one `app_id` for each window and
-    two questions about the focus are part of every look, so all of them have to be quick. The app
-    in front has 500 ms for each question. One that takes longer is not left alone for it as `hangs`
-    has it, so a backend that gives up on a worker there has to say so.
+    knows that it is not, and one that it once knew to be private stays so until it closes. The
+    server remembers neither. `process` names the app itself, not the `ApplicationFrameHost.exe`
+    that draws the frame of a packaged one, or nobody sees that the user keeps that app private. The
+    focused element, a menu's or a drop-down's too, names the window that the list has. Two lists,
+    one `app_id` for each window and two questions about the focus are part of every look, so all of
+    them have to be quick. The app in front has 500 ms for each question. One that takes longer is
+    not left alone for it as `hangs` has it, so a backend that gives up on a worker there has to say
+    so.
   - For the sidecar: `Grounding::windows` has no deadline in the port. When it hangs, its caller has
     an answer after 7.5 s and others are not held up, but the thread stays, so the sidecar limits
     how many calls run at once. An amendment should give the port a deadline there.
@@ -958,9 +959,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     each further question would cost one more of the 16 threads that all calls share.
   - **A read is searched whole,** before its long texts are cut to be kept: a terminal gives all of
     its lines as one text. The search runs on the thread of the read, and the lists go on meanwhile.
-  - For the backend: 30 seconds take 123 lists, so a list must not wait for an app. A window whose app
-    does not answer in time stays listed, with an empty title: the one from before may be another
-    page's by then.
+  - For the backend: 30 seconds take 123 lists, so a list must not wait for an app. A title that
+    does not come in time stays the one that was known.
   - For the sidecar: a wait can take 54 s, the 30 s of the call and three reads. It has a thread
     only while it looks. When the wire drops a call, its wait ends with it, and a read under way
     ends by its own deadline. The gap between two reads is each wait's own, so four waits for one

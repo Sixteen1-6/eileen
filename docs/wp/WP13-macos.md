@@ -672,49 +672,19 @@ has to allow Accessibility.
   other. The window server is asked what exists before the apps are, and what shows after them,
   because an app does not answer while it puts a window away. One that closed in between counts as
   hidden until the next look: a window that is there and not listed would count as closed for good
-  to whoever waits for that.
-- **On another desktop** of the user's a window is hidden too, and there its app names it no more, nor
-  for half a second while it leaves full-screen mode. So Eileen keeps what stands for each window of
-  her last list, and asks the window itself when its app does not name it. It answers on every desktop.
-  Within 25 ms of closing it answers nothing more, also when its app keeps it for the next time. One
-  that was on another desktop before Eileen looked for the first time is not listed until the user has
-  been there.
+  to whoever waits for that. Those of an app that hangs are not listed while it does, which is left
+  to mend.
 - **An app that hangs** answers nothing, since the answer comes from its main thread. All questions
   together have 1.5 s, for the app in front first, and each has 700 ms: an app also says nothing for
   about half a second while one of its windows minimizes or comes back, on macOS 15 and 26 alike. An
   app that let its time run out has windows without titles, and is left alone for three seconds. One
   that has only just started says at once that it has no answer, and is asked again the next time.
 - **Browsers.** Nothing says yet which of their windows is a private one. So each of them counts as
-  private, and keeps its title. macOS knows which apps the user can choose as their browser: those
-  that open web addresses and the files of web pages too. Each of them counts, and so does an app that
-  does not say which one it is. The ones on a list count without that, since macOS leaves out what runs
-  from a folder for temporary files. iTerm2 opens both and is a terminal, so it does not count.
-  about half a second while one of its windows minimizes or comes back, on macOS 15, 26 and 27 alike,
-  and now and then for longer. An app that let its time run out is left alone for three seconds. Its
-  windows stay listed as they stood, and without titles, because those may be others by then. One that
-  has only just started says at once that it has no answer, and is asked again the next time.
-- **Browsers.** macOS knows which apps the user can choose as their browser: those that open web
-  addresses and the files of web pages too. Each of them counts, and so do the ones on a list without
-  that, and an app that does not say which one it is. iTerm2 opens both and is a terminal, so it does
-  not count.
-- **Private windows of a browser.** Neither the window server nor Accessibility says which they are.
-  So every window of a browser counts as one, and keeps its title, until that title shows that it is
-  none. Chrome, Edge and Brave put their own name after the page's title. In a private window a word for
-  that comes next, in brackets, in each of the 55 languages that Chrome 159 has and in the 68 of Brave.
-  In any other the title ends there, or a dash or a colon and the user's profile come next, whose name
-  can end in brackets too. Russian has brackets around it as well, so there a title is kept once there
-  are several profiles. Safari has the page's title alone, and in a private window words around it. They
-  come from Safari's own table, for all of its languages at once, and when that cannot be read all of
-  its windows count as private. So do those of every other browser, those of a guest, and those that
-  show no page. Vivaldi and Opera, for example, give a private window the title that any other has. A
-  beta of Chrome has more words in its name, which some languages bend or put around it, so it is such
-  a browser too.
-- **What a browser asks about a page**, such as whether to translate it, is in a window with a title
-  and can get the typing. It is a part of the window with the page: it has no kind and no button to
-  close it, and unlike a film in a small window it has the level of the others.
+  private, and keeps its title.
 - **Without the permission** there is an answer that tells the user where to give it, and nothing
   makes macOS ask for it. Which window is in front is known all the same.
-- **Not read yet.** The address of a browser's page and what is in a window.
+- **Not read yet.** A window on another desktop of the user's, the page of a browser and what is in a
+  window.
 - **Read** in code: cua
   ([an app's list with the window in use beside it](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L1370-L1420),
   [how the wait tells an app that hangs from one with no answer](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/responsiveness.rs#L4-L11),
@@ -722,19 +692,11 @@ has to allow Accessibility.
   [the window that LibreOffice names and never shows](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs#L1600-L1611),
   MIT) and Rectangle
   ([a window's number](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L277-L294),
-  MIT). For private windows also screenpipe
-  ([its words for them](https://github.com/screenpipe/screenpipe/blob/a9950dad63153f8bfbfcd7509b72ebd3753a43ec/crates/screenpipe-a11y/src/incognito/titles.rs#L57-L172),
-  a commercial licence, so for the ideas alone) and ActivityWatch
-  ([what it asks Chrome, Safari and Firefox](https://github.com/ActivityWatch/aw-watcher-window/blob/80d572820a9ae805bbd53ebf722afd5c2b03af90/aw_watcher_window/macos.swift#L968-L1030),
-  MPL-2.0).
+  MIT).
 - **Taken.** cua's test for an app that hangs and its signs of a popup.
 - **Better here.** cua gives each question two seconds, and one list of windows puts many of them.
-  Here six questions to a window are one, and no answer waits for longer than 1.5 s. cua and
-  Peekaboo tell a private browser window from no other, so its title goes to the model. screenpipe
-  looks for its words anywhere in a title. So a private window whose words it lacks counts as none,
-  such as Safari's in Japanese, and a page about private browsing counts as one. It and ActivityWatch
-  also ask Chrome by script, which the user has to allow for each browser, and for Safari that brings
-  nothing: ActivityWatch keeps the titles of its private windows.
+  Here five questions to a window are one, and no answer waits for longer than 1.5 s. cua and
+  Peekaboo tell a private browser window from no other, so its title goes to the model.
 - **Tests** have the app of their own minimize a window, hide, take the typing in another window and
   hang, and compare what the crate says with what the app did.
 
@@ -767,66 +729,6 @@ menu bar and the Dock leave free.
 - **Better here.** cua tells a model the size of the main display and nothing of the others, since the
   thread that answers it may not ask `AppKit`.
 - **Stays open.** Rectangle finds that macOS can go on giving the old free area after the Dock has
-  changed, and reads the Dock's own place then. No run here showed that in a program that runs `AppKit`'s
-  loop, so Eileen takes the free area as it is told.
+  changed, and reads the Dock's own place then. That belongs to the step that moves windows.
 - **Tests** compare what `eileen-desktop call desktop_state` prints with what another program reads of
   the first display, because a test never runs on a process's first thread.
-
-**What is done to a window** goes through Accessibility to the window's own app, and neither moves the
-pointer nor presses a key.
-
-- **The answer is what came of it.** An app can refuse a change, or give a window another size than it
-  was asked for. So the window is read after each change, and the caller gets where it is and how it
-  stands.
-- **A new frame** is the place first and then the size. An app can show both by and by, and lets a window
-  grow only as far as the screen goes from where it is. So each waits until the window stands where it
-  was to go, for the app and for the window server, or has stood still elsewhere for 150 ms. If it is not
-  in its place in the end, she sets that once more: an app that keeps its windows on the screen lets a
-  large one near the edge only once it is small.
-- **Maximized.** macOS has no such state, so the window fills what the menu bar and the Dock leave free
-  of its display, never full-screen mode. Eileen remembers where it was and what frame it took, since a
-  terminal grows by whole lines. Once it has gone elsewhere it is an ordinary window again, also when it
-  comes back to the same place. One whose app keeps the size stays where it is: it would only have gone
-  to the corner.
-- **Full-screen mode** counts as maximized. What is to be done to such a window waits until it has left
-  that mode, which the window server knows better than the app: on macOS 26 an app says so before the
-  window is back. One as large as the screen looks the same in that mode and after it, so it has to stay
-  so for 700 ms. Minimizing one is refused.
-- **Minimizing and coming back** take about half a second, in which the app answers nothing. Before it
-  begins it can still answer that the window stands as it did, so one such answer ends no wait. A window
-  that comes back gets its new place first, before anybody sees it.
-- **What was in front stays there.** macOS puts a window that comes back above every other one, and in
-  the app in front it gets the typing too. So the window in front from before is raised again, whatever
-  comes of the change, unless the user has turned to a third one meanwhile.
-- **To the front** comes a window alone: it is raised, and then its app is brought forward. The
-  attribute `AXFrontmost` would bring all of the app's windows.
-- **Closing** presses the window's own button. A window without that button, or whose app has greyed it
-  out, is not closed. An app that asks about unsaved work can leave the press without an answer until
-  the user has said what to do, so nobody waits for that answer.
-- **Whether it has closed** the window says itself. On macOS 15, 26 and 27 one that has closed answers
-  nothing any more, within about 25 ms and also when its app keeps it for later. One that is minimized
-  or on another desktop still answers, though its app does not name it there.
-- **Left alone** are Eileen's own windows and those in which macOS asks for the user's finger or
-  password, whoever asks for the change. A window on another desktop of the user's is not found.
-- **Read** in code: cua
-  ([a new frame, corrected where it still differs](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/set_window_frame.rs#L285-L335),
-  [one window raised among those of its app](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L671-L710),
-  MIT), Rectangle
-  ([place and size, and the setting it turns off for them](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L159-L235),
-  [a window brought to the front](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L414-L427),
-  MIT) and Peekaboo
-  ([minimizing, restoring and maximizing](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/WindowManagementService%2BStateOperations.swift#L109-L326),
-  [when a window counts as closed](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/WindowManagementService%2BStateOperations.swift#L667-L707),
-  MIT).
-- **Taken.** From cua, that only what still differs is set again. From Rectangle, that a window comes to
-  the front by itself and then its app does. From Peekaboo, that maximizing fills the free area.
-- **Better here.** cua can only give a window a frame and bring it to the front. Peekaboo says that
-  a window has closed after 4 seconds, of which its app does not name it for the last two, and here
-  the window tells at once. Peekaboo does not remember where a window was that it maximized, so
-  nothing brings it back there, and one that it takes out of the Dock ends up above the window in
-  front. Rectangle turns a setting off in the app of a window that it moves, one that assistive
-  programs use, and here nothing in another app changes.
-- **Tests** do each of these things to windows of an app of their own, on the real screen of GitHub's
-  Mac: ones that grow in steps, that keep their size or that are as large as the screen, that have no
-  button to close them or a greyed out one, that ask before they close or are only hidden then, an app
-  that shows a new size by and by, and ones that hang, one of them just when its window is back.
