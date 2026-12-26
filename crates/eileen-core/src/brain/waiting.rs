@@ -70,10 +70,11 @@ impl Core {
             }
         };
         let of_a_program = next.authority == TurnAuthority::Ambient;
-        let users = self.brain.waiting_authority() == Some(TurnAuthority::Addressed);
+        let users_waits = self.brain.waiting_authority() == Some(TurnAuthority::Addressed);
         // She does not talk over the answer that she listens for because of a program.
         let quietly = call || (of_a_program && self.credits.listens(cx.now));
-        let waits = !call && !answer && !(of_a_program && users);
+        let gives_way = of_a_program && users_waits;
+        let waits = !(call || answer || gives_way);
         if waits {
             self.forget_waiting();
             self.spans.turn_waits(turn, true);
