@@ -1,0 +1,160 @@
+//! A window in the hands of its own app, which Accessibility asks to change it.
+
+use std::ffi::c_void;
+
+use super::accessibility::{Numbered, Silence, answers, app, ask, put};
+use super::cf::{Owned, Ref, Value, flag, string};
+use super::window_server::Frame;
+use crate::patience::Patience;
+
+// HIServices/AXUIElement.h and AXValue.h.
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXUIElementSetAttributeValue(element: Ref, name: Ref, value: Ref) -> i32;
+    fn AXUIElementPerformAction(element: Ref, action: Ref) -> i32;
+    fn AXValueGetTypeID() -> usize;
+    fn AXValueCreate(kind: u32, value: *const c_void) -> Ref;
+    fn AXValueGetValue(value: Ref, kind: u32, room: *mut c_void) -> u8;
+}
+
+/// `kAXValueTypeCGPoint`, whose value is a `CGPoint`: two numbers.
+const POINT: u32 = 1;
+/// `kAXValueTypeCGSize`, whose value is a `CGSize`: two numbers as well.
+const SIZE: u32 = 2;
+
+/// How a window stands, as its app says.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Stand {
+    /// Where it is, or where a minimized one comes back to.
+    pub(crate) frame: Frame,
+    pub(crate) is_minimized: bool,
+    /// Whether it is in full-screen mode, on a desktop of its own.
+    pub(crate) is_full_screen: bool,
+}
+
+/// A window, for as long as its app has it. A change answers whether the app took it, which does not
+/// say what came of it.
+pub(crate) struct Window(Owned);
+
+impl Window {
+    /// The window with this number of the app that a process is, or nothing when the app does not name
+    /// it: the window has closed, or it is on another desktop.
+    pub(crate) fn find(
+        pid: u32,
+        number: u32,
+        numbered: Numbered,
+        patience: &Patience<'_>,
+    ) -> Result<Option<Self>, Silence> {
+        let Some(app) = app(pid) else { return Ok(None) };
+        let names = ["AXWindows", "AXFocusedWindow", "AXMainWindow"];
+        let Some(answer) = ask(app.value(), &names, patience)? else { return Ok(None) };
+        let [listed, focused, main] = answers(&answer);
+        for window in listed.into_iter().flat_map(Value::items).chain(focused).chain(main) {
+            if numbered.of(window, patience)? == Some(number) {
+                return Ok(window.keep().map(Self));
+            }
+        }
+        Ok(None)
+    }
+
+    /// How it stands now, or nothing when it has just closed.
+    pub(crate) fn stand(&self, patience: &Patience<'_>) -> Result<Option<Stand>, Silence> {
+        let names = ["AXPosition", "AXSize", "AXMinimized", "AXFullScreen"];
+        let Some(answer) = ask(self.0.value(), &names, patience)? else { return Ok(None) };
+        let [position, size, minimized, full_screen] = answers(&answer);
+        let place = position.and_then(|value| pair(value, POINT));
+        let size = size.and_then(|value| pair(value, SIZE));
+        Ok(place.zip(size).map(|([x, y], [w, h])| Stand {
+            frame: Frame { x, y, w, h },
+            is_minimized: minimized.and_then(Value::flag).unwrap_or_default(),
+            is_full_screen: full_screen.and_then(Value::flag).unwrap_or_default(),
+        }))
+    }
+
+    /// Puts its upper left corner there.
+    pub(crate) fn go_to(&self, x: f64, y: f64, patience: &Patience<'_>) -> Result<bool, Silence> {
+        self.set_pair("AXPosition", POINT, [x, y], patience)
+    }
+
+    pub(crate) fn resize(&self, w: f64, h: f64, patience: &Patience<'_>) -> Result<bool, Silence> {
+        self.set_pair("AXSize", SIZE, [w, h], patience)
+    }
+
+    /// Minimizes it, or brings it back above every other window.
+    pub(crate) fn set_minimized(&self, is: bool, patience: &Patience<'_>) -> Result<bool, Silence> {
+        self.set_flag("AXMinimized", is, patience)
+    }
+
+    pub(crate) fn leave_full_screen(&self, patience: &Patience<'_>) -> Result<bool, Silence> {
+        self.set_flag("AXFullScreen", false, patience)
+    }
+
+    /// Puts it above every other window. The app in front stays there.
+    pub(crate) fn raise(&self, patience: &Patience<'_>) -> Result<bool, Silence> {
+        perform(self.0.value(), "AXRaise", patience)
+    }
+
+    fn set_flag(&self, name: &str, is: bool, patience: &Patience<'_>) -> Result<bool, Silence> {
+        self.set(name, flag(is), patience)
+    }
+
+    fn set_pair(
+        &self,
+        name: &str,
+        kind: u32,
+        pair: [f64; 2],
+        patience: &Patience<'_>,
+    ) -> Result<bool, Silence> {
+        let Some(value) = boxed(kind, pair) else { return Ok(false) };
+        self.set(name, value.value(), patience)
+    }
+
+    fn set(&self, name: &str, value: Value<'_>, patience: &Patience<'_>) -> Result<bool, Silence> {
+        let Some(name) = string(name) else { return Ok(false) };
+        put(self.0.value(), patience, |window| {
+            // SAFETY: an element, a text and an object, each of which lives until this is over.
+            unsafe { AXUIElementSetAttributeValue(window, name.value().as_ptr(), value.as_ptr()) }
+        })
+    }
+}
+
+/// Has an element do what it can do under this name.
+fn perform(element: Value<'_>, action: &str, patience: &Patience<'_>) -> Result<bool, Silence> {
+    let Some(action) = string(action) else { return Ok(false) };
+    put(element, patience, |element| {
+        // SAFETY: an element, and a text that lives until this is over.
+        unsafe { AXUIElementPerformAction(element, action.value().as_ptr()) }
+    })
+}
+
+/// The two numbers of a point or a size, or nothing when the value is of another kind.
+fn pair(value: Value<'_>, kind: u32) -> Option<[f64; 2]> {
+    // SAFETY: it takes nothing.
+    if value.kind() != unsafe { AXValueGetTypeID() } {
+        return None;
+    }
+    let mut pair = [0.0; 2];
+    // SAFETY: such a value, which writes only what is of this kind, and room for two numbers.
+    let is_one = unsafe { AXValueGetValue(value.as_ptr(), kind, (&raw mut pair).cast()) };
+    (is_one != 0).then_some(pair)
+}
+
+/// A point or a size, for an element to take.
+fn boxed(kind: u32, pair: [f64; 2]) -> Option<Owned> {
+    // SAFETY: two numbers, as both of these kinds have, which the value copies. It is the caller's.
+    Owned::new(unsafe { AXValueCreate(kind, (&raw const pair).cast()) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{POINT, SIZE, boxed, pair};
+    use crate::ffi::cf::string;
+
+    #[test]
+    fn a_point_is_one_and_no_size() {
+        let point = boxed(POINT, [12.5, -40.0]).unwrap();
+        assert_eq!(pair(point.value(), POINT), Some([12.5, -40.0]));
+        assert_eq!(pair(point.value(), SIZE), None);
+        assert_eq!(pair(string("12.5").unwrap().value(), POINT), None);
+    }
+}

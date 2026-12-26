@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use eileen_contracts::ids::MonoTime;
 use eileen_stdx::clock::Clock;
+use eileen_stdx::thread::sleep;
 
 /// How long an app has for each question. It says nothing for up to 570 ms while one of its windows
 /// minimizes or comes back, measured on macOS 15 and 26.
@@ -17,31 +18,81 @@ const EACH: Duration = Duration::from_millis(700);
 /// How long the last question may end after the first one began.
 const ALL: Duration = Duration::from_millis(1_500);
 
+/// The least time that anybody is asked something in. An app that is not busy answers within a few
+/// milliseconds.
+const LEAST: Duration = Duration::from_millis(100);
+
+/// How long it takes from one look at a window that is on its way to the next.
+const LOOK: Duration = Duration::from_millis(20);
+
 /// How long an app that did not answer is left alone.
 const PAUSE: Duration = Duration::from_secs(3);
 
 /// The time that is left for the questions of one answer.
+#[derive(Clone, Copy)]
 pub(crate) struct Patience<'a> {
     clock: &'a dyn Clock,
     from: MonoTime,
+    /// The most that one question may take.
+    each: Duration,
+    /// With less than this left nobody is asked.
+    least: Duration,
+    all: Duration,
 }
 
 impl<'a> Patience<'a> {
+    /// For what does not wait long for any one app. Each has its whole time, or is not asked.
     pub(crate) fn new(clock: &'a dyn Clock) -> Self {
-        Self { clock, from: clock.mono() }
+        Self { clock, from: clock.mono(), each: EACH, least: EACH, all: ALL }
+    }
+
+    /// For a change of one window, which waits for its app as long as the caller does.
+    pub(crate) fn until(clock: &'a dyn Clock, all: Duration) -> Self {
+        Self { clock, from: clock.mono(), each: all, least: LEAST, all }
+    }
+
+    /// The same for a question that keeps the caller from the rest only for a while: one to another app,
+    /// or one that may have no answer.
+    pub(crate) const fn briefly(self) -> Self {
+        Self { each: EACH, ..self }
+    }
+
+    /// The same without the last part of its time, which is for something else.
+    pub(crate) const fn but(self, last: Duration) -> Self {
+        Self { all: self.all.saturating_sub(last), ..self }
     }
 
     /// Asks a question that may take as long as it is told. Gives its answer and whether it took all
     /// that time, or nothing when too little is left to ask in.
     pub(crate) fn ask<T>(&self, question: impl FnOnce(Duration) -> T) -> Option<(T, bool)> {
         let asked = self.clock.mono();
-        if between(self.from, asked) + EACH > ALL {
+        let left = self.left(asked);
+        if left < self.least {
             return None;
         }
-        let answer = question(EACH);
+        let wait = left.min(self.each);
+        let answer = question(wait);
         // The system's timer need not be exact.
-        let is_late = between(asked, self.clock.mono()) * 4 >= EACH * 3;
+        let is_late = between(asked, self.clock.mono()) * 4 >= wait * 3;
         Some((answer, is_late))
+    }
+
+    /// Waits a moment before another look, or answers `false` when there is no time for one.
+    pub(crate) fn rest(&self) -> bool {
+        let is_time = self.left(self.clock.mono()) > LOOK;
+        if is_time {
+            sleep(LOOK);
+        }
+        is_time
+    }
+
+    /// Whether no time is left.
+    pub(crate) fn is_over(&self) -> bool {
+        self.left(self.clock.mono()).is_zero()
+    }
+
+    const fn left(&self, now: MonoTime) -> Duration {
+        self.all.saturating_sub(between(self.from, now))
     }
 }
 
@@ -96,6 +147,49 @@ mod tests {
         // An answer of the next moment is none of these.
         let quick = Patience::new(&clock);
         assert_eq!(quick.ask(|_| clock.advance(Duration::from_millis(5))), Some(((), false)));
+    }
+
+    /// An app that is busy with a change has as long as there is, and the system would take no time at
+    /// all for its own limit.
+    #[test]
+    fn a_change_waits_as_long_as_its_caller_does() {
+        let clock = ManualClock::new(WallTime(0));
+        let all = Duration::from_secs(2);
+        let patience = Patience::until(&clock, all);
+        let busy = |wait| {
+            clock.advance(Duration::from_millis(550));
+            wait
+        };
+        assert_eq!(patience.ask(busy), Some((all, false)));
+        let hangs = |wait| {
+            clock.advance(Duration::from_millis(1_300));
+            wait
+        };
+        assert_eq!(patience.ask(hangs), Some((Duration::from_millis(1_450), true)));
+        assert_eq!(patience.ask(|wait| wait), Some((Duration::from_millis(150), false)));
+        clock.advance(Duration::from_millis(60));
+        assert_eq!(patience.ask(|wait| wait), None);
+        clock.advance(Duration::from_millis(80));
+        assert!(!patience.rest() && !patience.is_over(), "10 ms are no time for another look");
+        clock.advance(Duration::from_millis(10));
+        assert!(patience.is_over());
+    }
+
+    #[test]
+    fn a_question_beside_a_change_takes_no_more_than_is_left() {
+        let clock = ManualClock::new(WallTime(0));
+        let change = Patience::until(&clock, Duration::from_secs(2));
+        let (beside, most) = (change.briefly(), change.but(Duration::from_millis(300)));
+        let slow = |wait| {
+            clock.advance(wait);
+            wait
+        };
+        assert_eq!(beside.ask(slow), Some((EACH, true)));
+        assert_eq!(beside.ask(slow), Some((EACH, true)));
+        assert_eq!(most.ask(slow), Some((Duration::from_millis(300), true)));
+        assert!(most.is_over() && !change.is_over());
+        assert_eq!(beside.ask(slow), Some((Duration::from_millis(300), true)));
+        assert!(change.is_over() && beside.ask(slow).is_none());
     }
 
     #[test]
