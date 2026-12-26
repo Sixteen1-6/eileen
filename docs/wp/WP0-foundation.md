@@ -52,6 +52,7 @@ records when they exist.
 | 29 | `claude/project-thread-wpn092` | The weekly lane, from 2026-12-25: `weekly.yml` runs `cargo xtask weekly-report` on Sundays, which opens an issue, or adds to it, when half of the week's runs of CI for pull requests took longer than 15 minutes, with the jobs that ended last. What it asks of GitHub it shares with `nightly-report` (`xtask/src/github.rs`). Tests in `xtask::weekly::tests` and `workflows::tests::nightly`, which holds both lanes to the same rules. Still to come: the soak |
 | 30 | `claude/project-thread-wpn092` | The weekly mutation run, from 2026-12-25: `weekly.yml` makes small changes to the code that `main` got since the run before, one at a time, and runs the tests after each (cargo-mutants 27.1.0), first those of its crate and then, if these notice nothing, those of every crate that can notice. Its report opens an issue, or adds to it, on what no test noticed, by crate and function. Tests in `xtask::weekly::mutants::tests` and `workflows::tests::mutants`, which runs the workflow's scripts with stand-ins for cargo and the clock |
 | 31 | `claude/project-thread-wpn092` | What the first weekly mutation run on `main` found in xtask itself, from 2026-12-25: a test now notices 11 of the 12 changes. `it::reports` runs the built xtask's report on a night with a stand-in for `gh`, which gets the text of an issue on its standard input. Tests also in `github::tests` and `lint_repo::tests` |
+| 32 | `claude/project-thread-wpn092` | The weekly mutation run without code for other systems, from 2026-12-26: `cargo xtask weekly-plan` takes a change out of the list if all that it replaces stands under a `cfg` that is false on Linux, since no test there can notice it. Tests in `xtask::weekly::plan::tests`; `it::weekly_plan`, where the compiler itself says what it compiles; and `workflows::tests::mutants` |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -495,25 +496,28 @@ small change to the code at a time, such as `>=` for `>` or another return value
 tests. When they all pass, nothing checks what was changed. The job `plan` takes the code that
 `main` got since the last scheduled run that went well, without the crates that only tests use, what
 the fuzz targets check (`fuzz_entry`) and what Linux does not compile, and picks one change for each
-line, at random. The jobs `mutants` share these, up to 600 each and 12 of them. A job goes from
-crate to crate in random order, for 3 hours at most, and tries each change with the tests of its
-crate. What went unnoticed then is tried again until 5 hours are up, with the tests of every crate
-that can notice: those that use the changed one and, where it may be part of a program,
-`eileen-cli`, `eileen-shell-linux` and `eileen-speech`, whose tests start programs of other crates.
-A crate that nothing uses has no second look, since its own tests are all that there are. What no
-test notices goes into an issue labelled `weekly` (`xtask/src/weekly/mutants.rs`): how many changes
-each crate had, and the functions with the most that went unnoticed, 7 for each crate. The artifacts
-of the jobs list them all, with their diffs. The issue also counts what did not compile, what only
-the tests of its own crate were tried on, and what was not tried at all. None of that is tried again
-the week after, and neither is code that has not changed. For either, start the workflow by hand
-with an earlier commit as `since`. Doc tests are not run, and what stands behind a `cfg` for Windows
-or macOS in a file that Linux compiles too is changed without anybody noticing. Only these jobs run
-cargo-mutants, on runners that are thrown away, and what it starts is fenced in there: a changed
-program can fill the memory, start others without end or kill every process that it finds. So each
-build and each run of the tests gets three quarters of the memory and 10,000 processes (a cgroup)
-and sees only its own (a PID namespace), all of which end with it. A change that would have taken
-the runner along fails its tests in there, as it should. What it has left is gone before the next
-one: temporary files, and those in the source tree, where a property test keeps a case that fails.
+line, at random. The compiler says which files it has read. In these, `cargo xtask weekly-plan`
+(`xtask/src/weekly/plan.rs`) finds what stands under a `#[cfg(...)]` that is false on Linux. A
+change is left out if that is all it replaces, and kept if anything it replaces is compiled. The
+jobs `mutants` share the rest, up to 600 each and 12 of them. A job goes from crate to crate in
+random order, for 3 hours at most, and tries each change with the tests of its crate. What went
+unnoticed then is tried again until 5 hours are up, with the tests of every crate that can notice:
+those that use the changed one and, where it may be part of a program, `eileen-cli`,
+`eileen-shell-linux` and `eileen-speech`, whose tests start programs of other crates. A crate that
+nothing uses has no second look, since its own tests are all that there are. What no test notices
+goes into an issue labelled `weekly` (`xtask/src/weekly/mutants.rs`): how many changes each crate
+had, and the functions with the most that went unnoticed, 7 for each crate. The artifacts of the
+jobs list them all, with their diffs. The issue also counts what did not compile, what only the
+tests of its own crate were tried on, and what was not tried at all. None of that is tried again the
+week after, and neither is code that has not changed. For either, start the workflow by hand with an
+earlier commit as `since`. Doc tests are not run, and what `cfg!` keeps for Windows or macOS is
+compiled and changed without anybody noticing. Only these jobs run cargo-mutants, on runners that
+are thrown away, and what it starts is fenced in there: a changed program can fill the memory, start
+others without end or kill every process that it finds. So each build and each run of the tests gets
+three quarters of the memory and 10,000 processes (a cgroup) and sees only its own (a PID
+namespace), all of which end with it. A change that would have taken the runner along fails its
+tests in there, as it should. What it has left is gone before the next one: temporary files, and
+those in the source tree, where a property test keeps a case that fails.
 
 `wp12/remove-node-lane` takes out of WP0's workflow and xtask what an import of OpenHarness's
 code needed, since decision D96 leaves that import unmerged: the Node lane, `lint-repo`'s host
@@ -1394,6 +1398,36 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
     [git-prism](https://docs.rs/crate/git-prism/0.9.4/source/tests/test_gh_classify.rs), which puts a
     script there. A script is enough here, since the jobs that report run on Linux, and this one
     refuses what it was not told of, so a question that is wrong in one word fails the test.
+  - One of these 31 was to code for macOS alone, in a file that Linux compiles too. cargo-mutants
+    [does not understand such conditions](https://mutants.rs/limitations.html) ([its issue
+    50](https://github.com/sourcefrog/cargo-mutants/issues/50)). Of the 16,761 changes that it can
+    make to the code of the week before 2026-12-26, 47 are of this kind. They take minutes each, no
+    test notices any of them, and the issue names the functions with the most of those first. So
+    `weekly-plan` takes them out before the runners share the rest. It reads the list as JSON, which
+    also says where a change ends: another value for a function takes the place of the whole body,
+    and a body can begin with a statement for Windows and go on for every system. In doubt a change
+    stays. Read for this:
+    [cargo-mutants 27.1.0](https://github.com/sourcefrog/cargo-mutants/blob/8ab1dc786a1f61a4e370416cc6c68b81a704e917/src/visit.rs),
+    which passes over what is under `#[cfg(test)]` and knows no other condition;
+    [Cargo](https://github.com/rust-lang/cargo/blob/6b5fa4792519f6f5da5af5cc67d7f00ae8170532/crates/cargo-platform/src/cfg.rs),
+    for which a condition is false if the compiler does not set what it asks for;
+    [rust-analyzer](https://github.com/rust-lang/rust-analyzer/blob/93f48034d8e96a3428438ad77da548025550bf84/crates/cfg/src/cfg_expr.rs),
+    where one that cannot be read has no answer;
+    [cfg-expr](https://github.com/EmbarkStudios/cfg-expr/blob/7e43423c5e32b24f9da0ff65cf3cad5d07bfada9/src/expr.rs),
+    where a part can have none and another part still decide; and
+    [Mull](https://mull.readthedocs.io/en/0.19.0/HowMullWorks.html), which changes what the compiler
+    has made of the code and so meets no other. Taken over is how cfg-expr combines the answers, for
+    a condition that asks for a test or a feature too, which some build may have. The crate itself
+    would be a new dependency for 40 lines. What an attribute stands for is found by the layout that
+    `rustfmt` gives all of the code. `syn` would find it too, but xtask is to compile in seconds, and
+    BUILD.md section 4b.5 keeps what needs `syn` for `tools/repo-tools`, which does not exist yet.
+    Compared with a whole parser (tree-sitter), the lines are the same for each of the 209
+    conditions in this repository that are false on Linux. Of 195,898 in the code of other crates,
+    most of them put there at random places, none took a line with it that is compiled. Code that
+    `rustfmt` leaves as somebody wrote it, under `#[rustfmt::skip]` for one, can still lose a line,
+    and a change to that is then not tried. Judged and not chosen: leaving these changes out of the
+    issue alone, which would still try them; and `#[mutants::skip]` on each such function, which
+    nobody would keep up.
   - Read for this: Google's [Practical Mutation Testing at Scale](https://arxiv.org/pdf/2102.11378),
     which changes only the lines of a diff, at most one change for each, and shows at most seven
     times as many as the diff has files, since people stop using what takes too long to read;
