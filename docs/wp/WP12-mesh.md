@@ -395,6 +395,8 @@ model, which never forgets an id that was on.
   refused at once, and the driver answers it.
 - **No CLI outlives its agent.** A line that is dropped cancels its session, whatever waits before the
   cancel. A node whose run is dropped ends its drivers in order, as one that is told to end does.
+  A driver that ends while the node is being told to has not failed: the shutdown wakes them one after the
+  other, and the hub may be the last to hear.
 - **One tool of Eileen's for the model, `ask_user`.** Its answer may take 12 hours. The tool, the CLI's
   own limit for a call and the agent take that time from one constant. An answer has at most 40,000 bytes,
   since a tool's result has room for no more in every script. The CLI is served `approve` as well, because
