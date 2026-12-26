@@ -82,6 +82,7 @@ fn summary(line: &Line) -> String {
         | Line::CallFailed(_)
         | Line::ToolResults(_)
         | Line::TextDelta(_)
+        | Line::MessageStart
         | Line::Partial
         | Line::RateLimit(_)
         | Line::HookStarted(_)

@@ -372,32 +372,13 @@ fn settles_only_its_request(message: Message) -> Result<(), &'static str> {
     }
 }
 
-/// The invariants of one assistant block.
+/// The invariants of one assistant block. A text has none: it is as the model or the CLI wrote it.
 fn block_holds(block: &Block, redactor: &Redactor) -> Result<(), &'static str> {
     match block {
-        Block::Text(text) => {
-            let text = text.get();
-            if text.trim().is_empty() {
-                return Err("a text block holds only white space");
-            }
-            let narration = |line: &str| {
-                let line = line.strip_suffix('\r').unwrap_or(line);
-                line.strip_prefix(NARRATION_PREFIX).is_some_and(|said| !said.trim().is_empty())
-            };
-            if text.split('\n').any(narration) {
-                return Err("a text block holds a narration line");
-            }
-        }
-        Block::Narration(line) => {
-            let line = line.get();
-            if line.is_empty() || line.contains('\n') || line.trim() != line {
-                return Err("a narration line is empty, spans lines or is not trimmed");
-            }
-        }
-        Block::ToolUse(call) => input_holds(call.input.get(), redactor)?,
-        Block::SkillInvoked { name, args } => skill_holds(name, args.get(), redactor)?,
+        Block::Text(_) | Block::Own(_) => Ok(()),
+        Block::ToolUse(call) => input_holds(call.input.get(), redactor),
+        Block::SkillInvoked { name, args } => skill_holds(name, args.get(), redactor),
     }
-    Ok(())
 }
 
 /// The invariants of one worker event.
@@ -419,6 +400,25 @@ fn worker_event_holds(
     }
     if let WorkerEvent::SkillInvoked { name, args } = event {
         skill_holds(name, args.get(), redactor)?;
+    }
+    if let WorkerEvent::Text { delta } = event {
+        let text = delta.get();
+        if text.trim().is_empty() {
+            return Err("a worker's text holds only white space");
+        }
+        let narration = |line: &str| {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            line.strip_prefix(NARRATION_PREFIX).is_some_and(|said| !said.trim().is_empty())
+        };
+        if text.split('\n').any(narration) {
+            return Err("a worker's text holds a narration line");
+        }
+    }
+    if let WorkerEvent::Narration { line } = event {
+        let line = line.get();
+        if line.is_empty() || line.contains('\n') || line.trim() != line {
+            return Err("a narration line is empty, spans lines or is not trimmed");
+        }
     }
     Ok(())
 }

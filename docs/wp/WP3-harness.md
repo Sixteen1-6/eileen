@@ -1210,6 +1210,43 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   [glibc-locales]: https://github.com/bminor/glibc/blob/a6eb8285d9bfb7ec0875b85ca356e833ff964d4f/localedata/SUPPORTED
   [gbk]: https://github.com/apple-oss-distributions/Libc/blob/71bbe350ab79eef58113991d817ccc6165061a64/locale/FreeBSD/gbk.c
 
+- `wp3/text-ends` (`type: fix`): each text of a brain's turn has an end, and one that did not stream
+  is told.
+  - **What was wrong:** the core got the words of the partial messages and nothing else, and they do
+    not say where a text ends. "Let me check that." before a tool call was held back until the words
+    after the call came, and then ran into them. When those began with the marker for the screen, it
+    no longer stood at the start of a line, and she read the table aloud. An answer without such
+    words was lost ("Sorry, I could not get an answer to that."): the CLI asks again without
+    streaming when a stream breaks before a block is complete ([errors][claude-errors]), and some
+    gateways never stream.
+  - **Now** `stream::streamed` compares each whole block with the words before it. It adds an empty
+    line after a text, before that what is missing of it, and another answer whole when the CLI
+    asked again and got one. The core needs no change: its cutter ends a sentence and a line there.
+  - Why not `content_block_stop`: the CLI writes one for a block that was cut off too, and the whole
+    block comes just before it ([streamed output][claude-streaming], both pages read on 2026-12-25).
+  - Read first: [claude-agent-acp][acp-streamed] compares by content in the same way, and that is
+    taken from it. It adds no end, since an editor shows the call between the two texts. In
+    [vibe-kanban][vibe-claude] the whole message replaces what streamed, which a screen can do and a
+    voice cannot. [Pipecat][pipecat-tts] ends the sentence when the model's whole response ends,
+    once the call has started. Here the words need not wait for the call.
+  - The parser gives a text as it was written, so the split into narration moved to `worker_events`,
+    and what the CLI writes in place of the model is a block of its own, which is no answer.
+  - Not covered: words that follow a marker for the screen in the same turn, after a tool call too,
+    go to the screen alone, as before. On newer models a note between tool calls can come as a
+    thinking block ([progress updates][claude-updates]), which Eileen drops. No run with partial
+    messages is recorded yet.
+  - Tests: `stream::streamed::tests`,
+    `eileen-stub-harness::it::brain::what_she_says_before_a_tool_call_ends_while_the_tool_runs` and
+    `it::brain::an_answer_that_did_not_stream_is_told_whole`, and in the core
+    `clauses::tests::an_empty_line_ends_a_text_for_what_is_spoken_and_for_the_marker_after_it`.
+
+  [acp-streamed]: https://github.com/agentclientprotocol/claude-agent-acp/blob/05afa93df5a006b5033231cef59b18e7f893ab86/src/streamed-text.ts
+  [claude-errors]: https://code.claude.com/docs/en/errors
+  [claude-streaming]: https://code.claude.com/docs/en/agent-sdk/streaming-output
+  [claude-updates]: https://platform.claude.com/docs/en/build-with-claude/thinking/progress-updates
+  [pipecat-tts]: https://github.com/pipecat-ai/pipecat/blob/7d96b511273d93a84ba1a1c762a89ea3a70477e1/src/pipecat/services/tts_service.py
+  [vibe-claude]: https://github.com/BloopAI/vibe-kanban/blob/09576b3e6589abe3ee11d090fc1abd506bc39272/crates/executors/src/executors/claude.rs
+
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line
@@ -1308,8 +1345,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `seven_day_sonnet`) and any other window are `Unknown`, since `PlanUsage` has no field for
   them; a field would be an amendment to the pinned contract.
 - Worker text and narration come from the whole assistant message, because narration needs
-  whole lines; the brain speaks from partial deltas, so its text comes only from them and the
-  whole message gives it nothing, and nothing is spoken twice.
+  whole lines; the brain speaks from partial deltas, and the whole message then ends its text and
+  adds what did not come that way (`wp3/text-ends`), so nothing is spoken twice or lost.
 - The context after a turn is the last request's input, cache and output tokens from
   `usage.iterations`, not the turn's totals, which count the cached prefix once per request
   (5,192 against 10,318 in the pt-allow run). `Cost.tokens_in` counts cache writes with plain
