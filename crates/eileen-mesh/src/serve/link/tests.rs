@@ -1,4 +1,5 @@
 mod faults;
+mod modes;
 
 use std::collections::BTreeMap;
 use std::future::ready;
@@ -20,6 +21,8 @@ use crate::host::tests::{BURST, body, ended, host, id, one, page, settle, start,
 use crate::link::Fresh;
 use crate::node::{About, MachineId, RunId};
 use crate::roster::Roster;
+
+const SECOND: Duration = Duration::from_secs(1);
 
 fn about() -> About {
     About {

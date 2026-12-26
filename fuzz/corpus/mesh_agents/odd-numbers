@@ -1,4 +1,5 @@
 up 0
+ok 0 {"bypass":[]}
 ok 0 {"routes":[{"route":"claude","version":null}],"agents":[{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":18446744073709551615}]}
 entry {"agent":"agent_00000000010000000000000001","entry":{"seq":18446744073709551615,"at":0,"event":{"kind":"said","text":"x"}}}
 entry {"agent":"agent_00000000010000000000000002","entry":{"seq":0,"at":0,"event":{"kind":"said","text":"x"}}}

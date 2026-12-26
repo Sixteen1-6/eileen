@@ -1,4 +1,5 @@
 up 1
+ok 0 {"bypass":[]}
 agent.start {"agent":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
 agent.interrupt {"agent":"agent_00000000010000000000000001","input":"input_00000000010000000000000001"}
 did {"agent":"agent_00000000010000000000000001","event":{"kind":"turn_ended","failed":true,"summary":""}}
