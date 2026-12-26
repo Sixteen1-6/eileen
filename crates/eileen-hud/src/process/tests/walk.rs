@@ -1,11 +1,15 @@
 //! What holds of the loop whatever the core says, the user clicks and the windows fail at, in any
 //! order. What shows is what the core said last, or only the bypass mode's bar while the rest hides
-//! or cannot be drawn. The core knows which ways the pages turn. No click on the mic or on the bar
-//! is lost, and one that agrees to something counts only on what had shown long enough.
+//! or cannot be drawn. The core knows which ways the pages turn, and last of all which state shows.
+//! No click on the mic or on the bar is lost, and one that agrees to something counts only on what
+//! had shown long enough.
 
+use std::mem;
 use std::time::Duration;
 
-use eileen_contracts::hud::{Corner, HudInput, HudState, MicState};
+use eileen_contracts::hud::{
+    Corner, HudInput, HudLine, HudState, HudTookLine, MicState, PROTOCOL_VERSION,
+};
 use eileen_contracts::ids::WallTime;
 use eileen_platform::PlatformError;
 use eileen_platform::hud::{FakeHudSurface, HudClick, HudEvent, Point, Rect, Screen};
@@ -83,6 +87,8 @@ struct World<'a> {
     /// The last that the core said and the HUD can read, and whether it was the last of all.
     said: HudState,
     standing: Standing,
+    /// The number of the last state, and whether the HUD has yet to answer it.
+    asked: (u64, bool),
     full: bool,
     screen: Screen,
     shown: Vec<Shown>,
@@ -137,8 +143,14 @@ impl World<'_> {
                 return self.turn(HudEvent::Click(HudClick { at, physical, age }), Some(&made));
             }
         }
+        self.says()
+    }
+
+    /// Has the core say how things are now.
+    fn says(&mut self) -> bool {
         self.standing = Standing::Latest;
-        self.core.says(&self.said);
+        self.asked = (self.asked.0 + 1, true);
+        self.core.asks(self.asked.0, &self.said);
         self.turn(HudEvent::Nothing, None)
     }
 
@@ -170,12 +182,18 @@ impl World<'_> {
         let from = since_start(self.clock);
         let frame = surface.frames.last().filter(|_| surface.shows).cloned();
         self.shown.push(Shown { from, frame });
+        let mut heard = self.core.reads();
+        if mem::replace(&mut self.asked.1, false) {
+            let answer = HudTookLine { v: PROTOCOL_VERSION, took: self.asked.0 };
+            assert_eq!(heard.pop(), Some(HudLine::Took(answer)), "it shows the last state");
+        }
         let mut sent = Vec::new();
-        for (input, _) in self.core.hears() {
-            if let HudInput::Pages { back, next } = input {
+        for line in heard {
+            let HudLine::Input(line) = line else { panic!("nobody asked for {line:?}") };
+            if let HudInput::Pages { back, next } = line.input {
                 self.told = [back, next];
             } else {
-                sent.push(input);
+                sent.push(line.input);
             }
         }
         self.look(refused);
@@ -271,13 +289,13 @@ proptest! {
             core,
             said: state(),
             standing: Standing::Latest,
+            asked: (0, false),
             full: false,
             screen: SCREEN,
             shown: Vec::new(),
             told: [false; 2],
         };
-        world.core.says(&world.said);
-        let mut goes_on = world.turn(HudEvent::Nothing, None);
+        let mut goes_on = world.says();
         for (after, event) in events {
             if goes_on {
                 clock.advance(Duration::from_millis(after));

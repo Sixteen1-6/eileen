@@ -1,3 +1,4 @@
+mod answers;
 mod pipes;
 mod walk;
 
@@ -8,7 +9,8 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::Duration;
 
 use eileen_contracts::hud::{
-    Corner, HudBypass, HudInput, HudLayout, HudPanel, HudState, HudTurned, Indicators,
+    Corner, HudBypass, HudInput, HudLayout, HudLine, HudPanel, HudState, HudStateLine, HudTurned,
+    Indicators, PROTOCOL_VERSION,
 };
 use eileen_contracts::ids::{TurnId, Untrusted};
 use eileen_platform::PlatformError;
@@ -42,11 +44,29 @@ impl Core {
         self.states.try_send(encode_state(state).unwrap()).unwrap();
     }
 
-    /// The inputs that arrived, with whether each was physical.
+    /// Says it in a line that the HUD answers.
+    fn asks(&self, seq: u64, state: &HudState) {
+        self.states.try_send(numbered(seq, state)).unwrap();
+    }
+
+    /// The inputs that arrived, with whether each was physical, when nothing else did.
     fn hears(&self) -> Vec<(HudInput, bool)> {
         let lines = self.clicks.try_iter().map(|line| decode_input(&line).unwrap());
         lines.map(|line| (line.input, line.physical)).collect()
     }
+
+    /// Every line that arrived, as the core reads it.
+    fn reads(&self) -> Vec<HudLine> {
+        self.clicks.try_iter().map(|line| serde_json::from_slice(&line).unwrap()).collect()
+    }
+}
+
+/// The line of a state with a number, as the core writes it.
+fn numbered(seq: u64, state: &HudState) -> Vec<u8> {
+    let line = HudStateLine { v: PROTOCOL_VERSION, seq: Some(seq), state: state.clone() };
+    let mut line = serde_json::to_vec(&line).unwrap();
+    line.push(b'\n');
+    line
 }
 
 fn surface() -> FakeHudSurface {

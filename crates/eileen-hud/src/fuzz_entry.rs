@@ -1,13 +1,13 @@
 //! The entry point of the `hud_line` fuzz target (BUILD.md section 4.7): HUD protocol lines. The
-//! same bytes are read as a core-to-HUD state line and as a HUD-to-core input line, and a state
-//! is drawn as the HUD process draws it. Its seed corpus under `fuzz/corpus/hud_line/` replays as
-//! an ordinary test (`it::fuzz_corpus`). It returns `Err` naming the invariant an input broke and
-//! never panics, because the HUD process links it.
+//! same bytes are read as a core-to-HUD state line and as a HUD-to-core line, an answer or an
+//! input, and a state is drawn as the HUD process draws it. Its seed corpus under
+//! `fuzz/corpus/hud_line/` replays as an ordinary test (`it::fuzz_corpus`). It returns `Err` naming
+//! the invariant an input broke and never panics, because the HUD process links it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use eileen_contracts::hud::{HudInput, HudPanel, HudState, HudTurned, RoutePanel};
+use eileen_contracts::hud::{HudInput, HudLine, HudPanel, HudState, HudTurned, RoutePanel};
 use eileen_contracts::ids::{TurnId, WallTime};
 use eileen_contracts::learn::RouteKind;
 use eileen_contracts::record::BlobRef;
@@ -17,7 +17,7 @@ use crate::draw::{Frame, Item, Keep, Rect, Text};
 use crate::layout::{CONSENT, Screen, blank};
 use crate::protocol::{
     LineError, MAX_JOBS, MAX_LINE_BYTES, MAX_SUGGESTIONS, PROTOCOL_VERSION, decode_input,
-    decode_state, encode_input, encode_state,
+    decode_state, decode_state_line, encode_input, encode_state, encode_took,
 };
 use crate::session::{Click, MIN_SETTLE, Session, UNMUTE_SETTLE};
 use crate::text::{FixedWidth, TextMeasure};
@@ -40,6 +40,7 @@ const PAGES: usize = 6;
 pub fn hud_line(data: &[u8]) -> Result<(), &'static str> {
     state_line_holds(data)?;
     input_line_holds(data)?;
+    answer_holds(data)?;
     SCREENS.into_iter().try_for_each(|screen| frame_holds(data, screen))
 }
 
@@ -64,8 +65,9 @@ fn drawn_holds(
     let now = WallTime(1_765_000_000_000_000);
     let mut session = Session::new(screen, MIN_SETTLE, FixedWidth);
     session.hide(hidden, now);
-    if session.state_line(data, Duration::ZERO, now).is_err() {
-        return Ok(());
+    let Ok(number) = session.state_line(data, Duration::ZERO, now) else { return Ok(()) };
+    if decode_state_line(data).map(|line| line.seq) != Ok(number) {
+        return Err("the HUD answers another number than the line's");
     }
     let allowed = state.indicators.bypass.is_some();
     if session.shows() != (allowed || !hidden) {
@@ -366,6 +368,18 @@ fn input_line_holds(data: &[u8]) -> Result<(), &'static str> {
                 Err("a written input did not read back the same")
             }
         }
+    }
+}
+
+/// A line that the core's side reads as the HUD's answer is one that the HUD writes for that
+/// number.
+fn answer_holds(data: &[u8]) -> Result<(), &'static str> {
+    let Ok(HudLine::Took(answer)) = serde_json::from_slice(data) else { return Ok(()) };
+    let line = encode_took(answer.took).map_err(|_| "an answer could not be written")?;
+    written_line_holds(&line)?;
+    match serde_json::from_slice(&line) {
+        Ok(HudLine::Took(again)) if again.took == answer.took => Ok(()),
+        _ => Err("a written answer did not read back the same"),
     }
 }
 

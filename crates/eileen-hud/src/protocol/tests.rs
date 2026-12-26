@@ -10,7 +10,7 @@ use serde_json::json;
 use super::samples::every_input;
 use super::{
     JsonFault, LineError, MAX_JOBS, MAX_LINE_BYTES, MAX_SUGGESTIONS, decode_input, decode_state,
-    encode_input, encode_state,
+    decode_state_line, encode_input, encode_state, encode_took,
 };
 
 const JOB: &str = "job_01K8ZQ3V2X4Y5Z6A7B8C9D0E1F";
@@ -105,6 +105,35 @@ fn a_state_round_trips_through_one_line() {
     let crlf = [line.strip_suffix(b"\n").unwrap(), b"\r\n"].concat();
     assert_eq!(decode_state(&crlf).unwrap(), state, "a Windows line ending");
     assert_eq!(decode_state(line.strip_suffix(b"\n").unwrap()).unwrap(), state, "no ending");
+}
+
+#[test]
+fn a_state_keeps_its_number_and_may_have_none() {
+    let state = busy_state();
+    let plain = encode_state(&state).unwrap();
+    let read = decode_state_line(&plain).unwrap();
+    assert_eq!((read.v, read.seq, &read.state), (1, None, &state));
+    let line = |seq: &str| {
+        let body = plain.strip_prefix(br#"{"v":1,"#).unwrap();
+        [format!(r#"{{"v":1,"seq":{seq},"#).as_bytes(), body].concat()
+    };
+    for (seq, number) in [("0", Some(0)), ("18446744073709551615", Some(u64::MAX)), ("null", None)]
+    {
+        let read = decode_state_line(&line(seq)).unwrap();
+        assert_eq!((read.seq, read.state), (number, state.clone()), "{seq}");
+    }
+    for seq in ["-1", "1.5", "\"7\"", "18446744073709551616"] {
+        let refused = decode_state_line(&line(seq)).unwrap_err();
+        assert!(matches!(refused, LineError::Json { fault: JsonFault::Shape, .. }), "{seq}");
+    }
+}
+
+#[test]
+fn an_answer_is_a_line_of_its_own_and_no_input() {
+    assert_eq!(encode_took(0).unwrap(), b"{\"v\":1,\"took\":0}\n");
+    let line = encode_took(u64::MAX).unwrap();
+    assert_eq!(line, b"{\"v\":1,\"took\":18446744073709551615}\n");
+    assert!(matches!(decode_input(&line), Err(LineError::Json { fault: JsonFault::Shape, .. })));
 }
 
 #[test]
