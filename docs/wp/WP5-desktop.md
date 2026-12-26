@@ -142,20 +142,22 @@ Every pull request also meets the rules section 6.1 sets for every package.
   or microphone state keeps a window back. Two property tests compare it with random desktops: what
   the cache vouches for is what the desktop shows, however reads and changes overlap, and one read
   of each field makes good whatever the hooks missed. Acceptance 2's timings need the backend.
-- `eileen_desktop::unsaved` says what a window's app reports about unsaved work, and from that the
-  tier of closing it. Windows 11's Notepad says it in the name of each tab, the classic one in its
-  title, and File Explorer's folder windows, Settings, Calculator and the Store hold no documents.
-  Every other window is silent and is asked about first. A window that Eileen set text in is asked
-  about too, until its app is seen to take note of the text, which is the part of acceptance 1 that
-  the app's own prompt can miss. Leaving that mark and reading the tabs need the backend.
+- `eileen_desktop::unsaved` says what a window's app reports about unsaved work, and from that why
+  closing it needs the user's yes: it holds work that is not saved, or nothing says whether it does.
+  Windows 11's Notepad says it in the name of each tab, the classic one in its title, and File
+  Explorer's folder windows, Settings, Calculator and the Store hold no documents. Every other
+  window is silent and is asked about first. A window that Eileen set text in is asked about too,
+  until its app is seen to take note of the text, which is the part of acceptance 1 that the app's
+  own prompt can miss. Leaving that mark and reading the tabs need the backend.
 - `eileen_desktop::placement` numbers the monitors left to right, and from the top where one stands
   above another, whatever order the system lists them in. A monitor that is nudged or goes to sleep
   leaves the numbers as they are. It finds the monitor a window is on (the one its frame overlaps
   most, else the nearest) and gives the rectangle `desktop_window` `Snap` puts a window in: a side
   or a quarter of a monitor's work area, at half its width or height unless the call names another
   share, with opposite zones tiling exactly; or the centre, as large to the eye as the window was
-  on its own monitor. A window that refuses the size is put where it stays on its screen. Moving
-  the window, with its invisible borders, needs the backend.
+  on its own monitor. A window that refuses the size is put where it stays on its screen. One that
+  is moved goes where it is asked to, or to the nearest place where the user can take hold of it.
+  Moving the window, with its invisible borders, needs the backend.
 - `eileen_desktop::tree` answers `desktop_tree` with an outline of the window, a line for each
   element, that never passes the tool's budget of 6,000 tokens. What does not fit is counted at the
   element it is under, and a call with the `snapshot_id` gets it: by `subtree`, by `query` or by
@@ -995,6 +997,32 @@ Every pull request also meets the rules section 6.1 sets for every package.
     (tier 2, section 2.6), and their bundle identifiers come with the Mac backend. A password that an
     app asks for in a window of its own is a password field, which nothing reads or fills. What asks
     on Linux, such as a polkit agent, comes with its backend.
+
+- Where a window may be moved to, and what `desktop_state` says while the user records
+  (`wp5/window-rules`), after reading how others keep a window in reach:
+  - **Read.** Chromium
+    ([where a window of its own may open](https://chromium.googlesource.com/chromium/src/+/7452ac6/chrome/browser/ui/window_sizer/window_sizer.cc),
+    BSD-3-Clause), Rectangle
+    ([a window that does not fit its place](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/WindowMover/BestEffortWindowMover.swift#L5-L49),
+    MIT) and cua
+    ([a frame that a call names](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/set_window_frame.rs#L86-L106),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From Chromium, that the top of a window stays below a menu bar, that a part of it
+    stays on the screen, and that a window has a least size.
+  - **Better here.** cua gives a window whatever frame a call names, so a wrong number puts it where
+    nobody can get it back with the mouse. Rectangle brings all of it onto its screen, though a user
+    may want one that is half off the side. Chromium keeps 30 by 30 pixels of it, which on the left
+    edge of a Windows screen are a part of its close button. Here 200 by 30 of its top stay in the
+    free area of a screen, more where the screen is finer: the buttons, and as much again to take
+    hold of. The place that is nearest to the one asked for counts, on whichever screen that is, so
+    two numbers that make no sense still end in a window that the user can reach. A snap to a very
+    small share gives as much.
+  - **Why a close needs a yes is said, not only that it does.** `Report::risk` gives the reason, one
+    for work that is known not to be saved and one for a window of which nobody knows, because the
+    question to the user says which it is.
+  - **A recording is known by its app.** No system says that the screen is being recorded. An app of
+    the recorder category counts while it has a window, and not while it waits in the tray, where one
+    can sit all day.
 
 ## Outcome
 
