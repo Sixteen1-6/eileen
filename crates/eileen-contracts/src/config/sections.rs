@@ -145,34 +145,6 @@ impl Default for HudConfig {
     }
 }
 
-/// The conversation window and the addressee score.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
-pub struct ConversationConfig {
-    /// How long the window stays open after Eileen's last turn, seconds.
-    pub window_s: u16,
-    /// How long an unnamed follow-up counts, seconds.
-    pub follow_up_s: u16,
-    /// Score unnamed speech when the user is alone.
-    pub alone_scoring: bool,
-    /// The points an unnamed utterance needs to be addressed.
-    pub addressee_min_points: u8,
-    /// How far under the reference level a turn may be, dB.
-    pub level_margin_db: u8,
-}
-
-impl Default for ConversationConfig {
-    fn default() -> Self {
-        Self {
-            window_s: 45,
-            follow_up_s: 8,
-            alone_scoring: true,
-            addressee_min_points: 2,
-            level_margin_db: 6,
-        }
-    }
-}
-
 /// How each event kind is announced.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
@@ -761,7 +733,7 @@ pub(super) fn register(r: &mut Registry) {
     r.add::<VoiceConfig>();
     r.add::<VoiceEngine>();
     r.add::<HudConfig>();
-    r.add::<ConversationConfig>();
+    super::conversation::register(r);
     r.add::<AnnouncementsConfig>();
     r.add::<AnnounceMode>();
     r.add::<ApprovalsConfig>();

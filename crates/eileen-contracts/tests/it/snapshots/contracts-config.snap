@@ -393,6 +393,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "alone_scoring": true,
             "follow_up_s": 8,
             "level_margin_db": 6,
+            "unnamed": "judge",
             "window_s": 45
           },
           "description": "The conversation window and the addressee score."
@@ -702,6 +703,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "unnamed": {
+          "$ref": "#/$defs/UnnamedSpeech",
+          "default": "judge",
+          "description": "Who hears what is said in quiet without the name."
         },
         "window_s": {
           "default": 45,
@@ -1969,6 +1975,26 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       },
       "type": "object"
+    },
+    "UnnamedSpeech": {
+      "description": "Who hears what is said without the name while nothing else plays and no call is on, beyond\ncommands, replies and follow-ups (decision D113).",
+      "oneOf": [
+        {
+          "const": "judge",
+          "description": "A small model on this computer decides first; what may be for Eileen goes to the brain.",
+          "type": "string"
+        },
+        {
+          "const": "brain",
+          "description": "The brain hears all of it, which uses more of the plan.",
+          "type": "string"
+        },
+        {
+          "const": "window",
+          "description": "Nobody: without the name only commands, replies, follow-ups and what the local score takes for\na request count.",
+          "type": "string"
+        }
+      ]
     },
     "ValidationError": {
       "description": "Why a proposed change is refused.",
