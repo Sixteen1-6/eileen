@@ -58,14 +58,16 @@ use std::collections::VecDeque;
 use std::mem::{discriminant, take};
 use std::time::Duration;
 
-use eileen_contracts::hud::{HeardLine, HudInput, HudPanel, HudState, HudTurned, MicState};
+use eileen_contracts::hud::{
+    HeardLine, HudInput, HudPanel, HudState, HudStateLine, HudTurned, MicState,
+};
 use eileen_contracts::ids::{ApprovalId, TurnId, WallTime};
 use eileen_contracts::jobs::Tier;
 
 use crate::draw::{Frame, Rect};
 use crate::layout::{Screen, Standing, asks, changes_in, layout, while_hidden};
 use crate::pages::{Paged, Pages, Turn};
-use crate::protocol::{LineError, decode_state, encode_input};
+use crate::protocol::{LineError, decode_state_line, encode_input};
 use crate::text::TextMeasure;
 
 /// The least time a control shows before a click on it can allow, answer or start something.
@@ -197,7 +199,8 @@ impl<T: TextMeasure> Session<T> {
     }
 
     /// Takes one state line from the core at `at`, turns the page that the user asked for in it by
-    /// voice, and lays it out at `now`.
+    /// voice, and lays it out at `now`. Returns the line's number, with which the core is told that
+    /// the state shows.
     ///
     /// # Errors
     ///
@@ -208,10 +211,10 @@ impl<T: TextMeasure> Session<T> {
         line: &[u8],
         at: Duration,
         now: WallTime,
-    ) -> Result<(), LineError> {
-        let read = decode_state(line);
+    ) -> Result<Option<u64>, LineError> {
+        let read = decode_state_line(line);
         if let Some(last) = &self.state {
-            let next = read.as_ref().ok();
+            let next = read.as_ref().ok().map(|line| &line.state);
             for control in &mut self.controls {
                 if control.still && !control.does.means_the_same(last, next) {
                     control.still = false;
@@ -221,7 +224,7 @@ impl<T: TextMeasure> Session<T> {
             }
         }
         let accepted = match read {
-            Ok(state) => {
+            Ok(HudStateLine { seq, state, .. }) => {
                 let last = self.state.as_ref();
                 self.pages.keep(|text| last.is_some_and(|last| reads_on(text, last, &state)));
                 let words = state.indicators.turned.filter(|words| self.turned != Some(words.turn));
@@ -236,7 +239,7 @@ impl<T: TextMeasure> Session<T> {
                     }
                 }
                 (self.state, self.standing) = (Some(state), Standing::Latest);
-                Ok(())
+                Ok(seq)
             }
             Err(error) => {
                 self.standing = Standing::OutOfDate;

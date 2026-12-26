@@ -13,6 +13,10 @@
 //!   read none of the last [`CLICKS`], and one that it took much later could surprise the user.
 //!   Which ways the pages turn goes out on the same queue, and is not lost: the core hears the last
 //!   of it once there is room.
+//! - **An answer** follows each state that has a number, on the same queue, once the windows show
+//!   it or as much of it as they can, and after whatever else there is to tell. Windows that hang
+//!   give none, by which the core knows that it has to start another HUD. Of the states that came
+//!   at once only the last is answered, and an answer that found no room comes later.
 //!
 //! The process ends when the core closes one of the pipes, and also when the windows can no longer
 //! wait or have failed to draw [`TRIES`] times in a row, over some seconds. The core then starts
@@ -39,7 +43,7 @@ use eileen_stdx::num::saturating_u64_from_usize;
 use eileen_stdx::thread::spawn_named;
 use eileen_trace::names;
 
-use crate::protocol::MAX_LINE_BYTES;
+use crate::protocol::{MAX_LINE_BYTES, encode_took};
 use crate::session::{Click, Session};
 
 /// The most state lines that wait for the HUD. The core sends ten a second at most.
@@ -111,6 +115,8 @@ struct Hud<'a, S> {
     clock: &'a dyn Clock,
     /// Which ways the pages turn, while the core had no room to hear it.
     untold: Option<Vec<u8>>,
+    /// The number of the last state that had one, until the core was told that it shows.
+    took: Option<u64>,
     /// Whether the last line was one that the HUD could not read.
     unread: bool,
     /// Whether the windows may be on the screen.
@@ -150,6 +156,7 @@ impl<'a, S: HudSurface> Hud<'a, S> {
             clicks,
             clock,
             untold: None,
+            took: None,
             unread: false,
             up: false,
             refused: None,
@@ -166,7 +173,7 @@ impl<'a, S: HudSurface> Hud<'a, S> {
             return Ok(ControlFlow::Break(()));
         }
         self.show()?;
-        self.tell_pages();
+        self.tell();
         let wait = if taken == Taken::Full { Some(Duration::ZERO) } else { self.next_change() };
         match self.surface.wait(wait)? {
             HudEvent::Click(click) => self.click(click),
@@ -186,9 +193,13 @@ impl<'a, S: HudSurface> Hud<'a, S> {
                 Ok(line) => {
                     let read = self.session.state_line(&line, at, now);
                     let unread = mem::replace(&mut self.unread, read.is_err());
-                    // The core sends up to ten a second, and the next can fail like the first.
-                    if let (Err(error), false) = (read, unread) {
-                        tracing::warn!(name: names::HUD_STATE_REFUSED, error = %error);
+                    match read {
+                        Ok(seq) => self.took = seq.or(self.took),
+                        // The core sends up to ten a second, and the next can fail like the first.
+                        Err(error) if !unread => {
+                            tracing::warn!(name: names::HUD_STATE_REFUSED, error = %error);
+                        }
+                        Err(_) => {}
                     }
                 }
                 Err(TryRecvError::Empty) => {
@@ -237,13 +248,22 @@ impl<'a, S: HudSurface> Hud<'a, S> {
         session.draw(|frame| surface.draw(frame).map(|()| since_start(*clock)))
     }
 
-    /// Tells the core which ways the pages turn when that has changed, or when it had no room to
-    /// hear it. Only the last of it counts, so an older one never follows.
-    fn tell_pages(&mut self) {
+    /// Tells the core which ways the pages turn when that has changed, and then which state shows.
+    /// What it has no room to hear it is told later. Only the last of each counts, so an older one
+    /// never follows.
+    fn tell(&mut self) {
         let untold = self.untold.take();
-        let Some(line) = self.session.pages_line().or(untold) else { return };
-        if let Err(TrySendError::Full(line)) = self.clicks.try_send(line) {
+        if let Some(line) = self.session.pages_line().or(untold)
+            && let Err(TrySendError::Full(line)) = self.clicks.try_send(line)
+        {
             self.untold = Some(line);
+            return;
+        }
+        if let Some(seq) = self.took.take()
+            && let Ok(line) = encode_took(seq)
+            && let Err(TrySendError::Full(_)) = self.clicks.try_send(line)
+        {
+            self.took = Some(seq);
         }
     }
 
@@ -251,7 +271,7 @@ impl<'a, S: HudSurface> Hud<'a, S> {
     /// again.
     fn next_change(&self) -> Option<Duration> {
         let change = self.session.changes_in(self.clock.wall()).map(|change| change.min(LOOKS));
-        let again = self.refused.is_some() || self.untold.is_some();
+        let again = self.refused.is_some() || self.untold.is_some() || self.took.is_some();
         change.into_iter().chain(again.then_some(RETRY)).min()
     }
 

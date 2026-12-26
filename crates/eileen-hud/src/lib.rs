@@ -51,7 +51,7 @@
 //! - Must not depend on `eileen-core` or `eileen-runtime` (it is fed over the pipe) or rmcp, nor
 //!   know vendor CLI flags (section 3.1); nor on any other `-win`, `-mac` or `-linux` crate, or on
 //!   those two outside their target tables (check 15).
-//! - Wire types: `HudStateLine` and `HudInputLine` (`eileen-contracts::hud`).
+//! - Wire types: `HudStateLine`, `HudInputLine` and `HudTookLine` (`eileen-contracts::hud`).
 //!
 //! # Testing
 //!
