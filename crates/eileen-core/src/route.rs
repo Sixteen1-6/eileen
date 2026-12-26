@@ -350,7 +350,11 @@ impl Core {
         if let Some(talking) = self.turns.hearing().filter(|talking| *talking != by) {
             self.cut = Some(Cut { by: talking, ..cut });
         } else if self.after_stop.is_none() {
-            self.go_on(cx, cut.of, false);
+            if self.turns.waiting_for_stop() {
+                self.after_stop = Some(AfterStop::Finish { turn: cut.of });
+            } else {
+                self.says_rest(cx, cut.of, false);
+            }
         }
     }
 
@@ -524,18 +528,23 @@ impl Core {
     pub(crate) fn go_on(&mut self, cx: &mut Cx<'_>, turn: TurnId, during_call: bool) {
         if self.turns.waiting_for_stop() {
             self.after_stop = Some(AfterStop::GoOn { turn, during_call });
-        } else if self.has_rest_to_play(during_call)
-            && let Some(rest) = self.turns.rest().map(str::to_owned)
-        {
-            if during_call {
-                self.hud.show(Owner::turn(turn), &rest);
-            } else {
-                let rest = self.hud.line_with(&rest).map_or(rest, str::to_owned);
-                self.say(cx, Owner::turn(turn), SpeakCause::Reply, &rest);
-            }
-        } else {
+        } else if !self.says_rest(cx, turn, during_call) {
             self.ask_again_aloud(cx, turn, during_call);
         }
+    }
+
+    /// Says what the user did not hear of a reply that was stopped, and tells whether there was
+    /// something.
+    pub(crate) fn says_rest(&mut self, cx: &mut Cx<'_>, turn: TurnId, during_call: bool) -> bool {
+        let left = self.turns.rest().filter(|_| self.has_rest_to_play(during_call));
+        let Some(rest) = left.map(str::to_owned) else { return false };
+        if during_call {
+            self.hud.show(Owner::turn(turn), &rest);
+        } else {
+            let rest = self.hud.line_with(&rest).map_or(rest, str::to_owned);
+            self.say(cx, Owner::turn(turn), SpeakCause::Reply, &rest);
+        }
+        true
     }
 
     /// The barge-in timer fired: a pause is decided from the latest partial transcript. A stop

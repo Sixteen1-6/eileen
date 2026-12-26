@@ -33,7 +33,7 @@ use eileen_contracts::tools::brain::{DispatchedJob, JobsDispatch, JobsDispatchOu
 
 use crate::lifecycle::{self, Naming, Registry};
 use crate::router::{Ask, Routed};
-use crate::tool_answer::{Did, Done, refusal, text_result, what_starts};
+use crate::tool_answer::{Did, Done, WAITS, ready_to_start, refusal, text_result, what_starts};
 use crate::work_folder::WorkFolder;
 use crate::worker_policy::{Worker, session_spec};
 use crate::{Core, Cx, job_ctx, user_error};
@@ -103,6 +103,19 @@ impl Jobs {
     }
 }
 
+/// How far a job's worker session has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Stage {
+    /// It is not started: the job came when it would have cost extra.
+    Unstarted,
+    Started,
+    /// Ready for a job that waits.
+    Ready,
+    Bound,
+    /// The first turn's init passed the harness checks, so the guard can answer hooks.
+    Checked,
+}
+
 /// A job's live worker session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Live {
@@ -111,13 +124,18 @@ pub(crate) struct Live {
     /// The folder the job works in: one of its own, or that of the job it was rerouted from, so
     /// a reroute keeps the working folder (section 2.5).
     pub(crate) folder: WorkFolder,
-    pub(crate) bound: bool,
-    /// The first turn's init passed the harness checks, so the guard can answer hooks.
-    pub(crate) initialized: bool,
+    pub(crate) stage: Stage,
+    /// Its calls to the model would cost extra, so it waits (`credits::jobs`).
+    pub(crate) held: bool,
+    /// Its last turn ended by itself before it was interrupted for that, so what the user added
+    /// meanwhile is all that there is to go on with.
+    pub(crate) rests: bool,
     /// The worker turns still to end: the bound task's and one per steer since. The job ends
-    /// with the last; the turn a steer interrupted ends first.
+    /// with the last; the turn a steer interrupted ends first. None while it waits and the turn
+    /// that was interrupted for that has ended.
     pub(crate) owed: u8,
-    /// What the user added before the session was ready, given with the task at the bind.
+    /// What the user added before the session was ready or while the job waits, given with the task
+    /// at the bind or when it goes on.
     pub(crate) steer: Option<String>,
     /// The last call to the model of the turn in progress, if it got no answer.
     pub(crate) failed_call: Option<FailedCall>,
@@ -168,8 +186,9 @@ impl NewWorker {
 }
 
 /// The result of a dispatch that accepted `jobs`, the first being the one job or the fan-out's
-/// parent: a sentence, and the structured output with the ack the brain says.
-fn started(jobs: &[Job]) -> Option<Done> {
+/// parent: a sentence, and the structured output with the ack the brain says. `waits` tells which of
+/// them wait for the user's yes to paid credits.
+fn started(jobs: &[Job], waits: impl Fn(JobId) -> bool) -> Option<Done> {
     let first = jobs.first()?;
     let output = JobsDispatchOutput {
         jobs: jobs
@@ -178,12 +197,20 @@ fn started(jobs: &[Job]) -> Option<Done> {
                 job: job.id,
                 name: job.name.clone(),
                 ordinal: job.ordinal,
-                queued: false,
+                queued: waits(job.id),
             })
             .collect(),
-        ack: format!("Starting {}.", what_starts(first)),
+        ack: if waits(first.id) {
+            ready_to_start(first)
+        } else {
+            format!("Starting {}.", what_starts(first))
+        },
     };
-    let text = format!("Started {} ({}).", first.name, first.id);
+    let text = if waits(first.id) {
+        format!("{} is kept ({}). {WAITS}", first.name, first.id)
+    } else {
+        format!("Started {} ({}).", first.name, first.id)
+    };
     let result = text_result(text, false, serde_json::to_value(output).ok());
     Some(Done { result, did: (!first.spec.anticipated).then_some(Did::Started(first.id)) })
 }
@@ -381,7 +408,8 @@ impl Core {
                 })
                 .map(|job| vec![job])
         };
-        let done = jobs.as_deref().and_then(started).ok_or_else(|| refusal(FULL))?;
+        let done = jobs.and_then(|jobs| started(&jobs, |id| self.job_waits(id)));
+        let done = done.ok_or_else(|| refusal(FULL))?;
         self.jobs.follow_up_available &= !args.anticipated;
         Ok(done)
     }
@@ -433,32 +461,45 @@ impl Core {
         job.taint = taint;
         let job = self.admit(cx, job, Some(turn), &routed.reason, focus)?;
         let own = || WorkFolder::of(&job, session, &self.config.local_time);
-        let folder = folder.unwrap_or_else(own);
+        let live = Live {
+            kind: job.spec.kind,
+            session,
+            folder: folder.unwrap_or_else(own),
+            stage: Stage::Unstarted,
+            held: false,
+            rests: false,
+            owed: 0,
+            told: told.clone().unwrap_or_default(),
+            steer: told,
+            failed_call: None,
+        };
+        self.jobs.live.insert(id, live);
+        if self.model_waits(&job.model) {
+            self.hold_job(cx, id);
+            self.ask_again(cx, id);
+        } else {
+            self.start_session(cx, id);
+        }
+        Some(job)
+    }
+
+    /// Starts the session of a job that has none yet.
+    pub(crate) fn start_session(&mut self, cx: &mut Cx<'_>, id: JobId) {
+        let (Some(job), Some(live)) = (self.jobs.registry.get(id), self.jobs.live.get_mut(&id))
+        else {
+            return;
+        };
+        live.stage = Stage::Started;
         self.spans.open_session(id, job.route);
         let spec = session_spec(Worker {
-            session,
-            folder: &folder,
+            session: live.session,
+            folder: &live.folder,
             kind: job.spec.kind,
             route: job.route,
             model: &job.model,
             trace: job_ctx(id),
         });
-        cx.push(job_ctx(id), Effect::Worker(session, WorkerCmd::Start(Box::new(spec))));
-        let kind = job.spec.kind;
-        let said = told.clone().unwrap_or_default();
-        let live = Live {
-            kind,
-            session,
-            folder,
-            bound: false,
-            initialized: false,
-            owed: 0,
-            steer: told,
-            failed_call: None,
-            told: said,
-        };
-        self.jobs.live.insert(id, live);
-        Some(job)
+        cx.push(job_ctx(id), Effect::Worker(live.session, WorkerCmd::Start(Box::new(spec))));
     }
 
     /// Keeps a new job, gives it the focus when `focus` says so, and announces it on the bus
