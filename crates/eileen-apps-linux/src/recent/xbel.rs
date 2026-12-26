@@ -25,7 +25,7 @@
 //!   `xbel` is [`FileError::Invalid`]. Only XML's predefined entities and character references
 //!   are expanded, never a DTD's, so an entity XML does not define makes the file invalid.
 
-use std::io::BufRead;
+use std::io::{BufRead, Cursor, Read};
 
 use eileen_contracts::ids::{Personal, Untrusted, WallTime};
 use quick_xml::events::{BytesStart, Event};
@@ -166,8 +166,16 @@ impl Draft {
 }
 
 /// Every usable bookmark in a bookmark file, in the file's order.
-pub(crate) fn read_bookmarks(source: impl BufRead) -> Result<Vec<RecentItem>, FileError> {
-    let mut reader = NsReader::from_reader(source);
+pub(crate) fn read_bookmarks(mut source: impl BufRead) -> Result<Vec<RecentItem>, FileError> {
+    // quick-xml drops a byte order mark only when the first fill of its buffer holds all three
+    // bytes; one the buffer cuts is read as text, and every offset after it moves. So the first
+    // three bytes come whole, from memory, whatever buffer the file is read through.
+    let mut head = Vec::with_capacity(3);
+    (&mut source)
+        .take(3)
+        .read_to_end(&mut head)
+        .map_err(|error| FileError::io(FILE_NAME, &error))?;
+    let mut reader = NsReader::from_reader(Cursor::new(head).chain(source));
     let mut buf = Vec::new();
     let mut open: Vec<Place> = Vec::new();
     let mut root_seen = false;
@@ -301,6 +309,8 @@ fn invalid(problem: &str, offset: u64) -> FileError {
 
 #[cfg(test)]
 mod tests {
+    use std::io::BufReader;
+
     use super::read_bookmarks;
     use crate::FileError;
 
@@ -328,5 +338,21 @@ mod tests {
             "an entity XML does not define"
         );
         assert_eq!(broken(b"<xbel/><xbel/>"), "not an XBEL bookmark file", "two roots");
+    }
+
+    #[test]
+    fn a_byte_order_mark_reads_the_same_through_any_buffer() {
+        let good: &[u8] =
+            b"\xef\xbb\xbf<xbel version=\"1.0\"><bookmark href=\"file:///home/sam/a.txt\" \
+            modified=\"2026-10-21T16:40:11Z\"/></xbel>";
+        let bad: &[u8] = b"\xef\xbb\xbfel><bookmark href=\"file:///home/sam/a.txt\"/>";
+        assert_eq!(read_bookmarks(good).map(|items| items.len()), Ok(1));
+        assert!(read_bookmarks(bad).is_err());
+        for bytes in [good, bad] {
+            for capacity in 1..=4 {
+                let through = read_bookmarks(BufReader::with_capacity(capacity, bytes));
+                assert_eq!(through, read_bookmarks(bytes), "a buffer of {capacity}");
+            }
+        }
     }
 }
