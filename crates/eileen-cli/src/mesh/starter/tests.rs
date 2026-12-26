@@ -2,17 +2,20 @@ use std::num::NonZeroUsize;
 use std::path::MAIN_SEPARATOR_STR;
 use std::time::Duration;
 
-use eileen_contracts::config::KindRouting;
+use eileen_contracts::config::{ApprovalsConfig, KindRouting};
 use eileen_contracts::core_io::{Content, Input, ShimRole, ToolCallRequest, ToolResult};
 use eileen_contracts::harness::{
-    HookDecision, HookReply, HookRequest, JobBinding, WorkerCmd, WorkerEvent,
+    HookDecision, HookReply, HookRequest, JobBinding, SessionSpec, WorkerCmd, WorkerEvent,
 };
 use eileen_contracts::ids::{AgentId, AgentInputId, WallTime};
-use eileen_contracts::jobs::{Cost, Toolset};
-use eileen_contracts::mesh::{AgentPage, AnswerAgent, OneAgent, ReadAgent, TellAgent, name};
+use eileen_contracts::jobs::{Cost, Taint, Toolset};
+use eileen_contracts::mesh::{
+    AgentPage, AnswerAgent, MAX_WANT_BYTES, OneAgent, ReadAgent, TellAgent, name,
+};
 use eileen_contracts::tools::toolset_members;
+use eileen_core::tiers::{self, Why, claude_tool_tier};
 use eileen_harness::locate::ClaudeVersion;
-use eileen_harness::session::APPROVE_TOOL;
+use eileen_harness::session::{APPROVE_TOOL, HostEnv};
 use eileen_mesh::agents::MAX_ANSWER_BYTES;
 use eileen_mesh::host::{Host, STOP_DEADLINE};
 use eileen_mesh::node::Body;
@@ -65,7 +68,8 @@ impl Node {
         let parts = Bench::new().await;
         let clock: Arc<dyn Clock> = Arc::new(ManualClock::new(WallTime(5_000_000)));
         let lines = parts.lines.clone();
-        let starter = Starter::new(lines, &config(), "mid", Arc::clone(&clock), random);
+        let starter =
+            Starter::new(lines, config(), Path::new("/there"), "mid", Arc::clone(&clock), random);
         Self { host: Host::new(Box::new(starter), clock), parts }
     }
 
@@ -229,7 +233,7 @@ async fn an_agent_gets_its_task_and_then_each_message_and_ends_when_it_is_stoppe
     let job = spec.trace.job.unwrap();
     assert_eq!(session, self::session());
     assert_eq!(job, JobId::from_parts(5_000, u128::from_be_bytes([2; 16])));
-    let policy = session_spec(Worker {
+    let mut policy = session_spec(Worker {
         session,
         folder: &WorkFolder::Session(session),
         kind: JobKind::Coding,
@@ -237,7 +241,12 @@ async fn an_agent_gets_its_task_and_then_each_message_and_ends_when_it_is_stoppe
         model: "mid",
         trace: spec.trace,
     });
-    assert_eq!(spec, policy, "no other session than a worker of the core gets");
+    for tools in [&mut policy.builtin_tools, &mut policy.allowed_tools] {
+        tools.extend(TOOLS.iter().map(|tool| (*tool).to_owned()));
+    }
+    // It is told first how to write lines that nobody has to be asked about.
+    policy.append_system_prompt = format!("{FOR_AGENTS}\n\n{}", policy.append_system_prompt);
+    assert_eq!(spec, policy, "no other session than a worker of the core gets, but for that");
 
     node.does(session, WorkerEvent::Ready { pid: 1 });
     let WorkerCmd::Bind(JobBinding { job: bound, task, .. }) = node.command(session).await else {
@@ -373,7 +382,9 @@ async fn a_node_offers_claude_once_both_of_its_programs_are_there() {
     let offers = |config: &HarnessConfig| {
         let clock = Arc::new(ManualClock::new(WallTime(0)));
         let lines = parts.lines.clone();
-        let starter = || Starter::new(lines, config, "mid", clock, Arc::new(Halves)).offers();
+        let (config, eileens) = (config.clone(), Path::new("/"));
+        let starter =
+            || Starter::new(lines, config, eileens, "mid", clock, Arc::new(Halves)).offers();
         let (offers, log) = capture(starter);
         let unset = log.events_named(HARNESS_UNSET).into_iter();
         let unset = unset.map(|line| line.fields["part"].as_str().unwrap().to_owned());
@@ -480,6 +491,138 @@ fn an_agent_gets_one_tool_whose_answer_everything_waits_for_and_has_room_for() {
         let answer = letter.repeat(MAX_ANSWER_BYTES / letter.len());
         assert!(ask_user.budget.holds(&[Content::Text(Untrusted::new(answer))]), "{letter}");
     }
+}
+
+#[test]
+fn a_permission_has_as_much_time_as_the_person_and_room_for_the_whole_call() {
+    let [_, approve] = tools().unwrap().try_into().unwrap();
+    let persons = Duration::from_mins(ApprovalsConfig::default().deadline_min.into());
+    assert_eq!(Duration::from_millis(approve.timeout_ms.into()), persons);
+    for letter in ["a", "é", "語", "😀", "\"", "\u{1}"] {
+        // A request is measured as JSON, whose quotes are no part of the letter.
+        let long = json!(letter).to_string().len() - 2;
+        let input = json!({ "command": letter.repeat(MAX_WANT_BYTES / long) });
+        let reply = json!({ "behavior": "allow", "updatedInput": input }).to_string();
+        assert!(approve.budget.holds(&[Content::Text(Untrusted::new(reply))]), "{letter:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_has_each_tool_of_a_coding_job_once_and_the_rule_knows_them_all() {
+    let mut node = Node::new().await;
+    node.start(start());
+    let (_, spec) = node.started().await;
+    let job = ["Bash", "Edit", "Glob", "Grep", "PowerShell", "Read", "WebFetch", "WebSearch"];
+    let job = job.into_iter().filter(|tool| cfg!(windows) || *tool != "PowerShell");
+    let job: Vec<_> = job.chain(["Write"]).collect();
+    for tools in [&spec.builtin_tools, &spec.allowed_tools] {
+        let names = tools.iter().map(String::as_str);
+        let mut builtin: Vec<_> = names.filter(|tool| !tool.starts_with("mcp__")).collect();
+        builtin.sort_unstable();
+        assert_eq!(builtin, job, "each once");
+    }
+    let variables = BTreeMap::new();
+    let here = tiers::Here {
+        home: "",
+        folder: "",
+        variables: &variables,
+        data: &[],
+        work: &[],
+        program: &[],
+        reads_as_judged: true,
+    };
+    for tool in &spec.builtin_tools {
+        let verdict = claude_tool_tier(&tiers::Call {
+            kind: JobKind::Coding,
+            tool,
+            input: &json!({}),
+            paths: &[],
+            repositories: &[],
+            free: &[],
+            taint: &Taint::default(),
+            here: &here,
+        });
+        let refused = verdict.reasons.iter().any(|reason| reason.why == Why::NotItsTool);
+        assert!(!refused, "{tool}: {verdict:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_an_old_cli_on_windows_may_read_a_shell_line_itself() {
+    let parts = Bench::new().await;
+    let version = |text| Some(ClaudeVersion::parse(text).unwrap());
+    let versions = [
+        (None, true),
+        (version("1.9.999"), true),
+        (version("2.0.400"), true),
+        (version("2.1.332"), true),
+        (version("2.1.333"), false),
+        (version("2.2.0"), false),
+        (version("3.0.0"), false),
+    ];
+    for (version, may) in versions {
+        assert_eq!(reads_lines(true, version), may, "{version:?}");
+        assert!(!reads_lines(false, version), "{version:?} on another system");
+        let config = HarnessConfig { claude_version: version, ..config() };
+        let clock = Arc::new(ManualClock::new(WallTime(0)));
+        let lines = parts.lines.clone();
+        let mut starter =
+            Starter::new(lines, config, Path::new("/"), "mid", clock, Arc::new(Halves));
+        assert_eq!(starter.reads_lines, may && cfg!(windows), "{version:?}");
+        starter.reads_lines = may;
+        let place = starter.begin(start()).unwrap().place;
+        assert_eq!(place.reads_as_judged, !may, "the rule hears of it");
+    }
+}
+
+/// The rule reads all of it to see what a line would wipe or reach.
+#[tokio::test(start_paused = true)]
+async fn an_agent_knows_its_home_its_environment_and_what_is_eileens() {
+    let parts = Bench::new().await;
+    let home = if cfg!(windows) { "UserProfile" } else { "HOME" };
+    let vars = [(home, "/home/u"), ("mine", "/home/u/x"), ("OTHER_TOKEN", "secret")];
+    let vars = vars.map(|(name, value)| (name.to_owned(), value.to_owned())).to_vec();
+    let host = HostEnv { vars, names_ignore_case: cfg!(windows), ..HostEnv::default() };
+    let config = HarnessConfig { host, data_dir: "/data/mesh".into(), ..config() };
+    let clock = Arc::new(ManualClock::new(WallTime(0)));
+    let eileens = Path::new("/link/to/data");
+    let starter = Starter::new(parts.lines, config, eileens, "mid", clock, Arc::new(Halves));
+    let place = starter.begin(start()).unwrap().place;
+    assert_eq!(place.home, "/home/u");
+    assert_eq!(place.variables[if cfg!(windows) { "MINE" } else { "mine" }], "/home/u/x");
+    assert!(!place.variables.values().any(|value| value == "secret"), "no secret is kept here");
+    // As the person's variable names it, and as the harness has it.
+    assert_eq!(place.data, ["/data", "/link/to/data"]);
+    assert_eq!(place.work, std::slice::from_ref(&place.folder), "nothing else of a run is open");
+    for program in ["eileen", "eileen-shim", "eileen-speech"] {
+        let own = std::env::current_exe().unwrap().with_file_name(format!("{program}{EXE_SUFFIX}"));
+        let own = own.to_string_lossy();
+        let is_there = place.program.iter().filter(|one| **one == own).count();
+        assert_eq!(is_there, 1, "{program} is there once, though two of them name its folder");
+    }
+    assert_eq!(format!("{place:?}"), "Place { .. }");
+}
+
+/// A looked-up path has its links followed, and a line may name the link.
+#[cfg(unix)]
+#[test]
+fn what_is_eileens_is_known_by_its_links_and_by_where_they_lead() {
+    let made = std::env::temp_dir().join(format!("eileen-starter-links-{}", std::process::id()));
+    std::fs::create_dir_all(&made).unwrap();
+    let root = made.canonicalize().unwrap();
+    let (real, link) = (root.join("real"), root.join("link"));
+    std::fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let text = |path: &Path| path.to_str().unwrap().to_owned();
+    assert_eq!(known_as([Some(&link)]), [text(&link), text(&real)]);
+    assert_eq!(known_as([Some(&real), Some(Path::new("")), None]), [text(&real)]);
+    let programs = programs([Some(&link.join("eileen")), None]);
+    for folder in [&link, &real] {
+        for name in PROGRAMS.iter().chain(&LIBRARIES) {
+            assert!(programs.contains(&text(&folder.join(name))), "{name} in {programs:?}");
+        }
+    }
+    std::fs::remove_dir_all(&made).unwrap();
 }
 
 #[test]

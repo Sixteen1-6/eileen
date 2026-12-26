@@ -27,7 +27,7 @@ use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use tokio::time::timeout;
 
 use super::pairing::{computer, pair};
-use super::{Folder as Place, HANG, HELLO, HELLO_ENDS, program};
+use super::{Folder as Place, HANG, HELLO_ENDS, hello, program};
 use crate::support;
 
 /// Names the test's folder to [`as_the_laptop`], and where the home listens.
@@ -130,7 +130,7 @@ fn as_the_laptop() {
     let held = computer(&place, "laptop");
     let data = held.folder().path().to_path_buf();
     let script = place.join("script.ndjson");
-    fs::write(&script, [HELLO, &HELLO.replace(HELLO_ENDS, SECOND)].concat()).unwrap();
+    fs::write(&script, [hello(HELLO_ENDS), hello(SECOND)].concat()).unwrap();
     let args = RunArgs { stub_harness: Some(script), ..RunArgs::default() };
     let mut routes =
         routes::read(&args, &data, || Ok(env!("CARGO_BIN_EXE_eileen").into())).unwrap();
