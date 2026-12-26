@@ -26,16 +26,24 @@ eileen-platform.workspace = true
 eileen-rt.workspace = true
 eileen-stdx.workspace = true
 eileen-trace.workspace = true
+getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 toml.workspace = true
 
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+eileen-desktop-mac.workspace = true
+
 [dev-dependencies]
 eileen-platform = { workspace = true, features = ["fake"] }
 proptest.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dev-dependencies]
+# The test of the program on a real screen starts it through `spawn`.
+eileen-supervisor.workspace = true
 
 [lints]
 workspace = true

@@ -574,8 +574,8 @@ has to allow Accessibility.
   private, and keeps its title.
 - **Without the permission** there is an answer that tells the user where to give it, and nothing
   makes macOS ask for it. Which window is in front is known all the same.
-- **Not read yet.** The screens, a window on another desktop of the user's, the page of a browser
-  and what is in a window.
+- **Not read yet.** A window on another desktop of the user's, the page of a browser and what is in a
+  window.
 - **Read** in code: cua
   ([an app's list with the window in use beside it](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L1370-L1420),
   [how the wait tells an app that hangs from one with no answer](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/responsiveness.rs#L4-L11),
@@ -590,3 +590,36 @@ has to allow Accessibility.
   Peekaboo tell a private browser window from no other, so its title goes to the model.
 - **Tests** have the app of their own minimize a window, hide, take the typing in another window and
   hang, and compare what the crate says with what the app did.
+
+**The screens** are `AppKit`'s to tell: which there are, what each is called, and which part of it the
+menu bar and the Dock leave free.
+
+- **On the first thread alone.** `AppKit` answers nowhere else, and it hears that something changed only
+  while that thread takes the events that the system sends the process. On macOS 15 and 26 the free
+  area followed a Dock that hides itself there, and stayed what it was in a program that ran a plain
+  loop. So `beside_the_screens` does a program's work on a thread of its own, and the first one takes
+  events. The process counts as an app from then on, with neither an icon in the Dock nor menus, and
+  never comes to the front.
+- **Without a way to the screen**, as over SSH, `AppKit` ends the process. So the session is asked
+  for first, and a program that has none does its work without the screens.
+- **Known again.** A display has an identifier that stays the same when it is plugged in again. When
+  two have the same one or none, the window server's number stands for it.
+- **Lengths** are in points on every display of a Mac, so each has the same scale here. `AppKit` counts
+  them from the lower left corner of the first display, and they are turned to the upper left.
+- **Read** in code: Peekaboo
+  ([its list](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/System/ScreenService.swift#L36-L63),
+  MIT), cua
+  ([the size of the main display alone](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/get_desktop_state.rs#L102-L126),
+  [work for the main thread, which fails fast behind one that hangs](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/main_thread.rs#L28-L31),
+  MIT) and Rectangle
+  ([the free area, mended after the Dock moved](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/ScreenDetection.swift#L212-L343),
+  MIT).
+- **Taken.** From Peekaboo, that the first in the list is the one with the menu bar, where the main one
+  follows the keys. From cua, that nobody waits behind a question that the first thread does not
+  answer.
+- **Better here.** cua tells a model the size of the main display and nothing of the others, since the
+  thread that answers it may not ask `AppKit`.
+- **Stays open.** Rectangle finds that macOS can go on giving the old free area after the Dock has
+  changed, and reads the Dock's own place then. That belongs to the step that moves windows.
+- **Tests** compare what `eileen-desktop call desktop_state` prints with what another program reads of
+  the first display, because a test never runs on a process's first thread.
