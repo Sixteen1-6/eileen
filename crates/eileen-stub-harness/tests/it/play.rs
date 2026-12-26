@@ -155,6 +155,7 @@ fn worker_summary(event: WorkerEvent) -> String {
         | WorkerEvent::Refused { .. }
         | WorkerEvent::Bypass { .. }
         | WorkerEvent::MemoryLimit { .. }
+        | WorkerEvent::Service { .. }
         | WorkerEvent::RateLimit(_)
         | WorkerEvent::AuthFailed { .. }
         | WorkerEvent::Exited { .. }) => format!("{other:?}"),
@@ -173,7 +174,9 @@ fn brain_summary(event: BrainEvent) -> String {
         BrainEvent::Ready { model, .. } => format!("ready {model}"),
         BrainEvent::TextDelta { text, .. } => format!("delta {}", text.get()),
         BrainEvent::TurnDone { is_error, .. } => format!("turn_done is_error={is_error}"),
-        other @ (BrainEvent::RateLimit(_) | BrainEvent::Exited { .. }) => format!("{other:?}"),
+        other @ (BrainEvent::Service { .. }
+        | BrainEvent::RateLimit(_)
+        | BrainEvent::Exited { .. }) => format!("{other:?}"),
     }
 }
 

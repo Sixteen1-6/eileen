@@ -1445,6 +1445,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         },
         {
+          "const": "no_answer",
+          "description": "A question ended because the model gave no answer, or not all of it, though the brain runs.\nThe sentence and the fix come from the `ServiceProblem`.",
+          "type": "string"
+        },
+        {
           "const": "unexpected",
           "description": "An unexpected failure with no template: the sentence says what failed and offers\n\"explain that\" (section 2.13).",
           "type": "string"

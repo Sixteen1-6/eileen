@@ -17,7 +17,7 @@ use eileen_contracts::speech::SpeechCmd;
 use serde_json::Value;
 
 const fn usage() -> PlanUsage {
-    PlanUsage { five_hour_pct: Some(12), seven_day_pct: None, resets_at: None }
+    PlanUsage { five_hour_pct: Some(12), seven_day_pct: None, resets_at: None, on_credits: None }
 }
 
 pub(super) fn hud() -> HudState {

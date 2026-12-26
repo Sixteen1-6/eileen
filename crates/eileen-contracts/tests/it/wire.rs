@@ -2,20 +2,21 @@
 //! tool arguments, the shim's pipe lines and its session file (section 3.3.9), the `approve` call
 //! and reply as the real CLI sent and accepted them and its `PermissionRequest` hook body (2.5),
 //! the HUD's lines (3.3.6), a speech command frame (3.3.7), an enveloped input, a worker's
-//! readiness, refusal and bypass events and why a brain ended (3.3.3), and a recording line
-//! (3.3.16). And what a fact about a git repository is taken to say when it leaves something out
-//! (2.12).
+//! readiness, refusal and bypass events, why a brain ended, why a call to the model got no answer
+//! and the plan's usage (3.3.3), and a recording line (3.3.16). And what a fact about a git
+//! repository is taken to say when it leaves something out (2.12).
 
 use eileen_contracts::core_io::{Content, GitFact, Input, ShimRole, UserInput};
 use eileen_contracts::desktop::{
     DesktopChange, DesktopDelta, DesktopState, PresentationState, Rect, WindowInfo,
 };
 use eileen_contracts::harness::{
-    AccountProblem, BrainEvent, BrainExit, BrainSlot, HookDecision, HookReply, HookRequest,
-    SessionSpec, SessionToken, WorkerCmd, WorkerEvent, WorkerRefusal,
+    AccountProblem, BrainEvent, BrainExit, BrainSlot, FailedCall, HookDecision, HookReply,
+    HookRequest, ServiceProblem, SessionSpec, SessionToken, WorkerCmd, WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::hud::{HudInput, HudInputLine, MAX_LINE_BYTES, PROTOCOL_VERSION};
 use eileen_contracts::ids::{Envelope, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime};
+use eileen_contracts::jobs::{PaidCredits, PlanUsage};
 use eileen_contracts::record::{HookAnswerRecord, RecordLine};
 use eileen_contracts::speech::{SpeechCmd, SpeechCommandFrame, VoiceEvent};
 use eileen_contracts::tools::apps::{AppsMedia, AppsResolve, MediaAction, ResolveOp};
@@ -59,6 +60,7 @@ fn worker_readiness_carries_the_pid_and_refusals_carry_only_a_reason() {
     for (reason, name) in [
         (WorkerRefusal::EileenNotConnected, "eileen_not_connected"),
         (WorkerRefusal::MemoryPathReported, "memory_path_reported"),
+        (WorkerRefusal::CliNotFound, "cli_not_found"),
         (WorkerRefusal::CliTooOld, "cli_too_old"),
         (WorkerRefusal::TimedOut, "timed_out"),
         (WorkerRefusal::PermissionMode, "permission_mode"),
@@ -138,6 +140,52 @@ fn a_brain_s_exit_says_why_and_one_from_before_reasons_still_reads() {
     }
     let before = json!({ "exited": { "which": "primary", "instance": 7, "code": 1 } });
     assert_eq!(serde_json::from_value::<BrainEvent>(before).unwrap(), exited(BrainExit::Other));
+}
+
+#[test]
+fn a_failed_call_says_its_problem_and_when_it_is_tried_again() {
+    let limit = |model_only, resets_at| ServiceProblem::LimitReached { model_only, resets_at };
+    let turn = TurnId::from_parts(1, 2);
+    for (problem, retry_in_ms, form) in [
+        (
+            limit(false, Some(WallTime(5))),
+            None,
+            json!({ "limit_reached": { "model_only": false, "resets_at": 5 } }),
+        ),
+        (
+            limit(true, None),
+            None,
+            json!({ "limit_reached": { "model_only": true, "resets_at": null } }),
+        ),
+        (ServiceProblem::Unreachable, Some(500), json!("unreachable")),
+        (ServiceProblem::Busy, Some(32_000), json!("busy")),
+    ] {
+        let starts_over = retry_in_ms.is_some();
+        let failed = Some(FailedCall { problem, retry_in_ms, starts_over });
+        let form =
+            json!({ "problem": form, "retry_in_ms": retry_in_ms, "starts_over": starts_over });
+        round_trip(&WorkerEvent::Service { failed }, &json!({ "service": { "failed": form } }));
+        round_trip(
+            &BrainEvent::Service { instance: 7, turn, failed },
+            &json!({ "service": { "instance": 7, "turn": turn, "failed": form } }),
+        );
+    }
+    round_trip(&WorkerEvent::Service { failed: None }, &json!({ "service": { "failed": null } }));
+}
+
+#[test]
+fn plan_usage_from_before_credits_were_known_still_reads() {
+    let paid = PaidCredits { model_only: true, resets_at: Some(WallTime(5)) };
+    let usage =
+        PlanUsage { five_hour_pct: Some(100), on_credits: Some(paid), ..PlanUsage::default() };
+    let form = json!({
+        "five_hour_pct": 100, "seven_day_pct": null, "resets_at": null,
+        "on_credits": { "model_only": true, "resets_at": 5 }
+    });
+    round_trip(&usage, &form);
+    let before = json!({ "five_hour_pct": 100, "seven_day_pct": null, "resets_at": null });
+    let read = serde_json::from_value::<PlanUsage>(before).unwrap();
+    assert_eq!(read, PlanUsage { on_credits: None, ..usage });
 }
 
 #[test]

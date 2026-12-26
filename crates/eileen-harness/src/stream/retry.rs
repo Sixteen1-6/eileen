@@ -2,9 +2,9 @@
 //! CLI 2.1.346"):
 //!
 //! - `system/api_retry`: it tries the call again. The shape is the headless documentation's
-//!   ("Handle API retries", read 2026-12-13) until a recorded run confirms it. The line gives no
-//!   contract event yet: the HUD line and the job's end on the last attempt wait for the event WP3
-//!   proposes with a recorded line, and until then the brain counts it as the CLI being at work.
+//!   ("Handle API retries", read 2026-12-13) until a recorded run confirms it. The drivers do not
+//!   give the contract's event for it yet (`Service`), so nothing shows it: the brain counts the
+//!   line as the CLI being at work.
 //! - An `assistant` message of its own, marked with the cause: it gave up, and the turn's failed
 //!   `result` follows. The mark is the vendor's Agent SDK's (`SDKAssistantMessageError`).
 
