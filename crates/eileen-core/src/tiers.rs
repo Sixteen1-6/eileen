@@ -16,7 +16,8 @@
 //! **What the facts cannot show yet**, and what is taken for true meanwhile:
 //!
 //! - *Whose `.claude`, `.codex` or `.grok` folder it is.* Every one outside the job's own folders
-//!   counts as the user's. One inside them is the project's own, like the rest of its files.
+//!   counts as the user's. One inside them is the project's own, which the job may read and changes
+//!   only with a yes by hand ([`Why::ProgramSettings`]).
 //! - *Where each vendor keeps its sign-in.* Seen are the claude CLI's account file and its backups,
 //!   by their name, and whatever the runtime calls a credential in a vendor's folder. One that was
 //!   moved (`CODEX_HOME`) stays a [`Why::Credential`], and about Grok's nobody says anything yet.
@@ -182,6 +183,9 @@ pub enum Why {
     Unplaced,
     /// It writes, or may write, what git keeps for itself.
     GitInternals,
+    /// It writes, or may write, settings of the project's from which a program starts by itself
+    /// later: an agent's, an editor's, a shell's or those of a commit's hooks.
+    ProgramSettings,
     /// A git command that sets which configuration, repository or program git uses.
     GitSetting,
     /// A git command whose repository nobody named.
@@ -249,6 +253,7 @@ impl Why {
             | Self::SandboxOff
             | Self::Unplaced
             | Self::GitInternals
+            | Self::ProgramSettings
             | Self::GitSetting
             | Self::NoRepository
             | Self::Checkout
@@ -325,7 +330,13 @@ pub fn claude_tool_tier(call: &Call<'_>) -> Verdict {
 /// Whether what stands in paths of `class` is not the job's to pass on. What git keeps for itself
 /// is in the job's folders, but an address in a repository's settings may hold a token.
 const fn is_private(class: PathClass) -> bool {
-    !matches!(class, PathClass::JobFolder | PathClass::JobTemp | PathClass::SkillSnapshot)
+    !matches!(
+        class,
+        PathClass::JobFolder
+            | PathClass::JobTemp
+            | PathClass::ProgramSettings
+            | PathClass::SkillSnapshot
+    )
 }
 
 /// What the rules found out so far.
@@ -426,6 +437,7 @@ impl Found {
         let why = match fact.class {
             PathClass::JobFolder | PathClass::JobTemp => None,
             PathClass::GitInternals => writes.then_some(Why::GitInternals),
+            PathClass::ProgramSettings => writes.then_some(Why::ProgramSettings),
             PathClass::SkillSnapshot => writes.then(|| refused(Why::Snapshot)),
             PathClass::Toolchain => writes.then_some(Why::Toolchain),
             PathClass::EileenData => Some(Why::EileenData),

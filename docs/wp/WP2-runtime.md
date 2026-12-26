@@ -1931,6 +1931,57 @@ Every pull request also meets the rules section 6.1 sets for every package.
     what the probe has settled. Those reads have no deadline of their own. The call that waits for
     them has one, but a file server that stops answering in between keeps one of the pool's threads
     until it answers.
+- `amend/settings-paths` (amendment, toward acceptance 10, on top of `amend/shell-facts`): a worker
+  no longer writes a file unasked from which a program starts by itself later. Until now it could
+  write `.codex/config.toml`, `.mcp.json`, `.vscode/tasks.json` or `.husky/pre-commit` in the job's
+  folder, and the next agent, editor or commit there would have started what the file names, in a
+  session of the user's own that Eileen does not see. Such a path has a class of its own now,
+  `PathClass::ProgramSettings`: to read it is tier 0, to write it is tier 2 and by hand, for the
+  file tools and in a shell line. The names stand in `paths::program_settings`, 98 of them, each
+  with the program that reads it.
+  - **Read.** What others protect: the claude CLI (its [protected
+    paths](https://code.claude.com/docs/en/permission-modes), on 2026-12-25), VS Code
+    ([f5b2b95](https://github.com/microsoft/vscode/tree/f5b2b95fc582): `chatSettings.ts`), Codex
+    ([f8cc658](https://github.com/openai/codex/tree/f8cc658d4616a071489aa0d2d67a04b57cb20412):
+    `protocol/src/permissions.rs`), Zed
+    ([51241d4](https://github.com/zed-industries/zed/tree/51241d4560e9): `tool_permissions.rs`), Roo
+    Code
+    ([b867ec9](https://github.com/RooCodeInc/Roo-Code/tree/b867ec9145750d0ae1ff7f02d35406e9bf2a0b16):
+    `RooProtectedController.ts`) and Gemini CLI
+    ([6506765](https://github.com/google-gemini/gemini-cli/tree/65067659da4db7a7f354379b7aa118b3cf2b749a):
+    `sandboxManager.ts`). And for each name the code or the documentation of the program that reads
+    it, among them opencode, goose, Crush, Cline, Continue, OpenHands, Aider, pi, mise, direnv,
+    nix-direnv, husky, lefthook, pre-commit, prek, hk, CaptainHook, Vim, coc.nvim, Sublime Text's
+    LSP package, Neovim, Helix, Obsidian and Sapling. Ideas only; no code was copied.
+  - **Taken.** From the claude CLI the list that this one began with. From VS Code that the settings
+    of every other agent count too. From Zed that a path counts as it is written and by where it
+    leads, in any case of its letters.
+  - **Better here.** None of them says why a name is on its list. Here each has the program that
+    reads it for its reason, and one test holds the list and its examples together. A name counts
+    only when something starts with no question about what has changed. So some of the claude CLI's
+    went, which only matter once somebody runs a tool (`.npmrc`, `.cargo`, the wrappers of Gradle
+    and Maven) and would have cost a question for many a harmless edit; and the settings of other
+    agents, of mise and prek and a shell's other start files came in. A name counts from the job's
+    own folder on, so a job whose folder lies below `~/.codex/worktrees` is not asked about every
+    file of its own.
+  - **Tests.** Each name with a path that it finds and one that it does not:
+    `paths::program_settings::tests`. The class in both forms, through links and in a shell line:
+    `paths::tests::a_name_from_which_programs_start_sets_a_path_in_the_job_s_folders_apart`,
+    `paths::shell::tests::judged::settings_that_start_programs_are_asked_about_before_they_are_written`
+    and, over real folders,
+    `paths::shell::tests::folders::settings_that_start_programs_are_found_by_every_name_that_opens_them`.
+    What the core makes of it: `tiers::tests` in `eileen-core`. The fuzz target `windows_path` has
+    five more seeds.
+  - **Undone to check.** 28 rules, one at a time: 21 of the matching and of the class's place in the
+    order, and 7 of what the core makes of it. The tests notice all of them.
+  - **Not verified.** None of these programs was started. What each reads, and whether it asks, is
+    from its code or its documentation, at the commit or on the day named in
+    `paths::program_settings` or above.
+  - **Still open.** A list is no proof, and the module says what it cannot see. Outside the job's
+    folders the start file of a shell (`~/.zshrc`) is `Elsewhere`: there any yes will do, a spoken
+    one too, which is less than the same name takes in the job's folder. A flag beside the class, as
+    `git_component` is one, would close that. Until the core asks about a worker's calls (its slice
+    W2), `worker_policy` refuses to write such a file.
 
 ## Surprises
 

@@ -1528,7 +1528,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ]
     },
     "PathClass": {
-      "description": "The class of a path, tried in this order, first match wins (section 2.12): `Credential`,\n`BrowserProfile`, `GitInternals`, `SkillSnapshot`, `JobFolder`, `JobTemp`, `EileenData`,\n`Toolchain`, `Elsewhere`.",
+      "description": "The class of a path, tried in this order, first match wins (section 2.12): `Credential`,\n`BrowserProfile`, `GitInternals`, `SkillSnapshot`, `ProgramSettings`, `JobFolder`, `JobTemp`,\n`EileenData`, `Toolchain`, `Elsewhere`.",
       "oneOf": [
         {
           "const": "job_folder",
@@ -1543,6 +1543,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         {
           "const": "git_internals",
           "description": "A `.git` path component inside the job's own folders, and the job's own git and common\ndirectories.",
+          "type": "string"
+        },
+        {
+          "const": "program_settings",
+          "description": "A name inside the job's own folders that is known for settings from which a program starts\nby itself later: an agent's, an editor's, a shell's or those of a commit's hooks.",
           "type": "string"
         },
         {
