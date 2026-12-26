@@ -193,7 +193,7 @@ fn words_that_did_not_name_her_are_counted_and_never_printed() {
     };
     let secret = greyed(1, "want coffee?", Some(false));
     let mut later = secret.clone();
-    later.hint = Some("Also looked up the rivers.".to_owned());
+    later.suggestions = vec!["Also looked up the rivers.".to_owned()];
     let screen = [
         shown(secret),
         // The same words, still greyed while something else changed.

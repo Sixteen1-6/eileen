@@ -50,11 +50,9 @@ fn over_the_sky(reply: &str) -> String {
     format!("{reply}\n\n{THE_SKY}")
 }
 
-/// The short note beside the panel. Nothing is offered as something to say.
-pub(super) fn hint(h: &Harness) -> Option<&str> {
-    let hud = h.hud.as_ref()?;
-    assert!(hud.suggestions.is_empty(), "{:?}", hud.suggestions);
-    hud.hint.as_deref()
+/// The hints beside the panel.
+pub(super) fn hints(h: &Harness) -> &[String] {
+    h.hud.as_ref().map_or(&[], |hud| &hud.suggestions)
 }
 
 /// The brain's process ends, and it is known why.
@@ -555,7 +553,7 @@ fn a_reply_above_a_deep_answer_leaves_the_hint_about_another_lookup() {
     h.step(delta(turn, "---hud---\n| Nile |\n"));
     h.step(done(turn));
     assert_eq!(panel(&h), Some(over_the_sky("| Nile |")));
-    assert_eq!(hint(&h), Some("I couldn't find an answer for the sea."));
+    assert_eq!(hints(&h), ["I couldn't find an answer for the sea."]);
 }
 
 /// The first line of an answer is all that ever came, so that it is on the HUD is no answer.

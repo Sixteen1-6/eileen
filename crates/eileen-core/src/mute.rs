@@ -25,16 +25,6 @@ use eileen_contracts::ids::PressId;
 
 use crate::{Core, Cx};
 
-/// The key that ends a mute in a run, whoever made it. Where a click may not do that, the HUD sends
-/// the user to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MuteKey {
-    /// The mute hotkey of the system's shell.
-    Hotkey,
-    /// `m` in the terminal that the run has to itself.
-    Terminal,
-}
-
 /// The number of the core's mute: how many times it has changed. It is unique within one life
 /// of the core. It is kept in the snapshot's counters, but a core resumed from a snapshot older
 /// than its last change gives that change's number again, so a shell forgets what it saw when the

@@ -1,11 +1,8 @@
 //! The words of her question about paid credits, and of an answer to it.
 
-use std::fmt;
+use eileen_contracts::ids::WallTime;
 
-use eileen_contracts::ids::{MonoTime, WallTime};
-
-use super::{Credits, Limit};
-use crate::Core;
+use super::Limit;
 use crate::addressee::words;
 use crate::announce::capitalised;
 use crate::clock::{LocalTime, spoken_end};
@@ -113,45 +110,18 @@ impl Waits {
     }
 }
 
-/// Until when calls wait, or cost extra after a yes.
-pub(super) enum End {
-    /// The last of the resets, each of which was told.
-    At(String),
-    /// Nobody has told the reset of the one limit, or of one of `several`.
-    Unknown { several: bool },
-}
-
-impl fmt::Display for End {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::At(end) => end,
-            Self::Unknown { several: false } => "it resets",
-            Self::Unknown { several: true } => "they reset",
-        })
-    }
-}
-
-impl Credits {
-    /// Until when calls to `model` wait, as said at `now`. A yes holds for all of their limits, so
-    /// one whose reset nobody has told can be the last of them.
-    pub(super) fn end(&self, model: &str, now: WallTime, local: &LocalTime) -> End {
-        let held = || self.limits.iter().filter(|limit| !limit.allowed && limit.counts(model));
-        let told: Option<Vec<WallTime>> = held().map(|limit| limit.resets_at).collect();
-        match told.and_then(|resets| resets.into_iter().max()) {
-            Some(last) => End::At(spoken_end(last, now, local)),
-            None => End::Unknown { several: held().count() > 1 },
-        }
-    }
-}
-
 impl Limit {
-    /// Her question about it, and about those that end before it, until `end`. `that_answer` is the
-    /// one that told her of it, and the last thing that the user got from her.
-    pub(super) fn question(&self, waits: &Waits, that_answer: bool, end: &End) -> String {
-        let (until, then) = match end {
-            End::At(at) => (format!(" until {at}"), "then".to_owned()),
-            End::Unknown { .. } => (String::new(), end.to_string()),
-        };
+    /// Her question about it, as said at `now`. `that_answer` is the one that told her of it, and
+    /// the last thing that the user got from her.
+    pub(super) fn question(
+        &self,
+        waits: &Waits,
+        that_answer: bool,
+        now: WallTime,
+        local: &LocalTime,
+    ) -> String {
+        let end = self.resets_at.map(|at| spoken_end(at, now, local));
+        let until = end.as_ref().map(|end| format!(" until {end}")).unwrap_or_default();
         let jobs = waits.jobs();
         if !waits.brain
             && let Some((jobs, several)) = &jobs
@@ -162,15 +132,11 @@ impl Limit {
                  {wait}. Shall I go on with usage credits?"
             );
         }
-        let is = match (end, &self.model) {
-            (End::Unknown { several: true }, _) => "limits are",
-            (_, Some(_)) => "limit for the model I use is",
-            (_, None) => "limit is",
-        };
-        let cost = if that_answer {
-            "that answer cost usage credits".to_owned()
-        } else {
-            format!("answers cost usage credits until {then}")
+        let of = if self.model.is_some() { " for the model I use" } else { "" };
+        let cost = match (that_answer, end) {
+            (true, _) => "that answer cost usage credits",
+            (false, Some(_)) => "answers cost usage credits until then",
+            (false, None) => "answers cost usage credits until it resets",
         };
         let ask = match jobs {
             None => "Shall I go on with them?".to_owned(),
@@ -179,27 +145,6 @@ impl Limit {
                 format!("{} {wait}. Shall I go on with credits?", capitalised(&jobs))
             }
         };
-        format!("Your Claude plan's {is} used up{until}, and {cost}. {ask}")
-    }
-}
-
-impl Core {
-    /// What the user can do about the open question just now, when no click of theirs counts. "Go
-    /// on" has her ask it again, but while she listens for the answer it is a yes.
-    pub(crate) fn what_answers(&self, now: MonoTime) -> &'static str {
-        if self.turns.mic_in_use_elsewhere() {
-            "No spoken answer counts either while another app uses the microphone."
-        } else if self.beside.playing() {
-            "No spoken answer counts either while something else plays, so pause it first."
-        } else if self.credits.listens(now) {
-            "Say yes or no."
-        } else if self.asks_aloud() || (!self.no_speaker && self.announcements.is_to_ask()) {
-            "Say yes or no once I have asked."
-        } else if self.credits.open.as_ref().is_some_and(|open| open.model == self.brain_model()) {
-            // Nothing goes to the brain meanwhile, so she takes it for an answer, and asks again.
-            "Say yes or no with my name."
-        } else {
-            "Say \"go on\" with my name, and I'll ask again."
-        }
+        format!("Your Claude plan's limit{of} is used up{until}, and {cost}. {ask}")
     }
 }

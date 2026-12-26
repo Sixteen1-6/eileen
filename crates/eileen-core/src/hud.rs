@@ -1,8 +1,7 @@
 //! The HUD state the minimal core assembles (BUILD.md sections 2.3, 3.3.6 and 6.3): the
 //! microphone, the line Eileen shows during a call, while speech is down, the microphone is
 //! muted or no speaker works, or when the speech process made no clause of what she was saying, a
-//! job notice during a call, the news that waits for a speaker, a short note (`HudState::hint`:
-//! what came of a lookup that nobody asked for, or why a click did nothing), the answer panel,
+//! job notice during a call, the news that waits for a speaker, a lookup hint, the answer panel,
 //! which a reply and a deep answer can share, and for 30 s the greyed words not taken as meant for
 //! Eileen. While a question waits for an answer that can not be spoken, the line says that she is
 //! thinking. Speech and a new question clear only the line. The full core fills the rest of
@@ -14,17 +13,15 @@ use std::borrow::Cow;
 use eileen_contracts::config::HudConfig;
 use eileen_contracts::core_io::Effect;
 use eileen_contracts::hud::{
-    HeardLine, HudApproval, HudInput, HudJob, HudLayout, HudPanel, HudState, Indicators,
-    MAX_LINE_BYTES, MuteMark,
+    HeardLine, HudInput, HudJob, HudLayout, HudPanel, HudState, Indicators, MAX_LINE_BYTES,
+    MuteMark,
 };
-use eileen_contracts::ids::{
-    ApprovalId, JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime,
-};
+use eileen_contracts::ids::{JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::{Job, TurnSource};
 
 use crate::announce::Announcement;
 use crate::clock::LocalTime;
-use crate::mute::{MuteEpoch, MuteKey};
+use crate::mute::MuteEpoch;
 use crate::speech::Owner;
 use crate::turn::Phase;
 use crate::unserved::Cause;
@@ -131,8 +128,6 @@ pub(crate) struct Hud {
     answers: u64,
     /// One lookup hint beside the panel, independent of a reply still streaming in.
     hint: Option<Hint>,
-    /// The last click that did nothing because it may not have been the user's own.
-    refused: Option<Refused>,
     /// Words that were not for Eileen, whole, while they show greyed. In memory only.
     greyed: Option<(TurnId, String)>,
     /// The latest job notice during a call, separate from the streamed reply: the job's row, and
@@ -164,18 +159,6 @@ impl Hint {
     }
 }
 
-/// What a click was on that a program must not make in the user's name, when nothing told whose it
-/// was (`physical`, section 3.3.6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Refused {
-    /// "Muted", while the microphone was off with this number.
-    Unmute(MuteEpoch),
-    /// The greyed words of this turn.
-    Heard(TurnId),
-    /// An answer to this question of hers.
-    Answer(ApprovalId),
-}
-
 impl Hud {
     /// `turn`, addressed to Eileen, is the current topic.
     pub(crate) const fn asked(&mut self, turn: TurnId, at: MonoTime) {
@@ -196,11 +179,6 @@ impl Hud {
     /// The greyed words have shown for long enough.
     pub(crate) fn ungrey(&mut self) {
         self.greyed = None;
-    }
-
-    /// Whether the words that show greyed are `turn`'s.
-    fn shows_greyed(&self, turn: TurnId) -> bool {
-        self.greyed.as_ref().is_some_and(|(shown, _)| *shown == turn)
     }
 
     /// The whole greyed words, once, when they are still `turn`'s.
@@ -639,46 +617,6 @@ impl Core {
         (line, rows)
     }
 
-    /// The short note beside all else. Why a click did nothing goes first, for as long as the HUD
-    /// shows what it was on: the user waits for something to happen there.
-    fn hint(&self, cx: &Cx<'_>, approvals: &[HudApproval]) -> Option<String> {
-        let refused = self.hud.refused.filter(|refused| match refused {
-            Refused::Unmute(epoch) => self.turns.muted() && *epoch == self.mute_epoch,
-            Refused::Heard(turn) => self.hud.shows_greyed(*turn),
-            Refused::Answer(id) => approvals.iter().any(|asked| asked.id == *id),
-        });
-        let found =
-            || self.hud.hint.as_ref().map(|hint| hint.words(cx.at, &self.config.local_time));
-        refused.map(|refused| self.why_refused(refused, cx.now)).or_else(found)
-    }
-
-    /// Why the click that was `refused` did nothing, and the next step to the same end.
-    fn why_refused(&self, refused: Refused, now: MonoTime) -> String {
-        let (so, instead) = match refused {
-            Refused::Unmute(_) => ("my microphone stays off", ""),
-            Refused::Heard(_) => {
-                ("I leave those words alone", "If they were for me, say them again with my name.")
-            }
-            Refused::Answer(_) => ("it answers nothing", self.what_answers(now)),
-        };
-        let why = format!("I can't tell that this click was yours, so {so}.");
-        if !self.turns.muted() {
-            return format!("{why} {instead}");
-        }
-        let deaf = match refused {
-            Refused::Unmute(_) => "",
-            Refused::Heard(_) | Refused::Answer(_) => {
-                " I can't hear you either while my microphone is off."
-            }
-        };
-        let turns_it_on = match self.config.mute_key {
-            Some(MuteKey::Hotkey) => "The mute key turns it on.",
-            Some(MuteKey::Terminal) => "Press m in my terminal to turn it on.",
-            None => "Stop me and start me again to turn it on.",
-        };
-        format!("{why}{deaf} {turns_it_on}")
-    }
-
     /// After every step: sends the HUD state when it changed.
     pub(crate) fn refresh_hud(&mut self, cx: &mut Cx<'_>) {
         let in_call = self.turns.mic_in_use_elsewhere();
@@ -686,8 +624,7 @@ impl Core {
             self.hud.notice = None;
         }
         let (speaking, jobs) = self.line_and_rows(cx.at);
-        let approvals = Vec::from_iter(self.credits_row(cx));
-        let hint = self.hint(cx, &approvals);
+        let hint = self.hud.hint.as_ref().map(|hint| hint.words(cx.at, &self.config.local_time));
         let mut state = HudState {
             v: STATE_VERSION,
             layout: layout(self.config.config.hud),
@@ -703,14 +640,14 @@ impl Core {
             }),
             speaking,
             jobs,
-            approvals,
+            approvals: self.credits_row(cx).into_iter().collect(),
             intent: None,
             input_lock: None,
             lease: None,
             watch: None,
             panel: None,
-            hint,
-            suggestions: Vec::new(),
+            hint: None,
+            suggestions: hint.into_iter().collect(),
             first_run: None,
             indicators: Indicators { name_needed: self.name_needed(), ..Indicators::default() },
         };
@@ -728,8 +665,7 @@ impl Core {
     }
 
     /// The user clicked or typed on the HUD. Whether it was their own hand (`physical`) counts for
-    /// all that a program must not do in their name. A click of that kind which may be a program's
-    /// does nothing, and the HUD says so, or the button would seem broken.
+    /// all that a program must not do in their name.
     pub(crate) fn clicked(&mut self, cx: &mut Cx<'_>, input: &HudInput, physical: bool) {
         match (input, physical) {
             (HudInput::DismissPanel, _) => {
@@ -739,23 +675,14 @@ impl Core {
             }
             (HudInput::Mute, _) => self.set_mute(cx, true, false),
             (HudInput::Unmute { epoch }, true) => self.unmute_click(cx, MuteEpoch(*epoch)),
-            (HudInput::Unmute { epoch }, false) => {
-                self.hud.refused = Some(Refused::Unmute(MuteEpoch(*epoch)));
-            }
             // The greyed words run as if they had been addressed.
             (HudInput::RunHeardLine { turn }, true) => {
                 if let Some(words) = self.hud.take_greyed(*turn) {
                     self.typed(cx, &words, &TurnSource::Hud);
                 }
             }
-            (HudInput::RunHeardLine { turn }, false) => {
-                self.hud.refused = Some(Refused::Heard(*turn));
-            }
             (HudInput::Approve(id), true) => self.answers_by_hand(cx, *id, true, TurnSource::Hud),
             (HudInput::Deny(id), true) => self.answers_by_hand(cx, *id, false, TurnSource::Hud),
-            (HudInput::Approve(id) | HudInput::Deny(id), false) => {
-                self.hud.refused = Some(Refused::Answer(*id));
-            }
             // The parts of the core that the others are for do not exist yet.
             _ => {}
         }

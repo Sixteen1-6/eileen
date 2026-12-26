@@ -8,6 +8,7 @@
 mod accessibility;
 mod cf;
 mod displays;
+mod element;
 mod first_thread;
 mod input;
 mod objc;
@@ -20,6 +21,7 @@ mod words;
 
 pub(crate) use accessibility::{Numbered, Said, SaidWindow, Silence, is_allowed, said};
 pub(crate) use displays::{Display, displays, places};
+pub(crate) use element::{Cursor, Element};
 pub use first_thread::beside_the_screens;
 pub(crate) use input::{holds_something, seconds_since_input};
 pub(crate) use openers::openers;

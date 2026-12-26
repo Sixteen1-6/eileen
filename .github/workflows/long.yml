@@ -23,7 +23,7 @@ on:
         required: false
         default: ""
       minutes:
-        description: Minutes per fuzz target (1 to 300) and simulator profile (1 to 120)
+        description: Minutes per fuzz target (1 to 300) and simulator profile (1 to 150)
         required: false
         default: "10"
   pull_request:

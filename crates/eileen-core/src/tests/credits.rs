@@ -24,7 +24,6 @@ use super::{
 };
 
 mod answers;
-mod followed;
 
 pub(super) const MINUTE_US: i64 = 60_000_000;
 /// 3:45 pm.
@@ -124,7 +123,7 @@ fn routed(effects: &[Effect]) -> Vec<(TurnRoute, &str)> {
     routes
 }
 
-pub(super) const fn click(id: ApprovalId, yes: bool, physical: bool) -> Input {
+const fn click(id: ApprovalId, yes: bool, physical: bool) -> Input {
     let input = if yes { HudInput::Approve(id) } else { HudInput::Deny(id) };
     Input::User(UserInput::Hud { input, physical })
 }
@@ -341,33 +340,6 @@ fn a_yes_holds_until_the_limit_resets_and_the_next_limit_asks_again() {
     let words = "Your Claude plan's limit is used up until 8:45 pm, and that answer cost usage \
                  credits. Shall I go on with them?";
     assert_eq!(at_the_pause(&mut h), words);
-}
-
-/// A yes holds for both limits, and the one that has told no reset can be the last of them.
-#[test]
-fn she_names_no_end_that_one_of_two_limits_has_not_told() {
-    let model = |resets_at| Input::Brain(BrainEvent::RateLimit(on_credits(true, resets_at)));
-    let mut h = Harness::new();
-    answered(&mut h, None);
-    let words = "Your Claude plan's limit is used up, and that answer cost usage credits. Shall I \
-                 go on with them?";
-    assert_eq!(at_the_pause(&mut h), words);
-    h.step(model(NEXT_RESET));
-    h.wait(1_000);
-    let effects = h.say("Eileen, how deep is it?");
-    let words = "Your Claude plan's limits are used up, and answers cost usage credits until they \
-                 reset. Shall I go on with them?";
-    assert_eq!(heard(&mut h, &effects), words);
-    h.wait(1_000);
-    let effects = h.say("no");
-    assert_eq!(heard(&mut h, &effects), "Okay, I'll wait until they reset.");
-
-    // The plan's own is told after all, and the other one is still later.
-    h.step(paid(RESET));
-    let effects = h.say("Eileen, how deep is it?");
-    let words = "Your Claude plan's limit for the model I use is used up until 8:45 pm, and answers \
-                 cost usage credits until then. Shall I go on with them?";
-    assert_eq!(heard(&mut h, &effects), words);
 }
 
 #[test]

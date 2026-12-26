@@ -169,6 +169,7 @@ impl Told {
         let panel = state.panel.as_ref().and_then(|panel| {
             if let HudPanel::Markdown(text) = panel { Some(text.get().as_str()) } else { None }
         });
+        let hint = state.suggestions.join(" ");
         let now = state.speaking.as_deref();
         // A front that is unsaid goes before more of the reply that is not, never before words
         // already told as unsaid: those and it together would be more than was not heard.
@@ -182,7 +183,7 @@ impl Told {
             lines.extend(wrap("shows", line));
         }
         lines.extend(wrap("shows", self.panel.news(panel)));
-        lines.extend(wrap("shows", self.hint.news(state.hint.as_deref())));
+        lines.extend(wrap("shows", self.hint.news(Some(hint.as_str()))));
         lines
     }
 }

@@ -485,8 +485,8 @@ pub struct Indicators {
     /// The last request, while "save that as a test" can save it, so the strip offers "Save a
     /// test" for it (section 1, E15). The offer ends once it is saved.
     pub save_test: Option<TurnId>,
-    /// Why the name is needed even in quiet; `None` while it is not (section 2.8). A call and other
-    /// audio, beside which it always is, are no reason here.
+    /// Why what is said without the name is not judged now, so that the name is needed, while
+    /// `conversation.unnamed` asks for the judge (section 2.8).
     pub name_needed: Option<JudgeGap>,
     /// The bypass mode while it is on, so the strip shows its bar, which stays when the rest of the
     /// HUD hides (section 2.20).
@@ -501,10 +501,6 @@ pub struct Indicators {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum JudgeGap {
-    /// `conversation.unnamed` leaves it out, as the user set it.
-    TurnedOff,
-    /// The speech process has not said whether it has one: it may still load.
-    Unknown,
     /// Files of its model are missing.
     FilesMissing,
     /// Its model did not load.
@@ -513,8 +509,6 @@ pub enum JudgeGap {
     NoRoom,
     /// It answered too late too often, and gets a minute's rest.
     Late,
-    /// The brain waits for the user's yes to paid credits, so nothing goes on without the name.
-    Credits,
 }
 
 /// A page that the user turned by voice.

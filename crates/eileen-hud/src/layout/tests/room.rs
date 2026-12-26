@@ -16,7 +16,7 @@ use crate::pages::{Paged, Pages};
 use crate::text::{Extent, FixedWidth, TextMeasure};
 
 /// Common laptops, less the taskbar: 728, 688, 652 and 566 pixels high at 100 percent.
-pub(super) const LAPTOPS: [Screen; 4] = [
+const LAPTOPS: [Screen; 4] = [
     screen(1366, 728, 100),
     screen(1920, 1032, 150),
     screen(1536, 816, 125),
@@ -35,7 +35,7 @@ fn allows(frame: &Frame) -> usize {
     takes(frame, |input| matches!(input, HudInput::Approve(_)))
 }
 
-pub(super) fn denies(frame: &Frame) -> usize {
+fn denies(frame: &Frame) -> usize {
     takes(frame, |input| matches!(input, HudInput::Deny(_)))
 }
 
@@ -49,14 +49,14 @@ fn left_out(frame: &Frame) -> &str {
 }
 
 /// How many approvals the strip says are waiting besides the ones it shows.
-pub(super) fn counted(frame: &Frame) -> usize {
+fn counted(frame: &Frame) -> usize {
     let words: Vec<_> = left_out(frame).split(' ').collect();
     let at = words.iter().position(|word| word.starts_with("approval"));
     at.map_or(0, |at| words[..at].iter().find_map(|word| word.parse().ok()).unwrap())
 }
 
 /// Approvals whose summaries have so many lines.
-pub(super) fn asks(lines: &[usize]) -> HudState {
+fn asks(lines: &[usize]) -> HudState {
     let mut state = state(Corner::BottomRight);
     let summary = |count: usize| vec!["rm -r build"; count].join("\n");
     state.approvals = (1..).zip(lines).map(|(n, count)| click_only(n, &summary(*count))).collect();
@@ -64,7 +64,7 @@ pub(super) fn asks(lines: &[usize]) -> HudState {
 }
 
 /// A state in which the user also opened a panel and took over from a job.
-pub(super) fn busy(lines: &[usize]) -> HudState {
+fn busy(lines: &[usize]) -> HudState {
     let mut state = asks(lines);
     let render = job(1, "render", JobStatus::Running);
     state.lease = Some(HudLease::TookOver { job: render.id });
@@ -215,7 +215,7 @@ fn a_question_in_pages_leaves_the_next_the_room_to_show_whole() {
 }
 
 /// What a click on the open panel can send, on any of its pages.
-pub(super) fn answers(state: &HudState, screen: &Screen) -> Vec<HudInput> {
+fn answers(state: &HudState, screen: &Screen) -> Vec<HudInput> {
     let mut answers = Vec::new();
     for page in read(state, screen) {
         for (_, input) in picks::picks(&page) {

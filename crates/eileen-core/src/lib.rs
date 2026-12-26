@@ -268,7 +268,6 @@ use eileen_stdx::rng::CoreRng;
 
 pub use crate::addressee::sounds_like;
 pub use crate::clock::{LocalOffset, LocalTime};
-pub use crate::mute::MuteKey;
 
 use crate::addressee::{Floor, Window};
 use crate::announce::{Announcement, Queue};
@@ -319,9 +318,6 @@ pub struct CoreConfig {
     /// zone's rules at start: the fast path's "what time is it" speaks the offset in force at
     /// the turn's wall time.
     pub local_time: LocalTime,
-    /// The key that ends a mute in this run. Without one, only a new start does where a click may
-    /// not.
-    pub mute_key: Option<MuteKey>,
 }
 
 /// One step's context: the time, the random numbers and where effects go.

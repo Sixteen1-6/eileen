@@ -8,7 +8,9 @@ use eileen_contracts::ids::ConnectorId;
 use eileen_contracts::jobs::{ObservedSource, Tier};
 use eileen_contracts::tools::{ObservesRule, ResultBudget, TierRule, ToolSpec};
 use eileen_mcp::catalogue::{self, CatalogueError, Op, Tool};
+use serde_json::Value;
 
+use crate::intent::{ANSWER_MS, MAX_WAIT_MS};
 use crate::{tree, wait};
 
 /// The connector that serves them.
@@ -33,9 +35,13 @@ const ONE_APP_MS: u32 = 8_000;
 /// How much longer than the call asked for a wait can take: its last three reads ([`wait`]).
 const LAST_READS_MS: u32 = 3 * ONE_APP_MS;
 
-/// How much text the answer to a wait may hold: the outline of what was found, under a line of its
-/// own.
-const WAIT_TOKENS: u16 = tree::BUDGET.tokens() + 100;
+/// How long a press can take: the user sees it between two looks at its app, and may say something
+/// then, and what comes to the front after it is looked at.
+const PRESS_MS: u32 = 3 * ONE_APP_MS + MAX_WAIT_MS as u32 + ANSWER_MS;
+
+/// How much text an answer may hold that shows an outline under a line of its own: of what was
+/// waited for, or of what is there now in place of what was to be pressed.
+const OUTLINE_TOKENS: u16 = tree::BUDGET.tokens() + 100;
 
 /// The specs of the tools that are built.
 ///
@@ -46,7 +52,27 @@ const WAIT_TOKENS: u16 = tree::BUDGET.tokens() + 100;
 pub fn specs(connector: &ConnectorId) -> Result<Vec<ToolSpec>, CatalogueError> {
     let mut tools = looking();
     tools.extend(acting());
-    catalogue::specs(connector, tools)
+    let mut specs = catalogue::specs(connector, tools)?;
+    for spec in &mut specs {
+        hide_selector(&mut spec.input_schema);
+    }
+    Ok(specs)
+}
+
+/// Takes the element as a recorded step knows it out of what a model reads of a tool that names one
+/// by its index. Only a replay may give it, and it is longer than all else that the tool takes.
+fn hide_selector(schema: &mut Value) {
+    if schema.pointer("/properties/element").is_none() {
+        return;
+    }
+    let of_a_replay =
+        [("properties", "selector"), ("$defs", "Selector"), ("$defs", "SelectorStep")];
+    for (part, name) in of_a_replay {
+        schema.get_mut(part).and_then(Value::as_object_mut).and_then(|part| part.remove(name));
+    }
+    if let Some(Value::Array(required)) = schema.get_mut("required") {
+        required.push("element".into());
+    }
 }
 
 /// What only looks.
@@ -92,7 +118,7 @@ fn looking() -> Vec<Tool> {
         },
         Tool {
             timeout_ms: wait::MAX_TIMEOUT_MS + LAST_READS_MS,
-            budget: WAIT_TOKENS,
+            budget: OUTLINE_TOKENS,
             ..by_target(
                 "desktop_wait_for",
                 "Waits until the first of 1 to 4 conditions holds: a window is open, closed or in \
@@ -108,6 +134,39 @@ fn looking() -> Vec<Tool> {
 /// What changes something.
 fn acting() -> Vec<Tool> {
     vec![
+        Tool {
+            name: "desktop_click_element",
+            description: "Presses a button, link, tab, check box or list item in a window. The \
+                          window stays where it is behind others. Name what to press by the \
+                          snapshot_id of a desktop_tree answer and its index there. When it, or \
+                          what stands around it, reads differently by now, nothing is pressed and \
+                          the answer shows what is there. The user sees it first and can stop it. \
+                          What sends, deletes or buys needs their yes, and so does the first press \
+                          in an app. The answer says how the control stands since, if its app does. \
+                          For what else came of it, look or wait.",
+            ops: vec![Op::new("", TierRule::ByArgs, ObservesRule::ByTarget)],
+            timeout_ms: PRESS_MS,
+            budget: OUTLINE_TOKENS,
+            rung: Rung::Uia,
+        },
+        Tool {
+            name: "desktop_set_value",
+            description: "Puts a text into a field of a window, or a number into a slider. It takes the \
+                          place of all that was there. The window stays where it is behind others. \
+                          Name the field as desktop_click_element does; those with \"set\" can be \
+                          set. When it, or what stands around it, reads differently by now, \
+                          nothing is done and the answer shows what is there. The user sees it \
+                          first and can stop it, and is asked where that is needed. A password, a \
+                          secret and a card number only they type. The answer says whether the \
+                          field holds that text now. Nothing is sent by it.",
+            ops: vec![Op {
+                idempotent: true,
+                ..Op::new("", TierRule::ByArgs, ObservesRule::ByTarget)
+            }],
+            timeout_ms: PRESS_MS,
+            budget: OUTLINE_TOKENS,
+            rung: Rung::Uia,
+        },
         changes(
             "desktop_window",
             "Moves, sizes, snaps, minimizes, maximizes, restores, focuses or closes a window. Name \
@@ -199,6 +258,8 @@ mod tests {
             "desktop_tree",
             "desktop_selection",
             "desktop_wait_for",
+            "desktop_click_element",
+            "desktop_set_value",
             "desktop_window",
             "desktop_volume",
         ];
@@ -210,7 +271,25 @@ mod tests {
             read += spec.name.as_str().len() + spec.description.len();
             read += spec.input_schema.to_string().len();
         }
-        assert!(read < 15_000, "every model reads the whole list: {read} bytes");
+        assert!(read < 18_000, "every model reads the whole list: {read} bytes");
+    }
+
+    #[test]
+    fn what_only_a_replay_may_give_is_offered_to_no_model() {
+        let specs = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
+        let schema = |name: &str| {
+            &specs.iter().find(|spec| spec.name.as_str() == name).unwrap().input_schema
+        };
+        for name in ["desktop_click_element", "desktop_set_value"] {
+            let schema = schema(name);
+            let told = schema.to_string();
+            assert!(!told.contains("Selector") && !told.contains("\"selector\""), "{told}");
+            assert!(schema["$defs"]["ElementRef"].is_object(), "{told}");
+            let needs = schema["required"].as_array().unwrap();
+            assert!(needs.contains(&"hwnd".into()) && needs.contains(&"element".into()), "{told}");
+        }
+        assert!(schema("desktop_wait_for").to_string().contains("\"selector\""));
+        assert!(!schema("desktop_window")["required"].to_string().contains("element"));
     }
 
     #[test]
@@ -244,5 +323,14 @@ mod tests {
             "get: Observe, can be repeated, nothing",
         ];
         assert_eq!(told, expected);
+        let elements = specs.iter().filter(|spec| !spec.ops[0].read_only && spec.ops.len() == 1);
+        let elements: Vec<_> = elements
+            .map(|spec| {
+                let op = &spec.ops[0];
+                assert_eq!((op.tier, op.observes), (TierRule::ByArgs, ObservesRule::ByTarget));
+                (spec.name.as_str(), op.idempotent)
+            })
+            .collect();
+        assert_eq!(elements, [("desktop_click_element", false), ("desktop_set_value", true)]);
     }
 }

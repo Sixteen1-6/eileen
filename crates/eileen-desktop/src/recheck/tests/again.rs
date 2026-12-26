@@ -164,6 +164,40 @@ fn what_the_caller_has_typed_does_not_stop_it() {
     assert_eq!(check(&then, 4, &form.replace("Ana", "Ben")), Ok(4));
 }
 
+/// Some apps call a field by what stands in it.
+#[test]
+fn a_field_that_the_caller_has_written_into_can_take_another_text() {
+    let form = "
+1 Window Form
+ 2 Text Name
+ 3 Edit Ana
+ 4 Text Town
+ 5 Edit Boston
+  6 Button Clear
+ 7 Button Save";
+    let after = |typed: i32, element: i32, now: &str| {
+        let mut then = read(form);
+        then.typed = vec![ElementHandle { hwnd: 7, runtime_id: vec![42, typed] }];
+        check(&then, element, now)
+    };
+    let now = form.replace("Boston", "New York");
+    assert_eq!(why(form, 5, &now), CHANGED);
+    assert_eq!(after(5, 5, &now), Ok(5));
+    assert!(after(3, 5, &now).is_err(), "it has written into another one");
+    for (was, is) in [("Town", "Country"), ("5 Edit", "5 Document"), ("5 Edit", "15 Edit")] {
+        assert!(after(5, 5, &now.replace(was, is)).is_err(), "{is}");
+    }
+    // What is in it is none of the caller's words.
+    assert_eq!(after(5, 6, form), Ok(6));
+    assert!(after(5, 6, &form.replace("Clear", "Send")).is_err());
+    // The hint beside it goes with the first text.
+    let form = form.replace(" 5 Edit", " 8 Text Where to\n 5 Edit");
+    let mut then = read(&form);
+    then.typed = vec![ElementHandle { hwnd: 7, runtime_id: vec![42, 5] }];
+    assert_eq!(check(&then, 5, &now), Ok(5));
+    assert!(check(&then, 5, &now.replace("Town", "Country")).is_err());
+}
+
 #[test]
 fn a_refusal_says_what_has_changed() {
     let ids = |of: &[ElementHandle]| -> Vec<i32> {

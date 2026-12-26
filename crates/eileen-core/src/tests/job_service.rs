@@ -15,7 +15,7 @@ use super::calls::microphone;
 use super::fan_out::launch;
 use super::jobs::{finished, init, worker_ready};
 use super::no_answer::looked_up_unasked;
-use super::screen::{at_a_pause, hint};
+use super::screen::{at_a_pause, hints};
 use super::steering::{control, start};
 use super::{AFTERNOON_US, Harness, ask_brain, done, events, spoken};
 
@@ -536,12 +536,11 @@ fn a_time_in_what_a_lookup_failed_for_stays_true_on_the_hud() {
     let said = h.step(done(turn));
     h.hear(&said);
     send(&mut h, lookup, gives_up(LIMIT));
-    let told = format!("I couldn't look up the streams: {LIMIT_TOLD}.");
-    assert_eq!(hint(&h), Some(told.as_str()));
+    assert_eq!(hints(&h), [format!("I couldn't look up the streams: {LIMIT_TOLD}.")]);
     h.wait(HOUR_MS);
     h.step(Input::User(UserInput::SetMute(true)));
     let over = "I couldn't look up the streams: your Claude plan's limit was used up.";
-    assert_eq!(hint(&h), Some(over));
+    assert_eq!(hints(&h), [over]);
 }
 
 #[test]
@@ -551,6 +550,5 @@ fn a_lookup_nobody_asked_for_says_on_the_hud_alone_what_kept_it_from_looking() {
     h.hear(&said);
     send(&mut h, lookup, gives_up(OFFLINE));
     assert!(told_from_now_on(&mut h).is_empty(), "nobody asked");
-    let told = format!("I couldn't look up the streams: {NOT_REACHED}.");
-    assert_eq!(hint(&h), Some(told.as_str()));
+    assert_eq!(hints(&h), [format!("I couldn't look up the streams: {NOT_REACHED}.")]);
 }

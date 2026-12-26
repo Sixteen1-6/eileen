@@ -48,11 +48,7 @@ fn in_job(j: JobId) -> TraceCtx {
 
 /// The HUD with this line and this panel.
 fn hud(line: Option<&str>, panel: Option<&str>) -> Effect {
-    Effect::Hud(Box::new(hud_state(line, panel)))
-}
-
-fn hud_state(line: Option<&str>, panel: Option<&str>) -> HudState {
-    HudState {
+    Effect::Hud(Box::new(HudState {
         v: 1,
         layout: HudLayout {
             corner: Corner::TopRight,
@@ -77,7 +73,7 @@ fn hud_state(line: Option<&str>, panel: Option<&str>) -> HudState {
         suggestions: Vec::new(),
         first_run: None,
         indicators: Indicators::default(),
-    }
+    }))
 }
 
 fn started(seq: u64, t: TurnId) -> Envelope<BusEvent> {
@@ -381,4 +377,3 @@ mod jobs;
 mod questions;
 mod rows;
 mod speeds;
-mod unnamed;
