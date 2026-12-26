@@ -23,6 +23,9 @@
 //! would then hang over the edge of the screen: [`align`] says where it belongs instead. The
 //! rectangle is the frame the user sees; turning it into the rectangle `SetWindowPos` takes, with
 //! its invisible borders, is the backend's.
+//!
+//! A move goes where the call says, or to the nearest place where the user can still take hold of
+//! the window ([`within_reach`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,6 +37,12 @@ pub const DEFAULT_FRACTION_PCT: u8 = 50;
 
 /// The ordinal remembered for each monitor's device path.
 pub type Ordinals = BTreeMap<String, u8>;
+
+/// How much of a window's top the user needs to take hold of it, a width and a height on a screen
+/// with this DPI. The buttons at one end of a title bar take some 140 of the width on Windows, and
+/// half of that on a Mac.
+const GRIP: (u32, u32) = (200, 30);
+const GRIP_DPI: u16 = 96;
 
 /// Why a snap has no rectangle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -126,9 +135,63 @@ pub fn monitor_of(frame: Rect, monitors: &[Monitor]) -> Option<u8> {
         .map(|monitor| monitor.ordinal)
 }
 
+/// The frame with a size that a window can have: the user can take hold of it, and it is no larger
+/// than all screens together.
+#[must_use]
+pub fn sized(frame: Rect, monitors: &[Monitor]) -> Rect {
+    let on = monitor_of(frame, monitors);
+    let Some(monitor) = monitors.iter().find(|monitor| Some(monitor.ordinal) == on) else {
+        return frame;
+    };
+    let (w, h) = grip(monitor);
+    let width = span(monitors.iter().map(|monitor| (monitor.rect.x, monitor.rect.w)));
+    let height = span(monitors.iter().map(|monitor| (monitor.rect.y, monitor.rect.h)));
+    Rect { w: frame.w.min(width).max(w), h: frame.h.min(height).max(h), ..frame }
+}
+
+/// Where a window of this size goes that is to go to this place: there, or to the nearest one where
+/// the user can take hold of it. Enough of its top shows then in the free area of a screen, so no
+/// menu bar and no taskbar covers it.
+#[must_use]
+pub fn within_reach(frame: Rect, monitors: &[Monitor]) -> Rect {
+    let nearest = |monitor: &Monitor| {
+        let (work, (w, h)) = (monitor.work_rect, grip(monitor));
+        let (w, h) = (frame.w.min(w), frame.h.min(h));
+        let x = showing(frame.x, w, frame.w - w, (work.x, work.w));
+        let y = showing(frame.y, h, 0, (work.y, work.h));
+        Rect { x, y, ..frame }
+    };
+    let corner = |frame: Rect| Rect { w: 0, h: 0, ..frame };
+    let far = |to: &Rect| distance(corner(*to), corner(frame));
+    monitors.iter().map(nearest).min_by_key(far).unwrap_or(frame)
+}
+
+/// The start nearest to this one at which `part` of a length shows in the span. Up to `spare` of it
+/// may lie before the span.
+fn showing(start: i32, part: u32, spare: u32, (from, length): (i32, u32)) -> i32 {
+    let first = i64::from(from) - i64::from(spare);
+    let last = i64::from(from) + i64::from(length) - i64::from(part);
+    i32::try_from(i64::from(start).min(last).max(first)).unwrap_or(start)
+}
+
+/// What the user needs of a window's top on this screen.
+fn grip(monitor: &Monitor) -> (u32, u32) {
+    let on = |length| scaled(length, GRIP_DPI, monitor.dpi);
+    (on(GRIP.0), on(GRIP.1))
+}
+
+/// How far these lengths reach together, from the start of the first to the end of the last.
+fn span(lengths: impl Iterator<Item = (i32, u32)> + Clone) -> u32 {
+    let start = lengths.clone().map(|(start, _)| i64::from(start)).min();
+    let end = lengths.map(|(start, length)| i64::from(start) + i64::from(length)).max();
+    let span = end.zip(start).map_or(0, |(end, start)| end - start);
+    u32::try_from(span).unwrap_or(u32::MAX)
+}
+
 /// The rectangle a snap gives a window with this frame: on the named monitor, or on the
 /// window's own when none is named. The centre without a share keeps the size the window has to
-/// the eye, so its pixels follow the two monitors' DPI, cut to the work area.
+/// the eye, so its pixels follow the two monitors' DPI, cut to the work area. A share so small that
+/// the user could not take hold of the window gives it as much as they need for that.
 ///
 /// # Errors
 ///
@@ -148,15 +211,18 @@ pub fn snap(
     };
     let (own, target) = (numbered(own)?, numbered(monitor.unwrap_or(own))?);
     let work = target.work_rect;
-    match (zone, fraction_pct) {
+    let rect = match (zone, fraction_pct) {
         (SnapZone::Center, None) => {
             check_work_area(work)?;
             let w = scaled(frame.w, own.dpi, target.dpi).clamp(1, work.w);
             let h = scaled(frame.h, own.dpi, target.dpi).clamp(1, work.h);
-            Ok(Rect { x: middle(work.x, work.w, w), y: middle(work.y, work.h, h), w, h })
+            Rect { x: middle(work.x, work.w, w), y: middle(work.y, work.h, h), w, h }
         }
-        _ => zone_rect(work, zone, fraction_pct.unwrap_or(DEFAULT_FRACTION_PCT)),
-    }
+        _ => zone_rect(work, zone, fraction_pct.unwrap_or(DEFAULT_FRACTION_PCT))?,
+    };
+    let (w, h) = grip(target);
+    let large_enough = Rect { w: rect.w.max(w.min(work.w)), h: rect.h.max(h.min(work.h)), ..rect };
+    Ok(align(rect, large_enough, work))
 }
 
 /// A zone of a work area at a share of its width or height (both for a quarter or the centre).
