@@ -48,7 +48,7 @@ const UNKNOWN_US: i64 = 5 * 60 * 60 * 1_000_000;
 const SAME_RESET_US: i64 = 10 * 60 * 1_000_000;
 
 /// How each of her questions about it begins.
-const ASKS: &str = "Shall I go on with";
+pub(super) const ASKS: &str = "Shall I go on with";
 /// The words of a yes that a run has, and of a no.
 const YES: &[&str] = &["eileen", "yes", "yeah", "go", "on", "ahead", "please"];
 const NO: &[&str] = &["eileen", "no", "not", "now", "thanks"];
@@ -96,6 +96,16 @@ struct Step {
     wrong: Option<String>,
 }
 
+/// Whether a question of the user's waits for the yes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Waiting {
+    #[default]
+    No,
+    Held,
+    /// Nothing has held it since then, ms.
+    Free(u64),
+}
+
 /// What the check keeps between steps.
 #[derive(Debug, Default)]
 pub(crate) struct CreditsWatch {
@@ -116,9 +126,7 @@ pub(crate) struct CreditsWatch {
     /// The turn that was heard last, if it is a question that she keeps: no yes or no, and no part
     /// of a call.
     kept: Option<TurnId>,
-    /// A question waits for the yes, and since when it has been free to go.
-    waits: bool,
-    free_ms: Option<u64>,
+    waiting: Waiting,
     /// The turn being heard, and when it began unless that is unknown.
     began: Option<(TurnId, Option<u64>)>,
     in_call: bool,
@@ -158,7 +166,7 @@ impl CreditsWatch {
         if self.limits.iter().any(|limit| {
             limit.holds(&brain()) && deadline.is_some_and(|deadline| deadline < limit.until)
         }) {
-            self.waits = false;
+            self.waiting = Waiting::No;
         }
         for limit in self.limits.iter_mut().filter(|limit| limit.until <= at) {
             let mut waiting = self.jobs.values().filter(|(_, waits)| *waits);
@@ -224,10 +232,8 @@ impl CreditsWatch {
 
     /// A question that waits goes to the brain once nothing holds it.
     fn goes(&mut self, now_ms: u64) {
-        if !self.waits {
-            self.free_ms = None;
-        } else if !self.holds(&brain()) {
-            self.free_ms.get_or_insert(now_ms);
+        if self.waiting == Waiting::Held && !self.holds(&brain()) {
+            self.waiting = Waiting::Free(now_ms);
         }
     }
 
@@ -288,7 +294,7 @@ impl CreditsWatch {
                 let limits = &self.limits;
                 self.is_wrong(format!("{turn} was sent before the user's yes to {limits:?}"));
             }
-            (self.routed, self.sent, self.waits) = (None, Some(*turn), false);
+            (self.routed, self.sent, self.waiting) = (None, Some(*turn), Waiting::No);
         } else if let Effect::Brain(BrainCmd::Interrupt { .. }) = &effect.body {
             self.sent = None;
         } else if let Effect::Worker(id, cmd) = &effect.body {
@@ -353,7 +359,9 @@ impl CreditsWatch {
             self.step.clarified = turn.filter(|_| held && *route == TurnRoute::Clarify);
             self.owes = self.step.clarified.map(|turn| (turn, now_ms));
             // Whatever comes after the yes takes the question's place, or merges with it.
-            self.waits &= self.free_ms.is_none() || reason.starts_with("credits_");
+            if matches!(self.waiting, Waiting::Free(_)) && !reason.starts_with("credits_") {
+                self.waiting = Waiting::No;
+            }
             self.routed = turn.filter(|_| *route == TurnRoute::Brain && reason != "no_answer");
             if held && !self.holds(&brain()) {
                 self.is_wrong(format!("{turn:?} was held back, and nothing costs extra"));
@@ -378,7 +386,9 @@ impl CreditsWatch {
                 });
             }
             self.over(true);
-            self.waits &= allowed;
+            if !allowed {
+                self.waiting = Waiting::No;
+            }
             self.goes(now_ms);
         } else if let BusEvent::ApprovalExpired { .. } = event {
             let late =
@@ -440,7 +450,9 @@ impl CreditsWatch {
         // The line can have said it already, for the question before.
         let line = self.hud.as_ref().and_then(|hud| hud.speaking.as_deref()).unwrap_or_default();
         self.owes.take_if(|_| line.contains(ASKS));
-        self.waits |= step.clarified.is_some() && step.clarified == self.kept;
+        if step.clarified.is_some() && step.clarified == self.kept {
+            self.waiting = Waiting::Held;
+        }
         self.stands(now_ms, step).map_err(|detail| Violation::new(Self::N, Self::NAME, detail))
     }
 
@@ -467,7 +479,7 @@ impl CreditsWatch {
         {
             return Err(format!("{turn} was held back at {at_ms} ms, and nobody said why"));
         }
-        if let Some(free_ms) = self.free_ms.filter(|_| self.waits)
+        if let Waiting::Free(free_ms) = self.waiting
             && now_ms > free_ms.saturating_add(WAITS_MS)
         {
             return Err(format!("a question was free to go at {free_ms} ms, and was not sent"));
