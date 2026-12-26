@@ -1076,11 +1076,41 @@ Every pull request also meets the rules section 6.1 sets for every package.
   Chosen where the plan leaves it open: what waited is not sent at the reset, which can be hours
   later, when nobody waits for its answer any more. Talk without her name is greyed while questions
   wait, as it may not be for her. A restart forgets the yes, so she asks again at the first question.
-  Not covered: a job still starts and goes on while credits pay (`wp1/jobs-ask-credits`, next). Media
+  Not covered: a job still starts and goes on while credits pay (`wp1/jobs-ask-credits`, below). Media
   is not paused for her question, and other sound does not turn the voice off, since nothing in the
   core does that for any approval yet (section 2.5).
   Tests: `eileen-core::tests::credits::*`, `eileen-sim::invariants::tests::credits::*` and
   `eileen-sim::it::world::questions_wait_for_a_yes_once_paid_credits_go_on`.
+- No job goes on to paid usage credits without the user's yes either (`wp1/jobs-ask-credits`, BUILD.md
+  section 2.3, "When answers begin to cost extra"). A session worked on past the limit, and billed
+  each further step of its task:
+  - After every step the core works out which jobs wait (`credits/jobs.rs`): each one whose model a
+    limit holds, whether its own worker told of the limit, another one's or the brain. News of a
+    limit, a yes and a reset are thereby one case.
+  - A job at work gets an interrupt and keeps its session, its row `Blocked` and the bus the reason.
+    A yes has it go on, told why it was stopped and what the user added meanwhile. One that has not
+    begun gets no session, or no task when its session is there already, and a steer is kept for it
+    ("Told the report, which waits.").
+  - Jobs go on by themselves at the reset, unlike a question: the user still wants the work then, and
+    nobody has to be there for it. A timer of the wall clock's time wakes the core.
+  - The question is about one model, since a limit can count one alone: the brain's while the user's
+    own questions wait, else that of the job that asks. It names what waits: "Your Claude plan's limit
+    for the model that the report uses is used up until 1:31 am, so it waits. Shall I go on with usage
+    credits?" The agents of a fan-out wait one by one, and are named as the whole, which stays
+    `Running`.
+  - A new job after a no brings the question back, and so does a reroute to a model that waits. A
+    lookup begun ahead of time does not wait but ends, as nobody asked for it. A job that waits can
+    be cancelled, and no worker that never began is told so.
+  - The simulator has workers whose turns begin to cost extra (`sim.worker.paid`). Invariant 19
+    follows each job, session and model: no session starts and no turn begins while its model is held,
+    a turn that goes on past the news is stopped in that step, and no job waits that costs nothing
+    extra. Invariant 4 lets a job wait for as long as that lasts.
+  Read first: clodfarm's `governor.py`, as above, starts no agent on credits and lets those under way
+  go on. Better here: work under way stops at the step that would be billed next, with its session
+  kept, so nothing is paid for that nobody agreed to and nothing is done twice.
+  Not covered: a job that a restart of the core finds at work, which the restart ends as before.
+  Tests: `eileen-core::tests::job_credits::*`, `eileen-sim::invariants::tests::credits::*` and
+  `eileen-sim::it::jobs::paid::*`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
