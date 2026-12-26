@@ -69,7 +69,8 @@ pub struct Worker<'a> {
 }
 
 /// The built-in tools of a job kind (section 3.3.9).
-pub(crate) const fn kind_tools(kind: JobKind) -> &'static [&'static str] {
+#[must_use]
+pub const fn kind_tools(kind: JobKind) -> &'static [&'static str] {
     match kind {
         JobKind::Coding | JobKind::ContinueSession | JobKind::General => &[
             "Read",

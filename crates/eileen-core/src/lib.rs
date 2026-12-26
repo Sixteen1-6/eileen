@@ -6,8 +6,8 @@
 //! # Owns
 //!
 //! - [`Core`]: turn-taking and barge-in (pause, then decide, then resume or stop), the addressee
-//!   gate's minimal form (the name, the conversation window, a full built-in command), fast-path
-//!   dispatch of mute, unmute, stop, cancel, "go on" and "what time is it", one brain turn at a
+//!   gate's minimal form (the name, what goes on after a pause with something said to her, the
+//!   conversation window, a full built-in command), fast-path dispatch of mute, unmute, stop, cancel, "go on" and "what time is it", one brain turn at a
 //!   time spoken clause by clause, jobs (one or a fan-out of up to eight workers, each with a
 //!   cold worker session, routed by policy or the user's override, steered, rerouted, focused
 //!   and cancelled by name or pronoun, and app tasks that track an app's render with its
@@ -38,7 +38,8 @@
 //!   [`LocalTime`], the PC's offsets from UTC and when they change.
 //! - [`shell`], pure, not used yet: a worker's command line read as every shell reads it, with
 //!   its folders and paths (section 2.12), and the `shell_command` fuzz target (`fuzz_entry`).
-//! - [`tiers`], pure, not used yet: what a worker's tool call is, its tier and why (section 2.12).
+//! - [`tiers`], pure, not used yet: what a worker's tool call is, its tier and why (section 2.12),
+//!   what it takes to run, and whether it meets a limit that holds in every mode (section 2.20).
 //!
 //! # Does not own
 //!
@@ -223,6 +224,7 @@ pub mod shell;
 mod spans;
 mod speech;
 pub mod tiers;
+mod timers;
 mod tool_answer;
 pub mod turn;
 mod unserved;
@@ -251,7 +253,7 @@ use eileen_stdx::rng::CoreRng;
 pub use crate::addressee::sounds_like;
 pub use crate::clock::{LocalOffset, LocalTime};
 
-use crate::addressee::Window;
+use crate::addressee::{Floor, Window};
 use crate::announce::{Announcement, Queue};
 use crate::brain::Brain;
 use crate::call_frames::CallFrames;
@@ -262,6 +264,7 @@ use crate::mute::MuteEpoch;
 use crate::route::Handled;
 use crate::spans::Spans;
 use crate::speech::AfterStop;
+use crate::timers::{TimerKind, Timers};
 use crate::turn::Turns;
 
 /// The ports the core calls inside [`Core::step`] (section 3.3.15).
@@ -296,66 +299,6 @@ pub struct CoreConfig {
     /// zone's rules at start: the fast path's "what time is it" speaks the offset in force at
     /// the turn's wall time.
     pub local_time: LocalTime,
-}
-
-/// The kinds of timer the core sets; each has at most one live timer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum TimerKind {
-    /// The barge-in decision.
-    BargeIn,
-    /// The final playback position after an interruption.
-    Stop,
-    /// The conversation window closing.
-    Window,
-    /// An announcement's second of quiet.
-    Announce,
-    /// The earliest deadline of a hook waiting for its session's first init.
-    WorkerHooks,
-    /// The speech process: its load deadline, its heartbeat check, or its restart.
-    Speech,
-    /// The primary brain's restart after it exited.
-    Brain,
-    /// The greyed words leaving the HUD.
-    Greyed,
-    /// The reply's screen lines held back by the panel's limit of ten changes a second.
-    Panel,
-    /// A question's calls to the model have failed for long enough.
-    Patience,
-}
-
-/// The core's timers.
-#[derive(Debug, Default)]
-struct Timers {
-    next: u64,
-    live: BTreeMap<TimerKind, (TimerId, MonoTime)>,
-}
-
-impl Timers {
-    /// Sets the timer of `kind` for `at`, replacing a live one; nothing when it is set already.
-    fn set(&mut self, cx: &mut Cx<'_>, kind: TimerKind, at: MonoTime) {
-        if self.live.get(&kind).is_some_and(|(_, when)| *when == at) {
-            return;
-        }
-        self.cancel(cx, kind);
-        self.next = self.next.saturating_add(1);
-        let id = TimerId(self.next);
-        self.live.insert(kind, (id, at));
-        cx.push(TraceCtx::default(), Effect::SetTimer { id, at });
-    }
-
-    /// Cancels the live timer of this kind, if any. A late firing then does nothing.
-    fn cancel(&mut self, cx: &mut Cx<'_>, kind: TimerKind) {
-        if let Some((id, _)) = self.live.remove(&kind) {
-            cx.push(TraceCtx::default(), Effect::CancelTimer(id));
-        }
-    }
-
-    /// The kind of the timer `id`, which has fired.
-    fn fired(&mut self, id: TimerId) -> Option<TimerKind> {
-        let kind = self.live.iter().find(|(_, (live, _))| *live == id).map(|(kind, _)| *kind)?;
-        self.live.remove(&kind);
-        Some(kind)
-    }
 }
 
 /// One step's context: the time, the random numbers and where effects go.
@@ -442,6 +385,8 @@ pub struct Core {
     ports: CorePorts,
     turns: Turns,
     window: Window,
+    /// Whether the user may still be talking to Eileen after a pause.
+    floor: Floor,
     /// The latest partial transcript of the turn being heard.
     partial: Option<(TurnId, String)>,
     /// The speech ring can replay unconfirmed call audio under new turn IDs.
@@ -498,13 +443,14 @@ impl Core {
     pub fn new(config: CoreConfig, ports: CorePorts, snapshot: Option<CoreSnapshotV1>) -> Self {
         let resumed = snapshot.unwrap_or_else(fresh_snapshot);
         let counter = |name: &str| resumed.counters.get(name).copied().unwrap_or(0);
-        let timers = Timers { next: counter(COUNTER_TIMERS), live: BTreeMap::new() };
+        let timers = Timers::after(counter(COUNTER_TIMERS));
         let minted_ms = counter(COUNTER_MINTED).max(latest_id_ms(&resumed.jobs));
         Self {
             config,
             ports,
             turns: Turns::new(resumed.muted),
             window: Window::resumed(resumed.conversation_until),
+            floor: Floor::default(),
             partial: None,
             replay_may_include_call: false,
             calls: CallFrames::default(),
@@ -599,7 +545,7 @@ impl Core {
         snapshot.muted = self.turns.muted();
         snapshot.conversation_until = self.window.closes_at();
         snapshot.counters.insert(COUNTER_SEQ.to_owned(), self.seq);
-        snapshot.counters.insert(COUNTER_TIMERS.to_owned(), self.timers.next);
+        snapshot.counters.insert(COUNTER_TIMERS.to_owned(), self.timers.last());
         snapshot.counters.insert(COUNTER_MINTED.to_owned(), self.minted_ms);
         snapshot.counters.insert(COUNTER_MUTE.to_owned(), self.mute_epoch.0);
         snapshot
@@ -648,6 +594,7 @@ impl Core {
                 if self.handled.contains(turn) => {}
             VoiceEvent::SpeechStarted { turn, replayed, frame, .. } => {
                 self.hear(turn, replayed, Some(frame));
+                self.floor.started(turn, cx.now, frame);
             }
             // The audio link can lose a start. Retain just the ID of speech observed
             // during a call, even if the next event is a fresh start for the same turn.
@@ -667,6 +614,7 @@ impl Core {
                 if self.turns.hearing() == Some(turn) && self.calls.ended(turn, frame) {
                     self.turns.mark_call_overlap();
                 }
+                self.floor.ended(frame);
                 self.end_of_turn(cx, turn, text.get());
             }
             VoiceEvent::MicElsewhereAt { held: true, frame } => self.calls.taken(frame),

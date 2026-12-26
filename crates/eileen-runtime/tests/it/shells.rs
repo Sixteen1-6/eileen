@@ -325,8 +325,8 @@ fn lines() -> Vec<Read> {
         texts.insert(line.concat());
     }
     let read = |text: String| {
-        let (line, doubt) = bash_as_meant(&text).ok()?;
-        Some(Read { text, line, certain: doubt.is_none() })
+        let (line, doubts) = bash_as_meant(&text).ok()?;
+        Some(Read { text, line, certain: doubts.is_empty() })
     };
     texts.into_iter().filter_map(read).collect()
 }

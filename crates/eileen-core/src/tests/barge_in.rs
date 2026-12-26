@@ -258,10 +258,11 @@ fn go_on_says_what_it_could_only_show_before() {
 
 /// The user begins with her name, which stops her at the decision, and then mutes, so that the rest
 /// of those words never come. The reply was stopped, by the user and not by the mute: its end does
-/// not come on the HUD without the part that was cut, and "go on" shows that part.
+/// not come on the HUD without the part that was cut, and "go on" shows that part. A near miss of
+/// her name stops it too.
 #[test]
 fn a_reply_stopped_by_her_name_shows_no_more_once_she_is_muted() {
-    for more in [true, false] {
+    for (more, said) in [(true, "Eileen, wait"), (false, "Eileen, wait"), (true, "I lean, wait")] {
         let (mut h, speak) = answering();
         let turn = h.core.turns().thinking().unwrap();
         let mut last = Vec::new();
@@ -275,10 +276,12 @@ fn a_reply_stopped_by_her_name_shows_no_more_once_she_is_muted() {
         let started =
             VoiceEvent::SpeechStarted { turn: words, source: 0, replayed: false, frame: 0 };
         h.step(Input::Voice(started));
-        let text = Personal::new("Eileen, wait".to_owned());
+        let text = Personal::new(said.to_owned());
         h.step(Input::Voice(VoiceEvent::Partial { turn: words, text, stable: false }));
         h.now_ms = at.0 / 1_000_000;
-        assert!(h.step(Input::Timer(timer)).contains(&Effect::Audio(AudioCmd::Stop { speak })));
+        let stopped =
+            h.step(Input::Timer(timer)).contains(&Effect::Audio(AudioCmd::Stop { speak }));
+        assert!(stopped, "{said}");
         h.step(Input::User(UserInput::SetMute(true)));
         if more {
             h.step(delta(turn, "shape valleys. Some freeze. "));
