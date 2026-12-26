@@ -3,6 +3,7 @@
 mod leaving;
 mod log;
 mod pairing;
+mod permits;
 mod strangers;
 mod world;
 
