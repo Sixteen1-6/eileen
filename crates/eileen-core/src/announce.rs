@@ -4,6 +4,11 @@
 //! (section 2.3) is a brief reply at arrival. After a change of topic, only a notice about
 //! the visible panel can wait for a pause. Outcomes during a call wait as counts for one
 //! summary. The workers' words stay out of that summary.
+//!
+//! While no speaker works, what waits is on the HUD too (`hud`), and what a lost speaker cut off
+//! waits again, whole. It is told aloud once a speaker is back. A PC may never have one, and nothing
+//! says that the user read it: it stays through the answer to what they ask next, since that is
+//! when they look, and leaves with the question after that.
 
 use std::collections::VecDeque;
 
@@ -19,11 +24,14 @@ pub(crate) const QUIET_NS: u64 = 1_000_000_000;
 /// The most characters of a worker's summary spoken.
 const SUMMARY_CHARS: usize = 160;
 
+/// What Eileen says about an answer that is on the HUD's panel alone.
+const PANEL_NOTICE: &str = "The answer is on the HUD.";
+
 /// One line waiting to be spoken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Announcement {
-    /// The job it is about.
-    pub(crate) job: JobId,
+    /// The job it is about; none for what the jobs of a call came to.
+    pub(crate) job: Option<JobId>,
     /// What Eileen says.
     pub(crate) text: String,
 }
@@ -33,7 +41,7 @@ impl crate::Core {
     /// Supply a live job's line until the core produces progress announcements itself.
     /// The normal queue, speech and playback still determine when the user hears it.
     pub fn queue_test_announcement(&mut self, job: JobId, text: &str) {
-        self.announcements.push(Announcement { job, text: text.to_owned() });
+        self.announcements.push(Announcement { job: Some(job), text: text.to_owned() });
     }
 }
 
@@ -67,7 +75,11 @@ pub(crate) enum Due {
 /// A panel notice can be withdrawn without losing ordinary job announcements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Pending {
-    Job(Announcement),
+    Job {
+        line: Announcement,
+        /// The user asked for something while it was on the HUD.
+        asked: bool,
+    },
     Panel(JobId),
 }
 
@@ -81,8 +93,35 @@ pub(crate) struct Queue {
 
 impl Queue {
     /// Queues an announcement, dropping the oldest when full.
-    pub(crate) fn push(&mut self, announcement: Announcement) {
-        self.enqueue(Pending::Job(announcement));
+    pub(crate) fn push(&mut self, line: Announcement) {
+        self.enqueue(Pending::Job { line, asked: false });
+    }
+
+    /// Nobody heard `line` to its end, for want of a speaker: it is the next one again, unless
+    /// newer ones fill the queue. The panel itself says what a notice about it does.
+    pub(crate) fn put_back(&mut self, line: Announcement) {
+        if self.items.len() < CAPACITY && line.text != PANEL_NOTICE {
+            self.items.push_front(Pending::Job { line, asked: false });
+        }
+    }
+
+    /// The lines that wait about jobs, as the HUD shows them while no speaker works.
+    pub(crate) fn lines(&self) -> impl Iterator<Item = &Announcement> {
+        self.items.iter().filter_map(|item| match item {
+            Pending::Job { line, .. } => Some(line),
+            Pending::Panel(_) => None,
+        })
+    }
+
+    /// The user asks for something, with these lines on the HUD, and what they asked for before is
+    /// `answered` there or not. Those that were beside that answer from the question on leave.
+    pub(crate) fn asked(&mut self, answered: bool) {
+        self.items.retain(|item| !(answered && matches!(item, Pending::Job { asked: true, .. })));
+        for item in &mut self.items {
+            if let Pending::Job { asked, .. } = item {
+                *asked = true;
+            }
+        }
     }
 
     fn enqueue(&mut self, item: Pending) {
@@ -95,7 +134,7 @@ impl Queue {
     /// A new panel replaces any earlier notice. Count quiet from arrival at the earliest,
     /// unless a line or a call summary was already waiting for that quiet.
     pub(crate) fn panel_notice(&mut self, job: Option<JobId>) {
-        self.items.retain(|item| matches!(item, Pending::Job(_)));
+        self.items.retain(|item| matches!(item, Pending::Job { .. }));
         if let Some(job) = job {
             if !self.waiting() {
                 self.quiet_since = None;
@@ -164,10 +203,8 @@ impl Queue {
     /// Takes the next announcement.
     pub(crate) fn pop(&mut self) -> Option<Announcement> {
         Some(match self.items.pop_front()? {
-            Pending::Job(line) => line,
-            Pending::Panel(job) => {
-                Announcement { job, text: "The answer is on the HUD.".to_owned() }
-            }
+            Pending::Job { line, .. } => line,
+            Pending::Panel(job) => Announcement { job: Some(job), text: PANEL_NOTICE.to_owned() },
         })
     }
 }
@@ -264,12 +301,13 @@ mod tests {
     use eileen_contracts::ids::{JobId, MonoTime};
 
     use super::{
-        Announcement, CAPACITY, Due, Outcome, QUIET_NS, Queue, SUMMARY_CHARS, better_answer,
-        completed, failed, gathered, lost,
+        Announcement, CAPACITY, Due, Outcome, PANEL_NOTICE, QUIET_NS, Queue, SUMMARY_CHARS,
+        better_answer, completed, failed, gathered, lost,
     };
 
     fn line(n: u64) -> Announcement {
-        Announcement { job: JobId::from_parts(n, u128::from(n)), text: format!("line {n}") }
+        let job = Some(JobId::from_parts(n, u128::from(n)));
+        Announcement { job, text: format!("line {n}") }
     }
 
     #[test]
@@ -319,14 +357,29 @@ mod tests {
         assert_eq!(kept.first(), Some(&line(6)), "the newest four are kept, oldest first");
     }
 
+    /// The panel itself is still there, so the notice about it does not wait again.
+    #[test]
+    fn a_line_that_was_cut_off_is_the_next_again_but_in_no_newer_ones_place() {
+        let mut queue = Queue::default();
+        for n in 1..4 {
+            queue.push(line(n));
+        }
+        queue.put_back(Announcement { text: PANEL_NOTICE.to_owned(), ..line(5) });
+        queue.put_back(line(0));
+        queue.put_back(line(6));
+        queue.asked(true); // the first question since, so all of them stay beside its answer
+        let kept: Vec<Announcement> = std::iter::from_fn(|| queue.pop()).collect();
+        assert_eq!(kept, [0, 1, 2, 3].map(line));
+    }
+
     #[test]
     fn only_the_latest_panel_has_a_place_in_the_queue() {
         let mut queue = Queue::default();
         for n in 0..4 {
             queue.push(line(n));
         }
-        queue.panel_notice(Some(line(4).job));
-        queue.panel_notice(Some(line(5).job));
+        queue.panel_notice(line(4).job);
+        queue.panel_notice(line(5).job);
         let kept: Vec<_> = std::iter::from_fn(|| {
             let of_the_panel = queue.next_is_of_the_panel();
             queue.pop().map(|item| (of_the_panel, item.job))

@@ -3,11 +3,14 @@
 //! the brain, and the user never waits for one in silence:
 //!
 //! - The step that routes it gives a sign that it was taken: the earcon, or the cue on the HUD's
-//!   line ([`CUE`]) while Eileen is muted, in a call or without her speech process.
+//!   line ([`CUE`]) while Eileen is muted, in a call or without her speech process. Without a
+//!   speaker the earcon is none, and an older line may stay for a question that may not be for
+//!   Eileen.
 //! - It is asked, in the step that routes it or, while the device still has to report where
 //!   Eileen's own speech stopped, within [`ASKED_WITHIN_MS`]. A newer question or a command may
 //!   take its place first. No words take the cue's place as it is asked: they would be older, such
-//!   as the rest of the reply that was stopped, and pass for the answer.
+//!   as the rest of the reply that was stopped, and pass for the answer. Only what no speaker took
+//!   of her words does, when the question may not be for Eileen.
 //! - The core waits for the question it sent last and for no other: that one has the only
 //!   `brain.turn` span open, and none is open once it ended or was taken back.
 //! - Its end is on its way from the moment it is sent: a `TurnDone` for it, or the `Exited` of the
@@ -17,6 +20,9 @@
 //!   HUD. What the bus hears of counts for nothing. Words have a letter or a digit in them, since the
 //!   voice is silent on the rest. A job it started or changed is no answer in itself: whoever asked
 //!   for it still wants to hear so.
+//! - She tries to say the answer aloud whenever she may speak, before the HUD's line has any of it:
+//!   also when no speaker took what she said last, since one can be back with nothing to say so.
+//! - What no speaker takes of her words is on the HUD ([`super::speaker`]).
 //! - The core may be unsure whether it was for Eileen, and then tells the brain so ([`UNSURE`]). The
 //!   HUD may show the user's own words greyed in place of an answer, unless the brain wrote one. And
 //!   an older line stays there, which tells the answer if it has all its words.
@@ -32,14 +38,15 @@
 //! primary slot answers questions so far. A core that moved a question to its fallback would need a
 //! rule for that, since the move would count as taking the question back.
 
-use eileen_contracts::bus::{BusEvent, TurnRoute};
-use eileen_contracts::core_io::{AudioCmd, Earcon, Effect, Input, Record};
+use eileen_contracts::bus::{BusEvent, SpeakCause, TurnRoute};
+use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Earcon, Effect, Input, Record};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
-use eileen_contracts::hud::{HudPanel, HudState};
-use eileen_contracts::ids::{Envelope, JobId, TurnId};
-use eileen_contracts::jobs::{CallOrigin, JobStatus};
+use eileen_contracts::hud::{HudPanel, HudState, MicState};
+use eileen_contracts::ids::{Envelope, JobId, TraceCtx, TurnId};
+use eileen_contracts::jobs::{CallOrigin, Job, JobKind, JobStatus};
 use eileen_contracts::speech::SpeechCmd;
 
+use super::speaker::{AFTER_A_CALL, Speaker};
 use super::speeds::deep_answer_asked_for;
 use super::{Violation, says_something};
 use crate::parts::{Due, UNSURE};
@@ -152,8 +159,9 @@ struct Step {
     /// The input is a timer. A reply stopped on one was stopped by the user's words, which leave its
     /// question with the brain; a mute or a call that stops one sends it on to the HUD.
     timer: bool,
-    /// The question that was routed, and whether the earcon said so.
+    /// The question that was routed, whether it may not be for Eileen, and whether the earcon came.
     taken: Option<TurnId>,
+    unsure: bool,
     earcon: bool,
     /// A question was sent, and in an earlier step the cue had said that it was taken.
     sent: bool,
@@ -166,9 +174,14 @@ struct Step {
     goes_on: bool,
     /// Her name was said alone, which does something if it stops her talking.
     called: bool,
-    /// The HUD shows an answer that it did not show before, not even as a part of its line.
+    /// The HUD shows an answer that it did not show before, not even as a part of its line, or "go
+    /// on" brought back what the jobs of a call came to.
     shown: bool,
-    /// The job that came to something, and the question of the deep answer that ended.
+    /// The question whose answer came on the HUD's line while she could have said it.
+    unspoken: Option<TurnId>,
+    /// The job whose end the bus just heard of, the one that came to something, and the question of
+    /// the deep answer that ended.
+    over: Option<JobId>,
     found: Option<JobId>,
     deep_answer: Option<(JobId, TurnId)>,
 }
@@ -179,35 +192,57 @@ pub(crate) struct QuestionWatch {
     /// Routed to the brain and not sent yet.
     routed: Option<Routed>,
     asked: Option<Asked>,
+    /// She may say the answer to the newest question, and has said none of it.
+    aloud: bool,
     /// Eileen's speech was stopped, and where is still to be reported.
     stopping: bool,
+    speaker: Speaker,
     /// What the HUD shows.
     hud: Option<HudState>,
     step: Step,
 }
 
-/// Whether the HUD's state `new` has an answer that `old` did not show. A job's notice that stood
+/// The HUD's line without what the jobs of a call came to, which may stand after anything there and
+/// answers nothing.
+fn line_of(hud: &HudState) -> Option<&str> {
+    let line = hud.speaking.as_deref()?;
+    let line = line.split_once(AFTER_A_CALL).map_or(line, |(before, _)| before.trim_end());
+    Some(line).filter(|line| !line.is_empty())
+}
+
+/// Whether the line of `new` has an answer that `old` did not show. A job's notice that stood
 /// beside the line and has taken it is none.
-fn shows_an_answer(new: &HudState, old: Option<&HudState>) -> bool {
-    let line = new.speaking.as_deref().is_some_and(|line| {
+fn line_answers(new: &HudState, old: Option<&HudState>) -> bool {
+    line_of(new).is_some_and(|line| {
+        // Two jobs of one name have the same words.
         let beside = |state: &HudState| {
-            let mut notices = state.jobs.iter().filter_map(|job| job.line.as_ref());
-            notices.any(|notice| notice.get() == line)
+            let notices = state.jobs.iter().filter_map(|job| job.line.as_ref());
+            notices.filter(|notice| notice.get() == line).count()
         };
-        let known = old.is_some_and(|old| {
-            old.speaking.as_deref() == Some(line) || (beside(old) && !beside(new))
-        });
+        let known = old.is_some_and(|old| line_of(old) == Some(line) || beside(old) > beside(new));
         line != CUE && says_something(line) && !known
-    });
-    let panel = matches!(&new.panel, Some(HudPanel::Markdown(text)) if says_something(text.get()))
-        && old.is_none_or(|old| old.panel != new.panel);
-    line || panel
+    })
+}
+
+/// Whether the panel of `new` has an answer that `old` did not show.
+fn panel_answers(new: &HudState, old: Option<&HudState>) -> bool {
+    matches!(&new.panel, Some(HudPanel::Markdown(text)) if says_something(text.get()))
+        && old.is_none_or(|old| old.panel != new.panel)
 }
 
 /// Whether the line of `new` was on the HUD in `old`, by itself or as a part of the line there.
 fn had_the_line(new: &HudState, old: Option<&HudState>) -> bool {
     let old = old.and_then(|old| old.speaking.as_deref());
-    new.speaking.as_deref().is_some_and(|line| old.is_some_and(|old| old.contains(line)))
+    line_of(new).is_some_and(|line| old.is_some_and(|old| old.contains(line)))
+}
+
+/// Whether the line of `new` tells again what the jobs of a call came to. It answers nothing, but it
+/// can be what "go on" had left to say or to show.
+fn tells_of_a_call(new: &HudState, old: Option<&HudState>) -> bool {
+    let old = old.and_then(|old| old.speaking.as_deref());
+    new.speaking.as_deref().is_some_and(|line| {
+        line.starts_with(AFTER_A_CALL) && !old.is_some_and(|old| old.contains(line))
+    })
 }
 
 impl QuestionWatch {
@@ -220,9 +255,15 @@ impl QuestionWatch {
         *self = Self::default();
     }
 
-    /// Follows an input before the core steps on it.
-    pub(crate) fn input(&mut self, input: &Input) {
+    /// Follows an input at `now_ms`, before the core steps on it.
+    pub(crate) fn input(&mut self, now_ms: u64, input: &Input) {
         self.step = Step { timer: matches!(input, Input::Timer(_)), ..Step::default() };
+        if let Input::Playback(event) = input {
+            self.speaker.reports(now_ms, event, self.stopping);
+        } else if let Input::Activity(ActivityEvent::MicInUseElsewhere(on)) = input {
+            self.speaker.call(*on);
+            self.aloud &= !on;
+        }
         let Some(asked) = &mut self.asked else { return };
         if let Input::Brain(event) = input {
             self.step.answering = asked.answered_by(event);
@@ -239,24 +280,28 @@ impl QuestionWatch {
     /// Follows an effect of the step at `at_ms`, before the world applies it, with the process the
     /// primary slot runs then.
     pub(crate) fn effect(&mut self, at_ms: u64, effect: &Envelope<Effect>, primary: Option<u32>) {
-        let turn = effect.ctx.turn;
+        let ctx = effect.ctx;
         match &effect.body {
-            Effect::Emit(event) => self.event(at_ms, turn, event),
+            Effect::Emit(event) => self.event(at_ms, ctx, event),
             Effect::Hud(state) => self.shows(state),
             Effect::Audio(AudioCmd::Stop { .. }) => {
                 self.stopping = true;
                 self.step.replaced |= self.step.called;
                 if let Some(asked) = &mut self.asked {
-                    asked.coming &= !(self.step.timer && turn == Some(asked.turn));
+                    asked.coming &= !(self.step.timer && ctx.turn == Some(asked.turn));
                 }
             }
-            Effect::Speech(SpeechCmd::Speak { clauses, .. }) => {
+            Effect::Speech(SpeechCmd::Speak { speak, clauses, .. }) => {
+                self.speaker.says(*speak, ctx, clauses);
                 if clauses.iter().any(|clause| says_something(clause)) {
-                    self.answered(turn);
+                    self.answered(ctx.turn);
                     self.step.replaced |= self.step.goes_on;
                 }
             }
-            Effect::Audio(AudioCmd::Earcon(Earcon::Routed)) => self.step.earcon = true,
+            Effect::Audio(AudioCmd::Earcon(Earcon::Routed)) => {
+                self.step.earcon = true;
+                self.aloud = self.hud.as_ref().is_some_and(|hud| hud.mic == MicState::Listening);
+            }
             Effect::Brain(BrainCmd::Turn { slot: BrainSlot::Primary, turn, message, .. }) => {
                 let taken = self.routed.take_if(|routed| routed.turn == *turn);
                 self.step.cued = taken.is_some_and(|routed| routed.cued);
@@ -273,11 +318,7 @@ impl QuestionWatch {
             Effect::Brain(BrainCmd::Interrupt { slot: BrainSlot::Primary }) => {
                 self.step.taken_back = self.asked.take();
             }
-            Effect::Persist(Record::JobUpsert(job))
-                if job.status == JobStatus::Completed && deep_answer_asked_for(job) =>
-            {
-                self.step.deep_answer = Some((job.id, job.spec.authorized_by));
-            }
+            Effect::Persist(Record::JobUpsert(job)) => self.saved(job),
             Effect::Speech(_)
             | Effect::Audio(_)
             | Effect::Brain(_)
@@ -297,43 +338,93 @@ impl QuestionWatch {
         }
     }
 
-    /// Follows an event about `turn`.
-    fn event(&mut self, at_ms: u64, turn: Option<TurnId>, event: &BusEvent) {
+    /// Follows an event about `ctx`.
+    fn event(&mut self, at_ms: u64, ctx: TraceCtx, event: &BusEvent) {
         if let BusEvent::TurnRouted { route: TurnRoute::Brain, reason } = event {
             // A turn that the core was unsure of is routed again when it ends with no answer.
             if reason != "no_answer" {
-                self.routed = turn.map(|turn| Routed { turn, at_ms, cued: false });
-                self.step.taken = turn;
+                self.routed = ctx.turn.map(|turn| Routed { turn, at_ms, cued: false });
+                self.aloud = false;
+                self.step.taken = ctx.turn;
+                self.step.unsure = reason == "addressee_unsure";
                 self.step.replaced = true;
+                self.speaker.asked();
+                if !self.step.unsure {
+                    self.speaker.gives_way();
+                }
+            }
+        } else if let BusEvent::Heard { .. } = event {
+            // The core now takes a question that it was unsure of as meant for Eileen.
+            if self.asked.as_ref().is_some_and(|asked| asked.unsure && ctx.turn == Some(asked.turn))
+            {
+                self.speaker.asked();
+                self.speaker.gives_way();
             }
         } else if let BusEvent::TurnRouted { route: TurnRoute::FastPath, reason } = event {
+            self.speaker.asked();
             match reason.as_str() {
                 // These leave a question alone; the last two were refused.
                 "unmute" | "unmute_by_hand" | "cancel_by_user_only" => {}
                 "called" if !self.stopping => self.step.called = true,
                 "go_on" if !self.stopping => self.step.goes_on = true,
-                _ => {
+                reason => {
                     self.routed = None;
                     self.step.replaced = true;
+                    // "Go on" asks for what is left.
+                    if reason != "go_on" {
+                        self.speaker.gives_way();
+                    }
                 }
             }
-        } else if let BusEvent::SpeakingStopped { .. } = event {
+        } else if let BusEvent::Speaking { speak, cause, .. } = event {
+            self.speaker.begins(*speak, ctx, *cause == SpeakCause::Announcement);
+        } else if let BusEvent::SpeakingStopped { speak, heard_chars, .. } = event {
             self.stopping = false;
-        } else if let BusEvent::JobCompleted { job, summary, .. } = event
-            && says_something(summary.get())
-        {
-            self.step.found = Some(*job);
+            self.speaker.stopped(*speak, *heard_chars);
+        } else if let BusEvent::JobCompleted { job, summary, .. } = event {
+            self.step.over = Some(*job);
+            if says_something(summary.get()) {
+                self.step.found = Some(*job);
+            }
+        } else if let BusEvent::JobFailed { job, .. } = event {
+            self.step.over = Some(*job);
+        }
+    }
+
+    /// Follows a row of `job`. The one of its end comes right after the event of it.
+    fn saved(&mut self, job: &Job) {
+        let completed = job.status == JobStatus::Completed;
+        let deep_answer = completed && deep_answer_asked_for(job);
+        if deep_answer {
+            self.step.deep_answer = Some((job.id, job.spec.authorized_by));
+        }
+        if self.step.over.take_if(|over| *over == job.id).is_none() {
+            return;
+        }
+        // A fan-out tells of its agents that completed in one, and looks things up in silence.
+        let news = if completed {
+            job.spec.kind != JobKind::DeepAnswer && job.spec.parent.is_none()
+        } else {
+            !job.spec.anticipated
+        };
+        if news || (deep_answer && self.step.found == Some(job.id)) {
+            self.speaker.job_ended(job.id, &job.name, deep_answer);
         }
     }
 
     /// Follows what the HUD shows now.
     fn shows(&mut self, state: &HudState) {
         let old = self.hud.as_ref();
-        if shows_an_answer(state, old) {
+        self.aloud &= state.mic == MicState::Listening;
+        let line = line_answers(state, old);
+        self.step.shown |= self.step.goes_on && tells_of_a_call(state, old);
+        if line || panel_answers(state, old) {
             self.step.shown |= !had_the_line(state, old);
             if self.step.answering {
                 let answers = self.asked.as_ref().or(self.step.ended.as_ref());
-                self.answered(answers.map(|asked| asked.turn));
+                let turn = answers.map(|asked| asked.turn);
+                self.step.unspoken = turn.filter(|_| line && self.aloud);
+                self.answered(turn);
             }
         }
         let greyed = state.heard.as_ref().filter(|heard| heard.addressed == Some(false));
@@ -341,6 +432,7 @@ impl QuestionWatch {
             let its = greyed.is_some_and(|heard| heard.turn == asked.turn);
             if its && asked.unsure && !asked.has_an_answer() {
                 (asked.told, asked.coming) = (true, false);
+                self.speaker.takes_back(asked.turn);
             }
         }
         self.hud = Some(state.clone());
@@ -351,6 +443,8 @@ impl QuestionWatch {
         for asked in [&mut self.asked, &mut self.step.ended].into_iter().flatten() {
             if turn == Some(asked.turn) {
                 (asked.told, asked.coming) = (true, true);
+                self.aloud = false;
+                self.speaker.answered(asked.turn);
             }
         }
     }
@@ -365,27 +459,47 @@ impl QuestionWatch {
     ) -> Result<(), Violation> {
         let fail = |detail: String| Err(Violation::new(Self::N, Self::NAME, detail));
         let step = std::mem::take(&mut self.step);
-        let line = self.hud.as_ref().and_then(|hud| hud.speaking.as_deref());
-        if let Some(ended) = step.ended
-            && !ended.told
-            && !(ended.unsure && line.is_some_and(|line| ended.is_told_by(line)))
-        {
-            return fail(format!(
-                "the brain is done with {} and the user was told nothing",
-                ended.turn
-            ));
+        let line = self.hud.as_ref().and_then(line_of);
+        if let Some(ended) = step.ended {
+            let turn = ended.turn;
+            let there = ended.unsure && line.is_some_and(|line| ended.is_told_by(line));
+            if !ended.told && !there {
+                return fail(format!(
+                    "the brain is done with {turn} and the user was told nothing"
+                ));
+            }
+            let spoken = ended.spoken();
+            if let Some(said) = self.speaker.cut_off(turn)
+                && let Some(more) = spoken.strip_prefix(&words(said.lines()))
+                && !words(line.unwrap_or_default().lines()).contains(more.trim())
+            {
+                return fail(format!(
+                    "no speaker took the answer to {turn}, and {more:?} did not follow on the line"
+                ));
+            }
+        }
+        if let Some(turn) = step.unspoken {
+            return fail(format!("the HUD's line has an answer to {turn} that she did not say"));
         }
         if let Some(turn) = step.taken
-            && !step.earcon
+            && (self.speaker.gone() || !step.earcon)
         {
-            if line != Some(CUE) {
+            let cued = line == Some(CUE);
+            let older_stays = step.unsure && step.earcon && line.is_some() && !step.shown;
+            if !cued && !older_stays {
                 return fail(format!("{turn} was taken for the brain and nothing said so"));
             }
             if let Some(routed) = &mut self.routed {
-                routed.cued = true;
+                routed.cued = cued;
             }
         }
-        if step.cued && line.is_some_and(|line| line != CUE) {
+        if let Err(detail) = self.speaker.check(now_ms, self.hud.as_ref()) {
+            return fail(detail);
+        }
+        // For talk that may not be for Eileen, the words that nobody heard are worth more.
+        let may_give_way = self.asked.as_ref().is_some_and(|asked| asked.unsure);
+        let gives_way = may_give_way && self.speaker.left_words();
+        if step.cued && !gives_way && line.is_some_and(|line| line != CUE) {
             return fail(format!("a question is asked with {line:?} in place of the cue"));
         }
         let replaced = |asked: &Asked| {

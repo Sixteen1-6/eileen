@@ -72,9 +72,10 @@
 //!   begins with the name is addressed, and its transcript stays off the bus. A turn is call
 //!   speech when the capture frames it was heard in meet a call the audio component stamped
 //!   (`call_frames`, decision D107), or when its start or end arrives while another app holds
-//!   the microphone; either rule saying "call" wins. Replies go to
-//!   the HUD during calls, on mute and when speech is down. The Markdown after a reply's
-//!   `---hud---` line is never spoken: it goes to the HUD's panel a whole line at a time.
+//!   the microphone; either rule saying "call" wins. Replies go to the HUD during calls, on mute
+//!   and when speech is down, and so does what no speaker plays of anything she says. The Markdown
+//!   after a reply's `---hud---` line is never spoken: it goes to the HUD's panel a whole line at a
+//!   time.
 //! - A deep answer goes to the HUD's panel and replaces its turn's fast reply when no clause of
 //!   that reply has arrived. It is spoken at most once, as up to two sentences at arrival, and
 //!   only when the conversation is quiet, speech is available and the topic has not moved;
@@ -229,7 +230,7 @@ pub mod worker_policy;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
-use eileen_contracts::bus::{BusEvent, CancelSource};
+use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
 use eileen_contracts::config::Config;
 use eileen_contracts::connectors::{ConnectorEvent, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, TimerId, UserInput};
@@ -412,9 +413,10 @@ const fn job_ctx(job: JobId) -> TraceCtx {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Current {
     speak: SpeakId,
+    cause: SpeakCause,
     turn: Option<TurnId>,
     job: Option<JobId>,
-    /// Mute or a call stopped this reply, so its unheard part belongs on the HUD.
+    /// A mute, a call or a lost device stopped this reply, so its unheard part belongs on the HUD.
     show_rest: bool,
 }
 
@@ -454,6 +456,9 @@ pub struct Core {
     handled: Handled,
     /// The speech process's life.
     life: SpeechLife,
+    /// No device took her sound the last time one was tried, so nobody hears an earcon either. The
+    /// HUD shows more then, and only news waits (`can_be_heard`).
+    no_speaker: bool,
     /// The HUD's reply, lookup hint, answer panel and the state last sent.
     hud: Hud,
     seq: u64,
@@ -510,6 +515,7 @@ impl Core {
             spans: Spans::default(),
             handled: Handled::default(),
             life: SpeechLife::default(),
+            no_speaker: false,
             hud: Hud::default(),
             seq: counter(COUNTER_SEQ),
             mute_epoch: MuteEpoch(counter(COUNTER_MUTE)),
@@ -694,6 +700,7 @@ impl Core {
         let mut out = Vec::new();
         match event {
             PlaybackEvent::Played { speak, clause, samples_played } => {
+                self.no_speaker = false;
                 self.turns.played(speak, clause, samples_played);
             }
             PlaybackEvent::Paused { speak, clause, samples_played } => {
@@ -703,8 +710,8 @@ impl Core {
                 self.turns.device_stopped(speak, clause, samples_played, &mut out);
             }
             PlaybackEvent::Drained { speak } => self.turns.drained(speak, &mut out),
-            PlaybackEvent::Stalled => self.turns.stalled(&mut out),
-            PlaybackEvent::DeviceChanged => {}
+            PlaybackEvent::Stalled => self.speaker_lost(cx),
+            PlaybackEvent::DeviceChanged => self.no_speaker = false,
         }
         self.apply(cx, out);
     }

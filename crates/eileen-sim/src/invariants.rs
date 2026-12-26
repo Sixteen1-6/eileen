@@ -12,7 +12,8 @@
 //!   stopped within [`PAUSE_RESOLVES_MS`].
 //! - 3, [`heard_prefix_matches_playback`]: what the brain is told the user heard equals the
 //!   text mapped from the samples handed to the device. The same count must appear in
-//!   `SpeakingStopped` after an interruption.
+//!   `SpeakingStopped` after an interruption. A device that was lost may count for less, down to
+//!   its last report.
 //! - 4, `jobs_end_on_time`: every job the core accepts ends once, with one terminal event and
 //!   a saved row in the same terminal state, within [`JOB_DEADLINE_MS`] of its acceptance plus
 //!   [`KILL_BOUND_MS`], and a running job that a worker runs is never without its live session
@@ -71,9 +72,10 @@
 //! - 19, `questions_to_the_brain_end`: a turn the core routes to the brain gives a sign that it was
 //!   taken, is asked within 100 ms and ends. Its end is on its way from the moment it is sent, the
 //!   core waits for it and for no other, and by the time it came the user was told something: some
-//!   of the answer, why there is none, or, for a turn that the core was unsure of and the brain wrote
-//!   no answer to, its words greyed. It is taken back only for something that takes its place
-//!   (`questions`).
+//!   of the answer, why there is none, or, for a turn that the core was unsure of and the brain
+//!   wrote no answer to, its words greyed. It is taken back only for something that takes its place
+//!   (`questions`). While no speaker works, what nobody heard of her words is on the HUD's line,
+//!   and the news of jobs beside it (`speaker`).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -90,21 +92,24 @@ mod audio_watch;
 mod brain;
 mod guests;
 mod handoffs;
+mod heard;
 mod jobs;
 mod questions;
 mod rows;
+mod speaker;
 mod speeds;
 
 pub(crate) use audio::CallWatch;
 pub use audio::{
-    AudioEvent, AudioRecord, BargeInWatch, CAPTURE_STOPS_MS, HEARD_MARKER, Handed, HeardWatch,
-    MuteWatch, ONSET_TO_SILENCE_MS, OverlapWatch, PAUSE_BY_WINDOW, PAUSE_RESOLVES_MS, WINDOW_MS,
-    barge_in_pauses_in_time, heard_prefix_matches_playback, nothing_sounds_while_muted,
+    AudioEvent, AudioRecord, BargeInWatch, CAPTURE_STOPS_MS, Handed, MuteWatch,
+    ONSET_TO_SILENCE_MS, OverlapWatch, PAUSE_BY_WINDOW, PAUSE_RESOLVES_MS, WINDOW_MS,
+    barge_in_pauses_in_time, nothing_sounds_while_muted,
 };
 pub(crate) use audio_watch::AudioWatch;
 pub(crate) use brain::BrainWatch;
 pub(crate) use guests::{GuestWatch, Limits};
 pub use handoffs::{ENDED_AFTER_MS, HandoffWatch, STOP_BOUND_MS, Truth};
+pub use heard::{HEARD_MARKER, HeardWatch, heard_prefix_matches_playback};
 pub use jobs::{JOB_DEADLINE_MS, KILL_BOUND_MS};
 pub(crate) use jobs::{JobWatch, jobs_end_on_time};
 pub(crate) use questions::QuestionWatch;

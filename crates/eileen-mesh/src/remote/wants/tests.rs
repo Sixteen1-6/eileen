@@ -351,6 +351,8 @@ fn a_want_that_is_named_ahead_of_its_time_hides_nothing() {
     let mut world = World::new(0);
     let agent = world.start();
     world.link();
+    // That the bypass mode is off goes ahead.
+    world.answer();
     let (id, asked, with) = world.there.pop_front().unwrap();
     let Heard::Answer { answer: Ok(list), .. } = world.book(&asked, with) else {
         panic!("{asked}")

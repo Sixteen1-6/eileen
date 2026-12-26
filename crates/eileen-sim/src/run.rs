@@ -212,7 +212,8 @@ fn window(generator: &mut Generator, world: &World) -> Option<Input> {
 
 /// The generator's next input. A draw of time passing goes to the core's next timer, or to
 /// whatever the world's parts answer or the speech process sends before it; with no timer set,
-/// or when the bytes cannot draw, the device reports a change, which the core ignores.
+/// or when the bytes cannot draw, the device reports a change, which means something to the core
+/// only while no speaker works.
 fn draw(
     world: &mut World,
     generator: &mut Generator,

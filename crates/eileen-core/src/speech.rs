@@ -8,7 +8,7 @@ use eileen_contracts::core_io::{AudioCmd, Effect};
 use eileen_contracts::ids::{JobId, MonoTime, SpeakId, TraceCtx, TurnId};
 
 use crate::addressee::content_words;
-use crate::announce::Due;
+use crate::announce::{Announcement, Due};
 use crate::brain::Live;
 use crate::clauses::Cutter;
 use crate::spans::SpeakParent;
@@ -120,7 +120,8 @@ impl Core {
         }
         self.floor.over();
         self.hud.clear();
-        self.current = Some(Current { speak, turn: owner.turn, job: owner.job, show_rest: false });
+        let Owner { turn, job } = owner;
+        self.current = Some(Current { speak, cause, turn, job, show_rest: false });
         let parent = owner.turn.map_or(SpeakParent::Root, SpeakParent::Turn);
         self.spans.open_speak(speak, parent, cause, chars);
         self.apply(cx, out);
@@ -202,16 +203,22 @@ impl Core {
         self.spans.close_speak(speak, heard_chars, interrupted);
         self.timers.cancel(cx, TimerKind::Stop);
         let owner = self.owner_of(speak);
-        // While a question waits for this report, the line is what says that it was taken.
-        let asked = matches!(self.after_stop, Some(AfterStop::Brain(_)));
-        if self.current.take().is_some_and(|current| current.show_rest)
-            && !asked
+        // While a question waits for this report, the line is what says that it was taken. Talk
+        // that may not be for her takes no line.
+        let asked = matches!(&self.after_stop, Some(AfterStop::Brain(live)) if !live.unsure());
+        if let Some(current) = self.current.take().filter(|current| current.show_rest)
             && let Some(rest) = self.turns.rest()
         {
-            // A mute or a call cut playback short. More of the reply may have reached the HUD
-            // while the stop was in flight, or earlier because speech went down: the part the
-            // device had yet to play goes in front of it.
-            self.hud.lead(owner, rest);
+            if self.no_speaker && current.cause == SpeakCause::Announcement {
+                // It waits for a speaker with the other news, to be told from its beginning.
+                self.announcements.put_back(Announcement { job: owner.job, text: text.clone() });
+                self.turns.forget_rest();
+            } else if !asked {
+                // A mute or a call cut playback short. More of the reply may have reached the HUD
+                // while the stop was in flight, or earlier because speech went down: the part the
+                // device had yet to play goes in front of it.
+                self.hud.lead(owner, rest);
+            }
         }
         self.last_spoken =
             Some(LastSpoken { at: cx.now, words: content_words(&text), job: owner.job });
@@ -263,8 +270,8 @@ impl Core {
         self.partial = None;
     }
 
-    /// Mute and calls cut Eileen off mid-sentence. Once the device reports its final position,
-    /// what the user had not heard goes to the HUD, and when it was the reply in flight, the
+    /// A mute, a call or a lost device cuts Eileen off mid-sentence. Once her last position is
+    /// known, what the user had not heard goes to the HUD, and when it was the reply in flight, the
     /// rest of the reply follows it there. A stop already owed keeps its rest for "go on".
     fn silence_to_hud(&mut self) {
         if let Some(speak) = self.turns.speaking() {
@@ -273,6 +280,15 @@ impl Core {
             }
             self.brain_reply_on_hud(speak);
         }
+    }
+
+    /// No device takes her sound: the one that did is gone, or there was none. What was not heard
+    /// goes to the HUD, as on a mute. Her next words are tried aloud all the same and come back
+    /// here for as long as there is no device, so a report that never came cannot keep her silent.
+    pub(crate) fn speaker_lost(&mut self, cx: &mut Cx<'_>) {
+        self.no_speaker = true;
+        self.silence_to_hud();
+        self.stop_speaking(cx, true);
     }
 
     /// Muting stops capture and Eileen. A call command is confirmed only on the HUD.
@@ -319,14 +335,21 @@ impl Core {
 
     /// After every step: speaks the next announcement once the conversation has been quiet for
     /// a second, or sets the timer that brings the step that will. Announcements wait while
-    /// Eileen cannot speak, muted or with speech down, and while a user who called her by name may
-    /// be about to say what for.
+    /// nobody can hear Eileen: muted, with speech down or without a speaker. They wait too while a
+    /// user who called her by name may be about to say what for.
     pub(crate) fn announce(&mut self, cx: &mut Cx<'_>) {
         // The panel remains visible. Its notice must not play on unmute or speech recovery.
-        if !self.can_speak() {
+        if !self.can_be_heard() {
             self.announcements.panel_notice(None);
         }
-        let quiet = self.turns.quiet() && self.can_speak();
+        // Without a speaker the HUD shows what waits, so this waits for no pause.
+        if self.no_speaker
+            && !self.turns.mic_in_use_elsewhere()
+            && let Some(text) = self.announcements.take_summary()
+        {
+            self.announcements.push(Announcement { job: None, text });
+        }
+        let quiet = self.turns.quiet() && self.can_be_heard();
         let called = self.floor.open_call(cx.now).filter(|_| quiet && self.announcements.waiting());
         self.announcements.note_quiet(quiet && called.is_none(), cx.now);
         if let Some(until) = called {
@@ -340,7 +363,8 @@ impl Core {
                 if let Some(summary) = self.announcements.take_summary() {
                     self.say(cx, Owner::default(), SpeakCause::Announcement, &summary);
                 } else if let Some(next) = self.announcements.pop() {
-                    self.say(cx, Owner::job(next.job), SpeakCause::Announcement, &next.text);
+                    let owner = Owner { turn: None, job: next.job };
+                    self.say(cx, owner, SpeakCause::Announcement, &next.text);
                     if of_the_panel {
                         self.hud.told_of_answer();
                     }

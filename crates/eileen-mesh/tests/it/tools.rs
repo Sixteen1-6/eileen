@@ -71,7 +71,12 @@ impl SessionStarter for Player {
                     }
                     match session.next().await {
                         Some(Told::Message(_, words)) => break words,
-                        Some(Told::Answer(..) | Told::Permit { .. } | Told::Interrupt) => {}
+                        Some(
+                            Told::Answer(..)
+                            | Told::Permit { .. }
+                            | Told::Interrupt
+                            | Told::Mode(_),
+                        ) => {}
                         None => return AgentEnd::Exited,
                     }
                 };
@@ -117,7 +122,9 @@ async fn turn(
             match session.next().await? {
                 Told::Answer(_, answers) => Some(answers.concat()),
                 Told::Interrupt => Some("interrupted".to_owned()),
-                Told::Message(..) | Told::Permit { .. } => panic!("told while it waits"),
+                Told::Message(..) | Told::Permit { .. } | Told::Mode(_) => {
+                    panic!("told while it waits")
+                }
             }
         }
         "use" => {
@@ -160,7 +167,7 @@ async fn interrupted(session: &mut Session, waiting: &mut VecDeque<String>) -> O
     loop {
         match session.next().await? {
             Told::Message(_, words) => waiting.push_back(words),
-            Told::Answer(..) | Told::Permit { .. } => {}
+            Told::Answer(..) | Told::Permit { .. } | Told::Mode(_) => {}
             Told::Interrupt => return Some(()),
         }
     }
