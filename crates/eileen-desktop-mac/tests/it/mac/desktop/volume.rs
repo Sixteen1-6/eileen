@@ -27,7 +27,7 @@ async fn the_level_is_the_one_that_macos_shows_and_stays_as_it_was_set() {
     let is_it = |shown: Option<u8>| shown.is_some_and(|shown| shown.abs_diff(before.percent) < 2);
     let shows = shown().await;
     assert!(is_it(shows), "{shows:?} is shown, and it is {before:?}");
-    if var_os("CI").is_none() {
+    if var_os("GITHUB_ACTIONS").is_none() {
         return;
     }
     for (percent, muted) in
