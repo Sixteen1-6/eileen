@@ -22,6 +22,8 @@ mod models;
 #[cfg(test)]
 mod play;
 #[cfg(test)]
+mod service;
+#[cfg(test)]
 mod signed_out;
 #[cfg(test)]
 mod worker;

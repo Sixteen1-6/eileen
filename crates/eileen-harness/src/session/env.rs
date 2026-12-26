@@ -428,6 +428,10 @@ fn add_session_vars(env: &mut SessionEnv, spec: &SessionSpec, cfg: &HarnessConfi
         // The core's recycle is the only thing that shortens the brain's context, so the vendor
         // never compacts it in the middle of an answer.
         env.set("DISABLE_AUTO_COMPACT", "1".to_owned());
+        // How long a call's first try waits for any answer: ten seconds is the least the CLI takes,
+        // and three minutes its default. The user waits for this one, and hears what is wrong soon
+        // after, so nobody waits for its next try, which the CLI gives ten minutes.
+        env.set("CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS", "10000".to_owned());
     }
     env.set(SESSION_ID, spec.session.to_string());
     env.set(HOOK_TOKEN, spec.hook_endpoint.token.expose().to_owned());
