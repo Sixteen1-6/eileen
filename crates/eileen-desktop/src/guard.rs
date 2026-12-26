@@ -12,11 +12,12 @@
 //!   gives the handle of a closed window to a new one. A call for a point needs the frame that the
 //!   window had when the point was chosen too: where the window has moved since, or has another
 //!   size, the point is on something else. A point in a window that nobody looked at is a guess.
-//! - **A window that takes input.** Eileen's own windows, the Claude app's and those the user keeps
-//!   private take none. They are known by their process and never by their title, because a page or
-//!   a document can be called anything. The one exception is the core's own stop of an outside
-//!   agent (section 2.19, [`Delivery::Stop`]), which may press the agent's Stop button wherever
-//!   the agent runs, save in Eileen.
+//! - **A window that takes input.** Eileen's own windows, the Claude app's, those the user keeps
+//!   private and those in which the system asks for their finger or password take none. They are
+//!   known by their process and never by their title, because a page or a document can be called
+//!   anything. The one exception is the core's own stop of an outside agent (section 2.19,
+//!   [`Delivery::Stop`]), which may press the agent's Stop button wherever the agent runs, save in
+//!   Eileen and in those of the system.
 //! - **Nothing over the point.** The window that Windows finds there is the call's own or one that
 //!   belongs to it: a menu, a drop-down list, a dialog. The same process is not enough. The taskbar
 //!   and the desktop are Explorer's, like its folders, packaged apps can share a frame host, and
@@ -37,6 +38,12 @@ use crate::state::reference_to;
 
 /// The process of the Claude app.
 const CLAUDE: &str = "claude";
+
+/// The system's own processes that ask for the user's finger or password, whichever program needs
+/// it. On Windows for a program that wants more rights, for an account and to unlock the screen. On
+/// macOS for an administrator or a keychain, for Touch ID and to unlock the screen.
+const ASK_FOR_THE_PERSON: [&str; 6] =
+    ["consent", "credentialuibroker", "logonui", "securityagent", "coreautha", "loginwindow"];
 
 /// How an event reaches its window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +108,9 @@ pub enum Refusal {
     /// It is the Claude app's.
     #[error("that window is the Claude app's, which these tools leave alone")]
     ClaudesWindow,
+    /// The system asks for the user's finger or password in it.
+    #[error("the system asks the user for their finger or password there, so it is theirs alone")]
+    PersonCheck,
     /// The user keeps it private.
     #[error("the user keeps that window private")]
     PrivateWindow,
@@ -145,6 +155,8 @@ impl Guard {
             Some(Refusal::EileensWindow)
         } else if process.is_empty() {
             Some(Refusal::UnknownApp)
+        } else if ASK_FOR_THE_PERSON.contains(&process.as_str()) {
+            Some(Refusal::PersonCheck)
         } else if process == CLAUDE {
             Some(Refusal::ClaudesWindow)
         } else if self.is_private(window) {
