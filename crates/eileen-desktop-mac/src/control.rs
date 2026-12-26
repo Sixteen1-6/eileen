@@ -156,8 +156,17 @@ impl WindowControl for MacWindowControl {
         Ok(self.placed(&target, target.stand()?, &screens))
     }
 
-    fn focus(&self, _: i64, _: Deadline) -> Result<bool, PlatformError> {
-        Err(PlatformError::Unavailable { what: "bringing a window to the front" })
+    fn focus(&self, hwnd: i64, deadline: Deadline) -> Result<bool, PlatformError> {
+        let patience = Patience::until(system(), deadline.budget());
+        let target = Target::find("focus", hwnd, &patience)?;
+        // That brings a minimized one back too.
+        target.raise()?;
+        ffi::bring_forward(target.pid)?;
+        let is_front = || {
+            let front = self.grounding.front(&patience.briefly())?;
+            Ok(front.is_some_and(|front| front.hwnd == hwnd))
+        };
+        until(&patience, is_front)
     }
 
     fn minimize(&self, hwnd: i64, deadline: Deadline) -> Result<WindowPlacement, PlatformError> {
@@ -204,8 +213,18 @@ impl WindowControl for MacWindowControl {
         self.change("place", (hwnd, deadline), None, |target, _, _| target.go(frame).map(drop))
     }
 
-    fn close(&self, _: i64, _: Deadline) -> Result<bool, PlatformError> {
-        Err(PlatformError::Unavailable { what: "closing a window" })
+    fn close(&self, hwnd: i64, deadline: Deadline) -> Result<bool, PlatformError> {
+        let patience = Patience::until(system(), deadline.budget());
+        let target = Target::find("close", hwnd, &patience)?;
+        let button = target.answered(target.window.close_button(&patience))?;
+        let button = button.ok_or(PlatformError::Refused {
+            what: "closing it",
+            reason: "it has no button for that, or its app has greyed it out",
+        })?;
+        // An app that asks about unsaved work can stop everything else until the user has said what to
+        // do, the answer to this press too, though it still answers what it is asked.
+        let _is_pressed = button.press(&patience.briefly());
+        until(&patience, || target.answered(target.window.is_gone(&patience)))
     }
 }
 
@@ -214,6 +233,7 @@ struct Target<'a> {
     /// What is done to it.
     call: &'static str,
     number: u32,
+    pid: u32,
     window: Window,
     patience: &'a Patience<'a>,
 }
@@ -240,7 +260,7 @@ impl<'a> Target<'a> {
         // What its app does not name off the screen is closed, or on another desktop.
         let missing = if is_on_screen { refused("its app lets nobody reach it") } else { GONE };
         let window = window.ok_or(missing)?;
-        Ok(Self { call, number, window, patience })
+        Ok(Self { call, number, pid, window, patience })
     }
 
     /// How it stands now.

@@ -7,7 +7,8 @@
 //! - `MacGrounding`: the open windows with their titles, front to back, which of them is in front, the
 //!   bundle identifier of a window's app, and the screens (`screens`) with what the menu bar and the
 //!   Dock leave free. `beside_the_screens` does a program's work so that these can be read.
-//!   `MacWindowControl`: where a window goes and how it stands (`standing`).
+//!   `MacWindowControl`: where a window goes and how it stands (`standing`), bringing one to the front
+//!   and closing one.
 //! - Which of the window server's windows are windows to the user (`listing`), which apps are browsers
 //!   (`browsers`), what a process is called (`names`) and how long an app is waited for (`patience`).
 //! - The private `ffi` module, every call into macOS that the crate makes.
