@@ -236,6 +236,10 @@ fn path_class(path: &str) -> Result<(), &'static str> {
     {
         return Err("a path with a dot component took a class below tier 3");
     }
+    let plain = |class| matches!(class, PathClass::JobFolder | PathClass::JobTemp);
+    if plain(found.class) && rest.split('\\').any(starts_programs) {
+        return Err("settings that start programs took the class of a plain file");
+    }
     let bare =
         [r"\\?\", r"\??\", r"\\.\"].into_iter().find_map(|prefix| slashed.strip_prefix(prefix));
     let share = match bare {
@@ -245,6 +249,7 @@ fn path_class(path: &str) -> Result<(), &'static str> {
     let strict = [
         PathClass::JobFolder,
         PathClass::JobTemp,
+        PathClass::ProgramSettings,
         PathClass::GitInternals,
         PathClass::SkillSnapshot,
         PathClass::Toolchain,
@@ -263,10 +268,9 @@ fn path_class(path: &str) -> Result<(), &'static str> {
             if tier_three(found.class) && !tier_three(tailed.class) {
                 return Err("a tail Windows ignores took a path out of tier 3");
             }
-            let job = |class| matches!(class, PathClass::JobFolder | PathClass::JobTemp);
             if strict.contains(&tailed.class)
                 && tailed.class != found.class
-                && !(job(tailed.class) && job(found.class))
+                && !(plain(tailed.class) && plain(found.class))
             {
                 return Err("a tail Windows ignores gave a path a lower class");
             }
@@ -316,7 +320,10 @@ pub(crate) fn linux_class(path: &str) -> Result<(), &'static str> {
     };
     let job = inside(&scope.job_folders) || inside(&scope.job_temp);
     let held = match found.class {
-        PathClass::JobFolder | PathClass::JobTemp => job,
+        PathClass::JobFolder | PathClass::JobTemp => {
+            job && !names.iter().copied().any(starts_programs)
+        }
+        PathClass::ProgramSettings => job,
         PathClass::GitInternals => inside(&scope.git_dirs) || (job && found.git_component),
         PathClass::SkillSnapshot => inside(scope.snapshot.as_slice()),
         PathClass::Toolchain => inside(&scope.toolchains),
@@ -327,12 +334,12 @@ pub(crate) fn linux_class(path: &str) -> Result<(), &'static str> {
         | PathClass::Unknown => true,
     };
     if !held {
-        return Err("a Linux path took the class of a folder it is not in");
+        return Err("a Linux path took a class that its folder or its name does not have");
     }
     if absolute && (at(&path.replace('/', "//")) != found || at(&format!("{path}/")) != found) {
         return Err("a repeated or trailing slash changed a Linux path's class");
     }
-    if !found.git_component && at(&path.replace('\\', "x")).class != found.class {
+    if !found.git_component && at(&path.replace('\\', "%")).class != found.class {
         return Err("a backslash separated two names of a Linux path");
     }
     // `/PROC` is no kernel folder, so only the scope's own tier 3 folders are read without case.
@@ -354,6 +361,11 @@ const fn tier_three(class: PathClass) -> bool {
     matches!(class, PathClass::Credential | PathClass::BrowserProfile | PathClass::EileenData)
 }
 
+/// Whether a component is one of the names on the list of settings that start programs.
+const fn starts_programs(name: &str) -> bool {
+    name.eq_ignore_ascii_case(".vscode")
+}
+
 /// The folders the class invariants test against: a job on a drive and on a share, a temporary
 /// folder, a git directory and a credential folder inside it, and one folder of every other
 /// class.
@@ -371,8 +383,8 @@ fn path_scope() -> PathScope {
 }
 
 /// The folders Linux's invariants test against: [`path_scope`]'s kinds, with the job's worktree
-/// under the first of two data folders. No name here holds an `x`, which stands in for a
-/// backslash.
+/// under the first of two data folders. No name here holds a `%`, which stands in for a
+/// backslash, nor does one on the list of settings that start programs.
 fn linux_scope() -> PathScope {
     let paths = |all: &[&str]| all.iter().map(|path| (*path).to_owned()).collect();
     PathScope {
@@ -571,6 +583,8 @@ mod tests {
             ("class-short-dotgit", PathClass::GitInternals, true),
             ("class-snapshot-device", PathClass::SkillSnapshot, false),
             ("class-git-dir-in-job", PathClass::GitInternals, false),
+            ("class-settings", PathClass::ProgramSettings, false),
+            ("class-settings-tree", PathClass::JobFolder, false),
         ];
         for (seed, class, git_component) in rows {
             let path = String::from_utf8(std::fs::read(folder.join(seed)).unwrap()).unwrap();
@@ -597,6 +611,9 @@ mod tests {
             ("linux-dotgit-case", PathClass::GitInternals, true),
             ("linux-dotdot", PathClass::Credential, false),
             ("linux-short-name", PathClass::Unknown, false),
+            ("linux-settings", PathClass::ProgramSettings, false),
+            ("linux-settings-backslash", PathClass::JobFolder, false),
+            ("linux-settings-short-name", PathClass::ProgramSettings, false),
             ("linux-not-utf8", PathClass::Unknown, false),
             ("linux-proc-self-root", PathClass::Credential, false),
             ("linux-dev-fd", PathClass::Unknown, false),

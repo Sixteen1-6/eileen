@@ -224,6 +224,51 @@ fn the_classes_go_in_section_2_12s_order_on_the_final_path() {
 }
 
 #[test]
+fn a_name_from_which_programs_start_sets_a_path_in_the_job_s_folders_apart() {
+    let settings = class(PathClass::ProgramSettings, false);
+    let job = class(PathClass::JobFolder, false);
+    let elsewhere = class(PathClass::Elsewhere, false);
+    for path in [
+        r"C:\work\job\.vscode\tasks.json",
+        r"C:\WORK\job\sub\.VSCode",
+        r"\\?\C:\work\job\.mcp.json",
+        r"C:\work\job\.envrc. .",
+        r"C:\work\job\.claude::$INDEX_ALLOCATION\settings.json",
+        // Each of the job's folders is one, and so is a temporary one.
+        &format!(r"{DATA}\worktrees\job1\.husky\pre-commit"),
+        &format!(r"{DATA}\run\ws1\cwd\.codex\config.toml"),
+        r"C:\Users\u\AppData\Local\Temp\eileen-job1\.idea\x.xml",
+    ] {
+        assert_eq!(same(path), settings, "{path}");
+    }
+    // A stricter class keeps such a path, and so does the class of one that is not the job's.
+    for (path, expected) in [
+        (r"C:\work\job\.vscode\.git\config", class(PathClass::GitInternals, true)),
+        (r"C:\work\job\.claude\worktrees\a\.git", class(PathClass::GitInternals, true)),
+        (r"D:\repos\main.git\.vscode\x", class(PathClass::GitInternals, false)),
+        (&format!(r"{DATA}\run\ws1\plugin\hooks.json"), class(PathClass::SkillSnapshot, false)),
+        (&format!(r"{DATA}\worktrees\job2\.vscode\x"), class(PathClass::EileenData, false)),
+        (r"C:\Users\u\.cargo\registry\src\.vscode\x", class(PathClass::Toolchain, false)),
+        (r"C:\Users\u\.claude\settings.json", elsewhere),
+        (r"C:\work\job.\.vscode\x", elsewhere),
+        (r"\\?\C:\work\job\.vscode\..\x", class(PathClass::Unknown, false)),
+        (r"C:\work\job\src\vscode.rs", job),
+    ] {
+        assert_eq!(same(path), expected, "{path}");
+    }
+    // A link counts by its own name and by that of what it leads to, and only in the folder.
+    for (written, final_path, expected) in [
+        (r"C:\work\job\tasks\x.json", r"\\?\C:\work\job\.vscode\x.json", settings),
+        (r"C:\work\job\.vscode\x.json", r"\\?\C:\work\job\tasks\x.json", settings),
+        (r"C:\work\job\tasks\x.json", r"\\?\C:\work\job\src\x.json", job),
+        (r"C:\work\job\.vscode\x.json", r"\\?\D:\tasks\x.json", elsewhere),
+        (r"D:\.vscode\job\src\a.rs", r"\\?\C:\work\job\src\a.rs", job),
+    ] {
+        assert_eq!(class_of(written, final_path), expected, "{written} -> {final_path}");
+    }
+}
+
+#[test]
 fn folders_compare_by_whole_component_ignoring_ascii_case_and_prefixes() {
     let job = class(PathClass::JobFolder, false);
     for path in [
@@ -331,7 +376,9 @@ fn a_doubtful_spelling_takes_the_stricter_class() {
 fn overlapping_folders_take_the_first_class_in_the_order() {
     let mut nested = scope();
     nested.job_folders.push(r"C:\Users\u\AppData\Local\Temp\eileen-job1\wt".to_owned());
+    nested.job_folders.push(r"C:\work\job\.idea\wt".to_owned());
     nested.job_temp.push(r"C:\work\job\target\tmp".to_owned());
+    nested.job_temp.push(r"C:\work\job\.idea\tmp".to_owned());
     nested.credentials.push(r"C:\work\job\secrets".to_owned());
     nested.credentials.push(format!(r"{DATA}\run\ws1\cwd\.netrc"));
     nested.git_dirs.push(format!(r"{DATA}\run\ws1\plugin\.git"));
@@ -354,6 +401,10 @@ fn overlapping_folders_take_the_first_class_in_the_order() {
             class(PathClass::JobTemp, false),
         ),
         (r"C:\work\job\target\tmp\.git".to_owned(), class(PathClass::GitInternals, true)),
+        // The folder that holds a path most closely says where its names begin to count.
+        (r"C:\work\job\.idea\wt\a.rs".to_owned(), class(PathClass::JobFolder, false)),
+        (r"C:\work\job\.idea\tmp\a.o".to_owned(), class(PathClass::JobTemp, false)),
+        (r"C:\work\job\.idea\a.rs".to_owned(), class(PathClass::ProgramSettings, false)),
         // A git directory or snapshot inside the job folder, matched only broadly, does not
         // fall through to the job folder around it.
         (r"C:\work\job\gitdir\hooks\pre-commit".to_owned(), class(PathClass::GitInternals, false)),

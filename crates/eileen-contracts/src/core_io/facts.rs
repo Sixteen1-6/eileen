@@ -137,8 +137,8 @@ pub enum UrlRefusal {
 }
 
 /// The class of a path, tried in this order, first match wins (section 2.12): `Credential`,
-/// `BrowserProfile`, `GitInternals`, `SkillSnapshot`, `JobFolder`, `JobTemp`, `EileenData`,
-/// `Toolchain`, `Elsewhere`.
+/// `BrowserProfile`, `GitInternals`, `SkillSnapshot`, `ProgramSettings`, `JobFolder`, `JobTemp`,
+/// `EileenData`, `Toolchain`, `Elsewhere`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -151,6 +151,9 @@ pub enum PathClass {
     /// A `.git` path component inside the job's own folders, and the job's own git and common
     /// directories.
     GitInternals,
+    /// A name inside the job's own folders that is known for settings from which a program starts
+    /// by itself later: an agent's, an editor's, a shell's or those of a commit's hooks.
+    ProgramSettings,
     /// The session's learned-skill snapshot.
     SkillSnapshot,
     /// A toolchain folder.
