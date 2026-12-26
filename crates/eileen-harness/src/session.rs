@@ -289,7 +289,7 @@ fn working_folder(spec: &SessionSpec, cfg: &HarnessConfig) -> PathBuf {
 /// submodule, once a job's folder can be a repository (FIXME(#5) in `eileen-core`'s
 /// `worker_policy`).
 #[must_use]
-pub(crate) fn session_grounds(spec: &SessionSpec, cfg: &HarnessConfig) -> SessionGrounds {
+pub fn session_grounds(spec: &SessionSpec, cfg: &HarnessConfig) -> SessionGrounds {
     let cwd = working_folder(spec, cfg).to_string_lossy().into_owned();
     let env = env::grounds_env(spec, cfg, &cfg.host);
     let mut job_folders = vec![cwd.clone()];
