@@ -1,14 +1,19 @@
 //! What counts as an answer to her question about paid usage credits, whose it is and until when.
 
 use eileen_contracts::bus::{ApprovalSource, HudOnlyReason, VoiceApproval};
-use eileen_contracts::core_io::{ActivityEvent, Input, PlaybackEvent, UserInput};
+use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, UserInput};
 use eileen_contracts::ids::{ApprovalId, Personal, TurnId};
 use eileen_contracts::speech::VoiceEvent;
 
+use super::super::calls::microphone;
 use super::super::no_speaker::{clause_ready, lose};
-use super::super::service::said;
-use super::super::{Harness, brain_turn, cli, end_of_turn, spoken, timer_set, typed};
-use super::{AGAIN, ANSWERS, asked, asking, click, heard, open, resolved, row, say_for};
+use super::super::screen::hint;
+use super::super::service::{muted, said};
+use super::super::{Harness, brain_turn, cli, delta, done, end_of_turn, spoken, timer_set, typed};
+use super::{
+    AGAIN, ANSWERS, RESET, answered, asked, asking, at_the_pause, click, heard, open, paid,
+    resolved, row, say_for,
+};
 use crate::credits::yes_or_no;
 
 #[test]
@@ -35,6 +40,139 @@ fn a_click_and_the_key_count_and_what_a_program_sends_does_not() {
         let (_, message) = brain_turn(&effects).expect("sent");
         assert!(message.contains("[heard] Eileen, how deep is it?"), "{message}");
         assert_eq!(row(&h), None);
+    }
+}
+
+/// The note once a click on her question was refused, after the reason.
+pub(super) fn instead(h: &Harness) -> &str {
+    let why = "I can't tell that this click was yours, so it answers nothing. ";
+    hint(h).and_then(|note| note.strip_prefix(why)).unwrap_or_default()
+}
+
+/// On a Mac no click passes for the user's own yet, and the question's own words offer one.
+#[test]
+fn a_click_that_may_be_a_programs_says_what_answers_for_as_long_as_she_asks() {
+    for yes in [true, false] {
+        let mut h = asked();
+        h.step(click(ApprovalId::from_parts(1, 1), yes, false));
+        assert_eq!(hint(&h), None, "she asks something else");
+        let id = open(&h);
+        let effects = h.step(click(id, yes, false));
+        assert_eq!((resolved(&effects), instead(&h)), (None, "Say yes or no."));
+        h.step(click(id, yes, true));
+        assert_eq!((row(&h), hint(&h)), (None, None), "the note ends with the question");
+    }
+}
+
+/// A click on her question that may be a program's.
+fn refused(h: &mut Harness, yes: bool) {
+    let id = open(h);
+    h.step(click(id, yes, false));
+}
+
+fn allowed(effects: &[Effect]) -> Option<bool> {
+    resolved(effects).map(|(allowed, _)| allowed)
+}
+
+/// The user does what the note says while she listens.
+fn answers(h: &mut Harness, word: &str) {
+    assert_eq!(instead(h), "Say yes or no.");
+    h.wait(1_000);
+    assert_eq!(allowed(&h.say(word)), Some(word == "yes"));
+}
+
+/// The same once she no longer does.
+fn answers_later(h: &mut Harness, word: &str) {
+    assert_eq!(instead(h), "Say yes or no with my name.");
+    let effects = h.say(&format!("Eileen, {word}"));
+    assert_eq!((allowed(&effects), instead(h)), (None, "Say yes or no once I have asked."));
+    assert_eq!(heard(h, &effects), AGAIN);
+    answers(h, word);
+}
+
+const DEAF: &str =
+    "I can't hear you either while my microphone is off. Stop me and start me again to turn it on.";
+
+/// A yes costs money. Whoever does what the note says, whenever that is, gives the answer that they
+/// clicked and never the other one.
+#[test]
+fn what_a_refused_click_has_the_user_say_is_the_answer_that_they_clicked() {
+    for (word, yes) in [("yes", true), ("no", false)] {
+        let mut h = Harness::new();
+        answered(&mut h, RESET);
+        refused(&mut h, yes);
+        assert_eq!(instead(&h), "Say yes or no once I have asked.", "at the next pause");
+        at_the_pause(&mut h);
+        answers(&mut h, word);
+
+        let mut h = Harness::new();
+        let speak = asking(&mut h);
+        refused(&mut h, yes);
+        assert_eq!(instead(&h), "Say yes or no once I have asked.", "she is asking");
+        h.step(Input::Playback(PlaybackEvent::Drained { speak }));
+        answers(&mut h, word);
+
+        let mut h = asked();
+        h.wait(21_000);
+        refused(&mut h, yes);
+        answers_later(&mut h, word);
+
+        let mut h = muted();
+        let turn = brain_turn(&h.step(typed("How far is the sea?"))).expect("asked").0;
+        h.step(paid(RESET));
+        h.step(delta(turn, "Two miles."));
+        h.step(done(turn));
+        refused(&mut h, yes);
+        assert_eq!(instead(&h), DEAF);
+        h.step(Input::User(UserInput::SetMute(false)));
+        assert_eq!(instead(&h), "Say yes or no once I have asked.");
+        at_the_pause(&mut h);
+        answers(&mut h, word);
+
+        // Without a speaker no pause has her ask, and what she tries to say comes to the HUD.
+        let mut h = Harness::new();
+        answered(&mut h, RESET);
+        lose(&mut h);
+        refused(&mut h, yes);
+        assert_eq!(instead(&h), "Say yes or no with my name.");
+        assert_eq!(allowed(&h.say(&format!("Eileen, {word}"))), None);
+        lose(&mut h);
+        assert_eq!(h.hud_line(), Some(AGAIN));
+        answers(&mut h, word);
+    }
+}
+
+#[test]
+fn a_refused_click_says_so_when_no_voice_counts_either() {
+    for (word, yes) in [("yes", true), ("no", false)] {
+        let mut h = asked();
+        h.step(microphone(true));
+        refused(&mut h, yes);
+        let call = "No spoken answer counts either while another app uses the microphone.";
+        assert_eq!(instead(&h), call);
+        assert_eq!(allowed(&h.say(&format!("Eileen, {word}"))), None);
+        for (muted, says) in [(true, DEAF), (false, call)] {
+            h.step(Input::User(UserInput::SetMute(muted)));
+            assert_eq!(instead(&h), says, "muted: {muted}");
+        }
+        h.step(microphone(false));
+        assert_eq!(instead(&h), "Say yes or no.", "she still listens");
+        h.wait(30_000);
+        refused(&mut h, yes);
+        answers_later(&mut h, word);
+
+        // She asks again after the first answer beside a video, and then listens as before.
+        let mut h = asked();
+        h.step(plays(true));
+        refused(&mut h, yes);
+        let video = "No spoken answer counts either while something else plays, so pause it first.";
+        assert_eq!(instead(&h), video);
+        let effects = h.say(word);
+        assert_eq!(allowed(&effects), None);
+        h.hear(&effects);
+        assert_eq!(instead(&h), video);
+        h.step(plays(false));
+        answers(&mut h, word);
     }
 }
 
@@ -211,7 +349,7 @@ fn a_yes_that_something_newer_followed_does_not_bring_her_question_back() {
     }
 }
 
-const fn plays(playing: bool) -> Input {
+pub(super) const fn plays(playing: bool) -> Input {
     Input::Activity(ActivityEvent::OtherAudio { playing })
 }
 

@@ -319,8 +319,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   deep fan-out is refused before any worker starts. With anticipation enabled, the latest
   requested answer permits one extra lookup when the five-hour usage from the latest rate
   limit event is known and below the configured limit (50 percent by default); the core keeps
-  that usage in the snapshot. Its hint uses a HUD suggestion so a reply streaming on the
-  fallback line stays whole. The simulator exercises these cases in
+  that usage in the snapshot. Its hint has a field of its own in the HUD's state, so a reply
+  streaming on the fallback line stays whole. The simulator exercises these cases in
   `eileen-sim::it::jobs::deep_answer`, with `World::with_config` for opt-in. The answers cache
   and refinements from it belong to acceptance 12.
 - `amend/wp1-speech-reload` again (#188), from review of #146's merged text.
@@ -862,10 +862,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   For the same reason a reply's part for the screen is gone once a deep answer lands after its end,
   whatever that one is about. She counts as having told of a deep answer as she begins to, though the
   next question can cut her off. A lookup that she started herself, or that found nothing, is still
-  told of with a hint, which the HUD draws in quotes as something to say, and which the next deep
-  answer clears. While the device still has to report where she stopped, the check cannot
-  know whether "go on" will have anything to play, and takes it for a command that does something;
-  the core's own tests cover that.
+  told of with a hint, which the next deep answer clears. While the device still has to report where
+  she stopped, the check cannot know whether "go on" will have anything to play, and takes it for a
+  command that does something; the core's own tests cover that.
   Tests: `eileen-sim::invariants::tests::questions::*` (each rule kept, and broken by hand),
   `eileen-sim::world::tests::invariant_19_catches_a_question_that_nobody_ends`,
   `eileen-sim::parts::tests::an_empty_answer_ends_well_after_its_calls_with_no_words`,

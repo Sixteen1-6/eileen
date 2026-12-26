@@ -24,6 +24,7 @@ use super::{
 };
 
 mod answers;
+mod followed;
 
 pub(super) const MINUTE_US: i64 = 60_000_000;
 /// 3:45 pm.
@@ -123,7 +124,7 @@ fn routed(effects: &[Effect]) -> Vec<(TurnRoute, &str)> {
     routes
 }
 
-const fn click(id: ApprovalId, yes: bool, physical: bool) -> Input {
+pub(super) const fn click(id: ApprovalId, yes: bool, physical: bool) -> Input {
     let input = if yes { HudInput::Approve(id) } else { HudInput::Deny(id) };
     Input::User(UserInput::Hud { input, physical })
 }

@@ -199,6 +199,11 @@ impl Queue {
         self.question = waits;
     }
 
+    /// Whether she is about to ask it.
+    pub(crate) const fn is_to_ask(&self) -> bool {
+        self.question
+    }
+
     /// Takes that question, if it waits.
     pub(crate) const fn take_question(&mut self) -> bool {
         std::mem::replace(&mut self.question, false)

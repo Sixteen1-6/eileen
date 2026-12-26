@@ -577,14 +577,16 @@ impl Core {
     /// hear of a reply that was stopped. While nobody can hear Eileen it has nothing to add when
     /// the reply in flight has begun on the HUD, nor, while she may not speak, when the HUD has that
     /// part already, where a mute or a call puts it with the end of its reply after it. With no
-    /// speaker she tries, since one may be back unreported, and with none it comes back there.
+    /// speaker she tries, since one may be back unreported, and with none it comes back there. While
+    /// a question of hers is open she tries with that instead, or she would never come to it.
     fn has_rest_to_play(&self, during_call: bool) -> bool {
         let rest = self.turns.rest();
         let silent = during_call || !self.can_speak();
         let on_hud = if self.brain.reply_begun() {
             silent || self.no_speaker
         } else {
-            silent && rest.is_some_and(|rest| self.hud.line_has(rest))
+            (silent || self.no_speaker && self.credits.asks())
+                && rest.is_some_and(|rest| self.hud.line_has(rest))
         };
         !on_hud && (self.turns.waiting_for_stop() || rest.is_some())
     }

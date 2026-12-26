@@ -16,7 +16,7 @@ use eileen_contracts::ids::SessionId;
 use eileen_contracts::jobs::Route;
 #[cfg(target_os = "linux")]
 use eileen_core::LocalOffset;
-use eileen_core::{CoreConfig, LocalTime};
+use eileen_core::{CoreConfig, LocalTime, MuteKey};
 use eileen_harness::{BrainModel, BrainSetup, Doing};
 use eileen_runtime::cli::{OWNER_PIPE, Root, RunArgs};
 use eileen_runtime::dispatch::catalogue::core_tools;
@@ -244,6 +244,8 @@ fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
     .map(|component| component.name())
     .collect();
     assert_eq!(names, alone);
+    let hotkey = names.contains(&"shell").then_some(MuteKey::Hotkey);
+    assert_eq!(wired.config.mute_key, hotkey, "what ends a mute, which only a shell brings");
     let zone_reader =
         cfg!(any(windows, target_os = "linux", all(target_os = "macos", target_arch = "aarch64")));
     if !zone_reader {
