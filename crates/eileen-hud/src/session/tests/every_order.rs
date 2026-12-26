@@ -8,6 +8,7 @@ use super::{
 };
 use crate::draw::Rect;
 use crate::layout::{Standing, layout};
+use crate::pages::Pages;
 use crate::protocol::{encode_input, encode_state};
 use crate::session::{Click, MIN_SETTLE, UNMUTE_SETTLE, holds};
 use crate::text::FixedWidth;
@@ -109,7 +110,8 @@ impl World {
         let points = [HudInput::Approve(email()), HudInput::Mute, answer];
         let points = points.map(|input| find(&first, &input));
         let control = |state: &HudState, (x, y): (i32, i32)| -> (Rect, HudInput) {
-            let frame = layout(state, Standing::Latest, &DESKTOP, at(0), &FixedWidth);
+            let frame =
+                layout(state, Standing::Latest, &DESKTOP, at(0), &FixedWidth, Pages::default());
             let (rect, input) = frame.strip.hits().find(|(rect, _)| holds(rect, x, y)).unwrap();
             (*rect, input.clone())
         };
@@ -187,7 +189,7 @@ impl Walk<'_> {
             match step {
                 Step::Says { state, drawn } => {
                     let line = state.map_or(b"{".as_slice(), |state| &self.world.lines[state]);
-                    assert_eq!(session.state_line(line, at(0)).is_ok(), state.is_some());
+                    assert_eq!(session.state_line(line, up(0), at(0)).is_ok(), state.is_some());
                     let drawn = match drawn {
                         Drawn::NotYet => Drawn::NotYet,
                         Drawn::Failed if session.draw(|_| Err(())).is_err() => Drawn::Failed,
@@ -224,7 +226,7 @@ impl Walk<'_> {
         let expected =
             sends.map_or(Click::Held, |input| Click::Send(encode_input(&input, physical).unwrap()));
         let (x, y) = world.points[point];
-        let did = session.click(x, y, physical, up(ms));
+        let did = session.click(x, y, physical, up(ms), at(0));
         assert_eq!(did, expected, "a click on point {point} at {ms} ms after {history:?}");
         let tally = if counts { &mut self.seen.counted } else { &mut self.seen.held };
         tally[point] += 1;

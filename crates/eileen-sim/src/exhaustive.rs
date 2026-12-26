@@ -51,7 +51,7 @@ use crate::invariants::{
 /// The depth pull requests run (section 4.7).
 pub const PR_DEPTH: u8 = 6;
 /// The depth the nightly lane runs.
-pub const NIGHTLY_DEPTH: u8 = 8;
+pub const NIGHTLY_DEPTH: u8 = 12;
 /// The environment variable that sets the depth of `turn::exhaustive`; the nightly lane sets it
 /// to [`NIGHTLY_DEPTH`].
 pub const DEPTH_ENV: &str = "EILEEN_EXHAUSTIVE_DEPTH";

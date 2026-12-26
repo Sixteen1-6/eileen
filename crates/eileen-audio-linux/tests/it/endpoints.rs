@@ -32,7 +32,7 @@ mod defaults;
 
 /// The deadline of a registration whose fake holds its answer: it passes whatever its length,
 /// and a short one keeps the test short.
-const SHORT: Deadline = Deadline::after(Duration::from_millis(100));
+pub(super) const SHORT: Deadline = Deadline::after(Duration::from_millis(100));
 
 /// How long a test waits for a call that comes after the test's thread let go of it: twice the
 /// 5 s method timeout of each such call, and short of nextest's slow-timeout, so only a call that
@@ -57,7 +57,7 @@ impl Fakes {
 
     /// The next call the fake reports, waited for at most [`WAIT`] on the fakes' runtime, so a
     /// call that never comes fails its assertion, with its message, rather than hanging the test.
-    fn next(&self, calls: &mut mpsc::Receiver<Call>) -> Result<Option<Call>, Elapsed> {
+    pub(super) fn next(&self, calls: &mut mpsc::Receiver<Call>) -> Result<Option<Call>, Elapsed> {
         // The timer starts inside the runtime, which drives it.
         self.runtime.block_on(async { tokio::time::timeout(WAIT, calls.recv()).await })
     }
@@ -135,7 +135,7 @@ impl Drop for OtherThread {
 }
 
 /// Registers the thread of kernel id `id`, as whoever was told an id does.
-fn register(
+pub(super) fn register(
     endpoints: &LinuxAudioEndpoints,
     id: u64,
 ) -> Result<eileen_platform::ThreadTicket, PlatformError> {

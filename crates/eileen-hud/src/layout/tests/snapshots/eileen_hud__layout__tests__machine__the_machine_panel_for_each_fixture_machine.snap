@@ -3,9 +3,9 @@ source: crates/eileen-hud/src/layout/tests/machine.rs
 expression: "frames(cases.iter().map(|(h, f)| (h.clone(), f)))"
 ---
 # the owner's shape
-overlay 1104,948 320x0 opacity 90%
-strip 1104,16 320x926 opacity 90%
-  fill 1104,16 320x926 r10 #18181ce6
+overlay 1104,966 320x0 opacity 90%
+strip 1104,16 320x944 opacity 90%
+  fill 1104,16 320x944 r10 #18181ce6
   fill 1112,24 32x32 r16 #3a3a44ff
   icon 1118,30 20x20 Mic #f2f2f2ff
   hit 1112,24 32x32 "mute"
@@ -14,41 +14,41 @@ strip 1104,16 320x926 opacity 90%
   fill 1352,62 64x32 r6 #3a3a44ff
   text 1352,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
   hit 1352,62 64x32 "dismiss_panel"
-  text 1112,100 304x54 14px #f2f2f2ff lines 3 "This PC usually has 1.8 GB free, so Eileen keeps no spare brain and starts the deep session only when memory allows."
-  text 1112,160 304x16 12px bold #b4b4bcff lines 1 "The plan"
-  text 1112,182 304x18 14px bold #f2f2f2ff lines 1 "speech.asr: nemotron"
-  text 1112,200 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers it."
-  text 1112,222 304x18 14px bold #f2f2f2ff lines 1 "speech.tts_precision: fp32"
-  text 1112,240 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers fp32."
-  text 1112,262 304x18 14px bold #f2f2f2ff lines 1 "memory.pool_deep: 1"
-  text 1112,280 304x16 12px #b4b4bcff lines 1 "Automatic. Starts only when memory allows."
-  fill 1112,374 128x32 r6 #3a3a44ff
-  text 1112,374 128x32 12px bold centre #f2f2f2ff lines 1 "Back to automatic"
-  hit 1112,374 128x32 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}
-  text 1112,302 304x18 14px bold #ffb020ff lines 1 "routing.hot_spare: on"
-  text 1112,320 304x48 12px #b4b4bcff lines 3 "Your choice, over the budget. You kept a spare; it uses about 500 MB here, so jobs queue more often."
-  text 1112,412 304x18 14px bold #f2f2f2ff lines 1 "speech.threads: 4"
-  text 1112,430 304x16 12px #b4b4bcff lines 1 "Automatic. 4 threads measured fastest."
-  text 1112,452 304x18 14px bold #f2f2f2ff lines 1 "memory.max_workers: 6"
-  text 1112,470 304x16 12px #b4b4bcff lines 1 "Automatic. This PC runs six at once."
-  text 1112,492 304x18 14px bold #f2f2f2ff lines 1 "recording.max_mb: 2 GB"
-  text 1112,510 304x16 12px #b4b4bcff lines 1 "Automatic. The default."
-  text 1112,532 304x18 14px bold #f2f2f2ff lines 1 "idle_work: on"
-  text 1112,550 304x16 12px #b4b4bcff lines 1 "Automatic. Runs while idle."
-  text 1112,572 304x16 12px bold #b4b4bcff lines 1 "Optional features"
-  text 1112,594 304x18 14px bold #b4b4bcff lines 1 "speaker_check"
-  text 1112,612 304x32 12px #b4b4bcff lines 2 "Measuring only: 2.1% false accepts, over the 1% bar."
-  text 1112,650 304x16 12px bold #b4b4bcff lines 1 "Facts"
-  text 1112,672 304x16 12px #f2f2f2ff lines 1 "16 GB of memory, usually 1.8 GB free"
-  text 1112,694 304x32 12px #f2f2f2ff lines 2 "6 performance cores among 16, 22 logical processors"
-  text 1112,732 304x32 12px #f2f2f2ff lines 2 "Integrated graphics and an NPU; solid-state disk; on mains power"
-  text 1112,770 304x16 12px bold #b4b4bcff lines 1 "Audio"
-  text 1112,792 304x16 12px #f2f2f2ff lines 1 "Microphone (Realtek Audio), default"
-  text 1112,814 304x16 12px #f2f2f2ff lines 1 "Sam's headphones, default"
-  text 1112,836 304x16 12px bold #b4b4bcff lines 1 "Last measurements"
-  text 1112,858 304x32 12px #f2f2f2ff lines 2 "Recognizer nemotron, 4 threads: real-time factor 0.180, first 220 ms, tail 140 ms"
-  text 1112,896 304x16 12px #f2f2f2ff lines 1 "Voice activity: 1.2% of a core"
-  text 1112,918 304x16 12px #f2f2f2ff lines 1 "Disk read: 1850 MB/s"
+  text 1112,100 304x72 14px #f2f2f2ff lines 4 "This PC usually has 1.8 GB free, so Eileen keeps no spare brain and starts the deep session only when memory allows."
+  text 1112,178 304x16 12px bold #b4b4bcff lines 1 "The plan"
+  text 1112,200 304x18 14px bold #f2f2f2ff lines 1 "speech.asr: nemotron"
+  text 1112,218 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers it."
+  text 1112,240 304x18 14px bold #f2f2f2ff lines 1 "speech.tts_precision: fp32"
+  text 1112,258 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers fp32."
+  text 1112,280 304x18 14px bold #f2f2f2ff lines 1 "memory.pool_deep: 1"
+  text 1112,298 304x16 12px #b4b4bcff lines 1 "Automatic. Starts only when memory allows."
+  fill 1112,392 128x32 r6 #3a3a44ff
+  text 1112,392 128x32 12px bold centre #f2f2f2ff lines 1 "Back to automatic"
+  hit 1112,392 128x32 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}
+  text 1112,320 304x18 14px bold #ffb020ff lines 1 "routing.hot_spare: on"
+  text 1112,338 304x48 12px #b4b4bcff lines 3 "Your choice, over the budget. You kept a spare; it uses about 500 MB here, so jobs queue more often."
+  text 1112,430 304x18 14px bold #f2f2f2ff lines 1 "speech.threads: 4"
+  text 1112,448 304x16 12px #b4b4bcff lines 1 "Automatic. 4 threads measured fastest."
+  text 1112,470 304x18 14px bold #f2f2f2ff lines 1 "memory.max_workers: 6"
+  text 1112,488 304x16 12px #b4b4bcff lines 1 "Automatic. This PC runs six at once."
+  text 1112,510 304x18 14px bold #f2f2f2ff lines 1 "recording.max_mb: 2 GB"
+  text 1112,528 304x16 12px #b4b4bcff lines 1 "Automatic. The default."
+  text 1112,550 304x18 14px bold #f2f2f2ff lines 1 "idle_work: on"
+  text 1112,568 304x16 12px #b4b4bcff lines 1 "Automatic. Runs while idle."
+  text 1112,590 304x16 12px bold #b4b4bcff lines 1 "Optional features"
+  text 1112,612 304x18 14px bold #b4b4bcff lines 1 "speaker_check"
+  text 1112,630 304x32 12px #b4b4bcff lines 2 "Measuring only: 2.1% false accepts, over the 1% bar."
+  text 1112,668 304x16 12px bold #b4b4bcff lines 1 "Facts"
+  text 1112,690 304x16 12px #f2f2f2ff lines 1 "16 GB of memory, usually 1.8 GB free"
+  text 1112,712 304x32 12px #f2f2f2ff lines 2 "6 performance cores among 16, 22 logical processors"
+  text 1112,750 304x32 12px #f2f2f2ff lines 2 "Integrated graphics and an NPU; solid-state disk; on mains power"
+  text 1112,788 304x16 12px bold #b4b4bcff lines 1 "Audio"
+  text 1112,810 304x16 12px #f2f2f2ff lines 1 "Microphone (Realtek Audio), default"
+  text 1112,832 304x16 12px #f2f2f2ff lines 1 "Sam's headphones, default"
+  text 1112,854 304x16 12px bold #b4b4bcff lines 1 "Last measurements"
+  text 1112,876 304x32 12px #f2f2f2ff lines 2 "Recognizer nemotron, 4 threads: real-time factor 0.180, first 220 ms, tail 140 ms"
+  text 1112,914 304x16 12px #f2f2f2ff lines 1 "Voice activity: 1.2% of a core"
+  text 1112,936 304x16 12px #f2f2f2ff lines 1 "Disk read: 1850 MB/s"
 
 # a laptop
 overlay 1104,552 320x0 opacity 90%

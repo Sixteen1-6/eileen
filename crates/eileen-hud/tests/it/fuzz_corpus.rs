@@ -88,6 +88,9 @@ const ALL_KINDS: &[&str] = &[
     "start_anyway",
     "fix",
     "back",
+    "end_bypass",
+    "show_bypassed",
+    "pages",
     "drop_file",
 ];
 
@@ -115,6 +118,9 @@ fn kind(input: &HudInput) -> &'static str {
         HudInput::StartAnyway(_) => "start_anyway",
         HudInput::Fix { .. } => "fix",
         HudInput::Back { .. } => "back",
+        HudInput::EndBypass => "end_bypass",
+        HudInput::ShowBypassed => "show_bypassed",
+        HudInput::Pages { .. } => "pages",
         HudInput::DropFile { .. } => "drop_file",
     }
 }

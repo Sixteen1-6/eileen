@@ -205,3 +205,31 @@ strip 1584,16 320x172 opacity 90%
   fill 1592,122 3x36 r1 #3a3a44ff
   text 1601,122 295x36 14px #f2f2f2ff lines 2 "Should I keep the old config format as a fallback?"
   text 1592,164 304x16 12px #b4b4bcff lines 1 "Answer by voice."
+
+# bypassed
+overlay 1584,292 320x46 opacity 90%
+  fill 1584,292 320x46 r10 #18181ce6
+  fill 1592,298 18x18 r9 #3a3a44ff
+  text 1592,298 18x18 12px bold centre #f2f2f2ff lines 1 "1"
+  text 1616,298 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
+  text 1616,316 280x16 12px #3ddc84ff lines 1 "Claude, done"
+strip 1584,16 320x270 opacity 90%
+  fill 1584,16 320x270 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "What I let through"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  fill 1592,100 3x48 r1 #ff5c5cff
+  text 1601,100 295x16 12px #f2f2f2ff lines 1 "Open the sign-in page of the bank"
+  text 1601,116 295x32 12px #b4b4bcff lines 2 "I would have refused. Just now, by fix the build"
+  fill 1592,154 3x48 r1 #ffb020ff
+  text 1601,154 295x16 12px #f2f2f2ff lines 1 "Send the email to Sam: \"See you at 9\""
+  text 1601,170 295x32 12px #b4b4bcff lines 2 "I would have asked. 2 min ago, by fix the build"
+  fill 1592,208 3x48 r1 #4ea1ffff
+  text 1601,208 295x16 12px #f2f2f2ff lines 1 "Move 212 files from Downloads to Videos"
+  text 1601,224 295x32 12px #b4b4bcff lines 2 "I would have asked. 2 h ago, by fix the build"
+  text 1592,262 304x16 12px #b4b4bcff lines 1 "9 older calls are not listed."

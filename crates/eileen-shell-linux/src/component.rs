@@ -4,7 +4,7 @@
 //! `eileen-dbus-linux`'s [`Bridge`]; it binds the mute hotkey, shows the tray, and hands the
 //! core `SetMute(true)` for each press of the one and each choice of the other's mute item. With
 //! [`ShellConfig::follow_hud`] it claims `EffectFamily::Hud` too, the tray shows the mute, and a
-//! press while the tray shows it asks `ToggleMute` instead, which unmutes.
+//! press while the tray shows it asks to unmute that very mute instead (`MutePress`).
 //!
 //! - **A thread of its own.** A bridge call blocks its caller until the job answers or passes
 //!   its deadline, so no runtime worker makes one: the component starts the named thread
@@ -22,7 +22,7 @@
 //!   the bridge, with [`LinuxShell::with_inputs`], and keeps it for the run: it registers the
 //!   config's mute chord as [`MUTE_HOTKEY`], then shows the tray with one item, [`MUTE_ITEM`]
 //!   ("Mute microphone"), unmuted unless a snapshot said muted (below). Each call waits at most
-//!   the config's deadline, and its answer goes unlogged, so neither stops the other:
+//!   the config's deadline, and neither stops the other:
 //!   without the portal's `GlobalShortcuts`, as on Ubuntu 24.04's GNOME 46, the hotkey is
 //!   `Unavailable` and the tray works, and without a tray watcher, as on GNOME without its
 //!   `AppIndicator` extension, the tray is `Unavailable` and the hotkey only mutes, since nothing
@@ -40,29 +40,38 @@
 //!   out. Then only a change of the mute asks for the tray again, which the hotkey, only muting,
 //!   cannot bring to a core that is muted.
 //! - **The inputs.** The shell hands each to a sink on the bridge's thread, which never blocks: it
-//!   leaves one waiting and wakes the component's task. It is `SetMute(true)`, or `ToggleMute` for
+//!   leaves one waiting and wakes the component's task. It is `SetMute(true)`, or `MutePress` for
 //!   a press that may unmute (`host`'s doc, "Inputs"), and one that finds another waiting makes it
-//!   `SetMute(true)`, so no mute is lost to a toggle beside it. The task sends it to the core's
+//!   `SetMute(true)`, so no mute is lost to an unmute beside it. The task sends it to the core's
 //!   input queue (`ComponentCtx::inputs`). One the queue refuses (`Backpressure`) it offers again
 //!   every 20 ms, as the harness does a refused input, until the queue takes it or the run ends,
-//!   but as `SetMute(true)`: a toggle offered late could undo a mute that overtook it.
+//!   but as `SetMute(true)`: a doubt leaves the microphone off.
 //! - **The mute on the tray**, with [`ShellConfig::follow_hud`]. The task reads each snapshot's
-//!   `HudState::mic`, and ignores every other field: `MicState::Muted` makes the tray muted, its
-//!   muted icon with the tooltip "Microphone off" and the mute item alone, and any other state
-//!   the microphone on, as at start. It keeps the latest in a watch channel, so the latest wins,
-//!   and hands the thread a job only when it changed, so a new `Hearing` level draws nothing.
-//!   The thread reads the channel before each job and at start, and calls `set_tray` within the
-//!   config's deadline when it changed: a change that finds the queue full shows once the job
-//!   under way ends, and a core that starts muted, as `eileen run --muted`'s does, shows muted
-//!   from its first snapshot. The claim is opt-in because the driver refuses a family two
-//!   components claim, and no HUD runs on Linux yet: a root sets it only while nothing else it
-//!   starts claims `Hud` (WP10's record, point 34).
+//!   `HudState::mic`, and `HudState::mute` for the mute's number and the last press the core
+//!   answered, and ignores every other field: `MicState::Muted` makes the tray muted, its muted
+//!   icon with the tooltip "Microphone off" and the mute item alone, and any other state the
+//!   microphone on, as at start. It keeps the latest in a watch channel, so the latest wins, and
+//!   hands the thread a job only when it changed, so a new `Hearing` level draws nothing, while a
+//!   new mute in place of the one shown is drawn, for its number alone. The thread reads the
+//!   channel before each job and at start, and calls `set_tray_for` within the config's deadline
+//!   when it changed: a change that finds the queue full shows once the job under way ends, and a
+//!   core that starts muted, as `eileen run --muted`'s does, shows muted from its first snapshot.
+//!   The claim is opt-in because the driver refuses a family two components claim, and no HUD runs
+//!   on Linux yet: a root sets it only while nothing else it starts claims `Hud` (WP10's record,
+//!   point 34).
 //! - **Each toast** is one bridge call within the config's deadline: a [`Notifier`] made on the
 //!   bridge's thread from the session connection, as `LinuxShell`'s `toast` makes one, so the
 //!   server's capabilities are read for each toast. `Effect::Notify` asks for nothing back, and
 //!   no `Input` reports a toast, so one the server refuses, one that finds no server and one
-//!   past its deadline are dropped, and the thread goes on to the next. Nothing is logged: the
-//!   crate logs nothing yet, and a toast's text can be the user's.
+//!   past its deadline are dropped, and the thread goes on to the next.
+//! - **The log** (`mutes`' doc). One `shell.mutes` says which of the hotkey and the tray are there
+//!   once the desktop has answered for both, a WARN unless both are, and another when one of them
+//!   changes: a later try that worked, a watcher or a portal that came or went. A try that fails
+//!   as the last did is no change. The hotkey's answer is the desktop's to the bind, so while its
+//!   dialog waits for the user there is no line, for up to [`CONSENT_WAIT`](crate::CONSENT_WAIT),
+//!   and then one that says nobody answered it.
+//!   `shell.unserved` says that the shell did not start, or that a toast was not shown, the latter
+//!   again only after one was. The end of the run says nothing.
 //! - **The end.** At shutdown, or once the effect source closes, the component stops the toast
 //!   under way, which answers at once, and closes the queue, whose toasts are dropped; the
 //!   thread then ends and drops the shell, whose tray item and shortcuts leave the desktop, and
@@ -97,7 +106,7 @@
 //!   session, binds its own set and shows the desktop's dialog again.
 //! - Once the desktop has taken the hotkey, it is not registered again: the shell's holder binds
 //!   it again when the portal restarts or crashes, but a session the portal closes ends the
-//!   holder, and the mute hotkey is off until the next run (`LinuxShell`'s Traps). So it is when
+//!   holder, and the mute hotkey is off until the next run, as the log says. So it is when
 //!   the portal first answers after the last of the hotkey's tries, or goes soon after each bind
 //!   until the holder opens no more sessions.
 //! - Each later try of the hotkey or the tray holds the thread, and the toasts behind it, for up
@@ -111,27 +120,31 @@
 //! - Dropped as the bridge's last handle, the thread's handle joins the bridge's thread, which
 //!   happens on the shell's thread; with no thread (one that did not start), on the caller's.
 
+mod asked;
+mod mutes;
+
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_contracts::config::HotkeysConfig;
-use eileen_contracts::core_io::{Effect, EffectFamily, Input, Toast, UserInput};
-use eileen_contracts::hud::MicState;
-use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime};
-use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, EffectSource, InputSink};
+use eileen_contracts::core_io::{Effect, EffectFamily, Toast};
+use eileen_contracts::hud::{MicState, MuteMark};
+use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, EffectSource};
 use eileen_dbus_linux::{Bridge, Buses, DEFAULT_DEADLINE};
 use eileen_platform::{Deadline, PlatformError, ShellHost, TrayItem, TrayState};
 use eileen_stdx::clock::Clock;
-use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::{
     LinuxShell, LinuxShellSettings, MUTE_HOTKEY, MUTE_ITEM, Notifier, NotifierSettings,
     PORTAL_RETRY_AFTER, ShortcutNames, TraySettings,
 };
+use asked::{Asked, input_sink, send_asked};
+use mutes::News;
 
 /// How long the component's end waits for its thread to end, at most. The call under way
 /// answers at once, and a bridge whose last handle the thread drops waits up to a second for
@@ -145,8 +158,6 @@ const TOASTS: &[EffectFamily] = &[EffectFamily::Notify];
 const TOASTS_AND_HUD: &[EffectFamily] = &[EffectFamily::Notify, EffectFamily::Hud];
 /// The tray's tooltip while the microphone is muted.
 const MUTED_TOOLTIP: &str = "Microphone off";
-/// How long a mute the core's input queue refused waits before it is offered again.
-const RETRY: Duration = Duration::from_millis(20);
 /// The thread's name, within Linux's 15 bytes.
 const THREAD: &str = "eileen-shell";
 /// The component's name, as Windows' shell component has it.
@@ -251,26 +262,29 @@ impl Component for Shell {
 }
 
 /// Takes effects, handing each toast and each change of the mute to the thread, sends the core
-/// what the thread's shell asks of it, and has the thread try the hotkey again when no portal
-/// answered for it, and the tray when it has no item, until shutdown or the source's close.
+/// what the thread's shell asks of it, writes the log's lines, and has the thread try the hotkey
+/// again when no portal answered for it, and the tray when it has no item, until shutdown or the
+/// source's close.
 async fn run(
     config: ShellConfig,
     clock: Arc<dyn Clock>,
     ctx: ComponentCtx,
 ) -> Result<(), ComponentError> {
     let ComponentCtx { inputs, mut effects, shutdown, .. } = ctx;
-    let asked = Arc::new(Asked::default());
+    let (asked, news) = (Arc::new(Asked::default()), Arc::new(News::default()));
     let (missed, mut unbound) = mpsc::channel(1);
     let (tray_missed, mut no_item) = mpsc::channel(1);
     let (follow_hud, waits) = (config.follow_hud, config.hotkey_retry_after.clone());
     let tray_waits = config.tray_retry_after.clone();
-    let given = Given { clock, asked: Arc::clone(&asked), missed, tray_missed };
+    let (to_ask, to_log) = (Arc::clone(&asked), Arc::clone(&news));
+    let given = Given { clock, asked: to_ask, news: to_log, missed, tray_missed };
     let thread = ShellThread::start(config, given);
     tokio::select! {
         biased;
         () = shutdown.wait() => {}
         () = take_effects(&mut *effects, &thread, follow_hud) => {}
         never = send_asked(&*inputs, &asked) => never,
+        never = news.write() => never,
         () = retry_hotkey(&thread.queue, &waits, &mut unbound) => {}
         () = retry(&thread.queue, &tray_waits, &mut no_item, || Job::TrayAgain) => {}
     }
@@ -278,11 +292,21 @@ async fn run(
     Ok(())
 }
 
+/// What the latest snapshot said of the core's mute: the microphone on, as at start, until one
+/// says otherwise.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Mic {
+    muted: bool,
+    /// The number of that mute, and the last press the core has answered.
+    mark: MuteMark,
+}
+
 /// What the component hands its thread.
 enum Job {
     /// A toast to show.
     Toast(Toast),
-    /// The mute changed: the thread shows what [`ShellThread::mic`] holds by then.
+    /// The mute, its number or the last press answered changed: the thread shows what
+    /// [`ShellThread::mic`] holds by then.
     Tray,
     /// The mute hotkey's next try is due.
     Hotkey,
@@ -299,10 +323,10 @@ async fn take_effects(effects: &mut dyn EffectSource, thread: &ShellThread, foll
         } else if let Effect::Hud(state) = effect.body
             && follow_hud
         {
-            let muted = state.mic == MicState::Muted;
-            // The latest wins, and a snapshot that leaves the mute as it was, such as a new
-            // `Hearing` level, hands the thread nothing.
-            let changed = |shown: &mut bool| std::mem::replace(shown, muted) != muted;
+            let now = Mic { muted: state.mic == MicState::Muted, mark: state.mute };
+            // The latest wins, and a snapshot that leaves the mute, its number and the last press
+            // answered as they were, such as a new `Hearing` level, hands the thread nothing.
+            let changed = |shown: &mut Mic| std::mem::replace(shown, now) != now;
             if !thread.mic.send_if_modified(changed) {
                 continue;
             }
@@ -314,47 +338,6 @@ async fn take_effects(effects: &mut dyn EffectSource, thread: &ShellThread, foll
         // Full, or closed once the thread has ended: the job is dropped. A dropped `Tray` still
         // shows, since the thread reads the mute before each job it takes.
         let _ignored = thread.queue.try_send(job);
-    }
-}
-
-/// The input the shell last asked of the core, until the core's queue is offered it: a mute, or
-/// the toggle of a press that may unmute. One that finds another waiting makes it a mute, since
-/// a toggle is right only for the state its press was made in.
-#[derive(Default)]
-struct Asked {
-    waiting: Mutex<Option<UserInput>>,
-    come: Notify,
-}
-
-impl Asked {
-    /// Leaves `input` waiting, or a mute when one was already, and wakes the component's task.
-    fn ask(&self, input: UserInput) {
-        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
-        *waiting = Some(if waiting.is_none() { input } else { UserInput::SetMute(true) });
-        drop(waiting);
-        self.come.notify_one();
-    }
-
-    /// Takes what waits, if anything.
-    fn take(&self) -> Option<UserInput> {
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner).take()
-    }
-}
-
-/// Sends `inputs` what `asked` brings, for the driver to stamp. One the queue refuses waits
-/// [`RETRY`] and is offered again as a mute, whatever it was: a toggle offered late could meet a
-/// mute that overtook it. It never ends: once the thread has, nothing more is asked.
-async fn send_asked(inputs: &dyn InputSink, asked: &Asked) -> ! {
-    loop {
-        asked.come.notified().await;
-        while let Some(input) = asked.take() {
-            let (at, body) = (WallTime(0), Input::User(input));
-            let input = Envelope { seq: 0, at, mono: MonoTime(0), ctx: TraceCtx::default(), body };
-            if inputs.send(input).is_err() {
-                asked.ask(UserInput::SetMute(true));
-                tokio::time::sleep(RETRY).await;
-            }
-        }
     }
 }
 
@@ -393,6 +376,8 @@ struct Given {
     clock: Arc<dyn Clock>,
     /// Where the shell leaves what it asks of the core.
     asked: Arc<Asked>,
+    /// What the log is to say.
+    news: Arc<News>,
     /// Where the thread leaves each try of the hotkey that no portal answered.
     missed: mpsc::Sender<()>,
     /// Where the thread leaves each call of the tray that left no item on the bus.
@@ -403,9 +388,9 @@ struct Given {
 struct ShellThread {
     /// Where jobs go; closed once the thread has ended, or never started.
     queue: mpsc::Sender<Job>,
-    /// Whether the latest snapshot had the microphone muted: `false`, as at start, until one
+    /// The core's mute as the latest snapshot had it: the microphone on, as at start, until one
     /// says so, and always without [`ShellConfig::follow_hud`].
-    mic: watch::Sender<bool>,
+    mic: watch::Sender<Mic>,
     /// Dropped at the end, which stops the call under way.
     stop: watch::Sender<()>,
     /// Closed once the thread has ended.
@@ -417,13 +402,17 @@ impl ShellThread {
     /// its ends of the channels, as one that has ended does, so the component runs on idle.
     fn start(config: ShellConfig, given: Given) -> Self {
         let (queue, jobs) = mpsc::channel(QUEUE);
-        let (mic, shown) = watch::channel(false);
+        let (mic, shown) = watch::channel(Mic::default());
         let (stop, stopped) = watch::channel(());
         let (ending, ended) = oneshot::channel::<()>();
-        let _ignored = eileen_stdx::thread::spawn_named(THREAD, move || {
+        let news = Arc::clone(&given.news);
+        let started = eileen_stdx::thread::spawn_named(THREAD, move || {
             serve(config, given, jobs, shown, &stopped);
             drop(ending);
         });
+        if started.is_err() {
+            news.no_thread();
+        }
         Self { queue, mic, stop, ended }
     }
 
@@ -455,14 +444,13 @@ fn serve(
     config: ShellConfig,
     given: Given,
     mut jobs: mpsc::Receiver<Job>,
-    mut mic: watch::Receiver<bool>,
+    mut mic: watch::Receiver<Mic>,
     stop: &watch::Receiver<()>,
 ) {
     let ShellConfig { bridge, notifier, deadline, mute_chord, shortcut_names, tray, .. } = config;
-    let Given { clock, asked, missed, tray_missed } = given;
-    let Some(bridge) = bridge.or_else(|| Bridge::start().ok()) else {
-        return;
-    };
+    let Given { clock, asked, news, missed, tray_missed } = given;
+    // Only the start of the bridge's thread can fail here: no bus is asked before the call below.
+    let Ok(bridge) = bridge.map_or_else(Bridge::start, Ok) else { return news.no_thread() };
     let stopped = stop.clone();
     let connect = move |buses: Buses| {
         unless_ended(stopped, async move {
@@ -471,8 +459,8 @@ fn serve(
             Ok(())
         })
     };
-    if bridge.call(SESSION_BUS, deadline, connect).is_err() {
-        return;
+    if let Err(why) = bridge.call(SESSION_BUS, deadline, connect) {
+        return news.no_bus(why);
     }
     // The component never asks for the autostart entry, so the shell has no folder for it.
     let settings = LinuxShellSettings {
@@ -486,13 +474,19 @@ fn serve(
         portal_retry_after: PORTAL_RETRY_AFTER.to_vec(),
         tray,
     };
-    let shell =
-        LinuxShell::new(bridge.clone(), settings).with_clock(clock).with_inputs(input_sink(asked));
+    let shell = LinuxShell::new(bridge.clone(), settings)
+        .with_clock(clock)
+        .with_inputs(input_sink(asked))
+        .with_events(news.hears())
+        .with_tray_told(news.tray_told());
     let mut hotkey = mute_chord.map(|chord| Unbound { chord, missed });
-    if !ended(stop) {
-        register(&shell, &mut hotkey);
+    if hotkey.is_none() {
+        news.unbound();
     }
-    let mut on_bus = ended(stop) || redraw(&shell, &mut mic, &tray_missed);
+    if !ended(stop) {
+        register(&shell, &mut hotkey, &news);
+    }
+    let mut on_bus = ended(stop) || redraw(&shell, &mut mic, &tray_missed, &news);
     while let Some(job) = jobs.blocking_recv() {
         if ended(stop) {
             break;
@@ -501,13 +495,13 @@ fn serve(
         // Changed since the thread last read it; an error, once the component has ended, is no
         // change.
         if again || mic.has_changed().unwrap_or(false) {
-            on_bus = redraw(&shell, &mut mic, &tray_missed);
+            on_bus = redraw(&shell, &mut mic, &tray_missed, &news);
         }
         let toast = match job {
             Job::Toast(toast) => toast,
             Job::Tray | Job::TrayAgain => continue,
             Job::Hotkey => {
-                register(&shell, &mut hotkey);
+                register(&shell, &mut hotkey, &news);
                 continue;
             }
         };
@@ -520,20 +514,24 @@ fn serve(
             })
         };
         // Refused, unanswered or past its deadline, the toast is dropped.
-        let _ignored = bridge.call(TOAST, deadline, show);
+        news.toast(bridge.call(TOAST, deadline, show));
     }
 }
 
 /// Registers the mute hotkey, while it is `unbound`: a try that no portal answered is left in its
-/// `missed` for another later, and any other answer is the last, taken or refused, and is dropped.
-fn register(shell: &LinuxShell, unbound: &mut Option<Unbound>) {
+/// `missed` for another later, and any other answer is the last, taken or refused. `news` gets each
+/// error.
+fn register(shell: &LinuxShell, unbound: &mut Option<Unbound>, news: &News) {
     let Some(Unbound { chord, missed }) = unbound else { return };
-    match shell.register_hotkey(chord, MUTE_HOTKEY) {
-        Err(error) if worth_another_try(&error) => {
-            // Full or closed, no other try is to come.
-            let _ignored = missed.try_send(());
-        }
-        Ok(()) | Err(_) => *unbound = None,
+    let answer = shell.register_hotkey(chord, MUTE_HOTKEY);
+    if answer.as_ref().is_err_and(worth_another_try) {
+        // Full or closed, no other try is to come.
+        let _ignored = missed.try_send(());
+    } else {
+        *unbound = None;
+    }
+    if let Err(why) = answer {
+        news.hotkey_failed(why);
     }
 }
 
@@ -556,15 +554,24 @@ const fn worth_another_try(error: &PlatformError) -> bool {
 /// bus, to register by itself once a watcher comes; if not, it leaves a miss in `missed`. An
 /// `Unavailable` can mean either, so the tray's holder tells. Past the deadline a holder still
 /// starting may be about to end, so that is a miss: to ask one that did start again is harmless.
-fn redraw(shell: &LinuxShell, mic: &mut watch::Receiver<bool>, missed: &mpsc::Sender<()>) -> bool {
+/// `news` gets a miss's error.
+fn redraw(
+    shell: &LinuxShell,
+    mic: &mut watch::Receiver<Mic>,
+    missed: &mpsc::Sender<()>,
+    news: &News,
+) -> bool {
     // Read on its own, so the channel is not held through the call: the task's send would wait.
-    let muted = *mic.borrow_and_update();
-    let late =
-        matches!(shell.set_tray(tray_state(muted)), Err(PlatformError::DeadlineExceeded { .. }));
+    let Mic { muted, mark } = *mic.borrow_and_update();
+    let answer = shell.set_tray_for(tray_state(muted), mark);
+    let late = matches!(answer, Err(PlatformError::DeadlineExceeded { .. }));
     let on_bus = !late && shell.holds_tray();
     if !on_bus {
         // Full or closed, another try is to come already, or none is.
         let _ignored = missed.try_send(());
+        if let Err(why) = answer {
+            news.tray_failed(why);
+        }
     }
     on_bus
 }
@@ -575,16 +582,6 @@ fn tray_state(muted: bool) -> TrayState {
     let mute = TrayItem { id: MUTE_ITEM.to_owned(), label: MUTE_LABEL.to_owned(), checked: None };
     let tooltip = if muted { MUTED_TOOLTIP.to_owned() } else { String::new() };
     TrayState { muted, tooltip, menu: vec![mute] }
-}
-
-/// The shell's sink for its inputs, on the bridge's thread, so it never blocks: it leaves each in
-/// `asked`. `mute_input` makes no input but these two, and another would not be sent.
-fn input_sink(asked: Arc<Asked>) -> Arc<dyn Fn(UserInput) + Send + Sync> {
-    Arc::new(move |input| {
-        if matches!(input, UserInput::SetMute(true) | UserInput::ToggleMute) {
-            asked.ask(input);
-        }
-    })
 }
 
 /// Whether the component has ended: its end of `stop` is gone.
@@ -609,8 +606,8 @@ async fn unless_ended(
 mod tests {
     use std::task::{Context, Waker};
 
-    use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators, MuteMark};
-    use eileen_contracts::ports::Backpressure;
+    use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators};
+    use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime};
     use eileen_dbus_linux::{Names, owner_changes, testing::PrivateBus};
     use eileen_stdx::soft_assert::{self, Mode};
 
@@ -661,7 +658,7 @@ mod tests {
     /// assertions failed.
     fn take_muted(follow_hud: bool) -> (bool, bool, u64) {
         let (queue, mut jobs) = mpsc::channel(QUEUE);
-        let (mic, shown) = watch::channel(false);
+        let (mic, shown) = watch::channel(Mic::default());
         let (stop, _stopped) = watch::channel(());
         let (_ending, ended) = oneshot::channel();
         let thread = ShellThread { queue, mic, stop, ended };
@@ -673,7 +670,7 @@ mod tests {
         });
         assert!(taken.is_ready(), "the source closes after its one snapshot");
         let failed = soft_assert::failures().saturating_sub(before);
-        (*shown.borrow(), jobs.try_recv().is_ok(), failed)
+        (shown.borrow().muted, jobs.try_recv().is_ok(), failed)
     }
 
     /// Each miss is followed by its wait, then the next try; with no miss there is none, and after
@@ -733,63 +730,15 @@ mod tests {
         let mut items = owner_changes(&conn, Names::Namespace("org.kde")).await.unwrap();
         let bridge = Some(Bridge::on_private_bus(&bus).unwrap());
         let config = ShellConfig { bridge, mute_chord: None, ..ShellConfig::default() };
-        let ((_, jobs), (_mic, shown)) = (mpsc::channel(1), watch::channel(false));
+        let ((_, jobs), (_mic, shown)) = (mpsc::channel(1), watch::channel(Mic::default()));
         let (_stop, stopped) = watch::channel(());
         let ((missed, _unbound), (tray_missed, mut no_item)) = (mpsc::channel(1), mpsc::channel(1));
         let clock = Arc::new(*eileen_stdx::clock::system());
-        let given = Given { clock, asked: Arc::default(), missed, tray_missed };
+        let (asked, news) = (Arc::default(), Arc::default());
+        let given = Given { clock, asked, news, missed, tray_missed };
         tokio::task::block_in_place(|| serve(config, given, jobs, shown, &stopped));
         tokio::time::timeout(DEFAULT_DEADLINE.budget(), items.next()).await.expect("no item came");
         assert!(no_item.try_recv().is_err(), "a miss, though the item is on the bus");
-    }
-
-    #[test]
-    fn an_input_that_finds_another_waiting_makes_it_a_mute() {
-        let (toggle, mute) = (UserInput::ToggleMute, UserInput::SetMute(true));
-        for (asks, sent) in [
-            (vec![toggle.clone()], toggle.clone()),
-            (vec![mute.clone()], mute.clone()),
-            (vec![toggle.clone(), mute.clone()], mute.clone()),
-            (vec![mute.clone(), toggle.clone()], mute.clone()),
-            (vec![toggle.clone(), toggle], mute),
-        ] {
-            let asked = Asked::default();
-            for input in asks.clone() {
-                asked.ask(input);
-            }
-            assert_eq!(asked.take(), Some(sent), "{asks:?}, none taken between");
-            assert_eq!(asked.take(), None, "{asks:?} sent one input");
-        }
-    }
-
-    /// The core's queue, refusing the first input it is offered, and all it was offered.
-    #[derive(Default)]
-    struct Refusing(Mutex<Vec<Input>>);
-
-    impl InputSink for Refusing {
-        fn send(&self, input: Envelope<Input>) -> Result<(), Backpressure> {
-            let mut offered = self.0.lock().unwrap();
-            offered.push(input.body);
-            if offered.len() == 1 { Err(Backpressure { capacity: 1 }) } else { Ok(()) }
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_toggle_the_core_refuses_is_offered_again_as_a_mute() {
-        let (inputs, asked) = (Refusing::default(), Asked::default());
-        asked.ask(UserInput::ToggleMute);
-        tokio::select! {
-            biased;
-            never = send_asked(&inputs, &asked) => never,
-            () = tokio::time::sleep(RETRY * 5) => {}
-        }
-        let offered = inputs.0.into_inner().unwrap();
-        let user = |input| Input::User(input);
-        assert_eq!(
-            offered,
-            [user(UserInput::ToggleMute), user(UserInput::SetMute(true))],
-            "refused once, then a mute, which cannot meet a mute that overtook it"
-        );
     }
 
     #[test]

@@ -55,7 +55,8 @@
 - The tests of `it::shell_unmute`, `it::shell_inputs`, `it::core_mute` and `host::mute`, 24 in all,
   40 times on this machine, and 40 times more while 36 busy loops ran on its 12 logical cores, on
   2026-12-23: none failed, and no test took over 1.4 s.
-- Not yet verified: any of it on a GNOME 50 desktop, with its `AppIndicator` extension on or off.
+- Not yet verified: a GNOME 50 desktop with its `AppIndicator` extension off. With the tray's item
+  there, the hotkey unmuted ([real-speech-record.md](real-speech-record.md)).
 - A watcher with no host, as KDE's without a panel, has the item and shows it to no one, and a mute
   counts as shown there. Whether to ask the watcher for its host (`IsStatusNotifierHostRegistered`)
   is open.
@@ -66,6 +67,6 @@
   asks again on bounded waits, as for the hotkey, and says what is left once they have run out.
 - A watcher that restarts also makes the shell forget that its last press unmuted. Should it do so
   before the tray has drawn that unmute, which a toast on a slow server can hold back, and something
-  else mute the core meanwhile, a press over a second after the watcher returned unmutes. The tray
-  shows the core muted when that press is made, so section 2.9 allows it [inferred: read, and not
-  run].
+  else mute the core meanwhile, a press over a second after the watcher returned unmuted, as section
+  2.9 allows. Since `wp10/mute-press-linux` it mutes: the press names the mute the tray shows, which
+  is no longer the core's [inferred: read, and not run].

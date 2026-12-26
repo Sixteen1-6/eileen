@@ -228,6 +228,11 @@ prefixed_ulid!(
     AgentInputId,
     "input"
 );
+prefixed_ulid!(
+    /// One time that the user turned on the bypass mode (BUILD.md section 2.20).
+    BypassId,
+    "bypass"
+);
 
 /// Declares a string newtype validated on construction, with serde and a schema pattern.
 macro_rules! validated_string {
@@ -553,6 +558,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<RouteProposalId>();
     r.add::<AgentId>();
     r.add::<AgentInputId>();
+    r.add::<BypassId>();
     r.add::<MachineHash>();
     r.add::<InstallId>();
     r.add::<SkillId>();

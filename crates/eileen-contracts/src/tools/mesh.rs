@@ -13,7 +13,9 @@
 //! repeat. When the other computer did not answer a `mesh_start` or `mesh_tell` in time, the same
 //! call within five minutes picks up where the first was: nothing starts or is told twice. The
 //! error of the first says so. A caller that gave up a call which is still under way picks it up by
-//! the same call too. After its answer was given a call is over, also when nobody heard that.
+//! the same call too. After its answer was given a call is over, also when nobody heard that: made
+//! again it is a new one. So whoever gave a call up looks first: in `mesh_list` for a start, in
+//! `mesh_recap` for a message.
 
 use std::collections::BTreeMap;
 
@@ -238,8 +240,9 @@ pub struct MeshRecap {
     pub question: Option<MeshQuestion>,
     /// What it wrote last: its report, once its turn is over.
     pub said: Option<Untrusted<String>>,
-    /// Whether its last turn ended in an error, which `said` then tells.
-    pub failed: bool,
+    /// Whether its last turn ended in an error, which `said` then tells. `None` when that is not
+    /// known, because what it did last could not be read.
+    pub failed: Option<bool>,
     /// Why it is gone, once it is.
     pub ended: Option<AgentEnd>,
     /// The tools it used, the latest first.

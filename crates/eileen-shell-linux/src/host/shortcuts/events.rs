@@ -29,8 +29,7 @@ pub enum LinuxShellEvent {
     /// unmute alone (BUILD.md section 2.9). The shell itself makes that input of one of
     /// [`MUTE_HOTKEY`](crate::MUTE_HOTKEY), with every doubt left a mute
     /// ([`LinuxShell::with_inputs`](crate::LinuxShell::with_inputs)), so a root must not map one to
-    /// `ToggleMute` or an unmuting `SetMute`, and never to `Approve` or `Deny`, which stay voice
-    /// only.
+    /// an input that can unmute, and never to `Approve` or `Deny`, which stay voice only.
     Hotkey {
         /// The ID `register_hotkey` was given.
         id: u32,
@@ -50,7 +49,8 @@ pub enum LinuxShellEvent {
     /// the bus or a backend went again soon after a restart (`Unavailable`), or the portal left a
     /// new session's calls unanswered (`DeadlineExceeded`): the holder then binds the set again
     /// once a portal answers, within the limits that the shell module's doc gives ("Hotkeys and
-    /// the dictation key").
+    /// the dictation key"). Or the portal closed the session (`Io`): the shortcuts then stay off
+    /// until the next call.
     ///
     /// A changed set is bound in a new session once the one before has closed, so the shortcuts
     /// bound before are off while its dialog waits. Once the desktop refuses the changed set, the
@@ -63,11 +63,11 @@ pub enum LinuxShellEvent {
     ///
     /// Nothing says that a person chose it. Any program on the session bus may send the menu the
     /// same event, and the item cannot tell a device's click from it, so a choice cannot meet the
-    /// rule that the shell emits `Approve`, `Deny` and an unmuting `SetMute` or `ToggleMute` from
-    /// the tray only when the click came from a device (BUILD.md section 3.3, beside
-    /// `UserInput`). The shell itself maps a choice of [`MUTE_ITEM`](crate::MUTE_ITEM) to
-    /// `SetMute(true)` alone ([`LinuxShell::with_inputs`](crate::LinuxShell::with_inputs)), and a
-    /// root must never map one to them.
+    /// rule that the shell emits `Approve`, `Deny` and `MutePress` from the tray only when the
+    /// click came from a device (BUILD.md section 3.3, beside `UserInput`). The shell itself maps a
+    /// choice of [`MUTE_ITEM`](crate::MUTE_ITEM) to `SetMute(true)` alone
+    /// ([`LinuxShell::with_inputs`](crate::LinuxShell::with_inputs)), and a root must never map one
+    /// to `Approve`, `Deny` or any input that can unmute.
     TrayChoice(String),
 }
 

@@ -11,6 +11,9 @@
 //! - **No test waits for a length of time.** Each wait ends with what it waits for, or with
 //!   [`HANG`].
 
+mod e2e;
+mod pairing;
+
 use std::env::{consts::EXE_SUFFIX, current_exe, temp_dir, var, var_os};
 use std::fs;
 use std::num::NonZeroUsize;
@@ -20,6 +23,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use eileen_cli::mesh::MeshError;
 use eileen_cli::mesh::hub::HubError;
 use eileen_cli::mesh::starter::{Door, make};
 use eileen_cli::wiring::routes;
@@ -33,7 +37,7 @@ use eileen_harness::session::{MCP_FILE, SETTINGS_FILE};
 use eileen_mcp::catalogue::{Op, Tool, specs};
 use eileen_mesh::host::Host;
 use eileen_rt::{channel, task};
-use eileen_runtime::cli::{CliError, Root, RunArgs};
+use eileen_runtime::cli::{Root, RunArgs};
 use eileen_runtime::driver::Shutdown;
 use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_supervisor::ipc::{JobKey, Jobs};
@@ -155,7 +159,7 @@ fn door() -> Door {
     };
     let tools = specs(&ConnectorId::new("pc.mesh").unwrap(), vec![mesh_stop]).unwrap();
     let (calls, _) = channel::bounded("test.calls", NonZeroUsize::MIN);
-    Door { tools, calls }
+    Door { session_file: None, tools, calls }
 }
 
 /// A node in this process.
@@ -568,8 +572,8 @@ async fn no_two_nodes_have_one_pipe_whether_they_have_a_door_or_not() {
         make(&root, &RoutingConfig::default(), pipe(name), door, None)
     };
     for door in [Some(door()), None] {
-        let same = another(2, "test", door);
-        assert!(matches!(same, Err(CliError::AlreadyRuns)), "one for both");
+        let Err(same) = another(2, "test", door) else { panic!("one for both") };
+        assert_eq!(MeshError::from(same), MeshError::EileenRuns);
     }
     let (calls, mut taken) = channel::bounded("test.calls", NonZeroUsize::MIN);
     let _open = another(2, "other", Some(Door { calls, ..door() })).expect("another name");

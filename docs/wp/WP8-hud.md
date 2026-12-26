@@ -86,13 +86,13 @@ is still open. The platform-neutral parts that need no window are built ahead of
   snapshots and checked to stay on its window and the work area at each corner, in both themes,
   at scales from 75 to 300 percent and DPI from 100 to 250 percent, on work areas down to 200
   pixels wide, where the whole column scales down to fit.
-- Approvals and jobs: the strip holds every control, so it grows from the mic row with up to
-  three approvals (tier stripe, summary, Deny, Allow when the user sees all of the summary
+- Approvals and jobs: the strip holds every control, so it grows from the mic row with up to three
+  approvals (tier stripe, summary, Deny, Allow when the user has seen all of the summary
   (Decisions), the voice hint and the countdown to the default decline from the HUD's own clock,
-  which `layout` now takes) and a count of the rest,
-  then "Start anyway" for each queued job. The overlay stacks the jobs (ordinal, name, route,
-  status or paused, last line, progress, focus) after the indicators. Snapshots and the sweep
-  cover them; no two hit areas overlap.
+  which `layout` now takes) and a line that names what has no room, then "Start anyway" for each
+  queued job. The overlay stacks the jobs (ordinal, name, route, status or paused, last line,
+  progress, focus) after the indicators. Snapshots and the sweep cover them; no two hit areas
+  overlap.
 - Speech, the lease and the thumbnail: the strip adds the conversation ring around the mic,
   the lease countdown, or "You took over, I stopped" with Continue (`ContinueDesktopJobs`), what
   was heard (greyed when not addressed, with "Not for me? Click if it was" and a `RunHeardLine`
@@ -101,40 +101,37 @@ is still open. The platform-neutral parts that need no window are built ahead of
   The overlay adds who holds the input lock, what Eileen is saying in up to three lines, and up to
   three suggestions under "Try saying". The sweep's crowded state carries all of them.
 - The machine panel and chip (toward acceptance 11): panels sit on the strip after the other
-  controls, because each has Close (`DismissPanel`), as a title row and blocks read top to
-  bottom; on a short work area the blocks that fit stay and a line counts the rest. The machine
-  panel shows the summary, what the live re-check let go and why, every plan row with its value,
-  reason and whether it is automatic or the user's (an override over the budget in the warning
-  colour, and "Back to automatic", which sends `SetSetting` with `"auto"`), the optional
-  features, the facts, the audio endpoints and the last measurements. The chip is its own
-  overlay row after the indicators, in the chip's words, and the strip leaves room for it.
-  Snapshots cover views shaped like WP0's three fixture machines and a paused spare; tests
-  check that every control goes back to automatic or closes, and that endpoint names appear
-  only on the panel. The accessibility half of acceptance 11 waits for WP7's grammar.
+  controls, because each has Close (`DismissPanel`), as a title row and blocks read top to bottom,
+  in pages on a short work area (below). The machine panel shows the summary, what the live re-check
+  let go and why, every plan row with its value, reason and whether it is automatic or the user's
+  (an override over the budget in the warning colour, and "Back to automatic", which sends
+  `SetSetting` with `"auto"`), the optional features, the facts, the audio endpoints and the last
+  measurements. The chip is its own overlay row after the indicators, in the chip's words, and the
+  strip leaves room for it. Snapshots cover views shaped like WP0's three fixture machines and a
+  paused spare; tests check that every control goes back to automatic or closes, and that endpoint
+  names appear only on the panel. The accessibility half of acceptance 11 waits for WP7's grammar.
 - The text panels: the brain's `---hud---` part (headings, bullets, numbered items, fenced
-  lines and paragraphs, at most 64 blocks, then "The rest was cut."), what Eileen learned and
+  lines and paragraphs, at most 1,000 blocks, then "The rest was cut."), what Eileen learned and
   knows, a scenario share's preview with its redaction count, a job's changes, a settings
   proposal, an error with its fix, the about panel with each credit's licence and attribution,
   and a question from the user's own Claude session. Their only control is Close, apart from an
   error's Fix button (below); each says how to answer by voice where it asks something.
-  Acceptance 10 stays open: the about panel is cut like any panel on a short work area, so
-  listing every credit of `NOTICE` and `models.toml` needs a way to page through it, and the
-  test against `NOTICE` comes with the credits' generator.
+  Acceptance 10 stays open: the test against `NOTICE` and `models.toml` comes with the credits'
+  generator.
 - The pick panels: a confirm panel with its image and options, a contact sheet of up to nine
-  numbered images in rows of three, a drafted skill's review, a route proposal and the voice
-  picker. Options and images answer with `Answer` and their place, whose number each shows. A
-  question's answers show only with the whole question, every one of them and its image, which
-  shrinks to 96 pixels at 100 percent and no further; else the panel lists them beside their numbers
-  and says why they are answered by voice. A sheet's images are kept or cut together. A draft has
-  its line numbers in a column of their own, so no line can look like the next one. One held line
-  by line shows each held line in the warning colour with "Approve line <n>" under it; one held
-  whole has "Approve the draft" after its last line, so the button shows only when the whole draft
-  fits, never past 200 lines and never when one line needs more than 24 rows. A line that is too
-  long, has hidden characters or says nothing cannot be approved there, and the panel says so.
-  Untrusted text goes through `eileen_contracts::desktop::sanitize` first, so bidirectional
-  controls cannot change what the user reads. A route proposal shows the registry's fields, a
-  warning when the publisher is not the app's maker, and Claude's note apart, marked as not checked.
-  Images are a new draw item, `Item::Image`, by blob reference.
+  numbered images in rows of three, a drafted skill's review, a route proposal and the voice picker.
+  Options and images answer with `Answer` and their place, whose number each shows. A question's
+  answers show all on one page, after the whole question and its image, which shrinks to 96 pixels
+  at 100 percent before the panel needs pages. Where no page has room for all of them, or one does
+  not show whole, the panel lists them beside their numbers and says why they are answered by voice.
+  A draft has its line numbers in a column of their own, so no line can look like the next one. One
+  held line by line shows each held line in the warning colour with "Approve line <n>" under it; one
+  held whole has "Approve the draft" after its last line, so nobody gets to it but past every line,
+  and never past 1,000 lines. A line that has hidden characters or says nothing cannot be approved
+  there, and the panel says so. Untrusted text goes through `eileen_contracts::desktop::sanitize`
+  first, so bidirectional controls cannot change what the user reads. A route proposal shows the
+  registry's fields, a warning when the publisher is not the app's maker, and Claude's note apart,
+  marked as not checked. Images are a new draw item, `Item::Image`, by blob reference.
 - The first run's row: the choices on offer as buttons ("Take the tour", "Skip", "Show me
   something cool"), each sending `FirstRun` with the consent box as it shows; the box and its
   sentence from BUILD.md section 2.8 under "Show me something cool", where a click on either
@@ -176,19 +173,18 @@ is still open. The platform-neutral parts that need no window are built ahead of
   button that sends `HudInput::AcceptRoute` with the proposal's id. The panel says who vouches for
   the route and what Accept does (Decisions). The button comes after every field, and only when the
   user sees each of them whole and accepting can do what the panel says (Decisions), but before
-  Claude's note, so a short work area cuts the note first.
-  Each voice is a button that sends `Answer` with the picker's id and the voice's place; a short
-  work area shows the first voices that fit and counts the rest.
+  Claude's note, so the note never stands between the user and the decision. Each voice is a button
+  that sends `Answer` with the picker's id and the voice's place.
 - The common settings panel (the HUD half of acceptance 4): `HudPanel::CommonSettings` shows the
   HUD's size, its opacity, its corner and whether it shows what was heard, each as a set of choices
   read from `HudState.layout`. The value now is in the accent colour and takes no click; any other
   sends `SetSetting` with the key and that value through the normal settings flow, so "undo that"
-  takes it back, and the panel says so. The size comes first, so the panel is cut from the other
-  end, and on a strip without room even for that the HUD is drawn at another size on offer while
-  the panel is open (Decisions). The accessibility table names a phrase per key and value, and any
-  other key or value is a gap, so a new control fails its test until it has one. Still to come from
-  other packages: the core opening the panel, from the tray or a phrase, and turning `SetSetting`
-  into a proposal (WP1 and WP7).
+  takes it back, and the panel says so. The size comes first, so it is on the first page, and on a
+  strip without room even for that the HUD is drawn at a smaller size on offer while the panel is
+  open (Decisions). The accessibility table names a phrase per key and value, and any other key or
+  value is a gap, so a new control fails its test until it has one. Still to come from other
+  packages: the core opening the panel, from the tray or a phrase, and turning `SetSetting` into a
+  proposal (WP1 and WP7).
 - Back and "Save a test", the last of acceptance 1's layout: one row of the strip, after the open
   panel and before what was heard. Back is on its left half and sends `HudInput::Back` with the call
   of the `Show` it goes back from; "Save a test" is on its right half and sends `SaveScenario` with
@@ -197,6 +193,33 @@ is still open. The platform-neutral parts that need no window are built ahead of
   goes, and the row neither moves nor crowds out a control but the heard line
   (`back_and_save_neither_move_nor_crowd_out_a_control_but_the_heard_line`). Still to come from the
   core: offering the two, and doing what a click asks.
+- The bar of the bypass mode (BUILD.md section 2.20): the row right after the mic, with the time
+  left, what the mode is on for, how many calls it let through, and "Ask me again", which sends
+  `HudInput::EndBypass`. It shows while the core sends `Indicators.bypass`, and a state line without
+  that field shows none. Every screen keeps room for it beside the mic, whatever else is on the
+  strip (`every_screen_has_room_for_the_bar`). While the HUD hides, as for a film,
+  `eileen_hud::layout::while_hidden` lays out the bar by itself, and `Session::shows` tells whoever
+  holds the windows whether there is anything to show. The `hud_line` fuzz entry now also draws each
+  state as it is while the HUD hides, and checks that the bar is there when the mode is on, only
+  then, and that nothing else stays. Still to come from the core: holding the mode, counting those
+  calls, and ending the mode at a click. From other packages: the click that turns the mode on, the
+  phrase "ask me again", and the menu bar or tray icon.
+- The list of what the bypass mode let through (`HudPanel::Bypassed`), which a click on the bar's
+  count asks for (`HudInput::ShowBypassed`). It has every call that would have asked or been
+  refused, the newest first: what it did, which of the two Eileen would have done, how long ago and
+  whose it was, beside the stripe of its tier. While the mode is on, each thing that it is on for
+  comes first, with its own time. The list can stay or be opened once the mode has ended, and it
+  counts the older calls that the state line had no room for. Still to come from the core: the panel
+  itself, from the rows of the approvals table that the mode wrote, at a click or at "what did you
+  let through".
+- Pages (toward acceptances 9 and 10): a panel with no room for all of its blocks shows them in
+  pages, with "Back", "Page 2 of 5" and "Next" under them (`eileen_hud::pages`, Decisions), and so
+  does an approval whose summary takes more than 24 lines, or more than the strip has room for. So
+  an approval, a draft, a question or a route that is longer than the screen can be answered at a
+  click, and the about panel shows every credit it is given. At most 20,000 characters of a text are
+  read. The `hud_line` fuzz entry goes from page to page with "Next", up to six of them, and checks
+  that a control which agrees to something comes after everything that says what. "Next page" and
+  "previous page" turn them too, once the core passes them on (Surprises, Decisions).
 - The question the layout asks the engine that draws the text, how many lines a text takes
   (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
   The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
@@ -213,14 +236,13 @@ is still open. The platform-neutral parts that need no window are built ahead of
   settles how `eileen-hud` reaches the trait.
 
 - BUILD.md section 3.3.6 lists the inputs the core ignores unless physical: approvals, mute
-  changes, heard lines, draft and line approvals, "start it anyway" and first-run consent. It
-  leaves out `ContinueDesktopJobs`, which lifts the pause after the user took over, and `Answer`
-  and `Fix`, which agree to something as an approval does. (The amendment that pins the `hud`
-  module adds `AcceptRoute` to the list.) The HUD sends the `physical` flag with every input either
-  way; whether the core should require it for those three is for the owner. The other way round, a
-  click that asks for mute can only stop the microphone, so the core could take it without the
-  flag, as it takes the Linux tray's mute item. The HUD's mic button would then mute on Linux too,
-  where no click counts as physical.
+  changes, heard lines, draft and line approvals, accepted route proposals, "start it anyway" and
+  first-run consent. It leaves out `ContinueDesktopJobs`, which lifts the pause after the user took
+  over, and `Answer` and `Fix`, which agree to something as an approval does. The HUD sends the
+  `physical` flag with every input either way; whether the core should require it for those three
+  is for the owner. The other way round, a click that asks for mute can only stop the microphone,
+  so the core could take it without the flag, as it takes the Linux tray's mute item. The HUD's
+  mic button would then mute on Linux too, where no click counts as physical.
 
 - `HudInput` has no way to answer a settings proposal's `ProposalId` by click, so the panel
   says "Say yes to apply it.", and a Claude session's question has no option to click, so it
@@ -228,10 +250,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
 
 - `HudPanel::VoicePicker` carries a sample of each voice, but no `HudInput` plays one, so the
   picker shows names only. Playing a sample needs an input for it, or the core plays each one as
-  the picker opens, as section 2.8's "each with a one-line sample" may mean. A 1080p work area
-  holds about 23 voices, more than Phonon's default voice and the few saved profiles that section
-  lists; a longer list needs a way to page through it, like the about panel, before every voice is
-  in reach of a click.
+  the picker opens, as section 2.8's "each with a one-line sample" may mean.
 
 - The reveal's three answers (keep it, pick another voice, back to the default) have no `HudInput`,
   so the reveal is answered by voice.
@@ -279,22 +298,36 @@ is still open. The platform-neutral parts that need no window are built ahead of
   lines and have each click bring the number of the one it was made on, so the core can drop such a
   click.
 
-- A draft held whole that is taller than the work area, or has a line longer than 24 rows,
-  cannot be approved from its panel, because panels have no paging yet (the about panel has the
-  same gap, acceptance 10). Acceptance 9 needs draft review to work from its panel, so paging
-  comes before it.
+- The core cannot see whether the bypass mode's bar is on the screen. BUILD.md section 2.20 ends the
+  mode 10 s after the last thing that shows it has closed or ended, and for the HUD that is its
+  process. So the program that runs [`eileen_hud::session`] has to end when it cannot draw, instead
+  of going on without the bar. A state line that it cannot read is the other case: the last state's
+  bar stays, but a mode that began with that line shows nowhere. Mesh has the other computer answer
+  with what it shows (`eileen_contracts::mesh::ModeNow`), and the HUD could do the same once the
+  core holds the mode.
+
+- Nobody says "next page" to the HUD yet. It turns a page for each `Indicators.turned`, and tells
+  the core in `HudInput::Pages` which ways its pages turn. The phrases are for WP7's grammar. While
+  a page turns either way, the core has to pass them on with the time at which the user began to say
+  them, or say that this is the last page or the first.
+
+- Where no click counts as physical, as on Linux, "Next" does not turn the pages of an approval or
+  of a panel that a click could agree to, because the session does not know that nobody can click
+  there. The user reads on by voice, or whoever runs [`eileen_hud::session`] tells it that no click
+  agrees to anything there. Every other panel turns at any click.
 
 - Only a click goes through the HUD. "Yes, send" and the approve hotkey still answer an approval
-  whose summary the strip could not show whole, and BUILD.md section 2.12 leaves a command that
-  Eileen cannot parse to the HUD so that the user reads it there. The core builds each summary, so
-  the amendment that pins the `hud` module should give one a longest length: 200 ASCII characters
-  without a line break fit the strip's 24 lines at every scale, even in a font whose letters are
-  all as wide as it is high (`any_two_hundred_ascii_characters_can_be_allowed_at_every_scale`). A
-  longer command could be declined with that reason, so the worker writes it as a script or in
-  parts. The core could also take the unseen characters that nothing beside them needs out of a
-  call before it asks, so that the user can allow it. What passes here all the same is data spread
-  thinly through a text of emoji or of a script that needs such characters, or written in plain
-  spaces and tabs.
+  that the user has not read to its last page, and BUILD.md section 2.12 leaves a command that
+  Eileen cannot parse to the HUD so that the user reads it there. The core does not know which pages
+  were on the screen, so the HUD would have to say when the last one was. The core builds each
+  summary, so the amendment that pins the `hud` module should give one a longest length: 20,000
+  characters can be read in pages, and 200 ASCII characters without a line break show at once at
+  every scale, even in a font whose letters are all as wide as it is high
+  (`any_two_hundred_ascii_characters_can_be_allowed_at_every_scale`). A longer command could be
+  declined with that reason, so the worker writes it as a script or in parts. The core could also
+  take the unseen characters that nothing beside them needs out of a call before it asks, so that
+  the user can allow it. What passes here all the same is data spread thinly through a text of emoji
+  or of a script that needs such characters, or written in plain spaces and tabs.
 
 - BUILD.md section 6.10 asks for settings "including the engine per voice and the brain
   backends". The settings panel shows only what `HudState.layout` holds: which engines each voice
@@ -358,8 +391,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
     the screen readers of Windows, macOS and Linux. BUILD.md plans that for v0.2; the table's
     phrases are then the controls' names.
 - The mic button asks to mute (`HudInput::Mute`) or to end the mute it shows (`HudInput::Unmute`,
-  with that mute's number), and never flips the mic. BUILD.md section 3.3.6 gains the two in place
-  of `ToggleMute` with the amendment that pins the `hud` module.
+  with that mute's number), and never flips the mic.
   - **Read.** BUILD.md section 2.9's rule for the tray and the mute key, whose press names the mute
     it saw, and i3status-rust's sound block, which does it both ways: its
     [PulseAudio driver](https://github.com/greshake/i3status-rust/blob/63e07dc2d3e65999cd8899119dd2136957b739df/src/blocks/sound/pulseaudio.rs)
@@ -413,9 +445,8 @@ is still open. The platform-neutral parts that need no window are built ahead of
     double click would land on the app beneath it. `eileen-hud-win` should keep the strip's old
     bounds for the double-click time after a click.
 - Back shows only while the window Eileen brought forward is still in front, and names the `Show`
-  that it goes back from; "Save a test" names the request that it saves. BUILD.md section 3.3.6
-  gains `go_back`, `save_test`, `Back`'s call and `SaveScenario`'s turn with the amendment that
-  pins the `hud` module, which also sets the state's `v` to 3.
+  that it goes back from; "Save a test" names the request that it saves. The state's `v` goes to 3
+  when the core first offers either.
   - **Read.** Peekaboo's
     [ForegroundModifierClickExecutor.swift](https://github.com/steipete/Peekaboo/blob/c28217dbb4e7b259deee1d75f9e9dbf36a564a84/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ForegroundModifierClickExecutor.swift)
     (MIT), i3's
@@ -447,8 +478,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
   other (`a_click_on_an_opacity_moves_nothing_and_the_panel_says_when_it_will_show`). BUILD.md
   section 1's E14 gives the corner and "make it smaller" as examples of what to say; the phrases
   for a size in percent, the opacity and what Eileen hears are the accessibility table's own, for
-  WP7's grammar to take or the brain to understand. BUILD.md section 3.3.6 gains `CommonSettings`
-  with the amendment that pins the `hud` module.
+  WP7's grammar to take or the brain to understand.
   - **Read.** Codex's settings panel
     ([render.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/config_panel/render.rs),
     [toggle.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/config_panel/toggle.rs),
@@ -462,15 +492,14 @@ is still open. The platform-neutral parts that need no window are built ahead of
     Handy can only reset a setting, such as the microphone, to its default, and neither of Codex's
     files has a way to take a change back; here "undo that" brings back the value before, and so
     does a click. A size could take that click away: at 200 percent three open approvals can leave
-    the panel no room, and the sizes would be gone. So the strip keeps room for them as it does for
-    Close, and when there is none at the size that is set, the HUD is drawn at the next smaller one
-    on offer that has it, or else a larger one, and says so ("Size: 200 percent, once there is
+    the panel no room, and the sizes would be gone. So a page of the panel comes before the other
+    questions (below), and when there is no room for one at the size that is set, the HUD is drawn
+    at the next smaller one on offer that has it, and says so ("Size: 200 percent, once there is
     room"). On seven common screens the sizes then show at every size, whatever waits beside them,
     and on a lower one either every size on offer shows them or none can
     (`every_size_on_offer_shows_the_sizes_or_none_can`).
 - A question's options, a contact sheet's images and the voices are numbered, so nobody has to
-  count to say "the second one". What the user picks is a place in a list with an id. BUILD.md
-  section 3.3.6 gains the picker's id with the amendment that pins the `hud` module.
+  count to say "the second one". What the user picks is a place in a list with an id.
   - **Read.** Talon's community commands
     ([microphone_selection.py](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/plugin/microphone_selection/microphone_selection.py),
     [homophones.py](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/core/homophones/homophones.py),
@@ -490,8 +519,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
   (BUILD.md section 2.5): a server is added, and links to an app are allowed, after one more
   approval, while a link to an app's scripting interface is stored at once, so there the click is
   the approval. The panel gains the proposal's `kind` for it, and `HudInput::AcceptRoute` is one of
-  the inputs that count only from the user's own hand. BUILD.md section 3.3.6 gains both with the
-  same amendment.
+  the inputs that count only from the user's own hand.
   - **Read.** Goose's
     [ExtensionInstallModal.tsx](https://github.com/block/goose/blob/250d77def390b48065d22aa8841e1404361b69d8/ui/desktop/src/components/ExtensionInstallModal.tsx)
     (Apache-2.0), VS Code's
@@ -513,8 +541,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
     a package has none, because Eileen would refuse it after the click, and neither does a link such
     as `https://maker.example@evil.example`, which opens `evil.example`
     (`a_link_that_reads_as_another_site_cannot_be_accepted`).
-- Each error has an id, which its Fix button sends back. BUILD.md section 3.3.6 gains it with the
-  amendment that pins the `hud` module.
+- Each error has an id, which its Fix button sends back.
   - **Read.** Handy's
     [notices.rs](https://github.com/cjpais/handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src-tauri/src/notices.rs)
     and
@@ -537,12 +564,12 @@ is still open. The platform-neutral parts that need no window are built ahead of
     time the strip still says "Muted", so until the strip knows, a click on the mic mutes. A click
     that does not name all it acts on, such as an answer to a panel, waits for a state the HUD can
     read (`while_out_of_date_only_a_click_that_names_all_it_acts_on_counts`).
-- A click agrees only to what the user sees all of. "Allow", an answer to a question, a voice to
+- A click agrees only to what the user has seen all of. "Allow", an answer to a question, a voice to
   pick, a route's Accept, an error's Fix button, "Approve line", "Approve the draft", the consent
   box and the click that runs a greyed line are there only when every text that says what they do
-  shows whole, with the picture that a question asks about, without hidden characters and not too
-  faint to read. Where one is missing, the strip says why, and the user can still deny or answer by
-  voice.
+  shows whole, or did on the pages before, with the picture that a question asks about, without
+  hidden characters and not too faint to read. Where one is missing, the strip says why, and the
+  user can still deny or answer by voice.
   - **Read.** Codex's
     [list_selection_view.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/list_selection_view.rs),
     Gemini CLI's
@@ -566,8 +593,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
   - **Better here.** To run a command, Codex and Gemini CLI say how many lines they hide and take a
     yes all the same, and Trezor signs a message nobody read to its end after a longer press. Here
     every click that agrees to someone's words keeps the rule. A thousand line breaks or three
-    thousand spaces before the last word hide nothing: the button goes, and the row says why ("Too
-    long to show"). The place of a missing "Allow" stays empty, so a click meant for it never denies
+    thousand spaces before the last word hide nothing: the button comes after the page that has the
+    word, and until then the row says why ("Read on to allow", or "Too long to show" where nobody
+    can). The place of a missing "Allow" stays empty, so a click meant for it never denies
     (`a_click_meant_for_allow_never_denies`). Gemini CLI takes zero-width and direction characters
     out of a tool's arguments and says nothing of it. Here a text that has something nobody sees
     loses its button and says so ("Hidden characters"): a package whose name has a zero-width joiner
@@ -580,34 +608,82 @@ is still open. The platform-neutral parts that need no window are built ahead of
     is the answer, and "Start anyway" and "Continue" can be clicked beside a cut name, because the
     user asked for that job. The other way round, a text with the flag of England, Scotland or Wales
     cannot be agreed to: those flags are written in the tag characters that can hide a message.
-  - **Later.** With pages (Surprises) a long text can be read to its end and then answered. Gemini
-    CLI also warns of a link whose host has letters from outside ASCII, which can look like another
-    host; the core could say so in a summary.
-- Long questions share the strip's room so that nothing which waits for the user is left out without
-  a word. The first that can show whole takes the room it needs. Until it is answered the others
-  show whole or start, with Deny, where room is left, or are counted ("2 more approvals waiting"),
-  and Continue and an open panel's Close keep their places
-  (`long_questions_leave_nothing_out_without_a_word`, on six common screens).
+  - **Later.** Gemini CLI also warns of a link whose host has letters from outside ASCII, which can
+    look like another host; the core could say so in a summary.
+- The strip gives its room to what waits for the user in one order, so that nothing of it is left
+  out without a word and a question that takes a while to read holds nothing else up. First comes
+  one question that can be read to its end and allowed, if only from page to page, then a line that
+  names what has no room ("2 more approvals waiting", "No room for 1 approval and a panel"), then
+  four lines of the question. Next comes what else can be answered beside it: Continue, the open
+  panel with its title and Close, a page of it with all of a question's answers, and every other
+  question of up to four lines, and after these the first run's row. What is left makes reading
+  easier: pages of eight lines, the first question whole, the starts of the long ones after it,
+  which wait for their turn, those whole, and pages of up to 24 lines
+  (`the_room_goes_to_what_waits_in_one_order`). So wherever a question's start fits, it can be read
+  to its end and allowed
+  (`a_question_shows_whole_wherever_it_fits_and_can_be_allowed_wherever_its_start_does`), and at
+  every size of the HUD on six common screens, all that waits shows or is named
+  (`what_waits_shows_or_is_named_at_every_size_of_the_hud`). "Start anyway" takes only what is left
+  and is not named: a queued job waits for memory, not for the user, and starts by itself once there
+  is enough.
   - **Read.** Codex's
     [approval_overlay.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/approval_overlay.rs)
     and Gemini CLI's
     [ToolConfirmationQueue.tsx](https://github.com/google-gemini/gemini-cli/blob/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/cli/src/ui/components/ToolConfirmationQueue.tsx)
+    (both Apache-2.0), and how VS Code stacks its notifications,
+    [notificationsToasts.ts](https://github.com/microsoft/vscode/blob/1.106.0/src/vs/workbench/browser/parts/notifications/notificationsToasts.ts)
+    (MIT). Ideas only; no code was copied.
+  - **The same.** Gemini CLI gives one question the room, four lines of it at least, and says how
+    many wait ("1 of 3"), so a long one can be read to its end. VS Code shows three notifications at
+    most, and lets the first alone take the whole height.
+  - **Better here.** Codex and Gemini CLI show one question at a time, Codex the newest of its queue
+    first and without a word about the rest. Here jobs ask side by side, and a question waits up to
+    30 minutes, so the others can be allowed or denied beside a long one while there is room
+    (`one_question_at_a_time_shows_in_pages_and_a_short_one_beside_it_can_be_denied_and_allowed`,
+    `a_question_in_pages_leaves_the_next_the_room_to_show_whole`). VS Code takes a notification that
+    has no room off the stack, and the ones that stay say nothing of it. Sharing the room evenly
+    would be worse than any of these: three questions of 24 lines on a laptop's screen would all be
+    cut, and nobody could allow any of them
+    (`one_question_shows_whole_before_the_next_takes_more_than_its_start`). Only one is in pages at
+    a time, because two would each have half the room and twice the pages.
+  - The panel comes before the other questions, because these can take the first one's place once
+    that is answered, and because a reply on it can be what the user asked about the question
+    (`a_reply_shows_beside_any_question`, `a_question_takes_no_answer_off_the_open_panel`). A short
+    question comes before longer pages, because it takes a moment to answer, and then the rest has
+    its room.
+  - Up to three questions show. Where nobody can allow any of the first three, because of what they
+    hide, the first one that can be allowed has the place of the third
+    (`one_that_can_be_allowed_has_a_place_before_the_last_that_nobody_can`).
+- A panel that can grow while it is open has the room for a page from its first line on: a reply,
+  which the brain is still writing, and the list of what the bypass mode let through. So what waits
+  beside it changes once, when the panel opens, and then no button moves and no "Allow" goes away as
+  more lines come (`a_panel_that_grows_moves_no_button_beside_it`).
+  - **Read.** Codex's
+    [rendering.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/chatwidget/rendering.rs)
+    and
+    [renderable.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/render/renderable.rs),
+    and Gemini CLI's
+    [MainContent.tsx](https://github.com/google-gemini/gemini-cli/blob/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/cli/src/ui/components/MainContent.tsx)
     (both Apache-2.0). Ideas only; no code was copied.
-  - **The same.** Gemini CLI gives one question all the room there is and says how many wait
-    ("1 of 3"), so a long one can be read to its end.
-  - **Better here.** Both show one question at a time, Codex the newest of its queue first and
-    without a word about the rest. Here jobs ask side by side, and a question waits up to 30
-    minutes, so one that takes a while to read does not hold the others back: they can be allowed or
-    denied beside it while there is room. Sharing the room evenly would be worse than either: three
-    questions of 24 lines on a laptop's screen would all be cut, and nobody could allow any of them
-    (`one_question_shows_whole_before_the_next_takes_more_than_its_start`).
-- The first run's row comes right after the mic, before approvals: it is the first thing the
-  user answers. It keeps its height when the box is ticked or emptied: in the bottom corners a row
-  that shrank with the tick would move "Show me something cool" down to where the box was, and a
-  second click on the box would start the recording (`ticking_or_emptying_the_box_moves_nothing`).
+  - **The same.** What a question gets does not depend on how long the reply beside it is. Codex
+    gives the question all the lines it wants and the reply what is left. Gemini CLI keeps 40
+    percent of the height for what is still being written as soon as there is any of it, so the
+    question changes once.
+  - **Better here.** Beside a long question Codex can have no line left for the reply, and Gemini
+    CLI takes the 40 percent even for a reply of one word and lets the user agree to a question
+    whose other lines it hides. Here the panel keeps its title, Close and a page, which is less than
+    that on common laptops, and a question that this cuts can still be read to its end before it can
+    be allowed.
+- The first run's row stands right after the mic, but takes only the room that all else that waits
+  leaves, and where that is too little the line names it ("No room for the intro"). A question
+  declines itself when its time is up and the first run waits for as long as it takes, so the row
+  loses nothing, and it is back once the question is answered or the panel closed
+  (`the_first_run_takes_only_what_the_rest_leaves_and_is_named_where_that_is_too_little`). It keeps
+  its height when the box is ticked or emptied: in the bottom corners a row that shrank with the
+  tick would move "Show me something cool" down to where the box was, and a second click on the box
+  would start the recording (`ticking_or_emptying_the_box_moves_nothing`).
 - The first run's consent box: the core holds the one tick, and a click on the box is an input of
-  its own, `HudInput::ConsentOwnVoice`, which BUILD.md section 3.3.6 gains with the amendment
-  that pins the `hud` module.
+  its own, `HudInput::ConsentOwnVoice`.
   - **Read.** Codex's
     [cloud_feedback_consent.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/cloud_feedback_consent.rs)
     and
@@ -665,11 +741,155 @@ is still open. The platform-neutral parts that need no window are built ahead of
   change as they stream, then the thumbnail. Streaming words therefore never move a button under
   the pointer, and controls keep the room when it is short. "Save a test" can come and go with
   every request, so its row is the last of the controls but for the greyed line that a click runs.
+- The bypass mode's bar is the last thing to leave the screen: it comes right after the mic, no
+  other row takes its room, and it stays by itself while the rest of the HUD hides.
+  - **Read.** Chromium's bar while a tab or the screen is shared,
+    [screen_capture_notification_ui_views.cc](https://github.com/chromium/chromium/blob/140.0.7339.80/chrome/browser/ui/views/screen_capture_notification_ui_views.cc)
+    (BSD-3-Clause), Android's chip while the screen is recorded,
+    [ScreenRecordChipViewModel.kt](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-16.0.0_r2/packages/SystemUI/src/com/android/systemui/statusbar/chips/screenrecord/ui/viewmodel/ScreenRecordChipViewModel.kt)
+    (Apache-2.0), and how three coding agents show that they no longer ask: Gemini CLI's
+    [ApprovalModeIndicator.tsx](https://github.com/google-gemini/gemini-cli/blob/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/cli/src/ui/components/ApprovalModeIndicator.tsx),
+    Cline's
+    [AutoApproveBar.tsx](https://github.com/cline/cline/blob/v3.45.0/webview-ui/src/components/chat/auto-approve-menu/AutoApproveBar.tsx)
+    and Roo Code's
+    [AutoApproveDropdown.tsx](https://github.com/RooCodeInc/Roo-Code/blob/v3.40.0/webview-ui/src/components/chat/AutoApproveDropdown.tsx)
+    (all Apache-2.0). Ideas only; no code was copied.
+  - **The same.** From Chromium, a bar of its own for as long as it lasts, with the button that ends
+    it. From Android, the time on it, in a colour of its own.
+  - **Better here.** Chromium's bar has a "Hide" link, and the sharing goes on without it. Here only
+    the end of the mode takes the bar away: it keeps its room on a screen with no room for anything
+    else, and it is never fainter than 85 percent. Ending Android's recording takes two taps, one on
+    the chip and one in a dialog. Here one click is enough, whoever makes it, and it works at once,
+    also while the display is out of date or a drawing failed, because all it can do is make Eileen
+    ask again (`a_click_ends_the_mode_at_once_whoever_made_it`). The three agents say in their own
+    window that they do not ask ("YOLO" in Gemini CLI and Cline, which sends the user to its settings
+    to turn it off), without an end in time or a word on what went through. Here the bar says until
+    when, and how many calls the mode let through.
+  - The time is rounded up, and it is that of whatever lasts longest, which is also named first, so
+    nobody takes the mode for over while something is still allowed. Several names start with their
+    number ("For 3: "), because a line that is cut would not say how many are missing. While the
+    display is out of date the bar stays and says "Everything may be allowed".
+  - While the HUD hides, the bar leaves out what the mode is on for. It hides for an audience, among
+    others, and the name of a task is not for them.
+- The list of what the bypass mode let through says for each call what Eileen would have done
+  without the mode: ask, or refuse.
+  - **Read.** Santa's monitor mode, in its
+    [README.md](https://github.com/northpolesec/santa/blob/2026.8/README.md) and
+    [SNTCommonEnums.h](https://github.com/northpolesec/santa/blob/2026.8/Source/common/SNTCommonEnums.h),
+    which lets a Mac run programs that its lockdown mode would stop and keeps a record of them, and
+    Codex's list of what its reviewer denied,
+    [auto_review_denials.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/auto_review_denials.rs)
+    (both Apache-2.0). Ideas only; no code was copied.
+  - **The same.** From Santa, a mode that lets everything through still notes what the strict one
+    would have stopped, and marks it as that. From Codex, the newest call first, each as the one
+    sentence that the question would have had.
+  - **Better here.** Santa's record is a database for whoever looks after the computer's rules. Here
+    the bar counts the calls while the mode is on, and a click on the count shows them to the user
+    who turned it on. Codex keeps the last ten and drops the others without a word, and here the
+    list says how many older ones are missing. Each call has its age and its owner, because the user
+    comes back to it later, with several tasks behind them.
+  - Eileen's own words come before the name of whoever made the call ("I would have refused. 2 min
+    ago, by fix the build"). The name is someone else's, so a long one or one that reads like a
+    sentence could otherwise hide or answer what she says
+    (`no_name_keeps_the_user_from_reading_what_would_have_become_of_a_call`).
+  - The bar's count is a button only while the display is up to date and the rest of the HUD shows:
+    out of date there is no count to click on, and an audience is not to see the list.
 - An open panel takes the room it needs on the strip before the row of Back and "Save a test", the
   heard words and the thumbnail, which show only in what it leaves: the panel is what the user
   asked to see, or a question to answer, and placing it after them would let them move its
-  buttons. A panel cut short counts the rows left out (headings are not rows) and keeps its title
-  and Close while they and that line fit.
+  buttons.
+- A panel with no room for all of its blocks shows them in pages, and so does an approval with no
+  room for all of its summary. What a click on a later page agrees to has been on the screen,
+  because the user got there only through every page before it.
+  - **Read.** Two devices whose small screen is the last check before a payment, Trezor's
+    [paragraphs.rs](https://github.com/trezor/trezor-firmware/blob/core/v2.9.3/core/embed/rust/src/ui/component/text/paragraphs.rs)
+    (GPL-3.0) and Ledger's
+    [nbgl_use_case.c](https://github.com/LedgerHQ/ledger-secure-sdk/blob/v24.0.0/lib_nbgl/src/nbgl_use_case.c)
+    (Apache-2.0), KOReader's
+    [readerrolling.lua](https://github.com/koreader/koreader/blob/v2025.04/frontend/apps/reader/modules/readerrolling.lua)
+    (AGPL-3.0), and Codex's
+    [approval_overlay.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/approval_overlay.rs)
+    and
+    [pager_overlay.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/pager_overlay.rs)
+    (Apache-2.0). Ideas only; no code was copied.
+  - **The same.** From Trezor, the pages are cut from the top of the text, one after another, and
+    the place is a paragraph and a spot in it, not the number of a page. From KOReader, only turning
+    a page changes that place: when the room changes, the page is the one that has it. From Ledger,
+    what the user agrees with comes after the last page.
+  - **Better here.** A value too long for Ledger's page shows its start and a "More" button that
+    nobody has to press, and Codex opens the whole of a long command at a key, but takes the yes
+    without it. Here there is no way to the button but through the pages. "Next" waits until its
+    page has shown for half a second, or the double-click time when that is longer, and where a
+    click can agree to what the pages say, only one that a device made turns to the next. A test
+    plays every order of four turns, clicks on "Approve the draft", changes of the room and the
+    size, and another question that comes or goes, each drawn, not drawn yet or failed to draw, and
+    finds none where a draft is approved before each of its lines was on the screen for that long
+    (`every_order_of_turns_and_changes_approves_a_draft_only_once_all_of_it_was_there_to_read`). A
+    second one finds the same of an approval
+    (`every_order_of_turns_and_changes_allows_a_question_only_once_all_of_it_was_there_to_read`).
+  - The pages of an approval are of up to 24 lines each, with Deny on every one and Allow on the
+    last (`the_pages_of_a_question_say_all_of_it_once_and_in_order_and_the_last_one_allows_it`). Its
+    place is kept by its id: it stays while another question comes first, and starts over when the
+    question asks anything else or was closed
+    (`a_question_keeps_its_page_while_another_comes_first_and_starts_over_when_it_is_asked_again`).
+  - What belongs together is on one page: a heading and what it is about, a list's row, a question
+    and its answers. Only what no page has room for is cut: a row goes on on the next under its head
+    again, with its button at its end, and a question has its answers after its last line
+    (`what_belongs_together_is_on_one_page`). A question's picture is made lower first, down to 96
+    pixels, so most questions need no pages.
+  - Every page is as high as the tallest, so "Back", "Next", Deny and Close stay where they are
+    (`nothing_moves_when_a_page_turns`, `nothing_moves_when_the_page_of_a_question_turns`), and the
+    place of "Next" on the last page stays empty, so no double click lands on another button. A
+    reply that streams in changes only the page that was the last
+    (`a_reply_that_streams_in_changes_only_its_last_page`).
+  - Which page shows is the HUD's own, and turning one sends nothing: only the engine that draws the
+    text knows where a line ends. The pages start over when another panel opens, another scenario's
+    preview included, and for an approval or a panel that a click can agree to also when it says
+    anything else, or when any of its lines ends elsewhere than when it was read: at another size,
+    in another font, or once the engine can lay out a text that it could not lay out for a moment.
+    For that, each layout adds up all that the engine was asked and answered about the text, and a
+    place counts only where the sum is the same
+    (`a_panel_that_asks_starts_over_when_the_engine_breaks_its_lines_elsewhere`,
+    `a_question_starts_over_at_another_size_and_when_the_engine_breaks_its_lines_elsewhere`). "Back"
+    works at once, whoever clicks it.
+  - The list of what the bypass mode let through gets its new calls at its top. So the place in it
+    is counted from its end, and a page stays at the calls that the user reads, while the first page
+    always has the newest ones
+    (`a_page_of_a_list_stays_at_its_rows_when_others_come_and_go_at_its_top`). The machine panel,
+    where what is paused comes and goes at the top, counts the same way. Browsers do as much for a
+    text that grows above what the reader sees
+    ([scroll anchoring](https://www.w3.org/TR/css-scroll-anchoring-1/)).
+- "Next page" and "previous page" turn a page as the user's own click does, so nobody needs a mouse
+  to read a text to its end (acceptance 9).
+  - **Read.** The page commands of Talon's community, for people who work hands-free
+    ([pages.talon](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/tags/pages/pages.talon),
+    MIT), and the pager of the displays that Alexa has
+    ([pagercomponent.cpp](https://github.com/alexa/apl-core-library/blob/v2024.3.0/aplcore/src/component/pagercomponent.cpp),
+    Apache-2.0).
+  - **The same.** Talon has the commands only in an app that says that it has pages. A display tells
+    Alexa which page of how many shows and which ways it turns, and again when that changes. Here
+    the HUD tells the core which ways its pages turn (`HudInput::Pages`), so "next page" is for the
+    app in front only while none turns, and on the last page Eileen can say that it is the last
+    instead of turning a page in the app.
+  - **Better here.** Both turn a page whenever they are asked. Here the words keep to the rules of a
+    click: "next page" leaves a page only after it has shown for half a second, and nothing turns
+    once what was on the screen says something else
+    (`words_turn_only_a_page_that_is_still_on_the_screen`). It takes a second or so until words are
+    understood. In that time another question can come, or the one that they are for can go or show
+    its last page at a click, and then another text is the first that turns. So the words turn only
+    the text that was the first when the user began to say them
+    (`words_for_one_text_never_turn_another_that_came_since`,
+    `words_for_a_question_never_turn_the_panel_when_the_question_no_longer_turns`), wherever it has
+    moved since (`words_count_though_the_page_that_they_turn_has_moved_since`). The core sends whole
+    states, again and again, so the words come with the id of their turn: they turn one page,
+    however many states have them, and none when the HUD has just started
+    (`words_turn_a_page_once_and_by_the_rules_of_the_user_s_own_click`).
+  - The words also turn the pages of a text that a click can agree to, which a program's click does
+    not. Without that, someone who answers with the approve hotkey could not read past the first
+    page. The words agree to nothing by themselves. Whether they are the user's is for the core to
+    say, as with every command.
+  - A question's page turns before the open panel's, because a question waits for an answer
+    (`words_turn_the_question_before_the_panel`).
 - The machine chip gets its own overlay row rather than a place in the indicators row: its
   words ("spare paused: Resolve, 6 GB") need most of the column's width.
 - With `hud.show_transcript` off the heard line is not drawn at all, greyed lines included;
@@ -681,9 +901,10 @@ is still open. The platform-neutral parts that need no window are built ahead of
   screen. The smallest text is then 9 pixels high on a monitor at 100 percent, where half size would
   make it 6. On a work area too small for the column the scale drops further until it fits. High
   contrast draws at full opacity.
-- While the strip asks something or has a panel open, it is drawn at no less than 85 percent, so a
-  faint `hud.opacity` cannot hide what a click agrees to. With nothing asked it is as faint as the
-  user set it.
+- While the strip asks something, names what waits, has a panel open or shows the bypass mode's bar,
+  it is drawn at no less than 85 percent, so a faint `hud.opacity` cannot hide what a click agrees
+  to, that something waits (`the_line_that_names_the_rest_can_be_read_however_faint_the_hud_is`), or
+  that everything is allowed. With none of these it is as faint as the user set it.
   - **Read.** Chromium's Live Caption,
     [caption_bubble.cc](https://github.com/chromium/chromium/blob/ae4226d0da90d148cc5798dd41bcd6da7b2cb2fb/components/live_caption/views/caption_bubble.cc)
     (BSD-3-Clause), and WCAG 2.2 on the

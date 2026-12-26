@@ -430,7 +430,7 @@ fn a_question_that_another_program_keeps_out_is_busy_and_not_used_up() {
     stage.script().owner = la(-4);
     let waits = question(&check, CheckBy::Person);
     assert_eq!(waits.ask(MINUTE), Ok(CheckAnswer::Busy), "the other one is open");
-    assert!(refusal(check.can_ask()).contains("another program"), "it says so");
+    assert_eq!(check.can_ask(), Ok(()), "the person can be asked after it");
     assert_eq!(stage.shown(), [], "no window");
     stage.script().owner = YES;
     assert_eq!(waits.ask(MINUTE), Ok(CheckAnswer::Allowed), "its turn has come");

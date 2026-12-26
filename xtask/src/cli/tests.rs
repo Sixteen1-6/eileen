@@ -150,7 +150,9 @@ fn every_command_section_4b5_names_parses() {
             "tidy" => parse_strs(&[name, "denylist-add"]),
             "fuzz" => parse_strs(&[name, "--build"]),
             "failures" => parse_strs(&[name, "a.log"]),
-            "nightly-report" => parse_strs(&[name, "--repo", "owner/eileen", "--run", "7"]),
+            "nightly-report" | "weekly-report" => {
+                parse_strs(&[name, "--repo", "owner/eileen", "--run", "7"])
+            }
             _ => parse_strs(&[name]),
         };
         assert!(parsed.is_ok(), "`cargo xtask {name}` parses: {parsed:?}");
@@ -221,7 +223,7 @@ fn sim_runs_random_seeds_for_minutes_and_else_passes_its_arguments_on() {
 }
 
 #[test]
-fn fuzz_runs_targets_builds_or_lists_them() {
+fn fuzz_runs_or_prunes_targets_builds_or_lists_them() {
     let run = parse_strs(&["fuzz", "sim", "hud_line", "--minutes=30", "--wait-max", "5"]);
     let Ok(Command::Fuzz(FuzzCommand::Run { guard, targets, minutes })) = run else {
         panic!("a run: {run:?}");
@@ -236,6 +238,12 @@ fn fuzz_runs_targets_builds_or_lists_them() {
             minutes: 10
         }))
     );
+    let prune = parse_strs(&["fuzz", "--prune", "sim", "hud_line", "--wait-max", "5"]);
+    let Ok(Command::Fuzz(FuzzCommand::Prune { guard, targets })) = prune else {
+        panic!("a prune: {prune:?}");
+    };
+    assert_eq!(targets, ["sim", "hud_line"]);
+    assert_eq!(guard.wait_max, Duration::from_secs(300));
     assert_eq!(
         parse_strs(&["fuzz", "--build"]),
         Ok(Command::Fuzz(FuzzCommand::Build(GuardOptions::default())))
@@ -255,6 +263,11 @@ fn fuzz_runs_targets_builds_or_lists_them() {
         &["fuzz", "sim", "--minutes", "301"],
         &["fuzz", "sim", "--minutes", "ten"],
         &["fuzz", "sim", "--minutes", "5", "--minutes", "6"],
+        &["fuzz", "--prune"],
+        &["fuzz", "--prune=sim"],
+        &["fuzz", "--prune", "sim", "--minutes", "5"],
+        &["fuzz", "--prune", "sim", "--base", "abc"],
+        &["fuzz", "--prune", "--list"],
         &["fuzz", "--build", "sim"],
         &["fuzz", "--build", "--list"],
         &["fuzz", "--build", "--build"],
@@ -288,15 +301,20 @@ fn failures_takes_the_file_that_holds_the_log() {
 }
 
 #[test]
-fn nightly_report_needs_a_repository_and_a_run() {
-    let report = |dry_run| {
-        let repo = "owner/eileen".to_owned();
-        Ok(Command::NightlyReport(NightlyReport { repo, run: 7, dry_run }))
+fn a_report_on_a_run_needs_a_repository_and_a_run() {
+    let report = |mutants: Option<&str>, dry_run| RunReport {
+        repo: "owner/eileen".to_owned(),
+        run: 7,
+        mutants: mutants.map(PathBuf::from),
+        dry_run,
     };
     let args = ["nightly-report", "--repo", "owner/eileen", "--run=7"];
-    assert_eq!(parse_strs(&args), report(false));
-    assert_eq!(parse_strs(&[&args[..], &["--dry-run"]].concat()), report(true));
-    let wrong: [(&[&str], &str); 7] = [
+    assert_eq!(parse_strs(&args), Ok(Command::NightlyReport(report(None, false))));
+    let args = [&["weekly-report"], &args[1..], &["--dry-run"]].concat();
+    assert_eq!(parse_strs(&args), Ok(Command::WeeklyReport(report(None, true))));
+    let args = [&args[..], &["--mutants", "kept"]].concat();
+    assert_eq!(parse_strs(&args), Ok(Command::WeeklyReport(report(Some("kept"), true))));
+    let wrong: [(&[&str], &str); 8] = [
         (&["--run", "7"], "--repo"),
         (&["--repo", "owner/eileen"], "--run"),
         (&["--repo", "owner/eileen", "--run", "last"], "not `last`"),
@@ -304,6 +322,7 @@ fn nightly_report_needs_a_repository_and_a_run() {
         (&["--dry-run", "--dry-run"], "does not take"),
         (&["--dry-run=no"], "does not take"),
         (&["--run"], "needs a value"),
+        (&["--mutants", "kept"], "does not take"), // the nightly one, as all of these
     ];
     for (args, message) in wrong {
         let parsed = parse_strs(&[&["nightly-report"], args].concat());

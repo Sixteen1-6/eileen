@@ -2,7 +2,8 @@
 //! tool arguments, the shim's pipe lines and its session file (section 3.3.9), the `approve` call
 //! and reply as the real CLI sent and accepted them and its `PermissionRequest` hook body (2.5),
 //! the HUD's lines (3.3.6), a speech command frame (3.3.7), an enveloped input, a worker's
-//! readiness and refusal events and why a brain ended (3.3.3), and a recording line (3.3.16).
+//! readiness, refusal and bypass events and why a brain ended (3.3.3), and a recording line
+//! (3.3.16).
 
 use eileen_contracts::core_io::{Content, Input, ShimRole, UserInput};
 use eileen_contracts::desktop::{
@@ -10,7 +11,7 @@ use eileen_contracts::desktop::{
 };
 use eileen_contracts::harness::{
     AccountProblem, BrainEvent, BrainExit, BrainSlot, HookDecision, HookReply, HookRequest,
-    SessionToken, WorkerEvent, WorkerRefusal,
+    SessionSpec, SessionToken, WorkerCmd, WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::hud::{HudInput, HudInputLine, MAX_LINE_BYTES, PROTOCOL_VERSION};
 use eileen_contracts::ids::{Envelope, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime};
@@ -59,6 +60,7 @@ fn worker_readiness_carries_the_pid_and_refusals_carry_only_a_reason() {
         (WorkerRefusal::MemoryPathReported, "memory_path_reported"),
         (WorkerRefusal::CliTooOld, "cli_too_old"),
         (WorkerRefusal::TimedOut, "timed_out"),
+        (WorkerRefusal::PermissionMode, "permission_mode"),
     ] {
         round_trip(&WorkerEvent::Refused { reason }, &json!({ "refused": { "reason": name } }));
     }
@@ -67,6 +69,34 @@ fn worker_readiness_carries_the_pid_and_refusals_carry_only_a_reason() {
         let account = json!({ "refused": { "reason": { "account": name } } });
         round_trip(&WorkerEvent::Refused { reason }, &account);
     }
+}
+
+#[test]
+fn a_worker_hears_of_the_bypass_mode_and_says_what_came_of_it() {
+    for on in [true, false] {
+        round_trip(&WorkerCmd::SetBypass { on }, &json!({ "set_bypass": { "on": on } }));
+        round_trip(&WorkerEvent::Bypass { on }, &json!({ "bypass": { "on": on } }));
+    }
+}
+
+/// A recording may hold a spec that was written before the mode was there.
+#[test]
+fn a_session_spec_that_does_not_name_the_bypass_mode_starts_without_it() {
+    let mut spec = json!({
+        "session": "ws_01M3250V000000000000000001", "pool": null, "kind": "coding",
+        "route": "claude", "model": "mid", "effort": null, "cwd": "run/s/cwd", "worktree": null,
+        "snapshot_ref": null, "append_system_prompt": "", "toolsets": ["worker"],
+        "allowed_tools": [], "extra_mcp_servers": [], "builtin_tools": [],
+        "disallowed_tools": [], "plugin_dirs": [], "snapshot": null, "resume_session": null,
+        "chrome": false, "env": "worker_denylist", "build_slot": null, "memory_limit_mb": null,
+        "trace": { "turn": null, "job": null, "call": null },
+        "hook_endpoint": { "port": 9, "path": "hooks", "token": "" },
+        "shim": { "pipe": "p", "token": "" },
+    });
+    let read = |spec: &Value| serde_json::from_value::<SessionSpec>(spec.clone()).unwrap();
+    assert!(!read(&spec).bypass, "a spec from before the mode");
+    spec["bypass"] = json!(true);
+    assert!(read(&spec).bypass, "one that names it");
 }
 
 /// Every problem with an account, in a worker's refusal and in a brain's exit alike.
@@ -120,8 +150,8 @@ fn tool_arguments_have_the_dispatcher_s_wire_form() {
         &json!({ "hwnd": 4523, "action": "focus" }),
     );
     round_trip(
-        &AppsResolve { op: ResolveOp::Goto { offset_s: 930.0 } },
-        &json!({ "op": { "goto": { "offset_s": 930.0 } } }),
+        &AppsResolve { op: ResolveOp::Goto { offset_s: 930.0, as_shown: true } },
+        &json!({ "op": { "goto": { "offset_s": 930.0, "as_shown": true } } }),
     );
 }
 

@@ -101,6 +101,19 @@ fn an_app_that_the_system_calls_hung_is_not_asked() {
 }
 
 #[test]
+fn to_look_whether_an_app_is_left_alone_is_no_try() {
+    let mut hangs = hung(WORD);
+    assert_eq!(hangs.check(WORD, false, secs(103)), wait(2));
+    assert_eq!(hangs.check(PAINT, false, secs(103)), Ok(()));
+    assert_eq!(hangs.check(PAINT, true, secs(103)), wait(5));
+    for _ in 0..2 {
+        assert_eq!(hangs.check(WORD, false, secs(105)), Ok(()));
+    }
+    assert_eq!(hangs.admit(WORD, false, secs(105)), Ok(()), "nobody has tried yet");
+    assert_eq!(hangs.check(WORD, false, secs(105)), wait(5));
+}
+
+#[test]
 fn three_apps_or_32_calls_that_never_came_back_need_a_restart() {
     let mut hangs = hung(WORD);
     hangs.ended(FOLDER, Ended::Abandoned { worker: 2 }, secs(110));

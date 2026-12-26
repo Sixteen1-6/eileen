@@ -15,9 +15,10 @@
     or privacy switch is known to refuse her.
   - The choice, that a normal Linux run opens the microphone before anything listens to it, is
     WP10's, merged under the owner's word of 2026-12-20 that an amendment may merge once its checks
-    pass; not an owner decision, and open to the owner's word. `eileen-speech` without `--stub` is
-    not built, so until WP4's speech process runs its models the run opens the microphone, and
-    lights the desktop's indicator [inferred: not yet seen], with nothing listening. The component
+    pass; not an owner decision, and open to the owner's word. The speech process listens since
+    #1005, once `eileen-speech setup` has fetched its models. Until then the run opens the
+    microphone, and lights the desktop's indicator, as seen on Ubuntu 26.04.1
+    ([real-speech-record.md](real-speech-record.md)), with nothing listening. The component
     keeps at most the last 180 s of sound in memory for a speech process to take, writes none of it
     to disk, and drops it at a mute. Once those 180 s are full, the run logs one `channel.full`
     warning a second until a mute, and again 180 s after an unmute (Findings, below). #853 held the
@@ -48,8 +49,9 @@
 
 ## Measured, and not yet verified
 
-- Nothing was measured: this machine's microphone is Ayham's own. Not yet verified:
-  - a normal run seen opening a real server's microphone, and the desktop's indicator with it;
+- Nothing was measured: this machine's microphone is Ayham's own. A normal run has since been seen
+  to open a real desktop's microphone, with its indicator
+  ([real-speech-record.md](real-speech-record.md)). Not yet verified:
   - the CPU time of the capture stream while nothing listens, beside the open, silent playback
     stream's ([run-speakers-linux.md](run-speakers-linux.md), Measured), against the 2 percent
     BUILD.md section 4.5 gives the whole of `eileen.exe`;

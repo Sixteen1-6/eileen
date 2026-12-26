@@ -5,7 +5,8 @@
 //!
 //! The stub takes `--stub-script <path>` ([`SCRIPT_ARG`]), then `EILEEN_STUB_SCRIPT` ([`SCRIPT_ENV`]),
 //! then `stub.ndjson` in the session's scratch folder. This lets the brain keep its usual argv
-//! and environment allowlist. The stub ignores other arguments. The whole script is
+//! and environment allowlist. Of the CLI's own arguments it heeds only the one that lets a
+//! session enter the CLI's bypass ([`ALLOW_BYPASS_ARG`]). The whole script is
 //! loaded and checked before anything plays. Then each line plays in order: an `Event` is
 //! written as one stream-json line, its `json` text exactly as the script holds it (key order
 //! and number digits included); a `Delay` waits, a `Crash` exits with its code, `Malformed`
@@ -25,12 +26,17 @@
 //!   user line, between lines, during a delay or while held), as CLI 2.1.316 answers them
 //!   before any user line: `interrupt` and `initialize` get a success `control_response` with
 //!   their `request_id`, and `mcp_status` one whose `response` is `{"mcpServers": [...]}`, the
-//!   `mcp_servers` of the script's first `system/init`. Any other request gets an error reply.
+//!   `mcp_servers` of the script's first `system/init`. `set_permission_mode` gets one that names
+//!   the mode the session is in from then on, which every later init of the script names too; for
+//!   `bypassPermissions` that needs [`ALLOW_BYPASS_ARG`], and without it, or for a mode the CLI
+//!   does not have, the reply is an error, as the CLI's documentation says. Any other request
+//!   gets an error reply.
 //!   The stub answers and plays on: an interrupt ends the delays of a turn that has begun, and
 //!   the script holds what the CLI writes after one. The replies copy the `control_response`
 //!   envelope Eileen sends the CLI (`docs/research/fixtures/wp3-approval/stdio-control.json`,
-//!   `sent_to_cli`). No reply the CLI wrote to an interrupt or to `mcp_status` has been
-//!   recorded; WP3 acceptance 3's owner-run check records them, and they replace these.
+//!   `sent_to_cli`). No reply the CLI wrote to an interrupt, to `mcp_status` or to
+//!   `set_permission_mode` has been recorded; WP3 acceptance 3's owner-run check records them,
+//!   and they replace these.
 //! - The `stub_script` fuzz target's entry (`fuzz_entry`): scripts and stdin lines, both
 //!   untrusted input (section 3.3.16 asks a fuzz target of every parser of its formats).
 //! - The binary `eileen run --stub-harness` starts in place of the claude CLI ([`run`]).
@@ -114,8 +120,12 @@ pub use play::{Ending, InputError, MAX_INPUT_LINE_BYTES};
 pub use script::{Script, ScriptError, load};
 
 /// The argument that names the script: `--stub-script <path>` or `--stub-script=<path>`. Every
-/// other argument is ignored, so the stub takes the claude CLI's own argv beside it.
+/// other argument but [`ALLOW_BYPASS_ARG`] is ignored, so the stub takes the claude CLI's own
+/// argv beside it.
 pub const SCRIPT_ARG: &str = "--stub-script";
+
+/// The claude CLI's argument without which a session never enters its bypass.
+pub const ALLOW_BYPASS_ARG: &str = "--allow-dangerously-skip-permissions";
 
 /// The environment variable that names the script when no argument does, so `ClaudeWorker` can
 /// start the stub with exactly the argv it gives the claude CLI.
@@ -198,7 +208,8 @@ pub fn run() -> Result<Ending, RunError> {
         play::read_input(io::stdin().lock(), &queue);
     })
     .map_err(RunError::Thread)?;
-    play::play(&script, &input, &mut io::stdout().lock())
+    let may_bypass = std::env::args_os().any(|arg| arg == ALLOW_BYPASS_ARG);
+    play::play(&script, may_bypass, &input, &mut io::stdout().lock())
 }
 
 /// Appends `vars` to `file` as one JSON object, names and values decoded lossily, so a file

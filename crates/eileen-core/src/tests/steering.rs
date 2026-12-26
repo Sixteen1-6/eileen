@@ -100,11 +100,13 @@ pub(super) fn job_args(kind: &str, title: &str) -> Value {
     json!({ "kind": kind, "task": format!("do {title}"), "title_hint": title })
 }
 
-/// Dispatches one job of `kind` named `title` in a new brain turn; returns it and its session.
+/// Dispatches one job of `kind` named `title` in a new brain turn, and lets Eileen say so; returns
+/// it and its session.
 pub(super) fn start(h: &mut Harness, kind: &str, title: &str) -> (JobId, WorkerSessionId) {
     let turn = ask_brain(h, "Eileen, start a job");
     let effects = h.step(dispatch_from(BRAIN, addressed(turn), job_args(kind, title)));
-    h.step(done(turn));
+    let said = h.step(done(turn));
+    h.hear(&said);
     let (job, _, _) = accepted_all(&effects).first().cloned().expect("accepted");
     let (session, _) = starts(&effects).first().cloned().expect("a session");
     (job, session)
@@ -351,6 +353,8 @@ fn a_reroute_starts_the_same_task_on_a_stronger_model_in_the_same_folder_and_can
     );
     let (_, spec) = starts(&effects)[0].clone();
     assert_eq!(spec.cwd, old_spec.cwd, "the same working folder");
+    let whose = format!("jobs/{old_session}/");
+    assert!(spec.cwd.starts_with(&whose), "said to be the old session's: {}", spec.cwd);
     assert_eq!(spec.model, "strong", "the strongest model");
     let row_new = row(&h, new);
     assert_eq!(row_new.spec.task, "create hello.txt containing hi", "the same task");

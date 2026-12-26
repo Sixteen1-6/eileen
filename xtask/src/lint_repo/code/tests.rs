@@ -72,16 +72,11 @@ fn a_native_link_outside_a_mac_crates_ffi_module_or_list_fails() {
          #[link(name = \"objc\", kind = \"framework\")]\nunsafe extern \"C\" {}\n\
          #[cfg_attr(target_os = \"macos\", link(name = \"z\"))]\nunsafe extern \"C\" {}\n",
     );
-    let check = "#[link(name = \"LocalAuthentication\", kind = \"framework\")]\n";
-    tree.set("crates/demo-mac/src/ffi/check.rs", check);
-    tree.set("crates/eileen-shell-mac/src/ffi/check.rs", check);
     let found: Vec<String> =
         found(&tree, Check::Unsafe).into_iter().filter(|f| f.contains("link")).collect();
     assert_eq!(
         found,
         [
-            "crates/demo-mac/src/ffi/check.rs:1 links `name = \"LocalAuthentication\", kind = \
-             \"framework\"`, not one of the libraries a `-mac` crate may link",
             "crates/demo-mac/src/ffi/gl.rs:1 links `name = \"OpenGL\", kind = \"framework\"`, \
              not one of the libraries a `-mac` crate may link",
             "crates/demo-mac/src/ffi/gl.rs:3 links `name = \"objc\", kind = \"framework\"`, \
@@ -102,6 +97,43 @@ fn a_native_link_outside_a_mac_crates_ffi_module_or_list_fails() {
             "crates/demo/src/e.rs:2 a `#[link]` outside a `-mac` crate's `ffi` module",
         ],
         "{found:?}"
+    );
+}
+
+/// Some frameworks are for one crate: the user's yes is the overlay's to ask for, and other apps'
+/// windows are desktop control's to touch.
+#[test]
+fn a_framework_that_only_another_mac_crate_may_link_fails() {
+    let link = |name: &str| format!("#[link(name = \"{name}\", kind = \"framework\")]\n");
+    let check = link("LocalAuthentication");
+    let windows =
+        ["ApplicationServices", "AppKit", "CoreFoundation", "CoreGraphics"].map(link).concat();
+    let mut tree = MemTree::clean();
+    for (dir, holds) in [("shell", &check), ("desktop", &windows)] {
+        tree.set(&format!("crates/eileen-{dir}-mac/src/ffi.rs"), holds);
+    }
+    assert_eq!(found(&tree, Check::Unsafe), Vec::<String>::new());
+
+    let problem = |path: &str, line: usize, name: &str| {
+        format!(
+            "{path}:{line} links `name = \"{name}\", kind = \"framework\"`, not one of the \
+             libraries a `-mac` crate may link"
+        )
+    };
+    tree.set("crates/demo-mac/src/ffi.rs", &format!("{check}{windows}"));
+    tree.set("crates/eileen-desktop-mac/src/ffi/check.rs", &check);
+    tree.set("crates/eileen-shell-mac/src/ffi/windows.rs", &link("AppKit"));
+    assert_eq!(
+        found(&tree, Check::Unsafe),
+        [
+            problem("crates/demo-mac/src/ffi.rs", 1, "LocalAuthentication"),
+            problem("crates/demo-mac/src/ffi.rs", 2, "ApplicationServices"),
+            problem("crates/demo-mac/src/ffi.rs", 3, "AppKit"),
+            problem("crates/demo-mac/src/ffi.rs", 4, "CoreFoundation"),
+            problem("crates/demo-mac/src/ffi.rs", 5, "CoreGraphics"),
+            problem("crates/eileen-desktop-mac/src/ffi/check.rs", 1, "LocalAuthentication"),
+            problem("crates/eileen-shell-mac/src/ffi/windows.rs", 1, "AppKit"),
+        ]
     );
 }
 

@@ -1,13 +1,16 @@
 //! The inputs `LinuxShell::with_inputs` hands the core: the mute hotkey's press and the tray's
-//! mute item, each a mute and nothing more while the tray does not show the core muted, as it may
-//! from its first state on (`shell_unmute` has the other presses that unmute), through a bridge on the private bus, against the
-//! `GlobalShortcuts` portal fake and the tray watcher fake, with `shell_host`'s, `shell_shortcuts`'
-//! and `tray`'s rigs. The hotkeys' presses are timed by a `ManualClock` the test moves.
+//! mute item, each a mute and nothing more while the tray does not show a mute of the core's by
+//! its number, as it may from its first state on (`shell_unmute` has the other presses that
+//! unmute), through a bridge on the private bus, against the `GlobalShortcuts` portal fake and the
+//! tray watcher fake, with `shell_host`'s, `shell_shortcuts`' and `tray`'s rigs. The hotkeys'
+//! presses are timed by a `ManualClock` the test moves.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_contracts::core_io::UserInput;
+use eileen_contracts::hud::{MuteMark, MuteSeen};
+use eileen_contracts::ids::PressId;
 use eileen_dbus_linux::DEFAULT_DEADLINE;
 use eileen_dbus_linux::testing::PrivateBus;
 use eileen_platform::{ShellHost, TrayState};
@@ -166,7 +169,8 @@ fn a_press_unmutes_a_tray_muted_from_its_first_state() {
     let shell = shell.with_inputs(on_input).with_clock(Arc::<ManualClock>::clone(&clock));
     shell.register_hotkey("ctrl+alt+m", MUTE_HOTKEY).unwrap();
     let bind = bind_of(&mut reports, 1);
-    shell.set_tray(TrayState { muted: true, ..state() }).unwrap();
+    let mark = MuteMark { epoch: 6, answers: Some(PressId(3)) };
+    shell.set_tray_for(TrayState { muted: true, ..state() }, mark).unwrap();
     // Each press comes a millisecond past the gap after the last, by both clocks.
     let gap = PRESS_GAP + Duration::from_millis(1);
     let mut time = 7_000_000;
@@ -182,5 +186,12 @@ fn a_press_unmutes_a_tray_muted_from_its_first_state() {
         inputs_now(&mut inputs)
     };
     assert_eq!(asked(), [UserInput::SetMute(true)], "the session's first press only mutes");
-    assert_eq!(asked(), [UserInput::ToggleMute], "the next unmutes what the tray shows");
+    let seen = Some(MuteSeen { muted: true, epoch: 6 });
+    let unmute = UserInput::MutePress { press: PressId(4), seen };
+    assert_eq!(asked(), [unmute], "the next unmutes what the tray shows");
+    // `set_tray` alone does not say which mute of the core's it shows.
+    shell.set_tray(TrayState { muted: true, ..state() }).unwrap();
+    for press in ["the first after", "the next"] {
+        assert_eq!(asked(), [UserInput::SetMute(true)], "{press}: a mute with no number");
+    }
 }

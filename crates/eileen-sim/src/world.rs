@@ -8,7 +8,8 @@
 //! power and a heavy app that grows and closes ([`crate::pc`]), read into `Input::Memory`
 //! every 5 s, the bus with one slow subscriber, the HUD's last state, the supervised
 //! children's lives (invariant 8), and the span collector ([`crate::collect`]), which keeps
-//! every span and log line the core produces on the simulator's thread for invariant 13.
+//! every span and log line the core produces on the simulator's thread for invariant 13, and
+//! knows by them which question the core waits for (invariant 19).
 //! What the parts answer is scheduled at virtual times, and [`World::advance`] delivers it,
 //! the timers and the memory readings, in time order, running the device's 10 ms callbacks as
 //! time passes. Invariants 2, 3 and 9 follow every input, effect and callback as it happens,
@@ -187,6 +188,8 @@ pub struct World {
     /// What the PC is doing that the runtime tells a new core: other audio playing, and
     /// another app using the microphone.
     facts: Facts,
+    /// How many times the core has restarted.
+    core_restarts: u32,
     /// Where the running core's bus events start in `published`: an utterance the old core
     /// was speaking ended with it (invariant 10).
     core_events_from: usize,
@@ -211,6 +214,8 @@ pub struct World {
     calls: CallWatch,
     /// Invariant 11 over the running core's inputs and effects.
     speeds: invariants::SpeedsWatch,
+    /// Invariant 19 over the running core's effects and the brain's events.
+    questions: invariants::QuestionWatch,
     bus: Bus,
     inputs: Vec<InputRecord>,
     log: String,
@@ -300,6 +305,7 @@ impl World {
             config,
             resolver,
             facts: Facts::default(),
+            core_restarts: 0,
             core_events_from: 0,
             faults: Faults::off(),
             parts_rng,
@@ -312,6 +318,7 @@ impl World {
             sound: AudioWatch::default(),
             calls,
             speeds: invariants::SpeedsWatch::default(),
+            questions: invariants::QuestionWatch::default(),
             bus,
             inputs: Vec::new(),
             log: String::new(),
@@ -440,6 +447,12 @@ impl World {
     #[must_use]
     pub fn faults(&self) -> &[FaultRecord] {
         self.faults.records()
+    }
+
+    /// How many times the core has restarted so far.
+    #[must_use]
+    pub const fn core_restarts(&self) -> u32 {
+        self.core_restarts
     }
 
     /// The supervised children's lives so far.
@@ -643,6 +656,7 @@ impl World {
         self.apply_input(&input);
         self.calls.input(&input);
         self.speeds.input(&input);
+        self.questions.input(&input);
         self.note(AudioEvent::Input(input.clone()));
         self.inputs.push(record);
         let envelope = Envelope { seq: self.seq, at, mono, ctx, body: input };
@@ -748,6 +762,7 @@ impl World {
     fn apply_effect(&mut self, effect: Envelope<Effect>) {
         let now = self.now_ms;
         self.note(AudioEvent::Effect(effect.body.clone()));
+        self.questions.effect(now, &effect, self.brain.instance(BrainSlot::Primary));
         match &effect.body {
             Effect::Emit(event) => {
                 self.bus.publish(effect.seq);
@@ -820,6 +835,7 @@ impl World {
             WorkerCmd::Bind(_)
             | WorkerCmd::Prompt { .. }
             | WorkerCmd::Interrupt
+            | WorkerCmd::SetBypass { .. }
             | WorkerCmd::Cancel
             | WorkerCmd::Recycle
             | WorkerCmd::RemoveWorktree
@@ -864,7 +880,12 @@ impl World {
             brain.dispatch_pct > 0 && self.parts_rng.chance(u32::from(brain.dispatch_pct), 100);
         let stall = fault!(self, "sim.brain.stall").then_some(u64::from(brain.stall_ms));
         let fail = fault!(self, "sim.brain.fail");
-        let crash = fault!(self, "sim.brain.crash");
+        let no_start = fault!(self, "sim.brain.no_start");
+        if no_start {
+            self.brain.fail_next_start();
+        }
+        let crash = fault!(self, "sim.brain.crash") || no_start;
+        let empty = fault!(self, "sim.brain.empty");
         BrainTurn {
             first_ms: u64::from(brain.first_ms).saturating_add(jitter),
             delta_ms: u64::from(brain.delta_ms),
@@ -872,20 +893,22 @@ impl World {
             stall_ms: stall,
             fail,
             crash,
+            empty,
         }
     }
 
     /// Every invariant the world checks, in number order; the first broken one. This step's
     /// effects start at `first_effect`.
     fn check(&mut self, first_effect: usize) -> Option<Violation> {
-        // Invariants 4, 5, 11 and 12 run every step, whatever comes before them, as their
-        // watches follow the jobs, the answers and the IDs. Invariants 2, 3 and 9 followed each
-        // record as it came.
+        // Invariants 4, 5, 11, 12 and 19 run every step, whatever comes before them, as their
+        // watches follow the jobs, the answers, the IDs and the questions. Invariants 2, 3 and 9
+        // followed each record as it came.
         let step = self.effects.get(first_effect..).unwrap_or_default();
         let jobs = invariants::jobs_end_on_time(&mut self.jobs, self.now_ms, step, &self.sessions);
         let speeds = self.speeds.step(step);
         let restarts = invariants::restarts_interrupt_jobs_and_repeat_no_id(&mut self.rows, step);
         let graph = invariants::job_states_follow_the_graph(&mut self.rows, step);
+        let questions = self.questions.check(self.now_ms, &self.collector.waiting(), &self.due);
         let queue_max = usize::try_from(self.profile.speech_queue_max).unwrap_or(usize::MAX);
         self.sound
             .broke(&[2, 3])
@@ -910,6 +933,7 @@ impl World {
             .and(speeds)
             .and(restarts)
             .and_then(|()| self.collector.check().map_or(Ok(()), Err))
+            .and(questions)
             .err()
     }
 }
@@ -941,6 +965,7 @@ const fn turn_of(input: &Input) -> Option<eileen_contracts::ids::TurnId> {
         | VoiceEvent::CheckResult { .. }
         | VoiceEvent::SpeakerMatch { .. }
         | VoiceEvent::Health { .. }
+        | VoiceEvent::VoiceLost { .. }
         | VoiceEvent::MicElsewhereAt { .. } => None,
     }
 }
@@ -993,6 +1018,7 @@ mod pronouns;
 mod tests {
     use eileen_contracts::bus::{BusEvent, TurnRoute};
     use eileen_contracts::core_io::{ActivityEvent, Effect, Input, TimerId, UserInput};
+    use eileen_contracts::harness::{BrainCmd, BrainSlot};
     use eileen_contracts::ids::{Envelope, Personal, TraceCtx, TurnId, WallTime};
     use eileen_contracts::speech::{TurnEndReason, VoiceEvent};
 
@@ -1135,5 +1161,22 @@ mod tests {
             let violation = world.check(0).expect("a silent route still needs the name");
             assert_eq!(violation.number, 9, "{violation}");
         }
+    }
+
+    #[test]
+    fn invariant_19_catches_a_question_that_nobody_ends() {
+        let mut world = World::new(Profile::default_profile().unwrap(), 1);
+        world.step(Input::User(UserInput::Typed { text: Personal::new("tell me".to_owned()) }));
+        assert_eq!(world.check(0), None, "asked by the real core");
+        // A broken core takes it back and tells nobody.
+        world.apply_effect(Envelope {
+            seq: 100,
+            at: WallTime(0),
+            mono: world.mono(),
+            ctx: TraceCtx::default(),
+            body: Effect::Brain(BrainCmd::Interrupt { slot: BrainSlot::Primary }),
+        });
+        let violation = world.check(0).expect("the question is lost");
+        assert_eq!(violation.number, 19, "{violation}");
     }
 }
