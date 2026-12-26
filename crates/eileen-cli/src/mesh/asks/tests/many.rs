@@ -112,17 +112,20 @@ fn a_computer_that_invents_agents_does_not_push_what_stands_off_the_screen() {
     home.open.truncate(1);
     home.open.extend((0..40).map(|agent| invented(agent, 3, WantNeed::Bypass)));
     let did = home.look();
-    let blocks =
-        "Claude on studio (invented-0) wants something that Eileen blocks, so it is told no.";
-    assert_eq!(told(&did)[0], blocks);
+    let blocks = |who: &str| {
+        format!(
+            "{who} wants something that Eileen blocks unless you allow everything, so it is told \
+             no."
+        )
+    };
+    assert_eq!(told(&did)[0], &blocks("Claude on studio (invented-0)"));
     let no_more = "Eileen says no more of this kind about studio until you press Enter, so that it \
                    cannot fill this window.";
     assert_eq!(*told(&did).last().unwrap(), no_more);
     // Another computer has a share of its own.
     let mut blocked = from_laptop(run_of(2, 4));
     blocked.want.needs = vec![WantNeed::Bypass];
-    let blocks = "Claude on laptop (agent-2) wants something that Eileen blocks, so it is told no.";
-    assert_eq!(home.wants(blocked)[0], blocks);
+    assert_eq!(home.wants(blocked)[0], blocks("Claude on laptop (agent-2)"));
 }
 
 #[test]
@@ -220,29 +223,45 @@ fn what_waits_until_somebody_types_rings_once_for_each_computer() {
     assert_eq!(home.types(""), all(["rings", "asks 9"]));
 }
 
-/// Its computer has used up its lines by the time that the last one is stopped.
-#[test]
-fn whoever_types_next_reads_which_agents_were_stopped_without_a_line() {
+/// The third agent of a computer is stopped after that one has used up its lines.
+fn with_one_that_was_stopped_without_a_line() -> Home {
     let mut home = Home::default();
-    let request = |agent: u64, number| {
-        let mut request = invented(agent.into(), number, WantNeed::Yes);
-        request.want.waits_s = 60;
-        request
-    };
-    home.open.extend((0..9).map(|number| request(number / 3, number)));
+    home.open.extend((0..9).map(|number| short_of(number / 3, number)));
     home.look();
     let night = home.later(MINUTE);
     let stopped = night.iter().filter(|line| line.starts_with("That was the third no in a row"));
     assert_eq!(stopped.count(), 2, "{night:?}");
     home.open.clear();
     home.look();
+    home
+}
+
+/// What such an agent wants, for a minute.
+fn short_of(agent: u64, number: u64) -> Request {
+    let mut request = invented(agent.into(), number, WantNeed::Yes);
+    request.want.waits_s = 60;
+    request
+}
+
+const STOPPED_UNSEEN: &str = "Claude on studio (invented-2) heard a third no in a row while nobody typed here, so it is \
+     told no without asking you. Type `ask again` to be asked.";
+
+/// `off` clears what the computer had of the lines as any line does, so it tells of them too.
+#[test]
+fn whoever_types_off_next_reads_so_as_well() {
+    let mut home = with_one_that_was_stopped_without_a_line();
+    assert_eq!(home.types("off"), all([STOPPED_UNSEEN]));
+    assert_eq!(home.types("off"), all([]), "once is enough");
+}
+
+#[test]
+fn whoever_types_next_reads_which_agents_were_stopped_without_a_line() {
+    let mut home = with_one_that_was_stopped_without_a_line();
     let nothing = "Nothing waits for your answer.";
-    let one = "Claude on studio (invented-2) heard a third no in a row while nobody typed here, so \
-               it is told no without asking you. Type `ask again` to be asked.";
-    assert_eq!(home.types(""), all([one, nothing]));
+    assert_eq!(home.types(""), all([STOPPED_UNSEEN, nothing]));
     assert_eq!(home.types(""), all([nothing]), "once is enough");
     let rule = format!("rule for 9: {}", Rule::Stopped.for_the_agent());
-    assert_eq!(home.wants(request(2, 9)), all([&rule]));
+    assert_eq!(home.wants(short_of(2, 9)), all([&rule]));
 }
 
 #[test]
