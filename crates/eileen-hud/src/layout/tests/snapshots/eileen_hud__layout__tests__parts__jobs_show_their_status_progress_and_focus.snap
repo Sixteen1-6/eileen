@@ -3,7 +3,7 @@ source: crates/eileen-hud/src/layout/tests/parts.rs
 expression: "render(&lay(&state, &DESKTOP))"
 ---
 overlay 1584,70 320x410 opacity 90%
-  fill 1584,70 320x46 r10 #18181ce6
+  fill 1584,70 320x46 r10 #18181cff
   stroke 1584,70 320x46 r10 w2 #4ea1ffff
   fill 1592,76 18x18 r9 #3a3a44ff
   text 1592,76 18x18 12px bold centre #f2f2f2ff lines 1 "1"
@@ -11,43 +11,43 @@ overlay 1584,70 320x410 opacity 90%
   text 1616,94 280x16 12px #f2f2f2ff lines 1 "Claude, working: running the tests"
   fill 1592,111 304x2 r1 #3a3a44ff
   fill 1592,111 121x2 r1 #4ea1ffff
-  fill 1584,122 320x46 r10 #18181ce6
+  fill 1584,122 320x46 r10 #18181cff
   fill 1592,128 18x18 r9 #3a3a44ff
   text 1592,128 18x18 12px bold centre #f2f2f2ff lines 1 "2"
   text 1616,128 280x18 14px bold #f2f2f2ff lines 1 "send the report"
   text 1616,146 280x16 12px #ffb020ff lines 1 "Claude, waiting for you"
-  fill 1584,174 320x46 r10 #18181ce6
+  fill 1584,174 320x46 r10 #18181cff
   fill 1592,180 18x18 r9 #3a3a44ff
   text 1592,180 18x18 12px bold centre #f2f2f2ff lines 1 "3"
   text 1616,180 280x18 14px bold #f2f2f2ff lines 1 "rename the photos"
   text 1616,198 280x16 12px #ffb020ff lines 1 "Claude, paused"
-  fill 1584,226 320x46 r10 #18181ce6
+  fill 1584,226 320x46 r10 #18181cff
   fill 1592,232 18x18 r9 #3a3a44ff
   text 1592,232 18x18 12px bold centre #f2f2f2ff lines 1 "4"
   text 1616,232 280x18 14px bold #f2f2f2ff lines 1 "book the table"
   text 1616,250 280x16 12px #ff5c5cff lines 1 "Claude, failed: the page did not load"
-  fill 1584,278 320x46 r10 #18181ce6
+  fill 1584,278 320x46 r10 #18181cff
   fill 1592,284 18x18 r9 #3a3a44ff
   text 1592,284 18x18 12px bold centre #f2f2f2ff lines 1 "5"
   text 1616,284 280x18 14px bold #f2f2f2ff lines 1 "tidy the downloads"
   text 1616,302 280x16 12px #3ddc84ff lines 1 "Claude, done"
   fill 1592,319 304x2 r1 #3a3a44ff
   fill 1592,319 304x2 r1 #4ea1ffff
-  fill 1584,330 320x46 r10 #18181ce6
+  fill 1584,330 320x46 r10 #18181cff
   text 1592,336 304x18 14px bold #f2f2f2ff lines 1 "watch the build"
   text 1592,354 304x16 12px #ffb020ff lines 1 "Claude, blocked"
-  fill 1584,382 320x46 r10 #18181ce6
+  fill 1584,382 320x46 r10 #18181cff
   fill 1592,388 18x18 r9 #3a3a44ff
   text 1592,388 18x18 12px bold centre #f2f2f2ff lines 1 "7"
   text 1616,388 280x18 14px bold #f2f2f2ff lines 1 "draft the reply"
   text 1616,406 280x16 12px #b4b4bcff lines 1 "Claude, cancelled"
-  fill 1584,434 320x46 r10 #18181ce6
+  fill 1584,434 320x46 r10 #18181cff
   fill 1592,440 18x18 r9 #3a3a44ff
   text 1592,440 18x18 12px bold centre #f2f2f2ff lines 1 "8"
   text 1616,440 280x18 14px bold #f2f2f2ff lines 1 "resize the window"
   text 1616,458 280x16 12px #ff5c5cff lines 1 "Claude, interrupted"
 strip 1584,16 320x48 opacity 90%
-  fill 1584,16 320x48 r10 #18181ce6
+  fill 1584,16 320x48 r10 #18181cff
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
