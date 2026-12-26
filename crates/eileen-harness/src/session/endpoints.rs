@@ -160,7 +160,7 @@ impl StartError {
     }
 
     /// The core's inputs for it (section 3.3.8): a failed connection, a CLI that did not enter its
-    /// own bypass and what [`refused_start`] names give `Refused` then `Exited`, anything else only
+    /// own bypass and what `refused_start` names give `Refused` then `Exited`, anything else only
     /// `Exited` with the code [`Self::exit_code`] gives.
     #[must_use]
     pub fn events(self) -> Vec<WorkerEvent> {
