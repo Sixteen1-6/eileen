@@ -107,10 +107,10 @@ fn what_no_test_notices_is_told_by_crate_and_function() {
          since `0123456789ab`, one at a time and at most one for each line, such as `>=` for `>` or \
          another return value. After 4 of them every test still passed, so none would notice such a \
          mistake either. Each asks for a test that fails with the change, or for simpler code. Two \
-         kinds say nothing here: code for Windows or macOS that stands beside code for Linux, which \
-         is not compiled, and what only a doc test or a test in a desktop session checks, which do \
-         not run. 1 more did not compile. 1,227 more have no answer: there was no time for them, \
-         their tests did not end, or their part of the run failed.
+         kinds say nothing: what `cfg!` keeps for Windows or macOS, which does not run here, and \
+         what only a doc test or a test in a desktop session checks, which do not run here either. \
+         1 more did not compile. 1,227 more have no answer: there was no time for them, their tests \
+         did not end, or their part of the run failed.
 
 | Crate | Changes | Not noticed |
 |---|---:|---:|
@@ -197,7 +197,7 @@ fn a_run_that_got_to_everything_does_not_speak_of_more() {
         &json!({ "since": "abc", "changes": 1 }).to_string(),
     );
     let (Ok(Found::Issue(text)), _) = read(&kept) else { panic!("no issue") };
-    assert!(text.contains(", which do not run.\n\n| Crate |"), "{text}");
+    assert!(text.contains(", which do not run here either.\n\n| Crate |"), "{text}");
 }
 
 /// The job of a part that failed or did not begin has an issue of its own.

@@ -300,6 +300,14 @@ fn failures_takes_the_file_that_holds_the_log() {
     }
 }
 
+/// `weekly-plan <file>` would else wait for a list on its standard input.
+#[test]
+fn a_command_without_options_refuses_them() {
+    for name in ["help", "lint-repo", "setup", "lock", "weekly-plan"] {
+        assert_eq!(parse_strs(&[name, "a"]), Err(format!("{name} does not take `a`")));
+    }
+}
+
 #[test]
 fn a_report_on_a_run_needs_a_repository_and_a_run() {
     let report = |mutants: Option<&str>, dry_run| RunReport {
