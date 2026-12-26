@@ -219,7 +219,8 @@ async fn a_folder_that_cannot_be_made_is_an_error_that_names_no_path() {
 fn a_folder_that_fails_for_another_reason_than_its_name_is_that_error_with_no_number_tried() {
     let home = Scratch::new();
     let root = jobs(home.path());
-    // The folder's parent is not there and is not made, so the disk says "not found".
+    // The folder's parent is not there and is not made, so the disk says "not found" on every
+    // system. No job's name holds a `/` (`parts` refuses one); it is only a way to get that error.
     let error = make(&root, &format!("gone/{NAME}")).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "not a name that is taken");
     assert!(names(home.path()).is_empty(), "and nothing is made but the jobs folder");
