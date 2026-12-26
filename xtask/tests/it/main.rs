@@ -10,4 +10,6 @@ mod public_docs;
 #[cfg(unix)]
 mod reports;
 #[cfg(test)]
+mod weekly_plan;
+#[cfg(test)]
 mod wp_notes_merge;

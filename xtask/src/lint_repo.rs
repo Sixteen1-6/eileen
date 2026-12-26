@@ -35,7 +35,7 @@ mod crate_docs;
 mod decisions;
 mod fuzz;
 mod guidance;
-mod lexer;
+pub(crate) mod lexer;
 #[cfg(test)]
 pub(crate) mod mem;
 mod playbook;
