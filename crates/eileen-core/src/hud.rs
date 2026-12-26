@@ -287,6 +287,16 @@ impl Hud {
         self.closed == Some(turn)
     }
 
+    /// Takes `turn`'s reply off the panel, as if it had not come. The user has not closed it, so
+    /// more of it may.
+    pub(crate) fn take_back_reply(&mut self, turn: TurnId) {
+        if self.shows_reply_of(turn) {
+            let closed = self.closed;
+            self.dismiss_panel();
+            self.closed = closed;
+        }
+    }
+
     fn set_answer(&mut self, text: &str) -> bool {
         let panel = Some(Untrusted::new(escaped_within(text, ANSWER_MAX_BYTES)));
         let changed = self.answer != panel;

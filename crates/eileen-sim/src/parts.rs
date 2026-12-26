@@ -32,7 +32,8 @@
 //!   and no error, and a crashed one in its process's `Exited` after its first text; a turn sent
 //!   to a slot with no process ends at once with an errored `TurnDone` from instance 0, as the
 //!   harness ends it. A turn's calls to the model can fail too, before its answer or in the middle
-//!   of it, until one gets through or the turn ends in an error ([`Outage`]).
+//!   of it, until one gets through or the turn ends in an error ([`Outage`]). The model then goes on
+//!   from what had come, or gives all of the answer anew.
 //!   A reply nobody scripted dispatches a job when the user asked for a file or the profile
 //!   draws a dispatch: a deep answer for "tell me about", and the general hello file otherwise.
 //!   Room talk in a turn marked unsure is ignored.
@@ -64,7 +65,7 @@ use serde_json::{Value, json};
 
 mod outage;
 
-pub use self::outage::{Outage, Then};
+pub use self::outage::{Came, Outage, Then};
 use crate::invariants::Handed;
 
 /// The device's callback period, ms.
@@ -1087,29 +1088,38 @@ fn answer(start_ms: u64, sent: Sent, reply: &BrainReply, pace: BrainTurn, due: &
         due.schedule(at, Input::Brain(turn_done(number, turn, true)));
         at
     };
-    let mut start = start_ms.saturating_add(reply.stall_ms.unwrap_or(0));
-    if let Some(outage) = reply.outage.filter(|outage| !outage.mid_answer) {
-        match outage.schedule(start, sent, due) {
-            Ok(through) => start = through,
-            Err(end) => return gives_up(end, due),
-        }
-    }
-    let first = start.saturating_add(pace.first_ms);
-    let (before, after) = match reply.outage {
-        Some(Outage { mid_answer: true, .. }) => {
-            reply.deltas.split_at_checked(1).unwrap_or_default()
-        }
-        Some(_) | None => (reply.deltas.as_slice(), [].as_slice()),
-    };
-    let write = |mut at: u64, deltas: &[String], due: &mut Due| {
+    let write = |mut at: u64, deltas: &[&str], due: &mut Due| {
         for text in deltas {
-            let text = Untrusted::new(text.clone());
+            let text = Untrusted::new((*text).to_owned());
             let delta = BrainEvent::TextDelta { instance: number, turn, text };
             due.schedule(at, Input::Brain(delta));
             at = at.saturating_add(pace.delta_ms);
         }
         at
     };
+    let deltas: Vec<_> = reply.deltas.iter().map(String::as_str).collect();
+    let mut start = start_ms.saturating_add(reply.stall_ms.unwrap_or(0));
+    // An outage comes before all of the answer, or in the middle of it.
+    let mut middle = reply.outage;
+    let (before, after) = if let Some(outage) = reply.outage
+        && let Some(lost) = outage.came.lost()
+    {
+        middle = None;
+        let fails_at = match lost {
+            "" => start,
+            lost => write(start.saturating_add(pace.first_ms), &[lost], due),
+        };
+        match outage.schedule(fails_at, sent, due) {
+            Ok(through) => start = through,
+            Err(end) => return gives_up(end, due),
+        }
+        (deltas.as_slice(), [].as_slice())
+    } else if middle.is_some() {
+        deltas.split_at_checked(1).unwrap_or_default()
+    } else {
+        (deltas.as_slice(), [].as_slice())
+    };
+    let first = start.saturating_add(pace.first_ms);
     let mut at = write(first, before, due);
     let calls = [("jobs_dispatch", &reply.dispatch, 20), ("jobs_control", &reply.control, 40)];
     for (tool, args, after) in calls {
@@ -1121,7 +1131,7 @@ fn answer(start_ms: u64, sent: Sent, reply: &BrainReply, pace: BrainTurn, due: &
             at = at.max(called.saturating_add(20));
         }
     }
-    if let Some(outage) = reply.outage.filter(|outage| outage.mid_answer) {
+    if let Some(outage) = middle {
         match outage.schedule(at, sent, due) {
             Ok(through) => at = write(through.saturating_add(pace.first_ms), after, due),
             Err(end) => return gives_up(end, due),
@@ -1331,8 +1341,9 @@ mod tests {
     use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 
     use super::{
-        BRAIN_MODEL, BRAIN_START_MS, Brain, BrainReply, BrainTurn, CALLBACK_MS, CRASH_CODE, Device,
-        Due, HEARTBEAT_MS, LOAD_MS, Outage, Process, SLOW_LOAD_MS, Speech, Then, UNSURE, turn_done,
+        BRAIN_MODEL, BRAIN_START_MS, Brain, BrainReply, BrainTurn, CALLBACK_MS, CRASH_CODE, Came,
+        Device, Due, HEARTBEAT_MS, LOAD_MS, Outage, Process, SLOW_LOAD_MS, Speech, Then, UNSURE,
+        turn_done,
     };
 
     const fn speak() -> SpeakId {
@@ -1642,7 +1653,7 @@ mod tests {
 
     #[test]
     fn an_answer_waits_for_a_call_that_gets_through() {
-        let outage = |then, mid_answer| Outage { problem: ServiceProblem::Busy, then, mid_answer };
+        let outage = |then, came| Outage { problem: ServiceProblem::Busy, then, came };
         let pace = BrainTurn { first_ms: 300, delta_ms: 100, ..BrainTurn::default() };
         let interrupt = BrainCmd::Interrupt { slot: BrainSlot::Primary };
         let asked = |outage| {
@@ -1653,15 +1664,17 @@ mod tests {
             (brain, due, one)
         };
         for (outage, deltas, done) in [
-            (outage(Then::Passes(2), false), vec![1_800, 1_900], (2_000, false)),
-            (outage(Then::Passes(2), true), vec![300, 2_200], (2_300, false)),
-            (outage(Then::GivenUp, false), vec![], (0, true)),
-            (outage(Then::GivenUp, true), vec![300], (400, true)),
+            (outage(Then::Passes(2), Came::Nothing), vec![1_800, 1_900], (2_000, false)),
+            (outage(Then::Passes(2), Came::FirstText), vec![300, 2_200], (2_300, false)),
+            (outage(Then::Passes(2), Came::Broken), vec![300, 2_200, 2_300], (2_400, false)),
+            (outage(Then::GivenUp, Came::Nothing), vec![], (0, true)),
+            (outage(Then::GivenUp, Came::FirstText), vec![300], (400, true)),
+            (outage(Then::GivenUp, Came::Broken), vec![300], (400, true)),
         ] {
             let (_, mut due, one) = asked(outage);
             assert_eq!(timeline(&all(&mut due), one), (deltas, Some(done)), "{outage:?}");
         }
-        let (mut brain, mut due, one) = asked(outage(Then::Lasts, false));
+        let (mut brain, mut due, one) = asked(outage(Then::Lasts, Came::Nothing));
         assert_eq!(drain(&mut due, 5_000).len(), 4, "tried for the fourth time after 3.5 s");
         brain.command(5_000, &interrupt, pace, &mut due);
         let rest = all(&mut due);

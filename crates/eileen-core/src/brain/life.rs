@@ -9,8 +9,8 @@
 //! The exit says why (`BrainExit`). The bus gets the reason as a `UserError`, unless it is the
 //! last one the bus had since the primary was ready, so a brain that never gets ready is reported
 //! once and not at each retry, and a new cause is reported again. A question the exit ends gets the
-//! reason every time, unless something was said or done for it by then (`Core::unanswered`). An exit
-//! the core ordered is no error; the primary is started again after it as after any other, so
+//! reason every time, unless something was said or done for it by then (`Core::left_to_say`). An
+//! exit the core ordered is no error; the primary is started again after it as after any other, so
 //! nothing leaves Eileen without a brain.
 //!
 //! A turn sent while the primary is down starts it at once instead of waiting for the step,

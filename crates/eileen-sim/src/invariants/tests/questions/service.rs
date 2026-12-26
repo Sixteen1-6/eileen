@@ -1,14 +1,15 @@
 //! Invariant 19 on a question whose calls to the model get no answer: how long it may go on, what
 //! the HUD says meanwhile, and what the user is told when it ends.
 
-use eileen_contracts::bus::TurnRoute;
-use eileen_contracts::core_io::{Caller, Effect, Input, ShimRole, ToolResult};
+use eileen_contracts::bus::{BusEvent, TurnRoute};
+use eileen_contracts::core_io::{Caller, Effect, Input, ShimRole, ToolResult, UserInput};
 use eileen_contracts::harness::{BrainEvent, FailedCall, ServiceProblem};
-use eileen_contracts::ids::{CallId, TraceCtx, TurnId};
+use eileen_contracts::hud::HudInput;
+use eileen_contracts::ids::{CallId, Personal, TraceCtx, TurnId};
 
 use super::{
-    History, PROCESS, answers, asks, broken, calls, done, ends_with, exited, other, routed,
-    says_text, shows, stops_reply, takes_back, turn,
+    History, PROCESS, answers, asks, broken, calls, done, ends_with, exited, greys, in_turn, other,
+    routed, says_text, sent_with, shows, stops_reply, takes, takes_back, turn, writes,
 };
 
 const LIMIT: ServiceProblem = ServiceProblem::LimitReached { model_only: false, resets_at: None };
@@ -19,6 +20,8 @@ const BUSY: ServiceProblem = ServiceProblem::Busy;
 /// nothing of the answer came and when some did.
 const NOTHING: &str = "Claude is having trouble right now, so I can't answer.";
 const NO_MORE: &str = "Claude is having trouble right now, so that is all I have.";
+/// The HUD's line while a call is tried again.
+const TRYING: &str = "Claude is having trouble, trying again";
 
 fn service(instance: u32, turn: TurnId, failed: Option<FailedCall>) -> Input {
     Input::Brain(BrainEvent::Service { instance, turn, failed })
@@ -26,12 +29,19 @@ fn service(instance: u32, turn: TurnId, failed: Option<FailedCall>) -> Input {
 
 /// A call for question `n` got no answer, and is tried again in `wait_ms`.
 fn tries(n: u64, wait_ms: u32) -> Input {
-    service(PROCESS, turn(n), Some(FailedCall { problem: BUSY, retry_in_ms: Some(wait_ms) }))
+    let retry_in_ms = Some(wait_ms);
+    service(PROCESS, turn(n), Some(FailedCall { problem: BUSY, retry_in_ms, starts_over: false }))
+}
+
+/// The same in the middle of an answer that the model gives anew.
+fn starts_over(n: u64) -> Input {
+    let failed = FailedCall { problem: BUSY, retry_in_ms: Some(512), starts_over: true };
+    service(PROCESS, turn(n), Some(failed))
 }
 
 /// The CLI gives up on the calls for question `n`.
 fn gives_up(n: u64, problem: ServiceProblem) -> Input {
-    service(PROCESS, turn(n), Some(FailedCall { problem, retry_in_ms: None }))
+    service(PROCESS, turn(n), Some(FailedCall { problem, retry_in_ms: None, starts_over: false }))
 }
 
 fn gets_through(n: u64) -> Input {
@@ -45,12 +55,12 @@ fn fails(n: u64) -> Input {
 
 /// What the HUD says while a call is tried again.
 fn trying() -> (TraceCtx, Effect) {
-    shows(Some("Claude is having trouble, trying again"), None)
+    shows(Some(TRYING), None)
 }
 
 /// The core gives up on question `n`, and says so.
 fn core_gives_up(n: u64) -> Vec<(TraceCtx, Effect)> {
-    vec![takes_back(n), says_text(n, NOTHING)]
+    vec![takes_back(n), shows(None, None), says_text(n, NOTHING)]
 }
 
 /// The core did what the brain asked for in question `n`, or refused to.
@@ -108,53 +118,88 @@ fn a_question_whose_calls_fail_waits_ten_seconds_and_no_longer() {
     }
 }
 
-/// The user knows by then, and wants to hear whether it works again.
+/// The ten seconds count from the first call that failed since one got through, whichever question
+/// it was for. One whose calls fail near their end or after it has two of its own.
 #[test]
-fn the_question_after_one_that_got_no_answer_waits_two_seconds() {
-    // Question 1 is over, and what comes for question 2 before its first call that fails.
-    let waits_two = |history: &mut History| {
-        assert_eq!(history.step(&other(), asks(2)), Ok(()), "asked again");
-        assert_eq!(history.step(&tries(2, 1_999), vec![trying()]), Ok(()), "in time");
-        history.step(&tries(2, 2_000), vec![])
-    };
-    let given_up_by_the_core = || {
+fn the_question_after_one_that_got_no_answer_has_what_is_left_and_two_seconds_at_least() {
+    let ended = |first_ms, end_ms| {
         let mut history = History::asked();
-        assert_eq!(history.step(&tries(1, 10_000), core_gives_up(1)), Ok(()));
+        history.now_ms = first_ms;
+        assert_eq!(history.step(&tries(1, 512), vec![trying()]), Ok(()));
+        history.now_ms = end_ms;
         history
     };
-    let given_up_by_the_cli = || {
-        let mut history = History::asked();
-        assert_eq!(history.step(&gives_up(1, BUSY), vec![]), Ok(()), "its end comes next");
+    let by_the_core = |first_ms| {
+        let mut history = ended(first_ms, first_ms + 10_000);
+        assert_eq!(history.step(&other(), core_gives_up(1)), Ok(()));
+        history
+    };
+    let by_the_cli = |first_ms| {
+        let mut history = ended(first_ms, first_ms + 1_000);
+        assert_eq!(history.step(&gives_up(1, BUSY), vec![shows(None, None)]), Ok(()));
         assert_eq!(history.step(&fails(1), vec![says_text(1, NOTHING)]), Ok(()));
         history
     };
-    broken(waits_two(&mut given_up_by_the_core()), "still waits for an answer");
-    broken(waits_two(&mut given_up_by_the_cli()), "still waits for an answer");
+    let in_time = |history: &mut History, n: u64, left_ms: u32| {
+        assert_eq!(history.step(&other(), asks(n)), Ok(()), "asked again");
+        assert_eq!(history.step(&tries(n, left_ms - 1), vec![trying()]), Ok(()), "in time");
+        let found = history.step(&tries(n, left_ms), vec![]);
+        broken(found, "still waits for an answer");
+    };
+    in_time(&mut by_the_core(1_000), 2, 2_000);
+    in_time(&mut by_the_cli(1_000), 2, 9_000);
+    // A minute after the last call that failed, nothing is known any more.
+    for (pause_ms, left_ms) in [(60_000, 2_000), (60_001, 10_000)] {
+        let mut history = by_the_cli(1_000);
+        history.now_ms += pause_ms;
+        in_time(&mut history, 2, left_ms);
+    }
     // A call that gets through for any question since then ends that, and so does an answer.
     for through in [gets_through(2), answers(turn(2)), done(turn(2))] {
-        let mut history = given_up_by_the_core();
+        let mut history = by_the_core(1_000);
         assert_eq!(history.step(&other(), asks(2)), Ok(()), "asked again");
         assert_eq!(history.step(&through, vec![says_text(2, "At noon.")]), Ok(()), "{through:?}");
-        assert_eq!(history.step(&other(), asks(3)), Ok(()), "and once more");
-        let found = history.step(&tries(3, 9_999), vec![trying()]);
-        assert_eq!(found, Ok(()), "{through:?}");
+        in_time(&mut history, 3, 10_000);
     }
-    // One that ended for something else is not such a question.
-    let mut replaced = History::asked();
-    assert_eq!(replaced.step(&tries(1, 512), vec![trying()]), Ok(()));
-    let mut newer = asks(2);
-    newer.insert(1, takes_back(1));
-    newer.push(shows(None, None));
-    assert_eq!(replaced.step(&other(), newer), Ok(()), "a newer question takes its place");
-    assert_eq!(replaced.step(&tries(2, 9_999), vec![trying()]), Ok(()));
+}
+
+/// Or whoever keeps asking would never hear why.
+#[test]
+fn a_question_that_takes_the_place_of_one_has_no_more_time_than_that() {
+    let newer = |n| {
+        let mut newer = asks(n);
+        newer.insert(1, takes_back(n - 1));
+        newer.push(shows(None, None));
+        newer
+    };
+    let mut history = History::asked();
+    assert_eq!(history.step(&tries(1, 512), vec![trying()]), Ok(()));
+    for n in [2, 3] {
+        history.now_ms += 4_500;
+        assert_eq!(history.step(&other(), newer(n)), Ok(()), "a newer one takes its place");
+        assert_eq!(history.step(&tries(n, 999), vec![trying()]), Ok(()), "in time");
+    }
+    history.now_ms = 10_000;
+    assert_eq!(history.step(&other(), core_gives_up(3)), Ok(()));
+
+    // Nothing is known of the newer one's calls before the first that fails.
+    let mut history = History::asked();
+    assert_eq!(history.step(&tries(1, 9_999), vec![trying()]), Ok(()));
+    history.now_ms = 9_999;
+    assert_eq!(history.step(&other(), newer(2)), Ok(()));
+    history.now_ms = 20_000;
+    assert_eq!(history.step(&other(), vec![]), Ok(()), "it may be answered");
+    broken(history.step(&tries(2, 1), vec![]), "still waits for an answer at 20000 ms");
 }
 
 /// Without it the user hears and sees nothing for ten seconds.
 #[test]
-fn the_hud_says_that_a_question_is_tried_again() {
+fn the_hud_says_that_a_question_is_tried_again_and_no_longer() {
     for (line, said) in [
-        (Some("Claude is having trouble, trying again"), true),
+        (Some(TRYING), true),
+        (Some("Can't reach Claude, trying again"), false),
         (Some("Thinking..."), false),
+        (Some("It's noon."), false),
         (None, false),
     ] {
         let mut history = History::asked();
@@ -162,21 +207,60 @@ fn the_hud_says_that_a_question_is_tried_again() {
         if said {
             assert_eq!(found, Ok(()), "{line:?}");
         } else {
-            broken(found, "nothing says that");
+            assert!(found.is_err(), "{line:?}");
         }
-        // Nobody tries again after the CLI gave up: the end comes next.
-        let mut over = History::asked();
-        assert_eq!(over.step(&gives_up(1, BUSY), vec![shows(line, None)]), Ok(()), "{line:?}");
+    }
+    // Nobody tries again once a call got through, or after the CLI gave up: the end comes next.
+    for over in [gets_through(1), gives_up(1, BUSY)] {
+        for (effects, kept) in [(vec![], true), (vec![shows(Some("Thinking..."), None)], false)] {
+            let mut history = History::asked();
+            assert_eq!(history.step(&tries(1, 512), vec![trying()]), Ok(()));
+            let found = history.step(&over, effects);
+            if kept {
+                broken(found, "nothing is tried again for that");
+            } else {
+                assert_eq!(found, Ok(()), "{over:?}");
+            }
+        }
     }
     // It is no answer.
     let mut history = History::asked();
     assert_eq!(history.step(&tries(1, 512), vec![trying()]), Ok(()));
-    broken(history.step(&done(turn(1)), vec![]), "the user was told nothing");
+    broken(history.step(&done(turn(1)), vec![shows(None, None)]), "the user was told nothing");
+    // Her words are worth more.
+    let mut begun = History::asked();
+    let words = vec![shows(Some("Rivers carry water."), None)];
+    assert_eq!(begun.step(&answers(turn(1)), words), Ok(()));
+    assert_eq!(begun.step(&tries(1, 512), vec![]), Ok(()));
     // The user stopped the answer, and waits for no more of it.
-    let mut stopped = History::asked();
-    assert_eq!(stopped.step(&answers(turn(1)), vec![says_text(1, "Rivers")]), Ok(()));
-    assert_eq!(stopped.step(&other(), vec![stops_reply(1)]), Ok(()), "barged in");
-    assert_eq!(stopped.step(&tries(1, 512), vec![]), Ok(()));
+    for (effects, silent) in [(vec![], true), (vec![trying()], false)] {
+        let mut stopped = History::asked();
+        assert_eq!(stopped.step(&answers(turn(1)), vec![says_text(1, "Rivers")]), Ok(()));
+        assert_eq!(stopped.step(&other(), vec![stops_reply(1)]), Ok(()), "barged in");
+        let found = stopped.step(&tries(1, 512), effects);
+        if silent {
+            assert_eq!(found, Ok(()));
+        } else {
+            broken(found, "nothing is tried again for that");
+        }
+    }
+}
+
+/// Not even the end of the turn, which comes when the harness has waited long enough.
+#[test]
+fn nothing_excuses_a_question_that_waited_for_too_long() {
+    for (end_ms, late) in [(10_000, false), (10_001, true)] {
+        let mut history = History::asked();
+        assert_eq!(history.step(&tries(1, 512), vec![trying()]), Ok(()));
+        history.now_ms = end_ms;
+        let sorry = vec![says_text(1, "Sorry, I could not get an answer to that.")];
+        let found = history.step(&fails(1), [vec![shows(None, None)], sorry].concat());
+        if late {
+            broken(found, "still waited at 10001 ms");
+        } else {
+            assert_eq!(found, Ok(()));
+        }
+    }
 }
 
 /// Question 1, whose calls the CLI gave up on: its end comes next.
@@ -195,7 +279,8 @@ fn a_question_that_got_no_answer_ends_with_the_cause() {
         (BUSY, NOTHING),
     ];
     for (problem, cause) in causes {
-        let failed = Some(FailedCall { problem, retry_in_ms: Some(10_000) });
+        let failed = FailedCall { problem, retry_in_ms: Some(10_000), starts_over: false };
+        let failed = Some(failed);
         let last_try = service(PROCESS, turn(1), failed);
         for (_, words) in causes {
             for ending in [says_text(1, words), shows(Some(words), None)] {
@@ -214,19 +299,22 @@ fn a_question_that_got_no_answer_ends_with_the_cause() {
     }
 }
 
-/// The user asked for something that is done now, or has the whole answer, or wants none.
+/// She did what the user asked for, which must not be asked for again, or the whole answer is there.
 #[test]
-fn the_cause_is_left_out_when_there_is_something_better_to_say() {
+fn the_cause_comes_with_what_was_done_and_not_when_the_answer_is_there() {
     let one = turn(1);
     let did = |is_error| (calls(one), vec![replies(1, is_error)]);
     let hears = || (answers(one), vec![says_text(1, "Rivers carry water.")]);
-    for (what, before, words, enough) in [
-        ("she did it", vec![did(false)], "It is started.", true),
-        ("she refused to", vec![did(true)], "It is started.", false),
-        ("of something else", vec![(other(), vec![replies(1, false)])], "It is started.", false),
-        ("it is there", vec![], "The answer is still on the HUD.", true),
-        ("some of it was heard", vec![hears()], "They feed lakes.", false),
-        ("and she says that it is all", vec![hears()], NO_MORE, true),
+    let again = "Claude is having trouble right now, so that is all I have: ask me again.";
+    for (what, before, words, wrong) in [
+        ("she did it", vec![did(false)], NO_MORE, None),
+        ("and says no cause", vec![did(false)], "It is started.", Some("she says only")),
+        ("and asks for it again", vec![did(false)], again, Some("was acted on, and she says")),
+        ("she refused to", vec![did(true)], again, None),
+        ("of another", vec![(other(), vec![replies(1, false)])], again, None),
+        ("it is there", vec![], "The answer is still on the HUD.", None),
+        ("some of it was heard", vec![hears()], "They feed lakes.", Some("she says only")),
+        ("and she says that it is all", vec![hears()], again, None),
     ] {
         let mut cli = History::asked();
         let mut core = History::asked();
@@ -238,27 +326,153 @@ fn the_cause_is_left_out_when_there_is_something_better_to_say() {
         let by_the_cli = cli.step(&fails(1), vec![says_text(1, words)]);
         let by_the_core = core.step(&tries(1, 10_000), vec![takes_back(1), says_text(1, words)]);
         for found in [by_the_cli, by_the_core] {
-            if enough {
-                assert_eq!(found, Ok(()), "{what}");
+            if let Some(wrong) = wrong {
+                broken(found, wrong);
             } else {
-                broken(found, "got no answer, and she says only");
+                assert_eq!(found, Ok(()), "{what}");
             }
         }
     }
-    // An answer that the user stopped needs no end.
-    for goes_on in [false, true] {
+}
+
+/// An answer that the user stopped, or closed, needs no end. Only a panel can be closed, so one that
+/// she has begun to say still needs it.
+#[test]
+fn an_answer_that_the_user_wants_no_more_of_ends_in_silence() {
+    let one = turn(1);
+    let closes = || Input::User(UserInput::Hud { input: HudInput::DismissPanel, physical: true });
+    let on_the_panel = || vec![shows(None, Some("| Nile |"))];
+    let spoken = || vec![says_text(1, "Rivers")];
+    let both = || [spoken(), on_the_panel()].concat();
+    let gone = || vec![shows(None, None)];
+    for (answer, then, silent) in [
+        (spoken(), None, false),
+        (spoken(), Some((other(), vec![stops_reply(1)])), true),
+        (on_the_panel(), None, false),
+        (on_the_panel(), Some((closes(), gone())), true),
+        (both(), Some((closes(), gone())), false),
+        (vec![], Some((closes(), gone())), false),
+    ] {
         let mut history = History::asked();
-        assert_eq!(history.step(&answers(one), vec![says_text(1, "Rivers")]), Ok(()));
-        if !goes_on {
-            assert_eq!(history.step(&other(), vec![stops_reply(1)]), Ok(()), "barged in");
+        assert_eq!(history.step(&answers(one), answer.clone()), Ok(()));
+        if let Some((input, effects)) = then.clone() {
+            assert_eq!(history.step(&input, effects), Ok(()));
         }
         let found = history.step(&tries(1, 10_000), vec![takes_back(1)]);
-        if goes_on {
-            broken(found, "got no answer, and she says only \"\"");
+        if silent {
+            assert_eq!(found, Ok(()), "{answer:?}, {then:?}");
         } else {
-            assert_eq!(found, Ok(()));
+            assert!(found.is_err(), "{answer:?}, {then:?}");
         }
     }
+}
+
+/// Talk in the room goes on, and with each piece of it she would say the same.
+#[test]
+fn talk_that_may_not_be_for_eileen_gets_each_cause_once() {
+    let unsure = |history: &mut History, n: u64| {
+        let mut effects = takes(n);
+        effects.push(sent_with(n, "[heard] and streams\n        [addressee: unsure]"));
+        assert_eq!(history.step(&other(), effects), Ok(()));
+    };
+    let ends = |history: &mut History, n: u64, problem, words: &[&str]| {
+        assert_eq!(history.step(&gives_up(n, problem), vec![]), Ok(()));
+        let mut effects = vec![greys(n)];
+        effects.extend(words.iter().map(|words| says_text(n, words)));
+        history.step(&fails(n), effects)
+    };
+    let offline = "I can't reach Claude, so I can't answer.";
+    let mut history = History::default();
+    unsure(&mut history, 1);
+    broken(ends(&mut history, 1, BUSY, &[]), "got no answer, and she says only");
+    let told = || {
+        let mut history = History::default();
+        unsure(&mut history, 1);
+        assert_eq!(ends(&mut history, 1, BUSY, &[NOTHING]), Ok(()), "it is news");
+        unsure(&mut history, 2);
+        history
+    };
+    assert_eq!(ends(&mut told(), 2, BUSY, &[]), Ok(()), "it is none any more");
+    broken(ends(&mut told(), 2, BUSY, &[NOTHING]), "and she says again");
+    broken(ends(&mut told(), 2, OFFLINE, &[]), "got no answer, and she says only");
+    assert_eq!(ends(&mut told(), 2, OFFLINE, &[offline]), Ok(()), "another one is");
+    // Whoever asks is told each time, also when the core only learns that they did.
+    let mut asked = told();
+    assert_eq!(asked.step(&done(turn(2)), vec![greys(2)]), Ok(()));
+    let mut sure = History::default();
+    unsure(&mut sure, 1);
+    assert_eq!(ends(&mut sure, 1, BUSY, &[NOTHING]), Ok(()));
+    unsure(&mut sure, 2);
+    let heard = BusEvent::Heard { text: Personal::new("and streams".to_owned()) };
+    let took = vec![(in_turn(turn(2)), Effect::Emit(heard))];
+    assert_eq!(sure.step(&other(), took), Ok(()));
+    broken(ends(&mut sure, 2, BUSY, &[]), "got no answer, and she says only");
+    // The brain said that it was not for Eileen.
+    let mut ignored = History::default();
+    unsure(&mut ignored, 1);
+    assert_eq!(ignored.step(&writes(turn(1), "---ignore---\n"), vec![greys(1)]), Ok(()));
+    assert_eq!(ends(&mut ignored, 1, BUSY, &[]), Ok(()));
+}
+
+/// The model gives it in other words, so the first ones would not fit.
+#[test]
+fn nothing_is_left_of_an_answer_that_came_anew() {
+    let one = turn(1);
+    let begun = |effects| {
+        let mut history = History::asked();
+        let first = "It depends. Some say\n---hud---\n| Nile |\n| Ama";
+        assert_eq!(history.step(&writes(one, first), effects), Ok(()));
+        history
+    };
+    let second = || writes(one, "At noon. ");
+    let said = || vec![says_text(1, "It depends.")];
+    for (what, first, line, panel, effects, left) in [
+        ("she says the new one", said(), None, None, vec![says_text(1, "At noon.")], None),
+        (
+            "after the first",
+            said(),
+            None,
+            None,
+            vec![says_text(1, "Some say At noon.")],
+            Some("Some say"),
+        ),
+        ("the line has it", vec![], Some("It depends."), None, vec![], Some("It depends.")),
+        ("the panel has it", vec![], None, Some("| Nile |"), vec![], Some("| Nile |")),
+    ] {
+        let mut history = begun([first, vec![shows(line, panel)]].concat());
+        let tried = vec![shows(line.or(Some(TRYING)), panel)];
+        assert_eq!(history.step(&starts_over(1), tried), Ok(()), "{what}");
+        let through = vec![shows(line, panel)];
+        assert_eq!(history.step(&gets_through(1), through), Ok(()), "until more comes: {what}");
+        let found = history.step(&second(), effects);
+        if let Some(left) = left {
+            broken(found, &format!("came anew, and {left:?} is still told"));
+        } else {
+            assert_eq!(found, Ok(()), "{what}");
+        }
+    }
+    // The same words may come again.
+    let spoken = |words| vec![shows(None, None), says_text(1, words)];
+    let mut same = begun(said());
+    assert_eq!(same.step(&starts_over(1), vec![trying()]), Ok(()));
+    let again = writes(one, "It depends. Some say so. ");
+    assert_eq!(same.step(&again, spoken("It depends. Some say so.")), Ok(()));
+    // The second one has to be told too, if it says anything.
+    for (words, enough) in [("At noon. ", false), ("...", true)] {
+        let mut lost = begun(said());
+        assert_eq!(lost.step(&starts_over(1), vec![trying()]), Ok(()));
+        assert_eq!(lost.step(&writes(one, words), vec![shows(None, None)]), Ok(()));
+        let found = lost.step(&done(one), vec![]);
+        if enough {
+            assert_eq!(found, Ok(()));
+        } else {
+            broken(found, "the user was told nothing");
+        }
+    }
+    // It goes on from what came when the call that failed took nothing with it.
+    let mut goes_on = begun(said());
+    assert_eq!(goes_on.step(&tries(1, 512), vec![trying()]), Ok(()));
+    assert_eq!(goes_on.step(&writes(one, "so. "), spoken("Some say so.")), Ok(()));
 }
 
 /// Another try may have got through since, and a process that ends has its own reason.
@@ -267,17 +481,9 @@ fn only_a_call_that_was_given_up_is_the_cause_of_an_end() {
     let sorry = || vec![says_text(1, "Sorry, I could not get an answer to that.")];
     let mut tried = History::asked();
     assert_eq!(tried.step(&tries(1, 512), vec![trying()]), Ok(()));
-    assert_eq!(tried.step(&fails(1), sorry()), Ok(()));
+    assert_eq!(tried.step(&fails(1), [vec![shows(None, None)], sorry()].concat()), Ok(()));
     assert_eq!(given_up(BUSY).step(&exited(), sorry()), Ok(()));
     assert_eq!(given_up(BUSY).step(&done(turn(1)), sorry()), Ok(()));
-    // Neither of the first two makes the next question wait for less time.
-    for end in [fails(1), exited()] {
-        let mut history = History::asked();
-        assert_eq!(history.step(&tries(1, 512), vec![trying()]), Ok(()));
-        assert_eq!(history.step(&end, sorry()), Ok(()), "{end:?}");
-        assert_eq!(history.step(&other(), asks(2)), Ok(()), "{end:?}");
-        assert_eq!(history.step(&tries(2, 9_999), vec![trying()]), Ok(()), "{end:?}");
-    }
 }
 
 /// The core takes a question back for its calls only once it waited long enough.
@@ -289,7 +495,7 @@ fn a_question_is_not_given_up_while_a_try_comes_in_time() {
     // Something newer may take its place at any time.
     let mut replaced = History::asked();
     assert_eq!(replaced.step(&tries(1, 9_999), vec![trying()]), Ok(()));
-    let stop = vec![routed(2, TurnRoute::FastPath, "stop"), takes_back(1)];
+    let stop = vec![routed(2, TurnRoute::FastPath, "stop"), takes_back(1), shows(None, None)];
     assert_eq!(replaced.step(&other(), stop), Ok(()));
     // So does "go on" when it plays what was left of an older reply, on the HUD's line if she is
     // muted.

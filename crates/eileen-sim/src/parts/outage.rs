@@ -27,8 +27,34 @@ pub struct Outage {
     pub problem: ServiceProblem,
     /// What comes of it.
     pub then: Then,
-    /// The first text of the answer and its tool calls come before it.
-    pub mid_answer: bool,
+    /// What of the answer comes before it.
+    pub came: Came,
+}
+
+/// What of an answer has come when a call fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Came {
+    Nothing,
+    /// Its first text and its tool calls, whole: the model goes on from there.
+    FirstText,
+    /// A sentence and the beginning of the next, to be said: the model gives all of it anew, in
+    /// other words.
+    Broken,
+    /// The same, with the next one on the screen.
+    BrokenOnScreen,
+}
+
+impl Came {
+    /// The text that is lost with the call, since all of the answer comes after it; none when what
+    /// came is a part of the answer.
+    pub(super) const fn lost(self) -> Option<&'static str> {
+        match self {
+            Self::Nothing => Some(""),
+            Self::FirstText => None,
+            Self::Broken => Some("That depends. Some would say "),
+            Self::BrokenOnScreen => Some("That depends.\n---hud---\n| Some |\n| would s"),
+        }
+    }
 }
 
 /// What comes of a call that got no answer.
@@ -46,25 +72,30 @@ pub enum Then {
 
 impl Outage {
     /// How many kinds a run draws from.
-    pub(crate) const KINDS: u64 = 10;
+    pub(crate) const KINDS: u64 = 13;
 
     /// The kind `n` of an outage that starts at `now`.
     pub(crate) const fn kind(n: u64, now: WallTime) -> Self {
         use ServiceProblem::{Busy, LimitReached, Unreachable};
         let resets_at = Some(WallTime(now.0.saturating_add(RESETS_IN_US)));
-        let (problem, then, mid_answer) = match n {
-            0 => (Unreachable, Then::Passes(2), false),
-            1 => (Unreachable, Then::Lasts, false),
-            2 => (Unreachable, Then::Hangs(1), false),
-            3 => (Unreachable, Then::Lasts, true),
-            4 => (Unreachable, Then::GivenUp, false),
-            5 => (Busy, Then::Passes(4), true),
-            6 => (Busy, Then::Lasts, false),
-            7 => (Busy, Then::Hangs(3), true),
-            8 => (LimitReached { model_only: false, resets_at }, Then::GivenUp, false),
-            _ => (LimitReached { model_only: true, resets_at: None }, Then::GivenUp, true),
+        let (problem, then, came) = match n {
+            0 => (Unreachable, Then::Passes(2), Came::Nothing),
+            1 => (Unreachable, Then::Lasts, Came::Nothing),
+            2 => (Unreachable, Then::Hangs(1), Came::Nothing),
+            3 => (Unreachable, Then::Lasts, Came::FirstText),
+            4 => (Unreachable, Then::GivenUp, Came::Nothing),
+            5 => (Unreachable, Then::Passes(1), Came::Broken),
+            6 => (Unreachable, Then::Passes(1), Came::BrokenOnScreen),
+            7 => (Busy, Then::Passes(4), Came::FirstText),
+            8 => (Busy, Then::Lasts, Came::Nothing),
+            9 => (Busy, Then::Hangs(3), Came::FirstText),
+            10 => (Busy, Then::Lasts, Came::Broken),
+            11 => (LimitReached { model_only: false, resets_at }, Then::GivenUp, Came::Nothing),
+            _ => {
+                (LimitReached { model_only: true, resets_at: None }, Then::GivenUp, Came::FirstText)
+            }
         };
-        Self { problem, then, mid_answer }
+        Self { problem, then, came }
     }
 
     /// Schedules what is told of the calls of `sent`, the first of which fails at `at`. `Ok` has
@@ -81,8 +112,11 @@ impl Outage {
             Then::GivenUp => 0,
         };
         let mut wait = FIRST_WAIT_MS;
+        // The first call to fail takes with it what came of the answer.
+        let mut starts_over = self.came.lost().is_some_and(|text| !text.is_empty());
         for _ in 0..tries {
-            tell(at, Some(FailedCall { problem, retry_in_ms: Some(wait) }));
+            tell(at, Some(FailedCall { problem, retry_in_ms: Some(wait), starts_over }));
+            starts_over = false;
             at = at.saturating_add(u64::from(wait));
             wait = wait.saturating_mul(2).min(LONGEST_WAIT_MS);
         }
@@ -93,7 +127,7 @@ impl Outage {
             }
             Then::Hangs(_) => Err(at.saturating_add(SILENCE_MS)),
             Then::Lasts | Then::GivenUp => {
-                tell(at, Some(FailedCall { problem, retry_in_ms: None }));
+                tell(at, Some(FailedCall { problem, retry_in_ms: None, starts_over: false }));
                 Err(at)
             }
         }
@@ -107,7 +141,7 @@ mod tests {
     use eileen_contracts::ids::{TurnId, WallTime};
     use eileen_contracts::jobs::TurnAuthority;
 
-    use super::{Outage, Then};
+    use super::{Came, Outage, Then};
     use crate::parts::{Due, Sent};
 
     /// A call: when it failed and how long the CLI waits, or when it got through.
@@ -122,7 +156,7 @@ mod tests {
     fn told(then: Then) -> (Vec<Call>, Result<u64, u64>) {
         let turn = TurnId::from_parts(1, 1);
         let sent = Sent { number: 1, turn, authority: TurnAuthority::Addressed };
-        let outage = Outage { problem: ServiceProblem::Busy, then, mid_answer: false };
+        let outage = Outage { problem: ServiceProblem::Busy, then, came: Came::Nothing };
         let mut due = Due::default();
         let end = outage.schedule(1_000, sent, &mut due);
         let mut calls = Vec::new();
@@ -171,10 +205,18 @@ mod tests {
             Then::Lasts => 2,
             Then::GivenUp => 3,
         };
-        for mid_answer in [false, true] {
-            let mine = || kinds.iter().filter(|outage| outage.mid_answer == mid_answer);
-            assert!((0..3).all(|n| mine().any(|outage| problem(outage) == n)), "{mid_answer}");
-            assert!((0..4).all(|n| mine().any(|outage| course(outage) == n)), "{mid_answer}");
+        for came in [Came::Nothing, Came::FirstText] {
+            let mine = || kinds.iter().filter(|outage| outage.came == came);
+            assert!((0..3).all(|n| mine().any(|outage| problem(outage) == n)), "{came:?}");
+            assert!((0..4).all(|n| mine().any(|outage| course(outage) == n)), "{came:?}");
+        }
+        for (came, then) in [
+            (Came::Broken, Then::Passes(1)),
+            (Came::BrokenOnScreen, Then::Passes(1)),
+            (Came::Broken, Then::Lasts),
+        ] {
+            let there = kinds.iter().any(|outage| (outage.came, outage.then) == (came, then));
+            assert!(there, "{came:?}, {then:?}");
         }
         let limits = |only| {
             kinds.iter().any(|outage| {

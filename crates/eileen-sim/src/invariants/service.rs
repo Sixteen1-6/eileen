@@ -1,62 +1,129 @@
 //! A question whose calls to the model get no answer, for invariant 19 ([`super::questions`]): how
-//! long it may go on (BUILD.md section 2.3), and which words tell the user why it ended.
+//! long it may go on (BUILD.md section 2.3), and which words tell the user of it.
 
 use eileen_contracts::harness::{FailedCall, ServiceProblem};
 
-/// The longest a question waits for a call that gets through, from its first that failed, ms, and
-/// the same when the question before it ended for such a reason and none got through since.
+/// The longest that a question waits for a call that gets through, from the first that failed since
+/// one did, ms.
 const PATIENCE_MS: u64 = 10_000;
-const AGAIN_MS: u64 = 2_000;
+/// What a question has at least, from its own first call that failed, ms.
+const LEAST_MS: u64 = 2_000;
+/// The model may be reached again this long after the last call that failed, ms.
+const FORGET_MS: u64 = 60_000;
 
-/// The calls of a question, from the first that got no answer until one does.
+/// No call to the model has got through since one failed, whichever question they were for.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Outage {
-    problem: ServiceProblem,
+    since_ms: u64,
+    last_ms: u64,
+    /// The problem that she named last.
+    told: Option<ServiceProblem>,
+}
+
+impl Outage {
+    /// The outage after one more call that failed at `now_ms`.
+    pub(super) fn after(before: Option<Self>, now_ms: u64) -> Self {
+        let before = before.filter(|old| now_ms <= old.last_ms.saturating_add(FORGET_MS));
+        before.map_or(Self { since_ms: now_ms, last_ms: now_ms, told: None }, |old| Self {
+            last_ms: now_ms,
+            ..old
+        })
+    }
+
+    /// She names `problem`.
+    pub(super) const fn tells(&mut self, problem: ServiceProblem) {
+        self.told = Some(problem);
+    }
+
+    /// Whether `problem` is what she named last, so that only who asks hears it again.
+    pub(super) fn is_known(&self, problem: ServiceProblem) -> bool {
+        self.told == Some(problem)
+    }
+}
+
+/// The calls of a question, while none gets an answer.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Calls {
+    /// The last one that failed. A question that took another's place has none yet.
+    failed: Option<Failed>,
     /// When the question has waited long enough.
-    until_ms: u64,
+    until_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Failed {
+    problem: ServiceProblem,
     /// When the next try comes; none once the CLI gave up.
     next_ms: Option<u64>,
 }
 
-impl Outage {
-    /// The outage after one more call that `failed` at `now_ms`. `again` when the question before
-    /// ended for one.
-    pub(super) fn after(
-        before: Option<Self>,
-        failed: FailedCall,
-        now_ms: u64,
-        again: bool,
-    ) -> Self {
-        let FailedCall { problem, retry_in_ms } = failed;
-        let patience = if again { AGAIN_MS } else { PATIENCE_MS };
-        let over_ms = now_ms.saturating_add(patience);
-        let until_ms = before.map_or(over_ms, |outage| outage.until_ms);
-        let next_ms = retry_in_ms.map(|wait| now_ms.saturating_add(u64::from(wait)));
-        Self { problem, until_ms, next_ms }
+impl Calls {
+    /// Those of a question that takes the place of the one with these: asking again does not put
+    /// the reason off.
+    pub(super) const fn replaced(self) -> Self {
+        Self { failed: None, until_ms: self.until_ms }
+    }
+
+    /// One more of them `failed` at `now_ms`, in `outage`.
+    pub(super) fn fail(&mut self, failed: FailedCall, now_ms: u64, outage: &Outage) {
+        let patience = outage.since_ms.saturating_add(PATIENCE_MS);
+        let until = patience.max(now_ms.saturating_add(LEAST_MS));
+        self.until_ms.get_or_insert(until);
+        let next_ms = failed.retry_in_ms.map(|wait| now_ms.saturating_add(u64::from(wait)));
+        self.failed = Some(Failed { problem: failed.problem, next_ms });
+    }
+
+    /// Why the last one failed.
+    pub(super) fn problem(&self) -> Option<ServiceProblem> {
+        self.failed.map(|failed| failed.problem)
     }
 
     /// Whether the CLI tries again.
-    pub(super) const fn goes_on(&self) -> bool {
-        self.next_ms.is_some()
+    pub(super) fn go_on(&self) -> bool {
+        self.failed.is_some_and(|failed| failed.next_ms.is_some())
+    }
+
+    /// Whether the CLI gave up.
+    pub(super) fn are_given_up(&self) -> bool {
+        self.failed.is_some_and(|failed| failed.next_ms.is_none())
     }
 
     /// Whether the question has waited long enough at `now_ms`: its time is over, or no try comes
     /// before that.
-    pub(super) fn is_over(&self, now_ms: u64) -> bool {
-        now_ms >= self.until_ms || self.next_ms.is_none_or(|next| next >= self.until_ms)
+    pub(super) fn are_over(&self, now_ms: u64) -> bool {
+        let (Some(failed), Some(until)) = (self.failed, self.until_ms) else { return false };
+        now_ms >= until || failed.next_ms.is_none_or(|next| next >= until)
     }
 
-    /// Whether it goes on for too long: past its time, or for a try that comes only after that.
-    pub(super) fn lasts_too_long(&self, now_ms: u64) -> bool {
-        now_ms > self.until_ms || self.next_ms.is_some_and(|next| next >= self.until_ms)
+    /// Whether they are past its time at `now_ms`.
+    pub(super) fn are_late(&self, now_ms: u64) -> bool {
+        self.failed.is_some() && self.until_ms.is_some_and(|until| now_ms > until)
     }
 
-    /// How she names the cause.
-    pub(super) const fn cause(&self) -> &'static str {
-        match self.problem {
-            ServiceProblem::LimitReached { .. } => "Your Claude plan's limit",
-            ServiceProblem::Unreachable => "I can't reach Claude",
-            ServiceProblem::Busy => "Claude is having trouble right now",
+    /// Whether it still waits though that is over at `now_ms`, or waits for a try that comes only
+    /// after its time.
+    pub(super) fn last_too_long(&self, now_ms: u64) -> bool {
+        self.are_late(now_ms) || (self.go_on() && self.are_over(now_ms))
+    }
+}
+
+/// How she names the cause.
+pub(super) const fn cause(problem: ServiceProblem) -> &'static str {
+    match problem {
+        ServiceProblem::LimitReached { model_only: false, .. } => "Your Claude plan's limit is",
+        ServiceProblem::LimitReached { model_only: true, .. } => {
+            "Your Claude plan's limit for the model I use is"
         }
+        ServiceProblem::Unreachable => "I can't reach Claude",
+        ServiceProblem::Busy => "Claude is having trouble right now",
+    }
+}
+
+/// What the HUD's line says while the calls are tried again.
+pub(super) const fn trying(problem: ServiceProblem) -> &'static str {
+    match problem {
+        ServiceProblem::LimitReached { .. } => "Your Claude plan's limit is used up, trying again",
+        ServiceProblem::Unreachable => "Can't reach Claude, trying again",
+        ServiceProblem::Busy => "Claude is having trouble, trying again",
     }
 }

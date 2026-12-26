@@ -11,7 +11,7 @@
 //! the brain did for it, such as the job it started, and otherwise that the answer is on the HUD
 //! already, why the turn failed, or that there is no answer. A reply without a letter or a digit
 //! says nothing (`clauses`). A question whose calls to the model fail ends within ten seconds, and
-//! an answer that they broke off says so (`service`).
+//! an answer that they broke off is told anew or says that it is all (`service`).
 //!
 //! The core keeps the authority it sent each turn with: a job starts only from the turn in
 //! flight and with that authority, never with what a tool call claims (section 2.3). If a new
@@ -34,13 +34,14 @@ use crate::hud::ScreenPart;
 use crate::route::Routed;
 use crate::speech::{AfterStop, Owner};
 use crate::tool_answer::Did;
-use crate::{Core, Cx, TimerKind, turn_ctx, user_error};
+use crate::user_error::{self, Got};
+use crate::{Core, Cx, TimerKind, turn_ctx};
 
 mod life;
 mod service;
 mod unsure;
 
-use self::service::Calls;
+use self::service::{Anew, Calls, Outage};
 use self::unsure::Addressee;
 
 /// What Eileen says when a brain turn ends before she said anything, and no reason is known.
@@ -61,23 +62,17 @@ pub(crate) struct Brain {
     live: Option<Live>,
     /// Whether the primary process runs, and its restarts.
     life: life::Life,
-    /// Why the model gave the last question no answer, until a call to it gets through.
-    failing: Option<ServiceProblem>,
+    /// Since when no call to the model has got through, once one failed.
+    outage: Option<Outage>,
 }
 
-/// Why a turn failed, in the words she says it with.
-#[derive(Debug)]
-struct Why {
-    /// When nothing of its answer was heard or seen.
-    none: String,
-    /// When part of it was; none when nothing more is said then.
-    part: Option<String>,
-}
-
-impl From<&str> for Why {
-    fn from(sentence: &str) -> Self {
-        Self { none: sentence.to_owned(), part: None }
-    }
+/// Why a turn failed.
+#[derive(Debug, Clone, Copy)]
+enum Why {
+    /// In the words that she says when nothing of its answer was heard or seen.
+    Words(&'static str),
+    /// Its calls to the model got no answer.
+    Service(ServiceProblem),
 }
 
 /// The core keeps no words from a call, even for a job override or a replacement turn. A call
@@ -117,6 +112,8 @@ pub(crate) struct Live {
     silenced: bool,
     /// The reply goes to the HUD's line from here to its end.
     on_hud: bool,
+    /// Whether the model gives all of the answer again.
+    anew: Anew,
     /// When the reply last changed the HUD's panel, once it did. Lines that the panel had already
     /// change nothing, so nobody could see that an answer came.
     panel_at: Option<MonoTime>,
@@ -226,12 +223,13 @@ impl Core {
         depth: Option<Depth>,
     ) {
         let Routed { turn, text, authority, during_call, by, mut unsure } = routed;
-        let unanswered =
-            self.interrupt_reply(cx).filter(|old| !old.begun()).filter(|old| match old.addressee {
-                Addressee::Unsure { .. } => true,
-                Addressee::Sure { acted } | Addressee::Taken { acted } => !acted,
-                Addressee::NotEileen => false,
-            });
+        let old = self.interrupt_reply(cx);
+        let calls = Calls::after(old.as_ref());
+        let unanswered = old.filter(|old| !old.begun()).filter(|old| match old.addressee {
+            Addressee::Unsure { .. } => true,
+            Addressee::Sure { acted } | Addressee::Taken { acted } => !acted,
+            Addressee::NotEileen => false,
+        });
         // `Ambient` orders after `Addressed`, so the larger is the weaker. A part whose source
         // cannot cancel keeps the merged turn from cancelling, as the weaker authority wins.
         let mut known = text.to_owned();
@@ -289,9 +287,10 @@ impl Core {
             speak: None,
             silenced: false,
             on_hud: false,
+            anew: Anew::No,
             panel_at: None,
             answers_at_start: self.hud.answers(),
-            calls: Calls::default(),
+            calls,
         };
         if self.turns.waiting_for_stop() {
             self.after_stop = Some(AfterStop::Brain(Box::new(next)));
@@ -387,8 +386,13 @@ impl Core {
             BrainEvent::TextDelta { instance, turn, text } => {
                 if self.accepts(instance, turn) {
                     self.brain_served(cx);
-                    let clauses = self.brain.live.as_mut().map(|live| live.cutter.push(text.get()));
-                    if let Some(clauses) = self.for_eileen(cx, clauses.unwrap_or_default(), false) {
+                    self.answer_anew();
+                    let clauses = self.brain.live.as_mut().map(|live| {
+                        let clauses = live.cutter.push(text.get());
+                        live.anew.before(clauses)
+                    });
+                    let clauses = clauses.unwrap_or_default();
+                    if let Some(clauses) = self.for_eileen(cx, clauses, false) {
                         self.reply(cx, clauses, false);
                         self.show_screen(cx, ScreenPart::Lines);
                     }
@@ -396,7 +400,7 @@ impl Core {
             }
             BrainEvent::TurnDone { instance, turn, is_error, .. } => {
                 if self.accepts(instance, turn) {
-                    let why = is_error.then(|| self.why_failed(cx));
+                    let why = is_error.then(|| self.why_failed());
                     self.brain_done(cx, turn, why);
                 }
             }
@@ -415,7 +419,7 @@ impl Core {
                     && self.accepts(instance, turn)
                 {
                     let why = user_error::brain_stopped_sentence(reason).unwrap_or(NO_ANSWER);
-                    self.brain_done(cx, turn, Some(why.into()));
+                    self.brain_done(cx, turn, Some(Why::Words(why)));
                 }
             }
             BrainEvent::RateLimit(usage) => self.plan_usage = usage,
@@ -445,8 +449,13 @@ impl Core {
         if failed.is_none() {
             self.brain_served(cx);
         }
-        let rest = self.brain.live.as_mut().and_then(|live| live.cutter.finish());
-        if let Some(clauses) = self.for_eileen(cx, rest.into_iter().collect(), true) {
+        // A call that fails breaks the answer off in the middle of a sentence.
+        let broke_off = matches!(failed, Some(Why::Service(_)));
+        let rest = self.brain.live.as_mut().map(|live| {
+            let whole = !broke_off && live.anew != Anew::Next;
+            live.anew.before(live.cutter.finish().filter(|_| whole).into_iter().collect())
+        });
+        if let Some(clauses) = self.for_eileen(cx, rest.unwrap_or_default(), true) {
             // The reply first, as on each delta: it is what finds a stopped reply.
             self.reply(cx, clauses, false);
             let cut_short = failed.is_some();
@@ -456,7 +465,7 @@ impl Core {
         self.unsure_unanswered(cx);
         self.timers.cancel(cx, TimerKind::Panel);
         self.timers.cancel(cx, TimerKind::Patience);
-        let words = self.left_to_say(failed);
+        let words = self.left_to_say(cx, failed);
         if words == [STILL_THERE] && !self.hud.keeps_a_deep_answer() {
             // A notice still waiting is about a deep answer in the same words, and says the same.
             self.announcements.panel_notice(None);
@@ -471,26 +480,37 @@ impl Core {
     /// came on the screen, or a deep answer has taken the place of what did: what the brain did for
     /// it, or else that the answer was there already, why it `failed`, or that she has none. A
     /// model can end a turn with no text, most often after a tool's result, and the user would hear
-    /// nothing. When something did: why no more of it comes, if that is known, unless the user
-    /// closed it. What was done comes before why the turn failed, since that asks the user to ask
+    /// nothing. What was done comes before why the turn failed, since that asks the user to ask
     /// again, which would do it twice; the next question tells the reason. A turn that nobody knows
     /// was for Eileen gets only a reason: its words are greyed instead.
-    fn left_to_say(&self, failed: Option<Why>) -> Vec<String> {
-        let Some(live) = self.brain.live.as_ref() else { return Vec::new() };
-        let turn = live.turn;
+    ///
+    /// An answer that failed calls broke off says so after any part of it, and what was done,
+    /// unless the user closed all that there was of it. One that the user stopped says nothing.
+    fn left_to_say(&mut self, cx: &mut Cx<'_>, failed: Option<Why>) -> Vec<String> {
+        let Some(live) = self.brain.live.as_ref().filter(|live| !live.silenced) else {
+            return Vec::new();
+        };
+        let (turn, unsure) = (live.turn, live.unsure());
         let heard = live.speak.is_some() || live.on_hud;
         let closed = self.hud.closed_reply_of(turn);
-        if heard || (live.panel_at.is_some() && (closed || self.hud.shows_reply_of(turn))) {
-            let missed = live.did.is_empty() && (heard || !closed);
-            return failed.filter(|_| missed).and_then(|why| why.part).into_iter().collect();
+        let part = heard || live.panel_at.is_some() && (closed || self.hud.shows_reply_of(turn));
+        let broke_off = matches!(failed, Some(Why::Service(_)));
+        if part && (!broke_off || closed && !heard) {
+            return Vec::new();
         }
-        let done = self.what_was_done(&live.did);
-        if !done.is_empty() {
-            return done;
-        }
-        let there = self.hud.shows_all_of(turn).then_some(STILL_THERE);
-        let why = there.map(str::to_owned).or_else(|| failed.map(|why| why.none));
-        why.or_else(|| (!live.unsure()).then(|| NO_ANSWER.to_owned())).into_iter().collect()
+        let mut words = self.what_was_done(&live.did);
+        let done = !words.is_empty();
+        let why = match failed {
+            Some(Why::Service(problem)) if done => self.no_answer(cx, problem, Got::Done),
+            Some(Why::Service(problem)) if part => self.no_answer(cx, problem, Got::Part),
+            _ if done => None,
+            _ if self.hud.shows_all_of(turn) => Some(STILL_THERE.to_owned()),
+            Some(Why::Service(problem)) => self.no_answer(cx, problem, Got::Nothing),
+            Some(Why::Words(why)) => Some(why.to_owned()),
+            None => (!unsure).then(|| NO_ANSWER.to_owned()),
+        };
+        words.extend(why);
+        words
     }
 
     /// Shows the reply's screen part, the Markdown after its `---hud---` line, on the HUD's

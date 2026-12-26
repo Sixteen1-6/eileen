@@ -899,7 +899,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-sim::it::pr_seeds::the_seeds_lose_the_speaker_under_her_words`,
   `regressions/no-speaker.toml`, `regressions/no-speaker-newer-command.toml` and
   `regressions/go-on-after-a-call.toml`.
-  `regressions/no-speaker.toml` and `regressions/no-speaker-newer-command.toml`.
 - A question whose calls to the model get no answer ends with the reason (`wp1/why-no-answer`,
   BUILD.md section 2.3, "When the model gives no answer"). The vendor's CLI tries a failed call
   again ten times, which takes about three minutes, and the core heard nothing of that. On a
@@ -910,33 +909,43 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - From the first call that fails the HUD's line says what is wrong and that it is tried again,
     such as "Can't reach Claude, trying again". It does so while she can speak too, since there is
     nothing else to hear or see, but leaves a line that has her words.
-  - The question ends 10 s after that call, or as soon as the next try would come only after that.
-    With the CLI's waits that is after some 7.5 s, or five tries. She says what is wrong and what
-    the user can do. The reset of a plan's limit is said the way people say a time: "3:45 pm",
-    "tomorrow at 9:00 am", "Saturday at 3:45 pm" or "January 8 at 9:00 am" (`clock.rs`,
-    `spoken_end`).
+  - The question ends 10 s after the first call that failed since one got through, or as soon as the
+    next try would come only after that. With the CLI's waits that is after some 7.5 s, or five
+    tries. She says what is wrong and what the user can do. The reset of a plan's limit is said the
+    way people say a time: "3:45 pm", "tomorrow at 9:00 am", "Saturday at 3:45 pm" or "January 8 at
+    9:00 am" (`clock.rs`, `spoken_end`).
   - The brain's process is not at fault. It gets `BrainCmd::Interrupt` and stays, so the next
-    question needs no cold start. That one waits for 2 s until a call gets through again: the user
-    knows by then and wants to hear whether it works.
-  - When part of the answer was heard or shown, she says that this is all she has. What she did for
-    the question goes before the cause, since that asks the user to ask again, which would do it
-    twice. A reply that the user stopped ends without a word.
-  - The bus has the error (`UserErrorKind::NoAnswer`) once, until a call gets through or the cause
-    is another one, so the console does not repeat it for each question.
-  The calls of the simulated brain fail in ten ways (`parts/outage.rs`), drawn at the fault site
-  `sim.brain.no_answer`. Invariant 19 has the rules (`invariants/service.rs`): such a question ends
-  in time and not sooner, the HUD's line says that it is tried again, and at its end she names the
-  cause.
+    question needs no cold start. That one has at least 2 s, three tries, since the user knows by
+    then and wants to hear whether it works. One that takes the place of a question that still
+    waited has only that one's time left, or a user who keeps asking would never hear why. A minute
+    after the last call that failed, also by the clock of a laptop that slept, it is 10 s again: its
+    network may need a moment.
+  - When part of the answer was heard or shown, she says that this is all she has, without the
+    sentence that broke off. When she did something for the question she tells what, and that this is
+    all, with no "ask me again", which would do it twice. A reply that the user stopped or closed
+    ends without a word.
+  - A call can fail in the middle of an answer. The model then goes on from there, and so does she,
+    or it gives all of the answer again (`FailedCall.starts_over`), in words of its own. Of the first
+    one nothing is left to go on from: its unfinished sentence would run into the second. So she
+    says "Let me start again." when any of it was heard, and the second takes its place on the HUD.
+  - The bus has the error (`UserErrorKind::NoAnswer`) in the words that she says, once until a call
+    gets through or the cause is another one. So the console does not repeat it for each question.
+    Talk that may not be for her gets the reason only then too, or she would say it again with each
+    sentence spoken in the room.
+  The calls of the simulated brain fail in thirteen ways (`parts/outage.rs`), drawn at the fault
+  site `sim.brain.no_answer`; in some of them its answer comes anew, in other words. Invariant 19 has
+  the rules (`invariants/service.rs`): such a question ends in time and not sooner, the HUD's line
+  says that it is tried again and says so no longer than that, at its end she names the cause, and
+  nothing is left of an answer that came anew.
   Read first: LiveKit Agents (a1e3c415), a voice agent that gives a model's call three more tries, 2
   s apart, with 10 s for each. Taken: a limit in seconds. Better here: it counts from the first
-  failure and not for each try, and a second question in the same outage gets 2 s. Cherry Studio
+  failure and not for each try, whichever question it was for. Cherry Studio
   (e509dd3f) and hello-halo (7214f228) show a retry with a countdown for as long as it takes. Taken:
   the retry is shown at once and goes with the first sign that a call got through. Codex (f8cc658d)
   names the time of a limit's reset, with the day when it is not today. Taken.
   Not covered: a network that takes everything and answers nothing gives no such event, so there the
-  harness's 30 s of silence still end the question. When a connection breaks in the middle of an
-  answer the CLI asks for all of it again, so the user may hear its beginning twice. And she does
-  not come back to the question by herself once Claude can be reached.
+  harness's 30 s of silence still end the question. And she does not come back to the question by
+  herself once Claude can be reached.
   Tests: `eileen-core::tests::service::*`, `eileen-core::clock::tests::*`,
   `eileen-core::user_error::tests::*`, `eileen-sim::invariants::tests::questions::service::*`,
   `parts::outage::tests::*`, `parts::tests::an_answer_waits_for_a_call_that_gets_through` and

@@ -18,7 +18,7 @@ use eileen_sim::faults::{
     SPEECH_SLOW_LOAD, WORKER_CRASH,
 };
 use eileen_sim::invariants::ChildEvent;
-use eileen_sim::parts::{LOAD_MS, Outage, Process, SLOW_LOAD_MS, Then};
+use eileen_sim::parts::{Came, LOAD_MS, Outage, Process, SLOW_LOAD_MS, Then};
 use eileen_sim::world::StepOutcome;
 use eileen_sim::{BrainReply, Profile, World};
 
@@ -318,7 +318,7 @@ fn a_lost_speaker_says_so_before_a_clause_is_ready() {
 fn a_question_ends_soon_while_claude_cannot_be_reached_and_the_brain_stays() {
     let mut world = ready("default");
     let then = Then::Lasts;
-    let offline = Outage { problem: ServiceProblem::Unreachable, then, mid_answer: false };
+    let offline = Outage { problem: ServiceProblem::Unreachable, then, came: Came::Nothing };
     let line = |world: &World| world.hud().and_then(|hud| hud.speaking.clone());
     let why = "I can't reach Claude, so I can't answer: check your internet connection, \
                then ask me again.";
@@ -346,6 +346,44 @@ fn a_question_ends_soon_while_claude_cannot_be_reached_and_the_brain_stays() {
     };
     assert_eq!(sent(|cmd| matches!(cmd, BrainCmd::Interrupt { .. })), 2);
     assert_eq!(sent(|cmd| matches!(cmd, BrainCmd::Start { .. } | BrainCmd::Stop { .. })), 0);
+}
+
+/// Whoever keeps asking hears why there is no answer as soon as whoever waits.
+#[test]
+fn asking_again_does_not_put_off_the_reason_for_no_answer() {
+    let mut world = ready("default");
+    let offline =
+        Outage { problem: ServiceProblem::Unreachable, then: Then::Lasts, came: Came::Nothing };
+    let before = spoken(&world).len();
+    for n in 1..=3 {
+        assert_eq!(spoken(&world).len(), before, "nobody waited for ten seconds yet");
+        world.script_brain(BrainReply::text(&["Nobody hears this."]).failing(offline));
+        say(&mut world, n, "Eileen, tell me about rivers");
+        settle(&mut world, 3_000);
+    }
+    let words = spoken(&world)[before..].join(" ");
+    assert!(words.starts_with("I can't reach Claude, so I can't answer"), "{words}");
+}
+
+/// The connection drops in the middle of an answer, and the model gives another one.
+#[test]
+fn an_answer_that_came_anew_has_nothing_of_the_first_one_in_it() {
+    let cut_off =
+        |came| Outage { problem: ServiceProblem::Unreachable, then: Then::Passes(1), came };
+    let answer = ["Rivers carry water.", "\n---hud---\n| Nile |\n"];
+    for (came, first) in [(Came::Broken, "That depends."), (Came::BrokenOnScreen, "That depends.")]
+    {
+        let mut world = ready("default");
+        let before = spoken(&world).len();
+        world.script_brain(BrainReply::text(&answer).failing(cut_off(came)));
+        say(&mut world, 1, "Eileen, tell me about rivers");
+        settle(&mut world, 5_000);
+        let said = &spoken(&world)[before..];
+        assert_eq!(said, [first, "Let me start again.", "Rivers carry water."], "{came:?}");
+        let panel = world.hud().and_then(|hud| hud.panel.clone());
+        let table = HudPanel::Markdown(Untrusted::new("| Nile |".to_owned()));
+        assert_eq!(panel, Some(table), "{came:?}");
+    }
 }
 
 /// Each question starts the process again, and is told why it did not start this time.

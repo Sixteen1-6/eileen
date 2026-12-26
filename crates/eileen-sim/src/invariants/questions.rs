@@ -25,9 +25,12 @@
 //! - What no speaker takes of her words is on the HUD ([`super::speaker`]).
 //! - A question whose calls to the model get no answer ends within the plan's time
 //!   ([`super::service`]): with the turn, or by the core, which takes it back. While they are tried
-//!   again the HUD's line has something to say, and once it ended she names the cause. She need not
-//!   when she did something for the question, when its answer is all there, or when her reply was
-//!   stopped.
+//!   again, and no longer, the HUD's line says so, unless it has words of hers. Once it ended she
+//!   names the cause, and asks for nothing again that she did. She need not name it when the answer
+//!   is all there, or when the user stopped it or closed it. Talk that may not be for Eileen has
+//!   her name each cause once.
+//! - When the model gives an answer anew, nothing is left of the first one: what she had not said of
+//!   it goes from the HUD and never goes to her voice, and the second one is told too.
 //! - The core may be unsure whether it was for Eileen, and then tells the brain so ([`UNSURE`]). The
 //!   HUD may show the user's own words greyed in place of an answer, unless the brain wrote one. And
 //!   an older line stays there, which tells the answer if it has all its words.
@@ -43,14 +46,16 @@
 //! rule for that, since the move would count as taking the question back.
 
 use eileen_contracts::bus::{BusEvent, SpeakCause, TurnRoute};
-use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Earcon, Effect, Input, Record};
-use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
-use eileen_contracts::hud::{HudPanel, HudState, MicState};
+use eileen_contracts::core_io::{
+    ActivityEvent, AudioCmd, Earcon, Effect, Input, Record, UserInput,
+};
+use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot, ServiceProblem};
+use eileen_contracts::hud::{HudInput, HudPanel, HudState, MicState};
 use eileen_contracts::ids::{Envelope, JobId, TraceCtx, TurnId};
 use eileen_contracts::jobs::{CallOrigin, Job, JobKind, JobStatus};
 use eileen_contracts::speech::SpeechCmd;
 
-use super::service::Outage;
+use super::service::{Calls, Outage, cause, trying};
 use super::speaker::{AFTER_A_CALL, Speaker};
 use super::speeds::deep_answer_asked_for;
 use super::{Violation, says_something};
@@ -65,6 +70,9 @@ const CUE: &str = "Thinking...";
 
 /// The end of the HUD's line while its calls to the model fail. It answers nothing either.
 const TRYING: &str = ", trying again";
+
+/// How she asks the user to ask once more.
+const AGAIN: &str = "ask me again";
 
 /// What she says of an answer that is all on the HUD.
 const ALL_THERE: &str = "still on the HUD";
@@ -89,6 +97,8 @@ struct Routed {
     at_ms: u64,
     /// The cue is what said that it was taken.
     cued: bool,
+    /// The calls of the question whose place it takes.
+    calls: Calls,
 }
 
 /// A question the brain was asked.
@@ -98,18 +108,29 @@ struct Asked {
     turn: TurnId,
     /// The process it went to.
     instance: u32,
-    /// The core told the brain that it may not be for Eileen.
+    /// The core told the brain that it may not be for Eileen, and whether it knows by now that it
+    /// is.
     unsure: bool,
+    taken: bool,
     /// What the brain wrote so far.
     text: String,
+    /// What came of the answer counts for nothing once more text comes.
+    starts_over: bool,
+    /// What an answer that started over leaves behind without its having gone to her voice.
+    lost: Vec<String>,
     /// Whether the user was told something for it.
     told: bool,
     /// Whether an answer to it is coming: some was said or shown, and nothing stopped it.
     coming: bool,
+    /// What went to her voice for it, and whether that or the HUD's line has told of it.
+    said: String,
+    in_words: bool,
+    /// The user closed the panel, which had all that there was of the answer.
+    closed: bool,
     /// Whether she did something for it.
     acted: bool,
     /// Its calls to the model, while none gets an answer.
-    outage: Option<Outage>,
+    calls: Calls,
 }
 
 impl Asked {
@@ -147,10 +168,24 @@ impl Asked {
         if let BrainEvent::TextDelta { instance, turn, text } = event
             && self.is_for(*instance, *turn)
         {
+            if std::mem::take(&mut self.starts_over) {
+                let first = std::mem::take(&mut self.text);
+                let pieces = first.split_inclusive(['.', '\n']).map(str::trim);
+                let unsaid =
+                    pieces.filter(|text| says_something(text) && !self.said.contains(text));
+                self.lost.extend(unsaid.filter(|text| !text.starts_with(MARK)).map(str::to_owned));
+                self.told &= self.is_stopped();
+            }
             self.text.push_str(text.get());
             return true;
         }
         self.ended_by(event)
+    }
+
+    /// Something of the first answer that `shown` has, though the model gave another one since.
+    fn left_in(&self, shown: &str) -> Option<&str> {
+        let lost = self.lost.iter().map(String::as_str);
+        lost.filter(|text| !self.text.contains(text)).find(|text| shown.contains(text))
     }
 
     /// Whether the user stopped the answer.
@@ -160,14 +195,25 @@ impl Asked {
 
     /// The words that the brain wrote for her to say.
     fn spoken(&self) -> String {
-        words(self.text.lines().take_while(|line| !line.trim_start().starts_with(MARK)))
+        to_say(&self.text)
+    }
+
+    /// The same without a sentence that broke off.
+    fn whole_sentences(&self) -> String {
+        let end = self.text.rfind(['.', '!', '?', '\n']);
+        to_say(end.and_then(|end| self.text.get(..=end)).unwrap_or_default())
+    }
+
+    /// Whether the brain says that it was not for Eileen.
+    fn is_ignored(&self) -> bool {
+        let before = self.text.split_once(SCREEN).map_or(self.text.as_str(), |(before, _)| before);
+        before.to_ascii_lowercase().contains(IGNORED)
     }
 
     /// Whether the brain wrote an answer, to be said or shown.
     fn has_an_answer(&self) -> bool {
-        let (before, screen) = self.text.split_once(SCREEN).unwrap_or((&self.text, ""));
-        !before.to_ascii_lowercase().contains(IGNORED)
-            && (!self.spoken().is_empty() || says_something(screen))
+        let screen = self.text.split_once(SCREEN).map_or("", |(_, screen)| screen);
+        !self.is_ignored() && (!self.spoken().is_empty() || says_something(screen))
     }
 
     /// Whether `line` has all the words that the brain wrote for her to say.
@@ -175,6 +221,11 @@ impl Asked {
         let spoken = self.spoken();
         !spoken.is_empty() && words(line.lines()).contains(&spoken)
     }
+}
+
+/// The words of `text` that are for her to say.
+fn to_say(text: &str) -> String {
+    words(text.lines().take_while(|line| !line.trim_start().starts_with(MARK)))
 }
 
 /// The words of `lines` that say something. She leaves marks alone out of what she says and shows.
@@ -208,8 +259,9 @@ struct Step {
     /// A question was sent, and in an earlier step the cue had said that it was taken.
     sent: bool,
     cued: bool,
-    /// The question that was taken back.
+    /// The question that was taken back, and its calls for the one that takes its place.
     taken_back: Option<Asked>,
+    calls: Option<Calls>,
     /// A newer question came, or a command that does something, which may take its place.
     replaced: bool,
     /// "Go on" came, which does something if there is a rest to play.
@@ -235,13 +287,21 @@ impl Step {
             || (self.goes_on && self.shown && !asked.coming)
     }
 
-    /// Whether she says in this step that `asked` got no answer, or no more of one, for `cause`, or
-    /// has no need to.
-    fn tells(&self, asked: &Asked, cause: &str) -> bool {
-        asked.acted
-            || (self.told_before && asked.is_stopped())
-            || self.words.contains(cause)
-            || self.words.contains(ALL_THERE)
+    /// What is wrong with what she says in this step of `asked`, which got no answer, or no more of
+    /// one, for `problem`. `known` when she has named that already.
+    fn misses(&self, asked: &Asked, problem: ServiceProblem, known: bool) -> Option<&'static str> {
+        let names_it = self.words.contains(cause(problem));
+        let stopped = self.told_before && asked.is_stopped();
+        let closed = asked.closed && !asked.in_words;
+        if stopped || closed || asked.is_ignored() || self.words.contains(ALL_THERE) {
+            None
+        } else if asked.unsure && !asked.taken && known {
+            names_it.then_some("may not have been for her, and she says again")
+        } else if !names_it {
+            Some("got no answer, and she says only")
+        } else {
+            (asked.acted && self.words.contains(AGAIN)).then_some("was acted on, and she says")
+        }
     }
 }
 
@@ -253,8 +313,8 @@ pub(crate) struct QuestionWatch {
     asked: Option<Asked>,
     /// She may say the answer to the newest question, and has said none of it.
     aloud: bool,
-    /// The last question ended since the model gave no answer, and no call got through since.
-    unserved: bool,
+    /// No call to the model got through since one failed.
+    outage: Option<Outage>,
     /// Eileen's speech was stopped, and where is still to be reported.
     stopping: bool,
     speaker: Speaker,
@@ -333,15 +393,21 @@ impl QuestionWatch {
         let Some(asked) = &mut self.asked else { return };
         self.step.told_before = asked.told;
         if let Input::Brain(event) = input {
+            let again = asked.starts_over;
             self.step.answering = asked.answered_by(event);
+            if again && !asked.starts_over {
+                self.speaker.starts_over(asked.turn);
+            }
             if asked.is_served_by(event) {
-                asked.outage = None;
-                self.unserved = false;
+                asked.calls = Calls::default();
+                self.outage = None;
             } else if let BrainEvent::Service { instance, turn, failed: Some(failed) } = event
                 && asked.is_for(*instance, *turn)
             {
-                let outage = Outage::after(asked.outage, *failed, now_ms, self.unserved);
-                asked.outage = Some(outage);
+                let outage = Outage::after(self.outage, now_ms);
+                asked.calls.fail(*failed, now_ms, &outage);
+                asked.starts_over |= failed.starts_over;
+                self.outage = Some(outage);
             }
             if asked.ended_by(event) {
                 self.step.failed = matches!(event, BrainEvent::TurnDone { is_error: true, .. });
@@ -352,6 +418,8 @@ impl QuestionWatch {
             self.step.asks =
                 matches!(call.origin, CallOrigin::Brain { turn, .. } if turn == asked.turn);
             self.step.answering = self.step.asks;
+        } else if let Input::User(UserInput::Hud { input: HudInput::DismissPanel, .. }) = input {
+            asked.closed |= asked.told && self.hud.as_ref().is_some_and(|hud| hud.panel.is_some());
         }
     }
 
@@ -371,7 +439,12 @@ impl QuestionWatch {
             Effect::Speech(SpeechCmd::Speak { speak, clauses, .. }) => {
                 self.speaker.says(*speak, ctx, clauses);
                 if clauses.iter().any(|clause| says_something(clause)) {
-                    self.answered(ctx.turn, &clauses.join(" "));
+                    let words = clauses.join(" ");
+                    for asked in self.questions().filter(|asked| ctx.turn == Some(asked.turn)) {
+                        asked.said.extend([words.as_str(), " "]);
+                        asked.in_words = true;
+                    }
+                    self.answered(ctx.turn, &words);
                     self.step.replaced |= self.step.goes_on;
                 }
             }
@@ -383,23 +456,31 @@ impl QuestionWatch {
                 let taken = self.routed.take_if(|routed| routed.turn == *turn);
                 self.step.cued = taken.is_some_and(|routed| routed.cued);
                 self.step.sent = true;
+                let calls = self.step.calls.or_else(|| taken.map(|routed| routed.calls));
                 self.asked = Some(Asked {
                     turn: *turn,
                     instance: primary.unwrap_or(NOBODY),
                     unsure: message.contains(UNSURE),
+                    taken: false,
                     text: String::new(),
+                    starts_over: false,
+                    lost: Vec::new(),
                     told: false,
                     coming: false,
+                    said: String::new(),
+                    in_words: false,
+                    closed: false,
                     acted: false,
-                    outage: None,
+                    calls: calls.unwrap_or_default(),
                 });
             }
             Effect::Brain(BrainCmd::Interrupt { slot: BrainSlot::Primary }) => {
                 self.step.taken_back = self.asked.take();
+                let taken_back = self.step.taken_back.as_ref();
+                self.step.calls = taken_back.map(|asked| asked.calls.replaced());
                 // Text that is new on the HUD says why the core gave up on it, or is the rest of an
                 // older reply that "go on" plays.
-                let taken_back = self.step.taken_back.as_ref();
-                let waited = taken_back.is_some_and(|asked| asked.outage.is_some());
+                let waited = taken_back.is_some_and(|asked| asked.calls.problem().is_some());
                 self.step.answering |= waited && !self.step.goes_on;
             }
             Effect::ToolReply { result, .. } if self.step.asks && !result.is_error => {
@@ -432,7 +513,8 @@ impl QuestionWatch {
         if let BusEvent::TurnRouted { route: TurnRoute::Brain, reason } = event {
             // A turn that the core was unsure of is routed again when it ends with no answer.
             if reason != "no_answer" {
-                self.routed = ctx.turn.map(|turn| Routed { turn, at_ms, cued: false });
+                let calls = self.routed.map(|older| older.calls).unwrap_or_default();
+                self.routed = ctx.turn.map(|turn| Routed { turn, at_ms, cued: false, calls });
                 self.aloud = false;
                 self.step.taken = ctx.turn;
                 self.step.unsure = reason == "addressee_unsure";
@@ -444,8 +526,9 @@ impl QuestionWatch {
             }
         } else if let BusEvent::Heard { .. } = event {
             // The core now takes a question that it was unsure of as meant for Eileen.
-            if self.asked.as_ref().is_some_and(|asked| asked.unsure && ctx.turn == Some(asked.turn))
-            {
+            let asked = self.asked.as_mut().filter(|asked| ctx.turn == Some(asked.turn));
+            if let Some(asked) = asked.filter(|asked| asked.unsure) {
+                asked.taken = true;
                 self.speaker.asked();
                 self.speaker.gives_way();
             }
@@ -511,6 +594,9 @@ impl QuestionWatch {
             if self.step.answering {
                 let turn = self.questions().next().map(|asked| asked.turn);
                 self.step.unspoken = turn.filter(|_| line && self.aloud);
+                for asked in self.questions().take(1) {
+                    asked.in_words |= line;
+                }
                 self.answered(turn, state.speaking.as_deref().unwrap_or_default());
             }
         }
@@ -563,22 +649,29 @@ impl QuestionWatch {
         let line = self.hud.as_ref().and_then(line_of);
         // Taken back for no other question or command: the core gave up on it.
         let given_up = step.taken_back.as_ref().filter(|asked| !step.replaces(asked));
-        if let Some(Asked { turn, outage, .. }) = given_up
-            && !outage.is_some_and(|outage| outage.is_over(now_ms))
+        if let Some(Asked { turn, calls, .. }) = given_up
+            && !calls.are_over(now_ms)
         {
             return fail(format!(
-                "{turn} was taken back from the brain for nothing else at {now_ms} ms: {outage:?}"
+                "{turn} was taken back from the brain for nothing else at {now_ms} ms: {calls:?}"
             ));
         }
         if let Some(ended) = step.ended.as_ref().or(given_up) {
             let turn = ended.turn;
             let there = ended.unsure && line.is_some_and(|line| ended.is_told_by(line));
-            if !ended.told && !there {
+            // The first answer was, and the second had nothing to tell.
+            let first_only = !ended.lost.is_empty() && !ended.has_an_answer();
+            if !ended.told && !there && !first_only {
                 return fail(format!(
                     "the brain is done with {turn} and the user was told nothing"
                 ));
             }
-            let spoken = ended.spoken();
+            if ended.calls.are_late(now_ms) {
+                return fail(format!("{turn} still waited at {now_ms} ms: {:?}", ended.calls));
+            }
+            let gave_up = given_up.is_some() || (step.failed && ended.calls.are_given_up());
+            let problem = ended.calls.problem().filter(|_| gave_up);
+            let spoken = if gave_up { ended.whole_sentences() } else { ended.spoken() };
             if let Some(said) = self.speaker.cut_off(turn)
                 && let Some(more) = spoken.strip_prefix(&words(said.lines()))
                 && !words(line.unwrap_or_default().lines()).contains(more.trim())
@@ -587,16 +680,25 @@ impl QuestionWatch {
                     "no speaker took the answer to {turn}, and {more:?} did not follow on the line"
                 ));
             }
-            let gave_up =
-                |outage: &Outage| given_up.is_some() || (step.failed && !outage.goes_on());
-            if let Some(outage) = ended.outage.filter(gave_up) {
-                self.unserved = true;
-                if !step.tells(ended, outage.cause()) {
-                    return fail(format!(
-                        "{turn} got no answer, and she says only {:?}",
-                        step.words
-                    ));
+            if let Some(problem) = problem {
+                let known = self.outage.is_some_and(|outage| outage.is_known(problem));
+                if let Some(wrong) = step.misses(ended, problem, known) {
+                    return fail(format!("{turn} {wrong} {:?}", step.words));
                 }
+                if let Some(outage) = self.outage.as_mut()
+                    && step.words.contains(cause(problem))
+                {
+                    outage.tells(problem);
+                }
+            }
+        }
+        let panel = self.hud.as_ref().and_then(|hud| hud.panel.as_ref());
+        let panel = if let Some(HudPanel::Markdown(text)) = panel { text.get() } else { "" };
+        for asked in self.asked.iter().chain(&step.ended).filter(|asked| !asked.is_stopped()) {
+            let shown = [step.words.as_str(), line.unwrap_or_default(), panel];
+            if let Some(left) = shown.into_iter().find_map(|shown| asked.left_in(shown)) {
+                let turn = asked.turn;
+                return fail(format!("the answer to {turn} came anew, and {left:?} is still told"));
             }
         }
         if let Some(turn) = step.unspoken {
@@ -613,6 +715,9 @@ impl QuestionWatch {
             if let Some(routed) = &mut self.routed {
                 routed.cued = cued;
             }
+        }
+        if let (Some(routed), Some(_), Some(calls)) = (&mut self.routed, step.taken, step.calls) {
+            routed.calls = calls;
         }
         if let Err(detail) = self.speaker.check(now_ms, self.hud.as_ref()) {
             return fail(detail);
@@ -636,15 +741,24 @@ impl QuestionWatch {
             let Asked { turn, instance, .. } = asked;
             return fail(format!("{turn} went to brain process {instance}, which never ends it"));
         }
-        if let Some(asked @ Asked { turn, outage: Some(outage), .. }) = &self.asked {
-            if outage.lasts_too_long(now_ms) {
+        let mut trying_again = None;
+        if let Some(asked @ Asked { turn, calls, .. }) = &self.asked {
+            if calls.last_too_long(now_ms) {
+                return fail(format!("{turn} still waits for an answer at {now_ms} ms: {calls:?}"));
+            }
+            let tries = calls.go_on() && !asked.is_stopped();
+            trying_again = calls.problem().filter(|_| tries).map(trying);
+            // Her own words are worth more, and may be older for talk that is not for Eileen.
+            let words = asked.in_words || asked.unsure;
+            let has_words = line.is_some_and(|line| words && !is_waiting(line));
+            if trying_again.is_some() && line != trying_again && !has_words {
                 return fail(format!(
-                    "{turn} still waits for an answer at {now_ms} ms: {outage:?}"
+                    "{line:?} does not say that {turn} is tried again: {calls:?}"
                 ));
             }
-            if outage.goes_on() && !asked.is_stopped() && line.is_none_or(|line| line == CUE) {
-                return fail(format!("nothing says that {turn} is tried again: {outage:?}"));
-            }
+        }
+        if line.is_some_and(|line| line.ends_with(TRYING)) && line != trying_again {
+            return fail(format!("the HUD says {line:?}, and nothing is tried again for that"));
         }
         match self.routed {
             Some(Routed { turn, at_ms, .. }) if now_ms > at_ms.saturating_add(ASKED_WITHIN_MS) => {
