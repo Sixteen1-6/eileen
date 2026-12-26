@@ -10,7 +10,9 @@ use eileen_contracts::desktop::{
 };
 use eileen_contracts::tools::ResultBudget;
 use eileen_contracts::tools::brain::Detail;
-use eileen_contracts::tools::desktop::{SelectionOutput, SnapshotId, WaitMatch, WindowState};
+use eileen_contracts::tools::desktop::{
+    SelectionOutput, SnapshotId, VolumeGetOutput, WaitMatch, WindowState,
+};
 use eileen_platform::WindowPlacement;
 
 use super::Failure;
@@ -235,6 +237,13 @@ pub(super) fn closed(hwnd: i64, is_closed: bool) -> String {
         "is still open: its app may be asking the user something, so look at the windows"
     };
     format!("hwnd {hwnd} {what}.\n")
+}
+
+/// How loud the computer is, after a change or as it was before.
+pub(super) fn volume(now: VolumeGetOutput, was_so: bool) -> String {
+    let already = if was_so { " already" } else { "" };
+    let muted = if now.muted { ", and it is muted" } else { "" };
+    format!("The volume is at {} percent{already}{muted}.\n", now.percent)
 }
 
 /// What a look found, with its number.
