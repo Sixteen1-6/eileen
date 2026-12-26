@@ -11,7 +11,7 @@ use eileen_stdx::clock::{Clock as _, system};
 use crate::ffi::{self, Numbered, Silence};
 use crate::listing::App;
 use crate::patience::{Hung, Patience};
-use crate::{browsers, listing};
+use crate::{browsers, listing, screens};
 
 /// This Mac's screen, read anew for each question.
 ///
@@ -71,7 +71,7 @@ const fn not_yet<T>(what: &'static str) -> Result<T, PlatformError> {
 
 impl Grounding for MacGrounding {
     fn monitors(&self) -> Result<Vec<Monitor>, PlatformError> {
-        not_yet("the screens")
+        Ok(screens::monitors(&ffi::displays()?))
     }
 
     fn windows(&self, include_minimized: bool) -> Result<Vec<WindowInfo>, PlatformError> {

@@ -71,7 +71,7 @@ use crate::session::{EILEEN_SERVER, SessionFiles, is_brain, session_files, start
 use crate::stream::control::{Message, Requests, SET_MODE};
 use crate::stream::service::{News, Service};
 use crate::stream::{self, Init, Line};
-use crate::{DriverError, HarnessConfig};
+use crate::{DriverError, HarnessConfig, locate};
 
 use self::control::{Modes, abandon_interrupts, check_mode, mode_due};
 use self::init::{check_init, log_compaction, log_load_errors, log_unsorted_tools};
@@ -375,14 +375,15 @@ impl Session {
         redactor: &Arc<Redactor>,
     ) -> Result<Self, DriverError> {
         unsupported(spec)?;
-        if !cfg.claude_exe.is_absolute() {
+        let claude_exe = locate::current(cfg).await;
+        if !claude_exe.is_absolute() {
             return Err(DriverError::NoExecutable);
         }
         let files = session_files(spec, cfg, &cfg.host)?;
         let secrets = register_tokens(redactor, spec)?;
         write_files(&files).await?;
         let name = if is_brain(spec) { "claude.brain" } else { "claude.worker" };
-        let mut process = Process::spawn(name, &files, &cfg.claude_exe)?;
+        let mut process = Process::spawn(name, &files, &claude_exe)?;
         let id = spec.session;
         let bypass = starts_in_bypass(spec);
         if let Err(asked) = process.io.wait_ready(cfg.init_deadline, bypass).await {

@@ -2,7 +2,7 @@
 //! `desktop_*` tools, with their per-op tiers, safety rules, grounding, element indexing,
 //! self-healing selectors, DPI mapping and the insertion ladder, run as the `eileen-desktop`
 //! sidecar. A lib and a binary. WP5 builds it a module at a time, and [`specs`] lists the tools
-//! that are built. Until the server has its wire, the binary says it is not built yet.
+//! that are built. Until the server has its wire, the binary answers one call at a time ([`cli`]).
 //!
 //! # Owns
 //!
@@ -82,6 +82,7 @@
 #![forbid(unsafe_code)]
 
 pub mod address;
+mod backend;
 pub mod categories;
 pub mod cli;
 #[doc(hidden)]

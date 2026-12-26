@@ -236,7 +236,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   meanwhile. A window that is moved, snapped, brought forward or closed is read back, and the answer
   says what came of it. Closing one whose work could be lost brings back what to ask the user, and
   is done with their yes. Next come opening an app, pressing an element and filling in a field, and
-  the sidecar's wire. Until then the binary says that it is not built yet.
+  the sidecar's wire. Until then the binary answers one call at a time: `eileen-desktop call`, on a
+  Mac so far.
 
 ## Surprises
 
@@ -1163,6 +1164,21 @@ Every pull request also meets the rules section 6.1 sets for every package.
     put on their headphones would set those. `SystemVolume` has to name the output for that, which
     is an amendment. A call that begins, or a mute that the user presses, in the moment between the
     last look and the change goes unnoticed.
+
+- A command that asks one tool (`eileen-desktop call desktop_state '{"detail":"full"}'`):
+  - **Read.** cua
+    ([its own `call`](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver/src/cli.rs#L2922-L2960),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From cua, a command that takes a tool's name and its arguments as JSON, so that a
+    person can see what a model gets, and an agent that knows no MCP can use the tools.
+  - **Better here.** cua's needs its service to run. This one is the server itself for one call, with
+    all its rules, and prints the text that a model would read.
+  - **It is nobody's yes.** Any program can start it, so its call counts as a program's: in a call or
+    a presentation it changes nothing, and what needs the user's yes says so and does nothing.
+  - **Stays open.** A server that lives for one call keeps no read for the next one, so an element
+    cannot be pressed by the index that an earlier call gave it. It does not know the apps in
+    `permissions.private_apps`, because nothing reads the settings yet. The program that starts it
+    needs the system's permission, on a Mac the terminal's for Accessibility.
 
 ## Outcome
 
