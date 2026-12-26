@@ -114,16 +114,20 @@ fn each_fan_out_whose_agents_calls_fail_ends_once_and_is_told_of_once() {
             assert_eq!(ends(&all, job), 1, "seed {seed}: {name}");
         }
         let lines = announced(&all);
-        let (last, agents) = lines.split_last().expect("the fan-out's own line");
-        assert!(last.starts_with("Flaky login tests "), "seed {seed}: {lines:?}");
         // Each cause of this kind names Claude, and what went wrong with an agent alone does not.
-        let of_it = |line: &&String| line.contains("Claude");
-        let told_of = agents.iter().filter(of_it).filter_map(|line| line.split_once(" failed: "));
-        let causes: BTreeSet<_> = told_of.map(|(_, cause)| cause).collect();
-        // One cause is the fan-out's to tell, and only several are told of the agents.
-        let wanted = if of_it(&last) { causes.is_empty() } else { causes.len() != 1 };
+        let of_it = |line: &str| line.contains("Claude");
+        let (last, alone) = lines.split_last().expect("the fan-out's own line");
+        assert!(!alone.iter().any(|line| of_it(line)), "seed {seed}: {lines:?}");
+        let whole = last.find("Flaky login tests ").expect("its name");
+        let (agents, last) = last.split_at(whole);
+        let causes: BTreeSet<_> = agents
+            .split_terminator(". ")
+            .filter_map(|told| Some(told.split_once(" failed: ")?.1))
+            .collect();
+        // One cause is said of the whole, and only several are said of the agents.
+        let wanted = if of_it(last) { causes.is_empty() } else { causes.len() != 1 };
         assert!(wanted, "seed {seed}: {lines:?}");
-        told.insert((causes.len() > 1, of_it(&last), last.contains(" is done")));
+        told.insert((causes.len() > 1, of_it(last), last.contains(" is done")));
     }
     for kind in [(false, true, false), (false, true, true), (true, false, false)] {
         assert!(told.contains(&kind), "{kind:?} is not among {told:?}");

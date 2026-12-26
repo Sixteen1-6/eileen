@@ -17,6 +17,7 @@ use eileen_contracts::hud::{
 use eileen_contracts::ids::{JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::Job;
 
+use crate::announce::Announcement;
 use crate::clock::LocalTime;
 use crate::speech::Owner;
 use crate::turn::Phase;
@@ -126,8 +127,9 @@ pub(crate) struct Hud {
     hint: Option<Hint>,
     /// Words that were not for Eileen, whole, while they show greyed. In memory only.
     greyed: Option<(TurnId, String)>,
-    /// The latest job notice during a call, separate from the streamed reply.
-    notice: Option<HudJob>,
+    /// The latest job notice during a call, separate from the streamed reply: the job's row, and
+    /// its line, which is put into words each time it is shown.
+    notice: Option<(HudJob, Announcement)>,
     /// The state last sent without the panel. A panel change invalidates it.
     sent: Option<HudState>,
     /// Whether the panel last sent had the deep answer under the reply.
@@ -357,8 +359,8 @@ impl Hud {
     }
 
     /// Keep the reply's owner and all its clauses when a job ends mid-answer.
-    pub(crate) fn job_notice(&mut self, job: &Job, text: &str) {
-        self.notice = Some(row(job, escaped_within(text, NOTICE_MAX_BYTES)));
+    pub(crate) fn job_notice(&mut self, job: &Job, line: Announcement) {
+        self.notice = Some((row(job, String::new()), line));
     }
 
     /// Shows `text` as a new line belonging to `owner`; empty text changes nothing.
@@ -586,11 +588,13 @@ impl Core {
             trying_again.or_else(|| thinking.then_some("Thinking...")).map(str::to_owned)
         });
         let mut rows = Vec::new();
-        if let Some(notice) = &self.hud.notice {
+        if let Some((row, notice)) = &self.hud.notice {
+            let text = notice.words(now, &self.config.local_time);
+            let text = escaped_within(&text, NOTICE_MAX_BYTES);
             if line.is_some() {
-                rows.push(notice.clone());
+                rows.push(HudJob { line: Some(Untrusted::new(text)), ..row.clone() });
             } else {
-                line = notice.line.as_ref().map(|line| line.get().clone());
+                line = Some(text);
             }
         }
         let answering = matches!(self.turns.phase(), Phase::Thinking | Phase::Speaking)
