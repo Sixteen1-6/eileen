@@ -290,6 +290,20 @@ fn the_rest_of_a_question_joins_the_part_that_waits() {
     assert!(message.contains("[heard] Eileen, how deep is it at the harbour?"), "{message}");
 }
 
+/// Without echo cancellation the microphone hears her say why.
+#[test]
+fn her_own_words_do_not_join_the_part_that_waits() {
+    let mut h = asked();
+    h.wait(30_000);
+    let (speak, _) = spoken(&h.say("Eileen, how deep is it")).remove(0);
+    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 50, samples: 1_000 }));
+    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 1_000 }));
+    h.wait(900);
+    let effects = h.say("your cloud plan's limit is used up");
+    assert_eq!(routed(&effects), []);
+    assert!(!effects.contains(&Effect::Audio(AudioCmd::Stop { speak })), "{effects:?}");
+}
+
 #[test]
 fn a_click_and_the_key_count_and_what_a_program_sends_does_not() {
     for (source, by) in [(None, ApprovalSource::Hotkey), (Some(()), ApprovalSource::HudClick)] {

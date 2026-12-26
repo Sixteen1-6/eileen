@@ -7,6 +7,7 @@ use super::objc::{Object, Pool, class, messages, method};
 
 messages! {
     GIVES: fn() -> Object;
+    GIVES_NUMBER: fn() -> isize;
     OF_PROCESS: fn(i32) -> Object;
 }
 
@@ -33,20 +34,36 @@ pub(crate) fn program(pid: u32) -> Option<String> {
 /// their Downloads or Desktop folder when the app is in one of them.
 pub(crate) fn bundle_id(pid: u32) -> Option<String> {
     let pool = Pool::new();
-    let (class, pid) = (class(c"NSRunningApplication")?, i32::try_from(pid).ok()?);
-    let find = method(c"runningApplicationWithProcessIdentifier:");
-    // SAFETY: `NSRunningApplication` has this method, which any thread may call. It gives an app that
-    // the pool has, or nil.
-    let app = unsafe { OF_PROCESS(class, find, pid) };
-    // SAFETY: an `NSRunningApplication`, or nil, which answers nil.
+    let app = app(pid, &pool)?;
+    // SAFETY: an `NSRunningApplication`.
     let name = unsafe { GIVES(app, method(c"bundleIdentifier")) };
     // SAFETY: an `NSString` that the app or the pool has, or nil.
     unsafe { Value::kept_by(name, &pool) }?.text()
 }
 
+/// Whether a process is an app with a place in the Dock, as every one is whose windows a user can
+/// minimize or hide.
+pub(crate) fn is_regular(pid: u32) -> bool {
+    /// `NSApplicationActivationPolicyRegular`.
+    const REGULAR: isize = 0;
+    let pool = Pool::new();
+    // SAFETY: an `NSRunningApplication`.
+    let policy = |app| unsafe { GIVES_NUMBER(app, method(c"activationPolicy")) };
+    app(pid, &pool).map(policy) == Some(REGULAR)
+}
+
+/// The `NSRunningApplication` of a process, which the pool has.
+fn app(pid: u32, _pool: &Pool) -> Option<Object> {
+    let (class, pid) = (class(c"NSRunningApplication")?, i32::try_from(pid).ok()?);
+    let find = method(c"runningApplicationWithProcessIdentifier:");
+    // SAFETY: `NSRunningApplication` has this method, which any thread may call.
+    let app = unsafe { OF_PROCESS(class, find, pid) };
+    (!app.is_null()).then_some(app)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{bundle_id, program};
+    use super::{bundle_id, is_regular, program};
 
     #[test]
     fn a_process_has_its_program_and_only_an_app_a_bundle_identifier() {
@@ -58,6 +75,7 @@ mod tests {
         assert_eq!(program(1).as_deref(), Some("/sbin/launchd"));
         for nobody in [u32::MAX, 99_999_999] {
             assert_eq!((program(nobody), bundle_id(nobody)), (None, None));
+            assert!(!is_regular(nobody));
         }
     }
 }
