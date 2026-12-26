@@ -768,6 +768,52 @@ menu bar and the Dock leave free.
 - **Better here.** cua tells a model the size of the main display and nothing of the others, since the
   thread that answers it may not ask `AppKit`.
 - **Stays open.** Rectangle finds that macOS can go on giving the old free area after the Dock has
-  changed, and reads the Dock's own place then. That belongs to the step that moves windows.
+  changed, and reads the Dock's own place then. No run here showed that in a program that runs `AppKit`'s
+  loop, so Eileen takes the free area as it is told.
 - **Tests** compare what `eileen-desktop call desktop_state` prints with what another program reads of
   the first display, because a test never runs on a process's first thread.
+
+**What is done to a window** goes through Accessibility to the window's own app, and neither moves the
+pointer nor presses a key.
+
+- **The answer is what came of it.** An app can refuse a change, or give a window another size than it
+  was asked for. So the window is read after each change, and the caller gets where it is and how it
+  stands.
+- **A new frame** is the place first and then the size. An app can show both by and by, and lets a window
+  grow only as far as the screen goes from where it is. So each waits until the window stands where it
+  was to go, for the app and for the window server, or has stood still elsewhere for 150 ms. If it is not
+  in its place in the end, she sets that once more: an app that keeps its windows on the screen lets a
+  large one near the edge only once it is small.
+- **Maximized.** macOS has no such state, so the window fills what the menu bar and the Dock leave free
+  of its display, never full-screen mode. Eileen remembers where it was and what frame it took, since a
+  terminal grows by whole lines. Once it has gone elsewhere it is an ordinary window again, also when it
+  comes back to the same place. One whose app keeps the size stays where it is: it would only have gone
+  to the corner.
+- **Full-screen mode** counts as maximized. What is to be done to such a window waits until it has left
+  that mode, which the window server knows better than the app: on macOS 26 an app says so before the
+  window is back. One as large as the screen looks the same in that mode and after it, so it has to stay
+  so for 700 ms. Minimizing one is refused.
+- **Minimizing and coming back** take about half a second, in which the app answers nothing. Before it
+  begins it can still answer that the window stands as it did, so one such answer ends no wait. A window
+  that comes back gets its new place first, before anybody sees it.
+- **What was in front stays there.** macOS puts a window that comes back above every other one, and in
+  the app in front it gets the typing too. So the window in front from before is raised again, whatever
+  comes of the change, unless the user has turned to a third one meanwhile.
+- **Left alone** are Eileen's own windows and those in which macOS asks for the user's finger or
+  password, whoever asks for the change. A window on another desktop of the user's is not found.
+- **Read** in code: cua
+  ([a new frame, corrected where it still differs](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/set_window_frame.rs#L285-L335),
+  MIT), Rectangle
+  ([place and size, and the setting it turns off for them](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L159-L235),
+  MIT) and Peekaboo
+  ([minimizing, restoring and maximizing](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/WindowManagementService%2BStateOperations.swift#L109-L326),
+  MIT).
+- **Taken.** From cua, that only what still differs is set again. From Peekaboo, that maximizing fills
+  the free area.
+- **Better here.** Peekaboo does not remember where a window was that it maximized, so nothing brings it
+  back there, and one that it takes out of the Dock ends up above the window in front. Rectangle turns a
+  setting off in the app of a window that it moves, one that assistive programs use, and here nothing in
+  another app changes.
+- **Tests** do each of these things to windows of an app of their own, on the real screen of GitHub's
+  Mac: ones that grow in steps, that keep their size or that are as large as the screen, an app that
+  shows a new size by and by, and ones that hang, one of them just when its window is back.

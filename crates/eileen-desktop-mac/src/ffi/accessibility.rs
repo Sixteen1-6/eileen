@@ -69,7 +69,7 @@ pub(crate) fn said(
     numbered: Numbered,
     patience: &Patience<'_>,
 ) -> Result<Option<Said>, Silence> {
-    let Some(app) = i32::try_from(pid).ok().and_then(app) else { return Ok(None) };
+    let Some(app) = app(pid) else { return Ok(None) };
     let names = ["AXWindows", "AXFocusedWindow", "AXMainWindow"];
     let Some(answer) = ask(app.value(), &names, patience)? else { return Ok(None) };
     let [listed, focused, main] = answers(&answer);
@@ -108,14 +108,16 @@ fn described(
     }))
 }
 
-fn app(pid: i32) -> Option<Owned> {
+/// The element that stands for the app that a process is.
+pub(super) fn app(pid: u32) -> Option<Owned> {
+    let pid = i32::try_from(pid).ok()?;
     // SAFETY: a process id, for which there need not be a process. The element is the caller's.
     Owned::new(unsafe { AXUIElementCreateApplication(pid) })
 }
 
 /// Puts a question to the app that an element belongs to, and says whether it was answered. One that
 /// has just gone does not answer, and neither does what is no element.
-fn put(
+pub(super) fn put(
     element: Value<'_>,
     patience: &Patience<'_>,
     question: impl FnOnce(Ref) -> i32,
@@ -136,7 +138,7 @@ fn put(
 }
 
 /// What an element says under these names, or nothing when it has no answer to give.
-fn ask(
+pub(super) fn ask(
     element: Value<'_>,
     names: &[&str],
     patience: &Patience<'_>,
@@ -153,7 +155,7 @@ fn ask(
 
 /// The answers to as many names, in their order. A name that the element does not have, or that holds
 /// nothing, has an error for an answer, which is of no kind that anybody asks for.
-fn answers<const N: usize>(answer: &Owned) -> [Option<Value<'_>>; N] {
+pub(super) fn answers<const N: usize>(answer: &Owned) -> [Option<Value<'_>>; N] {
     let mut values = answer.value().items();
     std::array::from_fn(|_| values.next())
 }
@@ -179,7 +181,11 @@ impl Numbered {
     }
 
     /// The number of a window, or nothing when it has just closed.
-    fn of(self, window: Value<'_>, patience: &Patience<'_>) -> Result<Option<u32>, Silence> {
+    pub(super) fn of(
+        self,
+        window: Value<'_>,
+        patience: &Patience<'_>,
+    ) -> Result<Option<u32>, Silence> {
         let mut number = 0;
         // SAFETY: an element, and room for a number.
         let ask = |window| unsafe { self.0(window, &raw mut number) };
