@@ -1,15 +1,101 @@
-// The app that the desktop tests open, and whose windows they look at.
+// The app that the desktop tests open, and whose windows they look at and change.
 //
 // Its arguments are its folder and then its windows, each as "<kind>:<x>,<y>,<width>,<height>" in
-// points from the upper left corner of the first screen. The kind is the title too: "window",
-// "palette", or "high" for one far above those of every app, where macOS puts its own questions. The
-// first is in front. While the folder holds a file called "open" it keeps a file "state" there: its
-// process, whether it is the app in front, how many orders it has carried out and the numbers of its
-// windows that show. An order is a line of the file "orders" there, such as "minimize 0" for its first
-// window. The app ends when "open" is gone, and after a minute in any case, so that a test which is
-// killed leaves nothing on the screen.
+// points from the upper left corner of the first screen. The kind is its title too:
+//
+//   window    an ordinary one
+//   palette   one that floats above the windows of its app
+//   high      one far above those of every app, where macOS puts its own questions
+//   whole     one that covers the whole screen, the menu bar too, whatever its place says
+//   steps     one whose size changes by 90 by 70 points at a time
+//   fixed     one that keeps its size
+//   inside    one that its app keeps on the first screen as a whole
+//   late      one that is a point too wide for a tenth of a second after each change of its size
+//   stuck     one that comes back from being minimized, and whose app then does nothing for 3 seconds
+//
+// The first is in front. While the folder holds a file called "open" it keeps a file "state" there:
+// its process, whether it is the app in front, how many orders it has carried out and the numbers of
+// its windows that show. An order is a line of the file "orders" there, such as "minimize 0" for its
+// first window. The app ends when "open" is gone, and after a minute in any case, so that a test which
+// is killed leaves nothing on the screen.
 
 #import <Cocoa/Cocoa.h>
+
+static NSString *folder;
+static NSDate *end;
+
+static NSString *file(NSString *name) {
+    return [folder stringByAppendingPathComponent:name];
+}
+
+static BOOL isWanted(void) {
+    return [NSFileManager.defaultManager fileExistsAtPath:file(@"open")] && end.timeIntervalSinceNow > 0;
+}
+
+static void takeAnEvent(void) {
+    NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                        untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]
+                                           inMode:NSDefaultRunLoopMode
+                                          dequeue:YES];
+    if (event) [NSApp sendEvent:event];
+}
+
+// Goes where it is told to, over the menu bar too.
+@interface Whole : NSWindow
+@end
+
+@implementation Whole
+- (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen {
+    (void)screen;
+    return frame;
+}
+@end
+
+// Brings a window that is partly off the first screen back onto it.
+@interface Inside : NSObject <NSWindowDelegate>
+@end
+
+@implementation Inside
+- (void)windowDidMove:(NSNotification *)note {
+    NSWindow *window = note.object;
+    NSRect screen = NSScreen.screens[0].frame, frame = window.frame;
+    frame.origin.x = MAX(MIN(NSMinX(frame), NSMaxX(screen) - NSWidth(frame)), NSMinX(screen));
+    frame.origin.y = MAX(MIN(NSMinY(frame), NSMaxY(screen) - NSHeight(frame)), NSMinY(screen));
+    if (!NSEqualPoints(frame.origin, window.frame.origin)) [window setFrameOrigin:frame.origin];
+}
+@end
+
+// Stands still when a window is back.
+@interface Stuck : NSObject <NSWindowDelegate>
+@end
+
+@implementation Stuck
+- (void)windowDidDeminiaturize:(NSNotification *)note {
+    (void)note;
+    [NSThread sleepForTimeInterval:3];
+}
+@end
+
+// Gives a window its new size by and by.
+@interface Late : NSObject <NSWindowDelegate>
+@end
+
+@implementation Late {
+    BOOL isOnItsWay;
+}
+- (void)windowDidResize:(NSNotification *)note {
+    if (isOnItsWay) return;
+    isOnItsWay = YES;
+    NSWindow *window = note.object;
+    NSRect there = window.frame, first = there;
+    first.size.width += 1;
+    [window setFrame:first display:YES];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        [window setFrame:there display:YES];
+        self->isOnItsWay = NO;
+    });
+}
+@end
 
 static NSWindow *opened(NSString *description) {
     NSArray<NSString *> *parts = [description componentsSeparatedByString:@":"];
@@ -20,18 +106,32 @@ static NSWindow *opened(NSString *description) {
     NSRect frame = NSMakeRect(x, NSMaxY(NSScreen.screens[0].frame) - y - h, w, h);
     NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
         | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
-    BOOL isPalette = [parts[0] isEqualToString:@"palette"];
-    Class kind = isPalette ? NSPanel.class : NSWindow.class;
+    NSString *kind = parts[0];
+    BOOL isPalette = [kind isEqualToString:@"palette"];
+    BOOL isWhole = [kind isEqualToString:@"whole"];
+    if (isWhole) frame = NSScreen.screens[0].frame;
     if (isPalette) style |= NSWindowStyleMaskUtilityWindow;
-    NSWindow *window = [[kind alloc] initWithContentRect:frame
-                                               styleMask:style
-                                                 backing:NSBackingStoreBuffered
-                                                   defer:NO];
+    if ([kind isEqualToString:@"fixed"]) style &= ~NSWindowStyleMaskResizable;
+    Class class = isPalette ? NSPanel.class : isWhole ? Whole.class : NSWindow.class;
+    NSWindow *window = [[class alloc] initWithContentRect:frame
+                                                styleMask:style
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
     window.releasedWhenClosed = NO;
     if (isPalette) ((NSPanel *)window).floatingPanel = YES;
-    if ([parts[0] isEqualToString:@"high"]) window.level = NSScreenSaverWindowLevel;
-    window.title = parts[0];
+    if ([kind isEqualToString:@"high"]) window.level = NSScreenSaverWindowLevel;
+    if ([kind isEqualToString:@"steps"]) window.resizeIncrements = NSMakeSize(90, 70);
+    static Stuck *stuck;
+    static Inside *inside;
+    static Late *late;
+    if (!stuck) stuck = [[Stuck alloc] init];
+    if (!inside) inside = [[Inside alloc] init];
+    if (!late) late = [[Late alloc] init];
+    if ([kind isEqualToString:@"stuck"]) window.delegate = stuck;
+    if ([kind isEqualToString:@"inside"]) window.delegate = inside;
+    window.title = kind;
     [window setFrame:frame display:YES];
+    if ([kind isEqualToString:@"late"]) window.delegate = late;
     return window;
 }
 
@@ -49,21 +149,38 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
     } else if ([verb isEqualToString:@"type"]) {
         // It gets what the user types, and stays behind the others.
         [window makeKeyWindow];
+    } else if ([verb isEqualToString:@"front"]) {
+        // The user turns to it.
+        [window makeKeyAndOrderFront:nil];
     } else if ([verb isEqualToString:@"ask"]) {
         // A sheet, as an app asks whether to save something.
         NSWindow *sheet = opened(@"sheet:0,0,300,160");
         [window beginSheet:sheet completionHandler:^(NSModalResponse answer) { (void)answer; }];
+    } else if ([verb isEqualToString:@"fill"]) {
+        // Full-screen mode. While the window is on its way there it goes nowhere else.
+        __block BOOL isThere = NO;
+        id heard = [NSNotificationCenter.defaultCenter
+            addObserverForName:NSWindowDidEnterFullScreenNotification
+                        object:window
+                         queue:nil
+                    usingBlock:^(NSNotification *note) { (void)note; isThere = YES; }];
+        [window toggleFullScreen:nil];
+        while (!isThere && isWanted()) takeAnEvent();
+        [NSNotificationCenter.defaultCenter removeObserver:heard];
+    } else if ([verb isEqualToString:@"animate"]) {
+        // What a screen reader or a tool like it turns on: a new size then shows by and by.
+        [NSApp accessibilitySetValue:@YES forAttribute:@"AXEnhancedUserInterface"];
     } else if ([verb isEqualToString:@"hang"]) {
+        // For this many seconds, from the moment that there is a file "hangs".
+        [NSFileManager.defaultManager createFileAtPath:file(@"hangs") contents:nil attributes:nil];
         [NSThread sleepForTimeInterval:number];
     }
 }
 
 int main(int count, const char **arguments) {
     @autoreleasepool {
-        NSString *folder = @(arguments[1]);
-        NSString *open = [folder stringByAppendingPathComponent:@"open"];
-        NSString *state = [folder stringByAppendingPathComponent:@"state"];
-        NSString *orders = [folder stringByAppendingPathComponent:@"orders"];
+        folder = @(arguments[1]);
+        end = [NSDate dateWithTimeIntervalSinceNow:60];
         int process = NSProcessInfo.processInfo.processIdentifier;
         NSApplication *app = NSApplication.sharedApplication;
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -75,15 +192,10 @@ int main(int count, const char **arguments) {
             [windows[0] makeKeyAndOrderFront:nil];
         }
         NSUInteger done = 0;
-        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:60];
-        while ([NSFileManager.defaultManager fileExistsAtPath:open] && end.timeIntervalSinceNow > 0) {
+        while (isWanted()) {
             @autoreleasepool {
-                NSEvent *event = [app nextEventMatchingMask:NSEventMaskAny
-                                                  untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]
-                                                     inMode:NSDefaultRunLoopMode
-                                                    dequeue:YES];
-                if (event) [app sendEvent:event];
-                NSString *asked = [NSString stringWithContentsOfFile:orders
+                takeAnEvent();
+                NSString *asked = [NSString stringWithContentsOfFile:file(@"orders")
                                                             encoding:NSUTF8StringEncoding
                                                                error:nil];
                 NSArray<NSString *> *lines = [asked componentsSeparatedByString:@"\n"];
@@ -95,7 +207,7 @@ int main(int count, const char **arguments) {
                     if (window.occlusionState & NSWindowOcclusionStateVisible)
                         [says appendFormat:@" %ld", window.windowNumber];
                 }
-                [says writeToFile:state atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                [says writeToFile:file(@"state") atomically:YES encoding:NSUTF8StringEncoding error:nil];
             }
         }
     }
