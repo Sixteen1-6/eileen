@@ -1388,7 +1388,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `versions/bundles/<version>@<12 hex digits>.<8 hex digits>/claude.app/Contents/MacOS/claude`.
   Taken from it: every folder's name and place. Looser on purpose: the digits after the `@` are
   not checked, since they are the installer's to change and say nothing that Eileen relies on,
-  and a wrong guess would lose the CLI again.
+  and a wrong guess would lose the CLI again. The error of a search that passes over every copy
+  names them and says why, because a run logs that error alone: the log of that second run said
+  "1 passed over", and only `eileen doctor claude` told which.
 
 ## Surprises
 

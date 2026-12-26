@@ -368,14 +368,34 @@ fn a_missing_cli_off_windows_names_the_native_installer() {
         "no claude CLI was found (searched 0 folders)",
         "on Windows npm's folder is as good a route"
     );
-    let unusable = |windows| LocateError::NoUsableCli { refused: Vec::new(), windows }.to_string();
+}
+
+/// A run logs this message and nothing else of the search.
+#[test]
+fn an_error_names_the_copies_that_were_passed_over() {
+    let unusable = |windows, paths: &[&str]| {
+        let refusal = |path: &&str| Refusal {
+            path: PathBuf::from(path),
+            reason: RefusalReason::UnknownInstall,
+        };
+        LocateError::NoUsableCli { refused: paths.iter().map(refusal).collect(), windows }
+            .to_string()
+    };
     assert_eq!(
-        unusable(false),
-        "no usable claude CLI was found (0 passed over); Claude Code's native installer puts one \
-         in ~/.local/bin, which Eileen always searches",
-        "the same route when every claude found was passed over"
+        unusable(false, &["/a/claude"]),
+        "no usable claude CLI was found: passed over /a/claude (not an npm or native-installer \
+         copy); Claude Code's native installer puts one in ~/.local/bin, which Eileen always \
+         searches",
+        "with the route off Windows"
     );
-    assert_eq!(unusable(true), "no usable claude CLI was found (0 passed over)", "on Windows");
+    let why = "(not an npm or native-installer copy)";
+    assert_eq!(
+        unusable(true, &["/a", "/b", "/c", "/d", "/e"]),
+        format!(
+            "no usable claude CLI was found: passed over /a {why}, /b {why}, /c {why}, 2 more"
+        ),
+        "the first three, so the line stays short"
+    );
 }
 
 #[test]

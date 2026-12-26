@@ -183,13 +183,26 @@ pub enum LocateError {
         windows: bool,
     },
     /// Every `claude` found was passed over.
-    #[error("no usable claude CLI was found ({} passed over){}", .refused.len(), native_route(*.windows))]
+    #[error("no usable claude CLI was found{}{}", passed_over(.refused), native_route(*.windows))]
     NoUsableCli {
         /// What was found, and why each was passed over.
         refused: Vec<Refusal>,
         /// As in [`Self::NotFound`].
         windows: bool,
     },
+}
+
+/// The copies passed over, and why, for the message: the first three, and how many more. A run's
+/// log has only this, so a copy whose layout is new to Eileen can be told from none at all.
+fn passed_over(refused: &[Refusal]) -> String {
+    const NAMED: usize = 3;
+    let named = |Refusal { path, reason }: &Refusal| format!("{} ({reason})", path.display());
+    let mut copies: Vec<String> = refused.iter().take(NAMED).map(named).collect();
+    let more = refused.len().saturating_sub(NAMED);
+    if more > 0 {
+        copies.push(format!("{more} more"));
+    }
+    if copies.is_empty() { String::new() } else { format!(": passed over {}", copies.join(", ")) }
 }
 
 /// Where to install the CLI so that Eileen finds it whatever its `PATH`, off Windows.
