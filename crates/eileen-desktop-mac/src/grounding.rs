@@ -13,7 +13,7 @@ use crate::browsers::{self, Browser, Mark, PRIVATE_TITLE, SAFARI};
 use crate::ffi::{self, Numbered, Silence};
 use crate::listing::App;
 use crate::patience::{Hung, Patience};
-use crate::presenting::fills_a_display;
+use crate::presenting::{fills_a_display, is_in_a_call};
 use crate::seen::Seen;
 use crate::{listing, names, screens};
 
@@ -210,7 +210,7 @@ impl Grounding for MacGrounding {
     }
 
     fn mic_in_use_elsewhere(&self) -> Result<bool, PlatformError> {
-        not_yet("whether another app uses the microphone")
+        is_in_a_call()
     }
 
     fn app_id(&self, window: WindowRef) -> Result<Option<String>, PlatformError> {

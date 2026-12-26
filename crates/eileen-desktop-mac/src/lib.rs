@@ -6,21 +6,22 @@
 //!
 //! - `MacGrounding`: the open windows with their titles, front to back, which of them is in front, the
 //!   bundle identifier of a window's app, and the screens (`screens`) with what the menu bar and the
-//!   Dock leave free. `beside_the_screens` does a program's work so that these can be read. Whether
-//!   somebody films the screen or an app has a whole display (`presenting`).
+//!   Dock leave free. `beside_the_screens` does a program's work so that these can be read. Whether the
+//!   user presents or is in a call (`presenting`).
 //!   `MacWindowControl`: where a window goes and how it stands (`standing`), bringing one to the front
 //!   and closing one. `MacSystemVolume`: how loud the Mac is. `MacInput`: how long the user has been
 //!   away.
 //! - Which of the window server's windows are windows to the user (`listing`), which of a browser's may
-//!   be private (`browsers`), what a process is called (`names`) and how long an app is waited for
-//!   (`patience`).
+//!   be private (`browsers`), what a process is called (`names`) and how long an app or a service of
+//!   macOS is waited for (`patience`, `aside`).
 //! - The private `ffi` module, every call into macOS that the crate makes.
 //!
 //! # Does not own
 //!
 //! - The traits (`eileen-platform`), or the tools, their rules and the numbers of the screens
 //!   (`eileen-desktop`).
-//! - Asking the user for a permission, or for a finger or password (`eileen-shell-mac`).
+//! - Asking the user for a permission, or for a finger or password (`eileen-shell-mac`); the list of
+//!   those who use the microphone (`eileen-audio-mac`).
 //!
 //! # Invariants
 //!
@@ -40,9 +41,9 @@
 //! # Boundaries
 //!
 //! - For `eileen-desktop` (under its macOS target table), whose server asks for each call anew.
-//! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx`, `eileen-trace` and
-//!   `eileen-supervisor`'s `user_launch`.
-//! - Must not depend on `eileen-desktop`, another `-mac` crate or rmcp (section 3.1).
+//! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx`, `eileen-trace`,
+//!   `eileen-supervisor`'s `user_launch` and `eileen-audio-mac`'s `audio_processes`.
+//! - Must not depend on `eileen-desktop`, any other `-mac` crate or rmcp (section 3.1).
 //! - Wire types: none of its own.
 //!
 //! # Testing
@@ -79,6 +80,7 @@
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
+mod aside;
 mod browsers;
 mod control;
 #[expect(
