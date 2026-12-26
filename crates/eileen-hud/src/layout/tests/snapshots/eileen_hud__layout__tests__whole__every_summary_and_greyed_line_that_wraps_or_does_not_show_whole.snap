@@ -69,7 +69,7 @@ strip 1584,914 320x110 opacity 90%
   fill 1671,946 64x32 r6 #3a3a44ff
   text 1671,946 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
   hit 1671,946 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
-  text 1601,922 295x18 14px bold #f2f2f2ff lines 1 "\u{200b}"
+  text 1601,922 295x18 14px bold #f2f2f2ff lines 1 ""
   text 1741,946 155x16 12px #ffb020ff lines 1 "Says nothing"
   text 1741,962 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
 

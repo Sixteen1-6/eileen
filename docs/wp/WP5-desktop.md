@@ -948,6 +948,23 @@ Every pull request also meets the rules section 6.1 sets for every package.
     ends by its own deadline. The gap between two reads is each wait's own, so four waits for one
     app read it four times as often: how many calls run at once has to be limited there.
 
+- **What nobody sees is no part of a text** (`eileen_contracts::desktop::sanitize`). A character that
+  shows nothing still reaches a model, and a row of them can spell out a message in a window's title.
+  - **Read** on 2026-12-26: [Imperceptible Jailbreaking against Large Language
+    Models](https://arxiv.org/html/2510.05025v1), whose rows of variation selectors change what a
+    model answers and nothing on the screen; [zeph-common
+    0.20.1](https://docs.rs/zeph-common/0.20.1/src/zeph_common/patterns.rs.html),
+    `strip_format_chars` (MIT or Apache-2.0); and the README of [agent-input-sanitizer
+    1.47.14](https://cdn.jsdelivr.net/npm/agent-input-sanitizer@1.47.14/README.md). Ideas only; no
+    code was copied.
+  - **Better here.** zeph-common takes every joiner out, so Persian words run together and an emoji
+    made of several falls apart, and it leaves the variation selectors in. Here all that Unicode says
+    may be ignored in display goes, and what emoji and scripts need stays where they need it: behind
+    one character that shows, at most one that chooses its form and one that joins or parts. ASCII
+    needs none, so a "Send" with a joiner inside it reads as "Send" everywhere.
+  - **What it costs.** A rare form of an ideograph, as some Japanese names have it, reads as the
+    common one, because 240 of those marks are enough to write any byte.
+
 ## Outcome
 
 Open.
