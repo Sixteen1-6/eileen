@@ -384,6 +384,19 @@ fn an_answer_goes_to_her_voice_before_the_line() {
         assert_eq!(history.step(&other(), effects), Ok(()), "asked");
         assert_eq!(history.step(&answers(one), vec![listens(rivers)]), Ok(()), "{mic:?}");
     }
+    // One that began on the HUD, muted, goes on there. The earcon that answers her name said alone
+    // is for another turn.
+    let mut history = History::default();
+    let mut effects = asks(1);
+    effects.push(state(None, None, &MicState::Muted));
+    assert_eq!(history.step(&other(), effects), Ok(()), "asked");
+    let began = state(rivers, None, &MicState::Muted);
+    assert_eq!(history.step(&answers(one), vec![began]), Ok(()));
+    let mut called = vec![listens(rivers), routed(2, TurnRoute::FastPath, "called")];
+    called.push(takes(2).remove(1));
+    assert_eq!(history.step(&other(), called), Ok(()), "unmuted and called");
+    let whole = listens(Some("Rivers carry water. They feed lakes."));
+    assert_eq!(history.step(&answers(one), vec![whole]), Ok(()), "the rest of it");
 }
 
 /// The job `n` of this `name` and `kind`, which turn 1 asked for, ends well or fails.

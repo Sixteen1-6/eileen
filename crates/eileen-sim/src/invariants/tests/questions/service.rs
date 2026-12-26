@@ -183,14 +183,19 @@ fn a_question_that_takes_the_place_of_one_has_no_more_time_than_that() {
     history.now_ms = 10_000;
     assert_eq!(history.step(&other(), core_gives_up(3)), Ok(()));
 
-    // Nothing is known of the newer one's calls before the first that fails.
-    let mut history = History::asked();
-    assert_eq!(history.step(&tries(1, 9_999), vec![trying()]), Ok(()));
-    history.now_ms = 9_999;
-    assert_eq!(history.step(&other(), newer(2)), Ok(()));
-    history.now_ms = 20_000;
-    assert_eq!(history.step(&other(), vec![]), Ok(()), "it may be answered");
-    broken(history.step(&tries(2, 1), vec![]), "still waits for an answer at 20000 ms");
+    // Nothing is known of the newer one's calls before the first that fails, which can come after
+    // the time that it had: then it ends with that one.
+    let overdue = || {
+        let mut history = History::asked();
+        assert_eq!(history.step(&tries(1, 9_999), vec![trying()]), Ok(()));
+        history.now_ms = 9_999;
+        assert_eq!(history.step(&other(), newer(2)), Ok(()));
+        history.now_ms = 20_000;
+        assert_eq!(history.step(&other(), vec![]), Ok(()), "it may be answered");
+        history
+    };
+    assert_eq!(overdue().step(&tries(2, 1), core_gives_up(2)), Ok(()));
+    broken(overdue().step(&tries(2, 1), vec![]), "still waits for an answer at 20000 ms");
 }
 
 /// Without it the user hears and sees nothing for ten seconds.

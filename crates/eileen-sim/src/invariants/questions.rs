@@ -457,7 +457,12 @@ impl QuestionWatch {
             }
             Effect::Audio(AudioCmd::Earcon(Earcon::Routed)) => {
                 self.step.earcon = true;
-                self.aloud = self.hud.as_ref().is_some_and(|hud| hud.mic == MicState::Listening);
+                // The one for her name said alone tells nothing of the question she works on, whose
+                // answer may be on the HUD's line since a mute.
+                if self.routed.is_some() {
+                    self.aloud =
+                        self.hud.as_ref().is_some_and(|hud| hud.mic == MicState::Listening);
+                }
             }
             Effect::Brain(BrainCmd::Turn { slot: BrainSlot::Primary, turn, message, .. }) => {
                 let taken = self.routed.take_if(|routed| routed.turn == *turn);
