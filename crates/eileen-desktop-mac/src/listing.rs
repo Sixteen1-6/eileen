@@ -87,8 +87,11 @@ pub(crate) fn owners(everywhere: &[Described]) -> impl Iterator<Item = (u32, boo
 }
 
 /// The windows that are ones to the user, front to back, then those that are minimized or hidden.
-/// `front` is the process in front. `everywhere` was read before the apps were asked and `on_screen`
-/// after, so that a window which comes or goes meanwhile is never taken for a hidden one.
+/// `front` is the process in front.
+///
+/// `everywhere` was read before the apps were asked and `on_screen` after, because an app that puts a
+/// window away does not answer until it has. One that closed meanwhile counts as hidden until the next
+/// look. One that is there and not listed would count as closed for good to whoever waits for that.
 pub(crate) fn windows(
     everywhere: &[Described],
     on_screen: &[Described],
@@ -114,10 +117,8 @@ pub(crate) fn windows(
     if let Some((window, _)) = foreground.and_then(|nth| windows.get_mut(nth)) {
         window.is_foreground = true;
     }
-    let is_away = |window: &&Described| {
-        !window.is_on_screen && on_screen.iter().all(|other| other.number != window.number)
-    };
-    let away = everywhere.iter().filter(is_away).filter_map(|window| {
+    let is_off = |window: &&Described| on_screen.iter().all(|one| one.number != window.number);
+    let away = everywhere.iter().filter(is_off).filter_map(|window| {
         let app = apps.get(&window.pid)?;
         let says = app.says.as_ref()?;
         let said = of(says, window.number).filter(|said| shows(window) && !is_popup(said, says))?;

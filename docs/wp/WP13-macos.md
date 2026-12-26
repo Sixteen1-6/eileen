@@ -529,8 +529,11 @@ has to allow Accessibility.
   by the window's number, through a function that Apple's headers do not have. It is looked up at run
   time, and a macOS without it gives an error and no guess.
 - **Minimized and hidden.** A window that its app names and that is not on the screen is one or the
-  other. The window server is asked what exists before the apps are, and what shows after them, so
-  that a window that opens or closes in between is never taken for a hidden one.
+  other. The window server is asked what exists before the apps are, and what shows after them,
+  because an app does not answer while it puts a window away. One that closed in between counts as
+  hidden until the next look: a window that is there and not listed would count as closed for good
+  to whoever waits for that. Those of an app that hangs are not listed while it does, which is left
+  to mend.
 - **An app that hangs** answers nothing, since the answer comes from its main thread. All questions
   together have 1.5 s, for the app in front first, and each has 700 ms: an app also says nothing for
   about half a second while one of its windows minimizes or comes back, on macOS 15 and 26 alike. An

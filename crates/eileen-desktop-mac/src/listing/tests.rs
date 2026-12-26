@@ -196,14 +196,28 @@ fn a_minimized_window_and_a_hidden_one_come_after_those_on_the_screen() {
 
 /// The two lists of the window server are read before the apps are asked, and after.
 #[test]
-fn a_window_that_comes_or_goes_meanwhile_is_not_taken_for_a_hidden_one() {
-    let words = [said(1, "Stays"), said(2, "Closed"), said(3, "New"), said(4, "Shown again")];
+fn a_window_that_comes_meanwhile_is_not_taken_for_a_hidden_one() {
+    let words = [said(1, "Stays"), said(3, "New"), said(4, "Shown again")];
     let apps = BTreeMap::from([(10, app("Pages", None, &words))]);
-    let before = [window(1, 10, ORDINARY), window(2, 10, ORDINARY), away(4, 10)];
+    let before = [window(1, 10, ORDINARY), away(4, 10)];
     let after = [window(3, 10, ORDINARY), window(4, 10, ORDINARY), window(1, 10, ORDINARY)];
     let listed = windows(&before, &after, None, &apps);
     assert_eq!(titles(&listed), [(3, "New"), (4, "Shown again"), (1, "Stays")]);
     assert!(listed.iter().all(|window| !window.is_cloaked && !window.is_minimized));
+}
+
+/// An app does not answer while its window is on the way to the Dock, and by then the window is off the
+/// screen. The second one was hidden after its app had answered.
+#[test]
+fn a_window_that_goes_meanwhile_is_still_listed() {
+    let minimized = SaidWindow { is_minimized: true, ..said(1, "Budget") };
+    let words = [minimized, said(2, "Plan"), said(3, "Notes")];
+    let apps = BTreeMap::from([(10, app("Pages", Some(3), &words))]);
+    let before = [1, 2, 3].map(|number| window(number, 10, ORDINARY));
+    let listed = windows(&before, &before[2..], Some(10), &apps);
+    assert_eq!(titles(&listed), [(3, "Notes"), (1, "Budget"), (2, "Plan")]);
+    let states: Vec<_> = listed.iter().map(|w| (w.is_minimized, w.is_cloaked)).collect();
+    assert_eq!(states, [(false, false), (true, false), (false, true)]);
 }
 
 #[test]
