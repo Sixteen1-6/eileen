@@ -17,6 +17,7 @@ use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, TurnId, WallTime};
 use eileen_contracts::jobs::{CallOrigin, Route, TurnAuthority};
 use eileen_contracts::ports::{ComponentCtx, ComponentError};
+use eileen_harness::locate::LocateEnv;
 use eileen_harness::models::ModelError;
 use eileen_harness::stream::control::SendError;
 use eileen_harness::{
@@ -32,7 +33,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use super::component::{Effects, Inputs, Shutdown, last_inputs, spawned};
-use super::models::hanging_probe;
+use super::models::{answering_probe, hanging_probe};
 use super::worker::{HANG, Scratch, USER_PATH, config, faults, spec, with_logs};
 
 const MODEL: &str = "claude-haiku-5-5";
@@ -684,6 +685,29 @@ fn a_brain_that_cannot_start_says_why_and_logs_it_once() {
         });
         assert_eq!(faults(&logs), [fault]);
     }
+}
+
+/// Claude Code updated itself, which took away the program Eileen knew.
+#[tokio::test]
+async fn a_brain_whose_claude_moved_starts_the_one_an_update_left() {
+    let dir = Scratch::new();
+    let bin = dir.join("home").join(".local").join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let moved = bin.join("claude").with_extension(std::env::consts::EXE_EXTENSION);
+    fs::copy(env!("CARGO_BIN_EXE_eileen-stub-harness"), &moved).unwrap();
+    let mut harness = Harness::changed(&dir, None, TURNS, HANG, |cfg| {
+        cfg.claude_exe = dir.join("no-such-claude");
+        cfg.search = Some(LocateEnv {
+            home: Some(dir.join("home")),
+            windows: cfg!(windows),
+            ..LocateEnv::default()
+        });
+        // Looked up with the same program first.
+        answering_probe(&dir, MODEL);
+        name_primary(cfg, "fast");
+    });
+    harness.expect(&["ready Primary 1"]).await;
+    harness.stop().await;
 }
 
 #[tokio::test]

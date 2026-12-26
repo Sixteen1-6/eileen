@@ -4,8 +4,9 @@
 //!
 //! # Owns
 //!
-//! - `MacGrounding`: the open windows with their titles, front to back, which of them is in front, and
-//!   the bundle identifier of a window's app.
+//! - `MacGrounding`: the open windows with their titles, front to back, which of them is in front, the
+//!   bundle identifier of a window's app, and the screens (`screens`) with what the menu bar and the
+//!   Dock leave free. `beside_the_screens` does a program's work so that these can be read.
 //! - Which of the window server's windows are windows to the user (`listing`), which apps are browsers
 //!   (`browsers`), what a process is called (`names`) and how long an app is waited for (`patience`).
 //! - The private `ffi` module, every call into macOS that the crate makes.
@@ -55,6 +56,8 @@
 //!   program inside an app can be called anything. So a window goes by the folder of its app.
 //! - Lengths are in points and not in pixels, from the upper left corner of the display with the menu
 //!   bar, as the window server and Accessibility have them. `AppKit` counts from the lower left.
+//! - `AppKit` tells of the screens on the process's first thread alone, and hears of a change only while
+//!   that thread takes events. It ends a process that has no way to a screen.
 //! - Nobody may ask an app's own element for its role: Chromium takes that for a screen reader, and
 //!   builds every page's tree from then on.
 //! - Which window of a browser is a private one is not read yet, so each of them counts as one.
@@ -79,5 +82,7 @@ mod grounding;
 mod listing;
 mod names;
 mod patience;
+mod screens;
 
+pub use ffi::beside_the_screens;
 pub use grounding::MacGrounding;

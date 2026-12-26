@@ -55,7 +55,7 @@ impl Out for Notes {
             self.took = result.duration_ms;
         }
         if let Effect::Hook(_, HookReply::PreToolUse { decision, .. }) = &effect
-            && let HookDecision::Ask { reason } | HookDecision::Deny { reason } = decision
+            && let HookDecision::Ask { reason, .. } | HookDecision::Deny { reason } = decision
         {
             self.why.clone_from(reason);
         }
@@ -100,7 +100,7 @@ fn read(effect: Effect) -> Act {
         Effect::Hook(ws, HookReply::PreToolUse { request, decision }) => {
             assert_eq!(ws, session());
             match decision {
-                HookDecision::None => Act::Hook(request, true),
+                HookDecision::None | HookDecision::Tell { .. } => Act::Hook(request, true),
                 HookDecision::Ask { .. } => Act::Asks(request),
                 HookDecision::Deny { .. } => Act::Hook(request, false),
             }

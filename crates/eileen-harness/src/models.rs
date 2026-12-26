@@ -54,7 +54,7 @@ use tokio::io::{
 use tokio::process::{ChildStdin, ChildStdout};
 
 use crate::HarnessConfig;
-use crate::locate::ClaudeVersion;
+use crate::locate::{self, ClaudeVersion};
 use crate::session::{probe_env, under_claude_folder};
 use crate::stream::{self, Line};
 use crate::tools::denied_tools;
@@ -105,8 +105,8 @@ pub enum ModelError {
     /// `HarnessConfig::data_dir` is relative or lies under a `.claude` folder.
     #[error("the data folder is not an absolute path outside any .claude folder")]
     DataDir,
-    /// `HarnessConfig::claude_exe` is not an absolute path outside a `.claude` folder: the CLI
-    /// was not located.
+    /// No search finds a CLI, and `HarnessConfig::claude_exe` is not an absolute path outside a
+    /// `.claude` folder: there was none as Eileen started either.
     #[error("the claude executable has not been located")]
     NoExecutable,
     /// The file, or the probe's folder, could not be written.
@@ -462,7 +462,8 @@ struct Started {
 /// Starts a probe with `argv`, after the checks every probe makes.
 async fn start_probe(cfg: &HarnessConfig, argv: Vec<String>) -> Result<Started, ModelError> {
     check_data_dir(&cfg.data_dir)?;
-    if !cfg.claude_exe.is_absolute() || under_claude_folder(&cfg.claude_exe) {
+    let claude_exe = locate::current(cfg).await;
+    if !claude_exe.is_absolute() || under_claude_folder(&claude_exe) {
         return Err(ModelError::NoExecutable);
     }
     let cwd = cfg.data_dir.join("run").join(PROBE_FOLDER).join("cwd");
@@ -476,7 +477,7 @@ async fn start_probe(cfg: &HarnessConfig, argv: Vec<String>) -> Result<Started, 
         // In the run's jobs with no key, as section 3.1 has every child of the core: a caller
         // check then knows it as Eileen's, though as no session's.
         jobs: cfg.jobs.clone(),
-        ..ChildSpec::new("claude.model_probe", &cfg.claude_exe)
+        ..ChildSpec::new("claude.model_probe", &claude_exe)
             .args(argv)
             .envs(env.vars())
             .class(ChildClass::ClaudeSession)

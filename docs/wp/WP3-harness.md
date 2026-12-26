@@ -252,7 +252,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   then carry it. Since `wp3/question-while-starting` an interrupt after a turn's init also ends
   that turn's delays. A `permission_request` line ends the run with `RunError::NotPlayed` and
   plays nothing after it, never a silent allow, until `wp3/approval-contract` plays the
-  guard and `approve` (above). The first five scripts in `tests/harness-scripts/` (a worker
+  guard and `approve` (above); since `amend/hook-words` the guard is asked, and the run ends only
+  when it decides something or gives no answer. The first five scripts in `tests/harness-scripts/` (a worker
   job that writes `hello.txt` and narrates, a `Skill` call, a crash mid-turn, a malformed line
   and a two-turn brain conversation with text deltas) are derived from the approval contract
   test's recorded runs, and the folder's README names each one's source. Their `system/init`
@@ -1272,6 +1273,51 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `git diff` stay right.
   - Test: `session::env::tests::a_worker_s_command_runs_where_it_was_judged_and_git_writes_nothing_beside_it`.
     Not tried with the real CLI.
+- `amend/hook-words` (`type: amendment`): the guard's answer to `PreToolUse` can bring words for the
+  model (sections 2.5, 2.20 and 3.3.3, decision D109). Nothing says any yet: the Mesh node does so
+  in a pull request of its own.
+  - **What was missing.** An agent in the middle of a task could not hear that the user's bypass
+    mode began or ended. The CLI would read a user line in the turn that is under way, with one
+    result for both ([Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusermessage),
+    `priority`), so Eileen holds one back until that turn is over. And a decision's reason reaches
+    the model only when the call is refused.
+  - **Now** `HookDecision::Tell { words }` decides nothing and says something, and `Ask` has `words`
+    of its own. A `deny` needs none, since the model reads its reason. `loopback/hooks.rs` writes
+    the words as the CLI's `additionalContext`, whole or, when there are none or more than 1,000
+    characters, not at all: a part of them could say something else. The log then says for which
+    session. They stand inside the decision, so whatever hands a decision on hands them on too.
+  - **A known limit: words can be lost.** The endpoint gives a call its own `deny` when no decision
+    came in time. One that comes later is dropped with its words, and nobody is told. So words count
+    as said only when the result of their call has come and is not that `deny`. Until then whoever
+    has them says them again with the next call.
+  - **Which CLI.** The field works for `PreToolUse` since 2.1.9, and since 2.1.110 also when the
+    call fails ([changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)). The
+    oldest CLI that Eileen takes is 2.1.295.
+  - **Read**, on 2026-12-25, how others tell a model that what it may do has changed. Codex
+    ([`permissions_instructions.rs`](https://github.com/openai/codex/blob/f8cc658d46/codex-rs/prompts/src/permissions_instructions.rs),
+    [its tests](https://github.com/openai/codex/blob/f8cc658d46/codex-rs/core/tests/suite/permissions_messages.rs))
+    adds a message of its own to the next turn, and none when nothing changed. Gemini CLI
+    ([`setApprovalMode`](https://github.com/google-gemini/gemini-cli/blob/65067659da/packages/core/src/config/config.ts#L2837))
+    writes its system prompt anew. opencode
+    ([`instruction-state.ts`](https://github.com/sst/opencode/blob/16cf4bee32b7d609fbd7e6116464d10e2fff60dc/packages/core/src/session/instruction-state.ts))
+    keeps what the model was last told, compares before every request, and says only what differs, so
+    its model hears it in the middle of a turn.
+  - **Taken**: opencode's rule that a change is said once, by whoever knows what was said last, and
+    in a turn that is under way. **Better than** a message for the next turn: the first call after a
+    change brings the words, so the agent hears of it when it matters, and no turn begins for it.
+  - **The stub** asks the guard about a `permission_request` line, by the session's own settings
+    file and environment, and writes the CLI's `hook_started` and `hook_response`, which hold the
+    answer as it came. `it::guard` reads the words there. About an answer it is as strict as the
+    CLI, by [its page](https://code.claude.com/docs/en/hooks#http-response-handling) and the recorded runs:
+    the hook must be registered as `session.rs` does, its timeout is for the whole exchange, an
+    answer with nothing in it decides nothing, and one that is not the output of such a hook stops
+    the call. With no decision only a tool that `--allowedTools` lists runs, as in
+    `pr-unlisted-dontAsk`, and in the CLI's bypass each that `--disallowedTools` does not name.
+    What the CLI keeps back by itself, as a write to `.git` or an `rm` of a home folder, the stub
+    lets run. That and what else differs stands in `guard.rs`.
+  - **Not seen yet**: what a real CLI does with the field beside an `ask` that `approve` then
+    answers. Its page gives the field for every decision. The owner-run contract test
+    (`wp3/approval-contract`) should look.
 
 - `amend/bypass-session` (`type: amendment`): a worker's session goes into the CLI's own bypass
   while the user's bypass mode covers it, and back (sections 2.5, 2.20 and 3.3.8, decision D109).
@@ -1511,6 +1557,18 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   and a wrong guess would lose the CLI again. The error of a search that passes over every copy
   names them and says why, because a run logs that error alone: the log of that second run said
   "1 passed over", and only `eileen doctor claude` told which.
+- Each start of a Claude process looks for `claude` again (`locate/again.rs`): a brain, a worker and
+  the lookup of a model's full id. Eileen runs for days, and Claude Code updates itself meanwhile
+  and in time removes old releases, so the path found as she starts stops being true. Someone who
+  installs or updates it after a refusal no longer has to start her again either. Read for it:
+  claude-agent-sdk 0.2.205, which searches at each `connect`, off its event loop
+  (`_internal/transport/subprocess_cli.py`). Taken from it: the search at every start, on a
+  blocking thread. Added: the program from Eileen's start is used when the search finds none she
+  can use, as with a release in a layout she does not know yet, and the search ends at the
+  session's init deadline, so a folder on a dead network drive cannot hold a brain for ever. Left as
+  it is: the version under which model ids are kept is the one from her start, so a new release is
+  asked for them once she starts again; full ids stay good meanwhile. `eileen mesh serve` still
+  decides at its start whether it offers Claude.
 - `wp3/text-ends` (`type: fix`): each text of a brain's turn has an end, and one that did not stream
   is told.
   - **What was wrong:** the core got the words of the partial messages and nothing else, and they do

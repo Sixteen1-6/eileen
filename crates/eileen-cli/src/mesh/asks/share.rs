@@ -15,7 +15,7 @@ use eileen_mesh::node::MachineId;
 use eileen_mesh::serve::Request;
 
 use super::visible::name;
-use super::{Ask, Asks, Out, Stage};
+use super::{Ask, Asks, Gone, Out, Stage};
 
 /// The most requests of one computer that wait for the person at once. Its agents can have as many
 /// where each of those that can run there waits for one.
@@ -102,10 +102,10 @@ impl Asks {
     /// `ask` left without an answer. Where the person could have given it one, their next answer may
     /// have been meant for it.
     pub(super) fn leaves(&mut self, ask: &Ask, out: &mut impl Out) {
-        if !ask.stands() {
+        if !ask.stands() && !self.mode.hides(&ask.key) {
             return;
         }
-        self.gone = Some(ask.key.clone());
+        self.gone = Some(Gone::Request);
         let share = self.shares.entry(ask.request.machine.clone()).or_default();
         share.left = share.left.saturating_add(1);
         if share.left == MAX_LEFT {

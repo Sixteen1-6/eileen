@@ -1329,13 +1329,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
     run is refused: the test then says that.
   - **Not here.** A clean stop on Windows: Ctrl+C goes to a whole console there, so the test kills
     the run and does not read its capture. A way for another process to end a run (the tray's
-    Quit, or a command) closes that. The shim and the hooks: the stub harness plays neither yet
-    (WP3's list), so acceptance 1's tool calls and approvals wait for it. A worker's job and an
-    interruption: the same flags carry them, each with a recording and a script of its own. The
-    room's echo: `RoomMixer` has no flag. Two lines of other packages, each for a pull request
-    there: `CaptureSink`'s `Drop` in `eileen-audio` throws away the error of a capture that
-    failed part way, where a warning would say so (WP4); and the doc of `eileen-shell-linux`'s
-    `component.rs` still says that `eileen run` refuses `--muted` (WP10).
+    Quit, or a command) closes that. The shim, and what follows a guard's `ask` or `deny`: the
+    stub harness plays neither yet (WP3's list), so acceptance 1's tool calls and approvals wait
+    for it. A worker's job and an interruption: the same flags carry them, each with a recording
+    and a script of its own. The room's echo: `RoomMixer` has no flag. Two lines of other packages,
+    each for a pull request there: `CaptureSink`'s `Drop` in `eileen-audio` throws away the error of
+    a capture that failed part way, where a warning would say so (WP4); and the doc of
+    `eileen-shell-linux`'s `component.rs` still says that `eileen run` refuses `--muted` (WP10).
 - `wp2/console-says` (feature, slice S1's first live talk): the console says what Eileen is doing
   and why not, since until the HUD is built it is the only screen she has. A person who says
   something and gets nothing can now tell the cases apart: she is starting, speech loads, she

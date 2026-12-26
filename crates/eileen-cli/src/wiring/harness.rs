@@ -115,11 +115,12 @@ pub fn config(
         tracing::warn!(name: names::HARNESS_UNSET, part = "shim", error = %error);
         PathBuf::new()
     });
-    let install = if let Some(stub) = stub {
+    let (install, search) = if let Some(stub) = stub {
         vars.push(stub.var());
-        None
+        (None, None)
     } else {
-        claude(&vars)
+        let search = locate_env(&vars);
+        (claude(&search), Some(search))
     };
     let mut host = HostEnv { vars, names_ignore_case: cfg!(windows), ..HostEnv::default() };
     host.toolchain_dirs = toolchain_dirs(&host, install.as_ref());
@@ -132,6 +133,7 @@ pub fn config(
         data_dir,
         shim_exe,
         claude_exe,
+        search,
         host,
         jobs: Some(jobs.clone()),
         doing: doing.clone(),
@@ -143,8 +145,8 @@ pub fn config(
 }
 
 /// The located `claude`; a warning, when there is none.
-fn claude(vars: &[(String, String)]) -> Option<ClaudeInstall> {
-    match locate_claude(&locate_env(vars)) {
+fn claude(search: &LocateEnv) -> Option<ClaudeInstall> {
+    match locate_claude(search) {
         Ok(install) => Some(install),
         Err(error) => {
             tracing::warn!(name: names::HARNESS_UNSET, part = "claude", error = %error);
