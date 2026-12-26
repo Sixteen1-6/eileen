@@ -608,6 +608,11 @@ pub(crate) fn can_hide_rows(info: &ElementInfo) -> bool {
     info.patterns.iter().any(|pattern| pattern == "ItemContainer")
 }
 
+/// Whether an element can be pressed, as its line in an outline says.
+pub(crate) fn is_pressable(info: &ElementInfo) -> bool {
+    tools(info).contains(&"click")
+}
+
 /// The tools an element answers to, by the patterns it supports.
 fn tools(info: &ElementInfo) -> Vec<&'static str> {
     const TOOLS: [(&str, &[&str]); 3] = [

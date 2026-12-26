@@ -102,7 +102,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - `eileen_desktop::tiers` gives one input's tier from the tool's base tier and the safety rules
   of section 2.6, with every rule that fired as a reason for the approval question: Enter, a
   line break or an unreadable control in a mail, chat or social app or page, a send-like control
-  in any app (by click, Invoke, Enter or Space, or by the button an unnamed icon sits in), Enter
+  in any app (by click, Invoke, Enter or Space, or by what the input also reaches), Enter
   in a field of several lines on an unknown page, any input to a terminal, a system tool or a
   Settings security page, an app without the user's grant, keys or text into a password field
   or while one has focus, and text holding a secret or a Luhn-valid card number (every Redactor
@@ -797,7 +797,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
     passed, and a percentage may move, unless that is all that tells two rows apart. A refusal shows
     the part of the window where the element was, so that the next call needs no read of its own.
     What had changed there may do so again, a number after one refusal and a word after two. Only in
-    the name of a row, and beside what sends, deletes or decides, a word never may.
+    the name of a row, in what says what a press does, and beside what sends, deletes or decides, a
+    word never may.
+  - **What a press does.** Many a button has no name: a word beside an icon, a box that a page made
+    into a button, a row. Such an element goes by what stands in it, when a press does something to
+    it and it says at most 8 names and 80 characters. A row that says more shows what it holds, such
+    as who wrote a mail and what about, so a subject with `Send` in it asks nobody for a yes. A
+    press can also do what another element says: the nearest one around it that can be pressed, and
+    what stands in its middle, because `WebKit`
+    [presses that instead](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebCore/accessibility/AccessibilityObject.cpp#L1736-L1803).
+    All of these are judged by their names and ids, for the yes that a press may need and for
+    whether it is still the same press. Here something new counts too, when it can be pressed itself
+    or sends, deletes or decides: the caller may have read a page before all of it was there. A few
+    elements that are read again cannot show what is new, so before a press on what has no name, or
+    can pass the press on, the whole window is read again.
   - **When one could be wrong.** A property test changes lists of rows in the three shapes that apps
     give them, with elements that stay with their item, with their place, or are new each time,
     under a heading that may change too. In 80,000 of them a button was never taken for that of an
@@ -814,7 +827,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     what only a button or a short list says, such as the month over a calendar or the device over a
     volume, and column heads that are a plain row. A copy whose title only adds ` - Copy`, a picture
     in a title, an item with the same three before it in a tree without levels, and an appointment
-    that moves by just the time that has passed.
+    that moves by just the time that has passed. What a button does that has neither a name nor an
+    id.
   - **Stays open: a refusal that nobody needs.** Words beside what sends or decides that change at
     every look, such as `online` and `typing` over a chat's `Send`, and a title that does. An item
     whose only neighbour changes, and rows that the app gives to other items each time that it sorts

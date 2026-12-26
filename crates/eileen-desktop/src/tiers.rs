@@ -19,12 +19,14 @@
 //! - In a mail, chat or social app or page, Enter with any modifiers but Shift alone, or typed
 //!   text holding a line break, which a field takes as Enter, is tier 2. So is activating a
 //!   control nobody can read: a coordinate click whose element is unknown, or a click, Invoke,
-//!   Enter or Space on an element with no name and no automation id whose container has none
-//!   either, since it may be a send button.
-//! - Activating a control whose name or automation id, or its container's, reads a send-like word
-//!   ([`crate::send_like`]) is tier 2 in any app. A click or an Invoke activates the element
-//!   unless it is a field that takes text, and so do Enter, Space, or typed text holding either,
-//!   on a focused element that is not such a field.
+//!   Enter or Space on an element with no name and no automation id that reaches nothing which
+//!   has either, since it may be a send button.
+//! - Activating a control whose name or automation id reads a send-like word
+//!   ([`crate::send_like`]) is tier 2 in any app, and so is activating one that reaches such a
+//!   control ([`Target::reached`]). What a row of a list shows does not count, such as the subject
+//!   of a mail. A click or an Invoke activates the element unless it is a field that takes text,
+//!   and so do Enter, Space, or typed text holding either, on a focused element that is not such a
+//!   field.
 //! - In a browser page of no known category, Enter or a line break in an editable field that
 //!   takes several lines, or may, is tier 2.
 //! - Any input to an app the user has not allowed desktop input in (`permissions.desktop_apps`)
@@ -57,9 +59,11 @@ pub struct Target<'a> {
     /// the element at the point of a coordinate action. `None` when it is unknown (a
     /// custom-drawn app, or page content UI Automation does not expose).
     pub element: Option<&'a ElementInfo>,
-    /// The nearest ancestor of `element` that a user can activate, when `element` itself has no
-    /// name and no automation id: the button an icon or a label sits in.
-    pub container: Option<&'a ElementInfo>,
+    /// Whether the name given for `element` is what it shows, and not what activating it does.
+    pub is_content: bool,
+    /// What else the input can reach: the nearest ancestor of `element` that a user can activate,
+    /// such as the button an icon or a label sits in, and what stands in its middle.
+    pub reached: &'a [ElementInfo],
     /// Whether a password field has keyboard focus, whatever element the input names.
     pub focused_password: bool,
     /// Whether that element takes several lines of text; `None` when it is not known.
@@ -209,7 +213,7 @@ impl TierRules {
         let unreadable = activates
             && target
                 .element
-                .is_none_or(|element| unnamed(element) && target.container.is_none_or(unnamed));
+                .is_none_or(|element| unnamed(element) && target.reached.iter().all(unnamed));
         if let Some(category) = target.category.filter(|category| category.sends_messages()) {
             if enters {
                 reasons.push(Reason::SendsMessage(category));
@@ -218,10 +222,13 @@ impl TierRules {
                 reasons.push(Reason::UnreadableControl(category));
             }
         }
-        let reads_send_like = |element: &ElementInfo| self.send_like.element_reads(element);
+        let own_reads = |own: &ElementInfo| {
+            let id = own.automation_id.as_ref().is_some_and(|id| self.send_like.reads(id.get()));
+            id || (!target.is_content && self.send_like.reads(own.name.get()))
+        };
         if activates
-            && (target.element.is_some_and(reads_send_like)
-                || target.container.is_some_and(reads_send_like))
+            && (target.element.is_some_and(own_reads)
+                || target.reached.iter().any(|other| self.send_like.element_reads(other)))
         {
             reasons.push(Reason::SendLikeControl);
         }
