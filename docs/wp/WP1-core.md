@@ -1019,8 +1019,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
     "During the call, 1 job completed and 2 jobs failed: Claude could not be reached."
   - A lookup that nobody asked for says on the HUD what kept it from looking, and nothing aloud.
     That line stays until the next question, so its time too is put into words at each new state.
-  - A missing CLI has its own words, "Eileen can't find Claude Code". It was "the worker stopped
-    before it finished".
+  - A missing CLI has its own words, "Eileen found no Claude Code to start". It was "the worker
+    stopped before it finished". The answer to a question says no longer that the user should make
+    sure it is installed: one with its files in another place than Eileen looked counts as missing
+    too, and then an update of hers helps.
   Some turns of the simulator's workers meet a brain's kinds of outage (fault site
   `sim.worker.no_answer`, drawn at each `Bind` and `Prompt`). Invariant 4 adds what a CLI waits
   between its tries to the job's deadline and to its fan-out's, wants the cause of a call that was

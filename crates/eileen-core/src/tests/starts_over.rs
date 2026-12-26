@@ -179,7 +179,7 @@ fn a_message_that_comes_anew_as_a_tool_call_alone_leaves_nothing_of_the_first() 
     h.step(delta(turn, "It "));
     h.step(starts_over(turn));
     assert_eq!(said(&h.step(delta(turn, "It is two miles.\n\n"))), [AGAIN, "It is two miles."]);
-    assert!(said(&h.step(done(turn))).is_empty());
+    assert!(said(&h.step(done(turn))).is_empty(), "nothing is left to say");
 
     let mut h = muted();
     let turn = ask(&mut h, "how far is the sea?");

@@ -153,8 +153,8 @@ impl Core {
         let last = (cx.now, cx.at);
         let outage = outage.get_or_insert(Outage { since: cx.now, last, told: Vec::new() });
         outage.last = last;
-        let least = cx.now.0.saturating_add(AGAIN_NS);
-        let over = MonoTime(outage.since.0.saturating_add(PATIENCE_NS).max(least));
+        let own_end = cx.now.0.saturating_add(AGAIN_NS);
+        let over = MonoTime(outage.since.0.saturating_add(PATIENCE_NS).max(own_end));
         let until = *live.calls.until.get_or_insert(over);
         live.calls.failed = Some(call);
         if call.starts_over {
@@ -252,12 +252,10 @@ impl Core {
         let given = std::mem::take(&mut message.given);
         let heard = given > 0 && !(live.on_hud && self.hud.take_back_last(owner, given));
         message.again |= heard;
-        if live.on_hud {
-            if !self.hud.has_line_of(owner) {
-                // It is as if nothing had come of it, so she says the new one if she can by now.
-                live.on_hud = false;
-                live.speak = None;
-            }
+        if live.on_hud && !self.hud.has_line_of(owner) {
+            // It is as if nothing had come of it, so she says the new one if she can by now.
+            live.on_hud = false;
+            live.speak = None;
         }
         // A panel that the user closed stays closed, and was the answer all the same.
         if !self.hud.closed_reply_of(turn) {
