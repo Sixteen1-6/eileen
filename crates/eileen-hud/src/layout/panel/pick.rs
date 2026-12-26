@@ -264,11 +264,14 @@ fn not_accepted(route: &RoutePanel, fields: &[(&str, Words)]) -> Option<String> 
 }
 
 /// Whether a link has a user name before its site, which reads as the site: a browser opens
-/// `other.example` for `https://example.com@other.example`. A browser drops every tab and line
-/// break from a link before it reads one (the URL standard's basic parser), so they go first.
+/// `other.example` for `https://example.com@other.example`. So is a link with a tab or a line
+/// break: a browser drops them before it reads a link (the URL standard's basic parser), and
+/// `https://example.com<line break>.other.example` opens `example.com.other.example`.
 fn reads_as_another_site(link: &str) -> bool {
-    let link: String = link.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
-    let after = link.split_once(':').map_or(link.as_str(), |(_, after)| after);
+    if link.contains(['\t', '\n', '\r']) {
+        return true;
+    }
+    let after = link.split_once(':').map_or(link, |(_, after)| after);
     let site = after.trim_start_matches(['/', '\\']).split(['/', '?', '#']).next();
     site.is_some_and(|site| site.contains('@'))
 }

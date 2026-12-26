@@ -293,6 +293,8 @@ fn a_link_that_reads_as_another_site_cannot_be_accepted() {
         // A browser drops each tab and line break from a link before it reads one.
         ("https:/\t/maker.example@evil.example/docs", false),
         ("https:\n//maker.example@evil.example/docs", false),
+        ("https://maker.example\n.evil.example/docs", false),
+        ("https://maker.example\t.evil.example/docs", false),
     ] {
         for route in [squatter(), guide()] {
             let frame = show(RoutePanel { source_url: untrusted(link), ..route });
