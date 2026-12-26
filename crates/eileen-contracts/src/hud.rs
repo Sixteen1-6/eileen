@@ -1,15 +1,12 @@
-//! HUD state (BUILD.md section 3.3.6) and the HUD's line protocol.
+//! HUD state (BUILD.md section 3.3.6), what the user can do on the HUD, and the line protocol
+//! between the two (`lines`).
 //!
 //! Provisional: WP8 pins this module (BUILD.md section 3.3).
 //!
-//! Wire: core to HUD `{"v":1,"state":{...}}` per line ([`HudStateLine`]); HUD to core
-//! `{"v":1,"input":{...},"physical":true}` per line ([`HudInputLine`]); at most
-//! [`MAX_LINE_BYTES`] per line. `physical` is false unless the click passed the check of
-//! BUILD.md section 2.9, and always false on Linux and, for now, on macOS; the core ignores
-//! non-physical approvals, unmutes, heard lines (`RunHeardLine`), draft and line approvals,
-//! accepted route proposals (`AcceptRoute`), "start it anyway" and first-run consent. A click that
-//! mutes always counts. Emptying the consent box and ending the bypass mode only take something
-//! back, so they always count too.
+//! The core ignores non-physical approvals, unmutes, heard lines (`RunHeardLine`), draft and line
+//! approvals, accepted route proposals (`AcceptRoute`), "start it anyway" and first-run consent. A
+//! click that mutes always counts. Emptying the consent box and ending the bypass mode only take
+//! something back, so they always count too.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -28,32 +25,11 @@ use crate::machine::{FitChoice, FitPause, MachineBench, MachineClass, StagedFeat
 use crate::record::BlobRef;
 use crate::schema::Registry;
 
-/// The protocol version both line kinds carry.
-pub const PROTOCOL_VERSION: u16 = 1;
+mod lines;
 
-/// The longest line either side may send, 64 KiB.
-pub const MAX_LINE_BYTES: usize = 64 * 1024;
-
-/// One core-to-HUD line.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct HudStateLine {
-    /// The protocol version, [`PROTOCOL_VERSION`].
-    pub v: u16,
-    /// The full state.
-    pub state: HudState,
-}
-
-/// One HUD-to-core line.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct HudInputLine {
-    /// The protocol version, [`PROTOCOL_VERSION`].
-    pub v: u16,
-    /// What was clicked or typed, or which ways the pages turn.
-    pub input: HudInput,
-    /// Whether the click passed the check of BUILD.md section 2.9 for the user's own hand;
-    /// always false on Linux.
-    pub physical: bool,
-}
+pub use lines::{
+    HudInputLine, HudLine, HudStateLine, HudTookLine, MAX_LINE_BYTES, PROTOCOL_VERSION,
+};
 
 /// Everything the HUD shows, as one snapshot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -87,7 +63,11 @@ pub struct HudState {
     pub watch: Option<HudWatch>,
     /// The open panel.
     pub panel: Option<HudPanel>,
-    /// Suggestions, at most 3.
+    /// One short line of Eileen's beside all else: what came of a lookup that nobody asked for, or
+    /// why a click did nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// What the user could say here, at most 3 of them.
     pub suggestions: Vec<String>,
     /// The first run's view, while it runs.
     pub first_run: Option<FirstRunView>,
@@ -737,8 +717,7 @@ pub enum FirstRunChoice {
 }
 
 pub(crate) fn register(r: &mut Registry) {
-    r.add::<HudStateLine>();
-    r.add::<HudInputLine>();
+    lines::register(r);
     r.add::<HudState>();
     r.add::<HudLayout>();
     r.add::<Corner>();

@@ -43,6 +43,7 @@ pub(crate) fn state(mic: MicState) -> HudState {
         lease: None,
         watch: None,
         panel: None,
+        hint: None,
         suggestions: Vec::new(),
         first_run: None,
         indicators: Indicators::default(),

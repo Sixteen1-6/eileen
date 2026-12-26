@@ -76,7 +76,7 @@ impl Hud {
     }
 
     async fn say(&mut self, state: HudState) {
-        let line = HudStateLine { v: PROTOCOL_VERSION, state };
+        let line = HudStateLine { v: PROTOCOL_VERSION, seq: None, state };
         let line = serde_json::to_string(&line).unwrap() + "\n";
         timeout(HANG, self.states.write_all(line.as_bytes())).await.expect("a hang").unwrap();
     }
@@ -248,6 +248,7 @@ fn listening(corner: Corner) -> HudState {
         lease: None,
         watch: None,
         panel: None,
+        hint: None,
         suggestions: Vec::new(),
         first_run: None,
         indicators: Indicators::default(),

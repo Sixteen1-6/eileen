@@ -27,8 +27,8 @@ use crate::turn::Phase;
 use crate::unserved::Cause;
 use crate::{Core, Cx, announce};
 
-/// The HUD state's own version (section 3.3.6): 2 since `MuteMark`.
-const STATE_VERSION: u16 = 2;
+/// The HUD state's own version (section 3.3.6): 3 since `HudState::hint`.
+const STATE_VERSION: u16 = 3;
 
 /// The longest line the HUD shows, in bytes. Model text has no bound, the whole state must fit
 /// one line of the HUD pipe (`eileen_contracts::hud::MAX_LINE_BYTES`, 64 KiB), and the state is
@@ -646,6 +646,7 @@ impl Core {
             lease: None,
             watch: None,
             panel: None,
+            hint: None,
             suggestions: hint.into_iter().collect(),
             first_run: None,
             indicators: Indicators::default(),
