@@ -14,8 +14,9 @@
 //!   redacted with the [`Redactor`] before anything else sees it, each string, key and number on
 //!   its own raw text until the redactor finds nothing more, and only then serialized and capped
 //!   at [`MAX_TOOL_INPUT_BYTES`]; a `Skill` call becomes [`Block::SkillInvoked`].
-//! - Assistant text is split into text and narration: each line that starts with
-//!   [`NARRATION_PREFIX`] is one narration line.
+//! - A worker's text is split into text and narration: each line that starts with
+//!   [`NARRATION_PREFIX`] is one narration line. A brain's comes word by word, and [`Streamed`]
+//!   adds what the words leave out: the end of each text, and an answer that did not stream.
 //! - Denials come from the stream, because the CLI's denial hooks never fired (section 2.5):
 //!   [`Line::denials`] reads the errored `tool_result`, `result.permission_denials` and
 //!   `system/permission_denied`, and counts an `approve` call that errored, timed out or lost its
@@ -40,6 +41,7 @@ pub mod control;
 mod notices;
 mod retry;
 mod sign_in;
+mod streamed;
 
 use std::borrow::Cow;
 
@@ -51,6 +53,7 @@ use serde_json::Value;
 
 pub use notices::{Compaction, CompactionTrigger, LoadError, MAX_LOAD_ERRORS};
 pub use retry::{ApiRetry, CallFailed, RetryCause};
+pub(crate) use streamed::Streamed;
 
 /// The longest line parsed. A longer one is [`Line::Malformed`] unread. It is large because a
 /// tool result can carry a screenshot as a base64 image block.
@@ -94,7 +97,9 @@ pub enum Line {
     ToolResults(Vec<ToolResult>),
     /// Text from a partial message (`stream_event`, a `content_block_delta` of `text_delta`).
     TextDelta(Untrusted<String>),
-    /// Any other partial message: message and block starts and stops, tool input and thinking.
+    /// A message of the model's begins to come in partial messages (`message_start`).
+    MessageStart,
+    /// Any other partial message: a message's end, block starts and stops, tool input and thinking.
     Partial,
     /// A `rate_limit_event` for the five-hour or the seven-day window of the plan.
     RateLimit(RateLimit),
@@ -180,10 +185,10 @@ pub struct McpServer {
 /// One block of an assistant message.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Block {
-    /// Text that is not narration, its lines kept together.
+    /// Text, as the model wrote it.
     Text(Untrusted<String>),
-    /// One narration line, without its prefix.
-    Narration(Untrusted<String>),
+    /// Text that the CLI wrote itself, under its own name in place of a model's.
+    Own(Untrusted<String>),
     /// A tool call.
     ToolUse(ToolUse),
     /// A `Skill` call.
@@ -378,6 +383,7 @@ impl Line {
             | Self::Assistant(_)
             | Self::CallFailed(_)
             | Self::TextDelta(_)
+            | Self::MessageStart
             | Self::Partial
             | Self::RateLimit(_)
             | Self::HookStarted(_)
@@ -435,7 +441,7 @@ pub fn worker_events(line: Line) -> Vec<WorkerEvent> {
                 .collect();
             vec![WorkerEvent::Init { session_id, model, tools, mcp_servers, plugins, capabilities }]
         }
-        Line::Assistant(blocks) => blocks.into_iter().map(worker_event).collect(),
+        Line::Assistant(blocks) => blocks.into_iter().flat_map(worker_block).collect(),
         Line::ToolResults(results) => results
             .into_iter()
             .map(|result| WorkerEvent::ToolResult {
@@ -456,6 +462,7 @@ pub fn worker_events(line: Line) -> Vec<WorkerEvent> {
         Line::Malformed { line_len, .. } => vec![WorkerEvent::Malformed { line_len }],
         Line::CallFailed(_)
         | Line::TextDelta(_)
+        | Line::MessageStart
         | Line::Partial
         | Line::RateLimit(_)
         | Line::HookStarted(_)
@@ -468,16 +475,48 @@ pub fn worker_events(line: Line) -> Vec<WorkerEvent> {
     }
 }
 
-/// One assistant block as a worker event.
-fn worker_event(block: Block) -> WorkerEvent {
+/// One assistant block as worker events: none for a text of nothing but white space, and more than
+/// one for a text with narration.
+fn worker_block(block: Block) -> Vec<WorkerEvent> {
     match block {
-        Block::Text(delta) => WorkerEvent::Text { delta },
-        Block::Narration(line) => WorkerEvent::Narration { line },
+        Block::Text(text) | Block::Own(text) => split_narration(text.get()),
         Block::ToolUse(ToolUse { id, name, input }) => {
-            WorkerEvent::ToolUse { tool_use_id: id, name, input }
+            vec![WorkerEvent::ToolUse { tool_use_id: id, name, input }]
         }
-        Block::SkillInvoked { name, args } => WorkerEvent::SkillInvoked { name, args },
+        Block::SkillInvoked { name, args } => vec![WorkerEvent::SkillInvoked { name, args }],
     }
+}
+
+/// Splits a text into narration lines, without their prefix, and what stands between them, its
+/// lines kept together, in order. A narration line with nothing after its prefix is dropped.
+fn split_narration(text: &str) -> Vec<WorkerEvent> {
+    let mut events = Vec::new();
+    let mut plain = String::new();
+    for line in text.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if let Some(said) = line.strip_prefix(NARRATION_PREFIX) {
+            let said = said.trim();
+            if !said.is_empty() {
+                flush_text(&mut plain, &mut events);
+                events.push(WorkerEvent::Narration { line: Untrusted::new(said.to_owned()) });
+            }
+        } else {
+            if !plain.is_empty() {
+                plain.push('\n');
+            }
+            plain.push_str(line);
+        }
+    }
+    flush_text(&mut plain, &mut events);
+    events
+}
+
+/// Moves the text gathered so far into an event, unless it is only white space.
+fn flush_text(plain: &mut String, events: &mut Vec<WorkerEvent>) {
+    if !plain.trim().is_empty() {
+        events.push(WorkerEvent::Text { delta: Untrusted::new(std::mem::take(plain)) });
+    }
+    plain.clear();
 }
 
 /// Which brain process a line came from, and the turn it last sent that process.
@@ -492,8 +531,9 @@ pub struct BrainAt {
 }
 
 /// The brain events a line gives. The brain speaks from partial messages, so text comes only
-/// from [`Line::TextDelta`]; a delta or a result with no turn in progress gives nothing, and a
-/// rate-limit line goes through [`PlanWindows`] first.
+/// from [`Line::TextDelta`], and what the other lines add to it is for the turn's [`Streamed`] to
+/// say; a delta or a result with no turn in progress gives nothing, and a rate-limit line goes
+/// through [`PlanWindows`] first.
 #[must_use]
 pub fn brain_events(line: Line, at: BrainAt) -> Vec<BrainEvent> {
     let BrainAt { instance, turn, .. } = at;
@@ -516,6 +556,7 @@ pub fn brain_events(line: Line, at: BrainAt) -> Vec<BrainEvent> {
         | Line::CallFailed(_)
         | Line::RateLimit(_)
         | Line::ToolResults(_)
+        | Line::MessageStart
         | Line::Partial
         | Line::HookStarted(_)
         | Line::HookResponse(..)
@@ -590,13 +631,13 @@ fn assistant(value: &Value, redactor: &Redactor) -> Result<Line, &'static str> {
     if let Some(failed) = retry::call_failed(value, content) {
         return Ok(Line::CallFailed(failed));
     }
+    let own = retry::written_by_the_cli(value);
     let mut blocks = Vec::new();
     for block in content {
         match str_at(block, "type") {
             "text" => {
-                let text =
-                    block.get("text").and_then(Value::as_str).ok_or("a text block without text")?;
-                split_narration(text, &mut blocks);
+                let text = Untrusted::new(text(block, "text").ok_or("a text block without text")?);
+                blocks.push(if own { Block::Own(text) } else { Block::Text(text) });
             }
             "tool_use" => blocks.push(tool_use(block, redactor)?),
             // Thinking, redacted thinking and server-side tool blocks carry nothing for Eileen.
@@ -604,36 +645,6 @@ fn assistant(value: &Value, redactor: &Redactor) -> Result<Line, &'static str> {
         }
     }
     Ok(Line::Assistant(blocks))
-}
-
-/// Splits assistant text into text and narration blocks, in order. A narration line with
-/// nothing after its prefix is dropped.
-fn split_narration(text: &str, blocks: &mut Vec<Block>) {
-    let mut plain = String::new();
-    for line in text.split('\n') {
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        if let Some(said) = line.strip_prefix(NARRATION_PREFIX) {
-            let said = said.trim();
-            if !said.is_empty() {
-                flush_text(&mut plain, blocks);
-                blocks.push(Block::Narration(Untrusted::new(said.to_owned())));
-            }
-        } else {
-            if !plain.is_empty() {
-                plain.push('\n');
-            }
-            plain.push_str(line);
-        }
-    }
-    flush_text(&mut plain, blocks);
-}
-
-/// Moves the text gathered so far into a block, unless it is only white space.
-fn flush_text(plain: &mut String, blocks: &mut Vec<Block>) {
-    if !plain.trim().is_empty() {
-        blocks.push(Block::Text(Untrusted::new(std::mem::take(plain))));
-    }
-    plain.clear();
 }
 
 /// A `tool_use` block.
@@ -789,7 +800,7 @@ fn partial(value: &Value) -> Line {
     {
         return Line::TextDelta(Untrusted::new(text.to_owned()));
     }
-    Line::Partial
+    if is("/event/type", "message_start") { Line::MessageStart } else { Line::Partial }
 }
 
 /// A `rate_limit_event`: `rate_limit_info` with `status`, `rateLimitType`, `utilization` (a

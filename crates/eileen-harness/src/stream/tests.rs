@@ -72,6 +72,7 @@ fn kind(line: &Line) -> &'static str {
         Line::CallFailed(_) => "call failed",
         Line::ToolResults(_) => "tool results",
         Line::TextDelta(_) => "text delta",
+        Line::MessageStart => "message start",
         Line::Partial => "partial",
         Line::RateLimit(_) => "rate limit",
         Line::HookStarted(hook) => {
@@ -364,23 +365,24 @@ fn a_skill_call_becomes_skill_invoked() {
 fn narration_lines_are_split_from_text() {
     let text =
         "Starting.\n> Opening Resolve\nThe timeline is open.\r\n> \n>not narration\r\n>  Done  ";
-    let line = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": text }] } });
-    let Line::Assistant(blocks) = parse_value(&line) else { panic!("an assistant line") };
-    let expected = [
-        Block::Text(untrusted("Starting.")),
-        Block::Narration(untrusted("Opening Resolve")),
-        Block::Text(untrusted("The timeline is open.\n>not narration")),
-        Block::Narration(untrusted("Done")),
-    ];
+    let line = |text: &str| {
+        parse_value(&json!({ "type": "assistant", "message": { "content": [
+            { "type": "text", "text": text },
+        ] } }))
+    };
+    let whole = line(text);
+    assert_eq!(whole, Line::Assistant(vec![Block::Text(untrusted(text))]), "as it was written");
     assert_eq!(
-        blocks, expected,
+        worker_events(whole),
+        [
+            WorkerEvent::Text { delta: untrusted("Starting.") },
+            WorkerEvent::Narration { line: untrusted("Opening Resolve") },
+            WorkerEvent::Text { delta: untrusted("The timeline is open.\n>not narration") },
+            WorkerEvent::Narration { line: untrusted("Done") },
+        ],
         "text and narration, in order; an empty narration line is dropped"
     );
-    let events = worker_events(Line::Assistant(blocks));
-    assert!(
-        matches!(events[1], WorkerEvent::Narration { .. }),
-        "narration reaches the worker events"
-    );
+    assert_eq!(worker_events(line(" \n")), [], "nor is white space a text");
 }
 
 #[test]
@@ -624,8 +626,16 @@ fn partial_text_reaches_the_brain_and_not_the_worker() {
     let spoken = BrainEvent::TextDelta { instance: 9, turn, text: untrusted("Sure") };
     assert_eq!(brain_events(line.clone(), at), [spoken], "the brain speaks it");
     assert!(brain_events(line, BrainAt { turn: None, ..at }).is_empty(), "not without a turn");
-    let start = json!({ "type": "stream_event", "event": { "type": "message_start" } });
-    assert_eq!(parse_value(&start), Line::Partial, "other partial messages");
+    for (kind, line) in [
+        ("message_start", Line::MessageStart),
+        ("content_block_start", Line::Partial),
+        ("content_block_stop", Line::Partial),
+        ("message_stop", Line::Partial),
+    ] {
+        let partial = json!({ "type": "stream_event", "event": { "type": kind } });
+        assert_eq!(parse_value(&partial), line, "{kind}");
+        assert_eq!((worker_events(line.clone()), brain_events(line, at)), (vec![], vec![]));
+    }
     let events = run(PT_ALLOW);
     let init = parse_value(&events[0]);
     assert!(matches!(init, Line::Init(_)), "the recorded turn starts with init");
