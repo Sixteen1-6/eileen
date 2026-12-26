@@ -9,6 +9,7 @@ use eileen_platform::PlatformError;
 
 use super::cf::{Owned, Ref, Value, strings};
 use super::found;
+use super::window::Window;
 use crate::patience::Patience;
 
 // HIServices/AXUIElement.h.
@@ -58,6 +59,17 @@ pub(crate) struct SaidWindow {
     /// Whether it has a button to close it.
     pub(crate) closes: bool,
     pub(crate) is_minimized: bool,
+    /// The window itself.
+    pub(crate) window: Option<Window>,
+}
+
+impl SaidWindow {
+    /// What the window itself says of it now, or nothing when it has closed. It answers on every desktop
+    /// of the user's, while its app names only the windows of the one that the user is on.
+    pub(crate) fn again(&self, patience: &Patience<'_>) -> Result<Option<Self>, Silence> {
+        let Some(Window(window)) = &self.window else { return Ok(None) };
+        described(window.value(), self.number, patience)
+    }
 }
 
 /// Whether the user lets this process ask apps for what they show. It does not ask the user.
@@ -109,6 +121,7 @@ fn described(
         identifier: identifier.and_then(Value::text).unwrap_or_default(),
         closes: close.is_some_and(is_element),
         is_minimized: minimized.and_then(Value::flag).unwrap_or_default(),
+        window: window.keep().map(Window),
     }))
 }
 
