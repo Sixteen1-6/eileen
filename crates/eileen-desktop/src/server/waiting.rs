@@ -124,7 +124,7 @@ impl Shared {
             self.seen(window, false)
         } else {
             let read = last.as_ref().map(|(_, _, read)| read);
-            read.map_or((ObservedSource::Tree, Rung::Uia), seen_in)
+            read.map_or((Some(ObservedSource::Tree), Rung::Uia), seen_in)
         };
         let mut text = match &end {
             End::Matched { condition, found, at_first } => {

@@ -232,8 +232,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   not be read is named. A property test compares it with a user who turns to other windows, pages
   and fields while it reads. A state has a number, and a caller who gives it back learns whether
   anything has changed. What was read of a window is kept for its caller, and an app that hangs is
-  left alone for a while. A wait goes on listing the windows meanwhile. Next come the actions, and
-  the sidecar's wire. Until then the binary says that it is not built yet.
+  left alone for a while. A wait goes on listing the windows meanwhile. `desktop_window` moves,
+  snaps, minimizes and shows a window and says what came of it, but does not close one yet, so it is
+  not listed. Next come closing, the volume, opening an app, pressing an element and filling in a
+  field, and the sidecar's wire. Until then the binary says that it is not built yet.
 
 ## Surprises
 
@@ -1023,6 +1025,76 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **A recording is known by its app.** No system says that the screen is being recorded. An app of
     the recorder category counts while it has a window, and not while it waits in the tray, where one
     can sit all day.
+
+- How the server changes a window (`wp5/server-window`), after reading how the same two projects do
+  it:
+  - **Read.** cua
+    ([a frame that is set, corrected and seen](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/set_window_frame.rs#L86-L106),
+    [a window that is brought to the front](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/bring_to_front.rs#L4-L10),
+    [a wait for a pause of the user](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/user_activity.rs#L4-L20),
+    MIT) and Peekaboo
+    ([what a change can end in](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/WindowManagementActionOutcome.swift#L47-L75),
+    [a window that is closed](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/WindowManagementService%2BStateOperations.swift#L1384-L1391),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From cua, that a frame counts within two points, and that a window is in front when
+    it is seen there and not when the system has taken the request. From Peekaboo, that a change
+    which was accepted and changed nothing is no success, and that one without an answer may still
+    have come.
+  - **Better here.** cua waits for a pause of the user before it presses a menu that would flash a
+    window, and brings a window to the front without one. Here nobody but the user has a window
+    brought to the front, or one of the app they are at changed, while they are at the keyboard, and
+    in a call or a presentation nobody but the user has any changed. When an app does not take a
+    frame, cua gives it up to six more times and then says that it does not match. Here the window
+    goes where one of its size belongs.
+  - **Who is the user.** A turn that was said to Eileen, the fast path, and the core, which changes
+    a window on its own only because of a click on something of Eileen's. A session, a worker, a
+    recipe and a turn that was only overheard are somebody else. `show` is Eileen's idea, whoever
+    asks.
+  - **What gets in the way while they are at the keyboard.** Bringing a window forward. Maximizing
+    or restoring one, and whatever brings one out of being minimized, because the system can raise
+    it on the way. And every change to a window of the app in front, or while nothing says what is
+    in front: a dialog is a window of its own, so the app counts and not the window. While a
+    question for the user's password is in front, it is every change, because the question goes away
+    with the window of the app that it is about, and nobody knows which that is. All of that waits
+    for a pause of 2 s.
+  - **What gets in the way in a call or a presentation.** Every change, wherever the window is.
+    Other people may see the screen, and the window behind the user's can be the slides on the other
+    screen, or the call itself. The price: a worker does not arrange windows during a call.
+  - **Nothing comes in front of a question for the user's password,** whoever asks. A turn takes
+    seconds to answer, and by then the user may be typing into it. While nothing says what is in
+    front, any such question that shows counts.
+  - **The last look comes right before the change.** The system can take a while to say whether the
+    user is in a call or presents, so that is asked first. Whatever happens until the last look
+    counts: the window closes and its handle goes to a private one, a question for the password
+    comes up, or the user turns to the window or minimizes it. Only the idle time is asked after it.
+  - **As near as it can.** A window whose app keeps a size of its own is given a second place:
+    against the edge that it was snapped to, or where the user can take hold of it. It is judged
+    anew for that, because its app may have taken a while. When the user has turned to it by then,
+    or nobody can tell, it stays where it is. The same call again ends the same and is no error.
+  - **A window that is as it was is an error** when it should not be. So is one that stays
+    minimized, or fills the screen again at once, though the frame that it would come back to has
+    changed. A maximized window whose frame before is not known, as on a Mac, is not restored, and
+    the answer says to move or snap it.
+  - **Nothing begins once nobody waits.** The platform can keep a call until its time is up, and the
+    user can say stop. No change begins after that. When the time is up after a change has begun, or
+    the system reports an error then, or the platform breaks off, the answer says that nobody knows
+    what came of it, so that a caller looks before it tries again.
+  - **What was checked goes with the answer,** for the learning loop to take as the check of a step
+    (section 2.6): where the window is and how it stands, or that it is in front.
+  - **An app that hangs keeps no other window from moving.** What moves a window has times of its
+    own and does not ask `hangs`, which knows only about reads of elements (section 2.6).
+  - For the backend: a change that is refused is refused before it is made, and an error that is no
+    refusal can come after it. The front goes back to the window that had it when a change other
+    than `focus` took it. A window that crosses to a screen of another scale is given its frame
+    twice, because the system scales it on the way. On a Mac something has to say whether the user
+    presents, such as a window that fills a whole screen, and whether they are in a call. While
+    nothing does, `show` is refused, and so is whatever anybody but the user changes.
+  - For the core: who is refused because the user is busy is told to try later, and the core could
+    hold such a call until their pause, as cua does for 8 s. "Back" returns the front to the window
+    that had it. The guard refuses that for a private window or the Claude app's, so the core needs
+    a way of its own there.
+  - **Stays open.** Closing a window, which needs the user's yes when work could be lost, is refused
+    so far and comes next. The tool is listed with it, because a model plans with what is listed.
 
 ## Outcome
 

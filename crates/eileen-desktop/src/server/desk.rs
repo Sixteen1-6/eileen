@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eileen_contracts::desktop::{
-    DesktopState, ElementInfo, Monitor, Selection, WindowInfo, WindowRef,
+    DesktopState, ElementInfo, Monitor, PresentationState, Selection, WindowInfo, WindowRef,
 };
 use eileen_contracts::ids::{MonoTime, Personal, Untrusted, WallTime};
 use eileen_platform::{Deadline, Grounding, PlatformError};
@@ -26,7 +26,7 @@ use eileen_stdx::clock::Clock;
 use eileen_trace::redact::Redactor;
 
 use super::{Failure, lock};
-use crate::guard::{Guard, Refusal};
+use crate::guard::{Event, Guard, Refusal};
 use crate::hangs::{App, Ended, Hangs};
 use crate::placement::{Ordinals, monitor_of, with_ordinals};
 use crate::selection::marked;
@@ -166,6 +166,21 @@ impl Desk {
         self.guard.protects(window)
     }
 
+    /// Whether something may be done to a window right now ([`Guard::check`]).
+    pub(super) fn check(&self, event: &Event<'_>) -> Result<(), Refusal> {
+        self.guard.check(event)
+    }
+
+    /// What the system says of a presentation.
+    pub(super) fn presentation(&self) -> Result<PresentationState, PlatformError> {
+        self.grounding.presentation_state()
+    }
+
+    /// Whether another app uses the microphone, as in a call.
+    pub(super) fn is_in_call(&self) -> Result<bool, PlatformError> {
+        self.grounding.mic_in_use_elsewhere()
+    }
+
     /// Asks the app of a window something, unless it did not answer a moment ago. It has
     /// `patience` for that.
     pub(super) fn ask<T>(
@@ -207,8 +222,8 @@ impl Desk {
     pub(super) fn look(&self, at: WallTime) -> Result<Look, PlatformError> {
         let (windows, Inside { focus, marked: found }) = self.settled(QUICK)?;
         let Listing { windows, monitors } = self.numbered(windows);
-        let presentation = self.grounding.presentation_state().map_err(Gap::from);
-        let mic = self.grounding.mic_in_use_elsewhere().map_err(Gap::from);
+        let presentation = self.presentation().map_err(Gap::from);
+        let mic = self.is_in_call().map_err(Gap::from);
         let mut gaps = Gaps::default();
         let monitors = gaps.fill(Field::Monitors, monitors);
         let focused_element = gaps.fill(Field::FocusedElement, focus);
@@ -323,7 +338,8 @@ impl Desk {
         monitors
     }
 
-    fn monitors(&self) -> Result<Vec<Monitor>, PlatformError> {
+    /// The screens with Eileen's numbers.
+    pub(super) fn monitors(&self) -> Result<Vec<Monitor>, PlatformError> {
         let monitors = self.grounding.monitors()?;
         let known = &mut *lock(&self.ordinals);
         let (monitors, ordinals) = with_ordinals(monitors, known);

@@ -81,7 +81,7 @@ impl Shared {
         // The platform has no way yet to read the clipboard with the marks that keep it private.
         let output = selection(focus, args.allow_clipboard, || None, &self.redactor)?;
         let text = words::selection(front, &output);
-        Reply::new(text, &output, (ObservedSource::Selection, Rung::Uia))
+        Reply::new(text, &output, (Some(ObservedSource::Selection), Rung::Uia))
     }
 }
 
@@ -106,7 +106,7 @@ fn known<T: Default>(read: Result<T, Gap>) -> Result<T, Failure> {
 /// What an answer from a read counts as having seen.
 pub(super) fn seen_in(read: &Read) -> Seen {
     let is_page = read.source == ObservedSource::Web && holds_page(&read.tree);
-    (read.source, if is_page { Rung::Dom } else { Rung::Uia })
+    (Some(read.source), if is_page { Rung::Dom } else { Rung::Uia })
 }
 
 /// Whether a tree has the content of a page, and not only the bars around it.
