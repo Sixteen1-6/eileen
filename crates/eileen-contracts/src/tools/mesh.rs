@@ -6,8 +6,9 @@
 //! A result is written for a model. The shim shows it no comment on a result's fields, so a value
 //! says by itself what it means ([`MeshState`]). A model has no clock, so an age is given in
 //! seconds, by this computer's clock less the other's. Each result names what to pass next, so
-//! nobody has to remember what a caller saw. Whatever an agent or its computer wrote is
-//! [`Untrusted`].
+//! nobody has to remember what a caller saw. The one exception is a permission that an agent waits
+//! for: a wait tells it once and then not for a while, since only the person can end it. Whatever
+//! an agent or its computer wrote is [`Untrusted`].
 //!
 //! The tools make the ids of [`crate::mesh`]'s requests, so the caller never sees one it could
 //! repeat. When the other computer did not answer a `mesh_start` or `mesh_tell` in time, the same
@@ -91,7 +92,7 @@ pub struct MeshAnswer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MeshWait {
     /// The agents' ids, 1 to 16. Leave out those you are done with, or it ends at once. One that
-    /// needs a permission does not end it: only the person gives that, in Eileen.
+    /// waits for the person's permission ends it once, so that you can tell them.
     pub agents: Vec<AgentId>,
     /// How long to wait, in seconds: 45 when left out, 1,500 at most. Give it as long as the work
     /// may take if you can go on meanwhile, and less than your client allows a call if not.
@@ -199,19 +200,51 @@ pub enum MeshState {
     Unknown,
 }
 
-/// What `mesh_wait` returns. With nothing in `ready` or `lost`, the time ran out.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// What `mesh_wait` returns. With nothing in `ready`, `needs_permission` or `lost`, the time ran
+/// out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MeshWaitOutput {
     /// Those that need the caller: their turn is over, they ask something, or they are gone. Each
     /// recap covers what the agent did since it was last told something. Many at once share the
     /// room there is, so each is shorter.
     pub ready: Vec<MeshRecap>,
-    /// All others that can be reached: they work, or wait for the person's permission.
+    /// Those that wait for the person's permission. Only the person gives it, in Eileen, so the
+    /// caller tells them and waits on. What an agent wants is told once, and again after a while if
+    /// it still waits; in between it is among those that work. Of several things one agent wants,
+    /// the oldest is told first.
+    pub needs_permission: Vec<MeshNeed>,
+    /// All others that can be reached: they work, or still wait for the person's permission.
     pub working: Vec<MeshAgent>,
     /// Those whose computer cannot be reached. They may well still work.
     pub away: Vec<MeshAway>,
     /// Those that no computer knows. An agent ends with the Eileen that ran it, and is forgotten.
     pub lost: Vec<AgentId>,
+}
+
+/// An agent that waits for the person's permission.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MeshNeed {
+    /// The agent.
+    pub agent: MeshAgent,
+    /// What it wants to do. `None` when that could not be read, and it is told once it can be.
+    pub wants: Option<MeshWant>,
+}
+
+/// What an agent wants to do and may not without the person's permission, in short. The person
+/// reads the whole of it in Eileen before they answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MeshWant {
+    /// The number of the entry that says it whole, for `mesh_read`.
+    pub entry: u64,
+    /// The tool it wants to use, as its AI names it.
+    pub tool: Untrusted<String>,
+    /// What it wants to use it on: a command, a file, a page. `⏎` stands where a line of it ends.
+    pub on: Option<Untrusted<String>>,
+    /// Why that takes a permission.
+    pub why: Option<Untrusted<String>>,
+    /// For how many more seconds it waits, as far as the two computers' clocks agree. Without an
+    /// answer until then it goes on without.
+    pub waits_another_s: u64,
 }
 
 /// An agent whose computer does not answer.
@@ -238,6 +271,8 @@ pub struct MeshRecap {
     pub told: Option<Untrusted<String>>,
     /// Its open question.
     pub question: Option<MeshQuestion>,
+    /// What it waits for the person's permission for.
+    pub wants: Option<MeshWant>,
     /// What it wrote last: its report, once its turn is over.
     pub said: Option<Untrusted<String>>,
     /// Whether its last turn ended in an error, which `said` then tells. `None` when that is not
@@ -347,6 +382,8 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<MeshAgent>();
     r.add::<MeshState>();
     r.add::<MeshWaitOutput>();
+    r.add::<MeshNeed>();
+    r.add::<MeshWant>();
     r.add::<MeshAway>();
     r.add::<MeshRecap>();
     r.add::<MeshQuestion>();
