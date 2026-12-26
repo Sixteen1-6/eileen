@@ -476,6 +476,46 @@ fn nothing_is_left_of_an_answer_that_came_anew() {
     assert_eq!(goes_on.step(&writes(one, "so. "), more), Ok(()));
 }
 
+/// An older answer stays on the panel until another takes its place, and may say the same.
+#[test]
+fn what_an_older_answer_left_on_the_panel_is_its_own() {
+    let one = turn(1);
+    let begun = |older| {
+        let mut history = History::default();
+        assert_eq!(history.step(&other(), vec![shows(None, Some(older))]), Ok(()));
+        assert_eq!(history.step(&other(), takes(1)), Ok(()));
+        assert_eq!(
+            history.step(&other(), vec![sent_with(1, "[heard] show me the rivers")]),
+            Ok(())
+        );
+        history
+    };
+    let panel = |text| vec![shows(None, Some(text))];
+    // It is no part of the message that failed.
+    let mut anew = begun("| Nile |");
+    assert_eq!(anew.step(&writes(one, "\n---hud---\n| Nile |\n| Ama"), vec![]), Ok(()));
+    let tried = vec![shows(Some(TRYING), Some("| Nile |"))];
+    assert_eq!(anew.step(&starts_over(1), tried), Ok(()));
+    assert_eq!(anew.step(&writes(one, "At noon."), panel("| Nile |")), Ok(()));
+    // The whole answer may be there before it comes, but not another one, or a part of it.
+    for (older, answer, there) in [
+        ("| Nile |", "\n---hud---\n| Nile |", true),
+        ("| Nile |\n| Amazon |", "\n---hud---\n| Nile |", true),
+        ("| Nile |", "\n---hud---\n| Nile |\n| Amazon |", false),
+        ("| Nile |", "At noon.", false),
+        ("| Nile |", "\n---hud---\n...", false),
+    ] {
+        let mut history = begun(older);
+        assert_eq!(history.step(&writes(one, answer), vec![]), Ok(()), "{answer}");
+        let found = history.step(&done(one), vec![]);
+        if there {
+            assert_eq!(found, Ok(()), "{answer}");
+        } else {
+            broken(found, "the user was told nothing");
+        }
+    }
+}
+
 /// The user would take the new words for more of the old ones, or look for some that never came.
 #[test]
 fn she_says_that_she_starts_again_when_some_of_it_was_said() {

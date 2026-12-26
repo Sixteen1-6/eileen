@@ -208,9 +208,10 @@ impl Hud {
         self.hint = None;
         self.under = None;
         let name = crate::job::cut(name, 80);
+        let named = self.names_the_answer();
         self.answer_by = Some(PanelOf::Job { name, told: false, named: false });
         self.answers = self.answers.wrapping_add(1);
-        self.set_answer(text);
+        self.set_answer(text, named);
     }
 
     /// Eileen has said what the deep answer on the panel tells, or that it is there.
@@ -239,6 +240,7 @@ impl Hud {
             return false;
         }
         let same = panel == text;
+        let named = self.names_the_answer();
         let mut whole = part == ScreenPart::Whole;
         self.under = match self.answer_by.take() {
             Some(PanelOf::Job { name, told, .. }) => {
@@ -253,7 +255,7 @@ impl Hud {
             None => None,
         };
         self.answer_by = Some(PanelOf::Reply { turn, whole });
-        self.set_answer(text)
+        self.set_answer(text, named)
     }
 
     /// How many deep answers the panel has shown: a reply that started before the latest leaves
@@ -297,9 +299,16 @@ impl Hud {
         }
     }
 
-    fn set_answer(&mut self, text: &str) -> bool {
+    /// Whether the answer on the panel has its job's name above it.
+    const fn names_the_answer(&self) -> bool {
+        matches!(self.answer_by, Some(PanelOf::Job { named: true, .. }))
+    }
+
+    /// Puts `text` on the panel, and tells whether that changes it. The same text without the
+    /// name that stood above it (`named`) is a change too.
+    fn set_answer(&mut self, text: &str, named: bool) -> bool {
         let panel = Some(Untrusted::new(escaped_within(text, ANSWER_MAX_BYTES)));
-        let changed = self.answer != panel;
+        let changed = named || self.answer != panel;
         if changed {
             self.answer = panel;
             self.sent = None;

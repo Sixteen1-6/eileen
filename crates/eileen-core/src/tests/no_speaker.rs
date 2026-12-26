@@ -266,6 +266,28 @@ fn news_that_nobody_can_hear_leaves_with_the_question_after_an_answer_beside_it(
     assert!(at_a_pause(&mut h).is_empty(), "it is old news by now");
 }
 
+/// The question may have been for somebody else until its answer came. It was asked before the news
+/// was on the HUD all the same.
+#[test]
+fn news_that_came_after_a_question_is_there_beside_the_next() {
+    let mut h = Harness::with(CoreConfig::default(), vec!["and the lakes too"]);
+    let (report, session) = working(&mut h, "the report");
+    lose(&mut h);
+    let effects = h.say("and the lakes too");
+    let (turn, message) = brain_turn(&effects).expect("asked");
+    assert!(message.contains("[addressee: unsure]"), "{message}");
+    h.step(Input::Worker(session, finished()));
+    h.step(delta(turn, "They are deep. "));
+    h.step(done(turn));
+    lose(&mut h);
+    assert_eq!((h.hud_line(), rows(&h)), (Some("They are deep."), vec![(report, REPORT)]));
+    h.step(typed("what time is it"));
+    lose(&mut h);
+    assert_eq!((h.hud_line(), rows(&h)), (Some("It's 3:05 pm."), vec![(report, REPORT)]));
+    h.step(typed("what time is it"));
+    assert_eq!(rows(&h), []);
+}
+
 /// An answer can be for the screen alone, and the user can close it once it is read.
 #[test]
 fn news_leaves_after_an_answer_that_is_on_the_panel_alone() {

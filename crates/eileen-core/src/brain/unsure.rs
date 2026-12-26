@@ -169,6 +169,7 @@ impl Core {
         if let Some(said) = live.known.clone() {
             cx.emit(turn_ctx(turn), BusEvent::Heard { text: Personal::new(said) });
         }
+        // News may have come to the HUD since it was asked, so it does not count as read.
         self.engaged(cx.now, turn, authority);
         self.hud.clear();
         held

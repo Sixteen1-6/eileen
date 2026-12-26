@@ -241,7 +241,7 @@ impl Core {
                 known = if unsure { sure } else { format!("{sure} {text}") };
                 if unsure {
                     unsure = false;
-                    self.engaged(cx.now, turn, old.authority.max(authority));
+                    self.asks(cx.now, turn, old.authority.max(authority));
                 }
             }
             (
