@@ -145,44 +145,33 @@ pub fn permission_answer(request: u64) -> HookReply {
     HookReply::PermissionRequest { request, decision }
 }
 
-/// Why the harness killed the session of a worker on `route` that cannot go on, in a person's
-/// words.
+/// Why the harness killed a worker's session that cannot go on, in a person's words.
 #[must_use]
-pub fn refusal(reason: WorkerRefusal, route: Route) -> String {
-    let name = route.display_name();
-    // Claude's program has a name of its own.
-    let program = if route == Route::CLAUDE { "Claude Code" } else { name };
-    let words = match reason {
+pub const fn refusal(reason: WorkerRefusal) -> &'static str {
+    match reason {
         WorkerRefusal::EileenNotConnected => "the worker could not reach Eileen's tools",
         // Every session starts with vendor memory off until the D77 gate passes.
         WorkerRefusal::MemoryPathReported => {
             "the worker reported a notes folder Eileen did not give it"
         }
-        WorkerRefusal::CliNotFound => return format!("Eileen found no {program} to start"),
+        // v0.1's workers are all Claude's.
+        WorkerRefusal::CliNotFound => "Eileen found no Claude Code to start",
         WorkerRefusal::CliTooOld => {
-            let whose = if route == Route::CLAUDE { "the worker" } else { name };
-            return format!("{whose}'s program needs an update before Eileen can use it safely");
+            "the worker's program needs an update before Eileen can use it safely"
         }
-        WorkerRefusal::Account(problem) => {
-            return match problem {
-                AccountProblem::Unpaid => {
-                    format!("your {name} account has a bill to pay or no credit left")
-                }
-                AccountProblem::OnHold => format!("your {name} account is on hold"),
-                AccountProblem::Unverified => {
-                    format!("your {name} account has to be verified first")
-                }
-                AccountProblem::SubscriptionOff => {
-                    format!("your organization does not let {program} use its plan")
-                }
-            };
-        }
+        WorkerRefusal::Account(problem) => match problem {
+            AccountProblem::Unpaid => "your Claude account has a bill to pay or no credit left",
+            AccountProblem::OnHold => "your Claude account is on hold",
+            AccountProblem::Unverified => "your Claude account has to be verified first",
+            AccountProblem::SubscriptionOff => {
+                "your organization does not let Claude Code use its plan"
+            }
+        },
         WorkerRefusal::TimedOut => "the worker took too long to start",
         WorkerRefusal::PermissionMode => {
             "the worker's program did not confirm the permissions Eileen set"
         }
-    };
-    words.to_owned()
+    }
 }
 
 /// A cold session for `worker`, in the folder `worker.folder`. The runtime fills the hook and shim

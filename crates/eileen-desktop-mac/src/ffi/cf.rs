@@ -162,19 +162,23 @@ impl<'a> Value<'a> {
         is_number && unsafe { CFNumberGetValue(self.as_ptr(), kind, room) } != 0
     }
 
-    /// What the array holds, in order.
+    /// What the array holds, in order. What is no array holds nothing.
     pub(super) fn items(self) -> impl Iterator<Item = Self> {
+        self.list().into_iter().flatten()
+    }
+
+    /// What the array holds, in order, or `None` for what is no array.
+    pub(super) fn list(self) -> Option<impl Iterator<Item = Self>> {
         // SAFETY: it takes nothing.
-        let count = if self.kind() == unsafe { CFArrayGetTypeID() } {
-            // SAFETY: an array.
-            unsafe { CFArrayGetCount(self.as_ptr()) }
-        } else {
-            0
-        };
-        (0..count).filter_map(move |nth| {
+        if self.kind() != unsafe { CFArrayGetTypeID() } {
+            return None;
+        }
+        // SAFETY: an array.
+        let count = unsafe { CFArrayGetCount(self.as_ptr()) };
+        Some((0..count).filter_map(move |nth| {
             // SAFETY: the array, which holds more than `nth` objects and does not change.
             self.inside(unsafe { CFArrayGetValueAtIndex(self.as_ptr(), nth) })
-        })
+        }))
     }
 
     /// What the dictionary has under this name.

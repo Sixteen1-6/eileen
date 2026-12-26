@@ -1,0 +1,211 @@
+automation.rs
+==
+while self.fills(std::mem::take(&mut read.hollow), &while_it_fills) {
+==
+while false {
+==
+a_page_is_there
+--
+ffi/element.rs
+==
+Ok(holds.into_iter().flat_map(Value::items).any(is_element))
+==
+Ok(holds.is_some() || true)
+==
+a_page_is_there
+--
+reading.rs
+==
+is_large && (said.role == PAGE || (said.role == "AXGroup" && place == Place::Window))
+==
+is_large && said.role == PAGE && place == Place::Window
+==
+a_page_is_there
+--
+automation.rs
+==
+Ok(ElementTree { nodes, truncated: read.is_cut })
+==
+Ok(ElementTree { nodes, truncated: false })
+==
+of_a_long_list
+--
+automation.rs
+==
+            parent,
+            info: said.info(holder, window),
+==
+            parent: parent.filter(|_| false),
+            info: said.info(holder, window),
+==
+of_a_long_list
+--
+ffi/element.rs
+==
+is_grey: next().and_then(Value::flag) == Some(false),
+==
+is_grey: next().and_then(Value::flag) == Some(true),
+==
+a_window_s_controls
+--
+ffi/element.rs
+==
+header.into_iter().chain(rows.filter_map(element)).collect()
+==
+{ let _ = header; rows.filter_map(element).collect() }
+==
+of_a_long_list
+--
+ffi/element.rs
+==
+let rows = next().and_then(Value::list);
+==
+let rows = next().and_then(Value::list).filter(|_| false);
+==
+of_a_long_list
+--
+ffi/element.rs
+==
+name.text().as_deref() == Some("AXPress")
+==
+name.text().is_some()
+==
+a_window_s_controls of_a_long_list
+--
+ffi/element.rs
+==
+Ok(is_answered && takes != 0)
+==
+Ok(is_answered)
+==
+a_window_s_controls
+--
+ffi/element.rs
+==
+said.shows = self.shows(patience)?;
+==
+said.shows = String::new();
+==
+a_window_s_controls
+--
+ffi/element.rs
+==
+said.label = label.shows(patience)?;
+==
+said.label = { let _ = label; String::new() };
+==
+a_window_s_controls
+--
+ffi/element.rs
+==
+let select = asks.select && self.takes("AXSelected", patience)?;
+==
+let select = false;
+==
+of_a_long_list
+--
+ffi/element.rs
+==
+    "AXHelp",
+    "AXPlaceholderValue",
+==
+    "AXPlaceholderValue",
+    "AXHelp",
+==
+a_window_s_controls
+--
+ffi/element.rs
+==
+let is_modal = is_modal.and_then(Value::flag) == Some(true);
+==
+let is_modal = is_modal.is_none();
+==
+behind_an_alert
+--
+automation.rs
+==
+if is_covered || has_to_wait(&window, &windows) {
+==
+if is_covered {
+==
+behind_an_alert
+--
+automation.rs
+==
+if is_covered || has_to_wait(&window, &windows) {
+==
+if has_to_wait(&window, &windows) {
+==
+an_app_that_asks_something_first
+--
+ffi/element.rs
+==
+if role.and_then(Value::text).as_deref() == Some(SHEET) {
+==
+if role.is_none() {
+==
+an_app_that_asks_something_first
+--
+ffi/element.rs
+==
+Shows::Row => &["AXRole", "AXSelected"],
+==
+Shows::Row => &["AXRole", "AXValue"],
+==
+a_press_does_what_a_click_does
+--
+ffi/element.rs
+==
+Shows::Switch | Shows::Choice => &["AXRole", "AXValue"],
+==
+Shows::Switch | Shows::Choice => &["AXRole", "AXSelected"],
+==
+a_press_does_what_a_click_does
+--
+ffi/element.rs
+==
+set(self.0.value(), "AXSelected", flag(true), patience)
+==
+set(self.0.value(), "AXSelected", flag(false), patience)
+==
+a_press_does_what_a_click_does
+--
+automation.rs
+==
+Ok(is_there.then(|| said.info(holder, window)))
+==
+Ok(Some(is_there).map(|_| said.info(holder, window)))
+==
+what_an_app_has_taken_out
+--
+automation.rs
+==
+let up = up.map_err(unpressed)?.ok_or(MISSING)?;
+==
+let up = up.map_err(unpressed)?.unwrap_or_default();
+==
+what_an_app_has_taken_out
+--
+automation.rs
+==
+if is_late { BUSY } else { error }
+==
+{ let _ = (is_late, BUSY); error }
+==
+an_app_that_hangs_was_pressed
+--
+automation.rs
+==
+const SETTLED: Duration = Duration::from_millis(250);
+==
+const SETTLED: Duration = Duration::from_millis(0);
+==
+a_press_does_what_a_click_does
+--
+presenting.rs
+==
+process.microphone && !process.part_of_macos() && !is_hers
+==
+{ let _ = is_hers; false }
+==
+whoever_uses_the_microphone

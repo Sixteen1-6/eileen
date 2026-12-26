@@ -405,28 +405,6 @@ async fn a_refused_open_or_another_route_gives_only_an_exit_and_spawns_nothing()
     assert_eq!(calls, [format!("open {}", ws())], "a refused open is never closed");
 }
 
-/// The spec names its model as the settings do, and the CLI that could say which one is meant never
-/// answers: a session that asked it would be refused for the time that took.
-#[test]
-fn a_route_without_a_driver_is_refused_before_a_model_is_looked_up_or_an_endpoint_opened() {
-    let dir = Scratch::new();
-    hanging_probe(&dir);
-    let ((), logs) = with_logs(async {
-        let mut harness =
-            Harness::within(&dir, "worker-hello.ndjson", Endpoints::default(), SHORT_DEADLINE);
-        for route in [Route::CODEX, Route::GROK, Route::new("qwen").unwrap()] {
-            let start = SessionSpec { route, model: "fast".to_owned(), ..*core_spec() };
-            harness.send(WorkerCmd::Start(Box::new(start))).await;
-            assert_eq!(harness.next().await, WorkerEvent::Exited { code: None }, "{route}");
-        }
-        assert_eq!(harness.stop().await, Vec::<String>::new(), "no endpoints opened");
-    });
-    assert!(recorded_envs(&dir).is_empty(), "no process ran");
-    let refused =
-        ["Codex", "Grok", "qwen"].map(|name| format!("the {name} route is not available"));
-    assert_eq!(faults(&logs), refused);
-}
-
 #[tokio::test]
 async fn a_model_no_name_or_alias_resolves_gives_only_an_exit_and_opens_nothing() {
     let dir = Scratch::new();

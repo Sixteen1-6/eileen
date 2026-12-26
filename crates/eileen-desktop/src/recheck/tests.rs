@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_contracts::desktop::{ElementInfo, Rect, Selector, WindowRef};
-use eileen_contracts::ids::Untrusted;
+use eileen_contracts::ids::{MonoTime, Untrusted};
 use eileen_contracts::jobs::{CallOrigin, ObservedSource};
 use eileen_contracts::learn::SkillRef;
 use eileen_contracts::tools::desktop::{ElementRef, SnapshotId};
@@ -61,7 +61,7 @@ fn lines<I>(of: impl Iterator<Item = I>, line: impl Fn(I) -> String) -> String {
 }
 
 fn read(window: &str) -> Read {
-    Read::new(Arc::new(tree(window)), ObservedSource::Tree)
+    Read::new(Arc::new(tree(window)), ObservedSource::Tree, MonoTime(0))
 }
 
 fn at(tree: &ElementTree, id: i32) -> u32 {

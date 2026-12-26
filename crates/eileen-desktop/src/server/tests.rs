@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::Duration;
 
+use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::{Content, Rung, Verification};
 use eileen_contracts::desktop::{
     DesktopChange, ElementInfo, Monitor, Point, PresentationState, Rect, Selection,
@@ -79,6 +80,10 @@ struct Screen {
     /// What it answers to a question instead.
     fails: Mutex<BTreeMap<&'static str, PlatformError>>,
     asked: Mutex<Vec<&'static str>>,
+    /// What was pressed.
+    pressed: Mutex<Vec<ElementHandle>>,
+    /// What the user was shown before that, and for how many milliseconds.
+    shown: Mutex<Vec<(String, u32)>>,
     /// How long the app in front takes for each question.
     takes: Mutex<Duration>,
     /// A question that lasts a while, and how long all of them took.
@@ -274,8 +279,22 @@ impl Automation for Screen {
         self.answer("tree", self.inside.tree(hwnd, limits, deadline))
     }
 
-    fn invoke(&self, _: &ElementHandle, _: Deadline) -> Result<Verification, PlatformError> {
-        panic!("what only looks presses nothing")
+    fn refresh(
+        &self,
+        elements: &[ElementHandle],
+        deadline: Deadline,
+    ) -> Result<Vec<Option<ElementInfo>>, PlatformError> {
+        self.answer("a second look", self.inside.refresh(elements, deadline))
+    }
+
+    fn invoke(
+        &self,
+        element: &ElementHandle,
+        deadline: Deadline,
+    ) -> Result<Verification, PlatformError> {
+        assert!(deadline.budget() * 3 < LONGEST, "the caller still waits");
+        lock(&self.pressed).push(element.clone());
+        self.answer("press", self.inside.invoke(element, deadline))
     }
 
     fn set_value(
@@ -392,6 +411,7 @@ impl Desktop {
     fn with(private_apps: &[&str]) -> Self {
         let (screen, redactor) = (Arc::<Screen>::default(), Arc::new(Redactor::new()));
         screen.idle_ms.store(60_000, Ordering::SeqCst);
+        let shows = Arc::clone(&screen);
         let server = Server::new(Setup {
             grounding: Arc::<Screen>::clone(&screen),
             automation: Arc::<Screen>::clone(&screen),
@@ -401,6 +421,14 @@ impl Desktop {
             clock: Arc::new(TokioClock(Instant::now(), Arc::clone(&screen))),
             redactor: Arc::clone(&redactor),
             private_apps: private_apps.iter().map(|app| (*app).to_owned()).collect(),
+            desktop_apps: vec!["Notepad.exe".to_owned(), "film.exe".to_owned()],
+            events: Arc::new(move |event| {
+                let BusEvent::DesktopIntent { label, until_ms, .. } = event else {
+                    panic!("{event:?}")
+                };
+                lock(&shows.shown).push((label, until_ms));
+            }),
+            visible_intent_ms: 400,
             first: FIRST,
         });
         Self { screen, redactor, server: server.unwrap() }
@@ -432,9 +460,11 @@ impl Desktop {
             assert!(count <= usize::from(spec.budget.tokens()), "{tool}: {count} tokens");
         }
         assert_eq!(answer.result.is_error, answer.result.output.is_none());
-        // What only acts says nothing but Eileen's own values.
+        // What only acts says nothing but Eileen's own values. A press that is refused can show what
+        // is there now.
         let looks = !matches!(tool, "desktop_window" | "desktop_volume");
-        assert_eq!(answer.observed.is_some(), looks && !answer.result.is_error);
+        let shows = numbered(&answer).contains(". This is there now:\n");
+        assert_eq!(answer.observed.is_some(), looks && !answer.result.is_error || shows);
         answer
     }
 
@@ -523,6 +553,11 @@ fn element(window: &WindowInfo, kind: &str, name: &str) -> ElementInfo {
     }
 }
 
+/// What the platform found once it had pressed something.
+fn found(kind: &str, saw: Value) -> Verification {
+    Verification { kind: kind.to_owned(), observed: Untrusted::new(saw) }
+}
+
 fn marked(text: &str) -> Selection {
     Selection { text: Untrusted::new(text.to_owned()), source: SelectionSource::TextPattern }
 }
@@ -555,14 +590,19 @@ async fn every_tool_that_is_listed_is_answered_and_no_other() {
     let desktop = Desktop::new();
     let notes = window(1, "notepad.exe", "Notes");
     desktop.screen.show(std::slice::from_ref(&notes));
-    desktop.screen.fill(&notes, &[]);
+    desktop.screen.fill(&notes, &[element(&notes, "Button", "New")]);
     desktop.screen.focus(element(&notes, "Edit", "Body"), "milk");
+    *lock(&desktop.screen.inside.verification) = Some(found("answered", Value::Null));
     let calls = [
         ("desktop_state", summary()),
         ("desktop_windows", every_window()),
         ("desktop_tree", json!({ "hwnd": 1 })),
         ("desktop_selection", copied(false)),
         ("desktop_wait_for", for_window("notepad", 0)),
+        (
+            "desktop_click_element",
+            json!({ "hwnd": 1, "element": { "snapshot_id": FIRST, "index": 1 } }),
+        ),
         ("desktop_window", json!({ "hwnd": 1, "action": "minimize" })),
         ("desktop_volume", json!({ "action": "get" })),
     ];
