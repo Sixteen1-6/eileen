@@ -735,7 +735,7 @@ impl World {
                 self.brain.exited(*which, *instance);
             }
             Input::Sidecar(SidecarId::Speech, event) => {
-                self.speech.delivered(self.now_ms, input, &mut self.due);
+                self.speech.delivered(self.now_ms, event, &mut self.due);
                 if matches!(event, SidecarEvent::Heartbeat) && self.speech.process() == Process::Up
                 {
                     if fault!(self, "sim.speech.crash") {
