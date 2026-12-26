@@ -597,7 +597,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "HookDecision": {
-      "description": "The tier guard's answer before a tool runs. Never `Allow`.",
+      "description": "The tier guard's answer before a tool runs. Never `Allow`.\n\nIt can bring the model something to know, which the CLI puts beside the result of the call: the\n`words` of [`Self::Tell`] and [`Self::Ask`], and the reason of [`Self::Deny`]. The `words` are\nEileen's own, and the model takes them for that, so nothing that an agent, a page or a tool\nwrote stands in them. A reason can name a part of the call that it is about. Nothing is allowed\nby any of them. Words of more than [`MAX_HOOK_WORDS`] are left out.",
       "oneOf": [
         {
           "const": "none",
@@ -606,13 +606,42 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
+          "description": "No decision either, and words for the model.",
+          "properties": {
+            "tell": {
+              "properties": {
+                "words": {
+                  "description": "The words.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "words"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "tell"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Ask the user.",
           "properties": {
             "ask": {
               "properties": {
                 "reason": {
-                  "description": "Why.",
+                  "description": "Why, for the user. The model reads it only when nobody can be asked.",
                   "type": "string"
+                },
+                "words": {
+                  "description": "Words for the model.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -633,7 +662,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "deny": {
               "properties": {
                 "reason": {
-                  "description": "Why.",
+                  "description": "Why, for the model.",
                   "type": "string"
                 }
               },
