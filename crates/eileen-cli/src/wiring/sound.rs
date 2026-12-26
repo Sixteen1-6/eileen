@@ -269,6 +269,7 @@ pub const fn is_test(args: &RunArgs) -> bool {
         muted: _,
         no_hud: _,
         console: _,
+        show_unnamed: _,
     } = args;
     audio_source.is_some()
         || audio_sink.is_some()
