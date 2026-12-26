@@ -442,19 +442,20 @@ fn a_job_that_comes_while_she_asks_joins_the_question() {
     h.step(paid_in(session, true));
     h.step(Input::Worker(session, interrupted()));
     at_the_pause(&mut h);
-    let (id, deadline) = (open(&h), asks(&h).unwrap().deadline);
+    let id = open(&h);
     h.wait(5 * 60_000);
     let turn = ask_brain(&mut h, "Eileen, write the letter");
     let effects = h.step(dispatch_from(BRAIN, addressed(turn), job_args("general", "the letter")));
     let (letter, _, _) = accepted_all(&effects).remove(0);
     assert_eq!(queued(&effects), [(letter, QueueReason::Plan)]);
+    let (_, now) = h.now();
     let mut effects = h.step(delta(turn, "I will."));
     effects.extend(h.step(done(turn)));
     h.hear(&effects);
     let words = at_the_pause(&mut h);
     assert!(words.contains("that the report and the letter use is used up"), "{words}");
     assert_eq!(open(&h), id, "it is the same question");
-    assert_eq!(asks(&h).unwrap().deadline.0, deadline.0 + 5 * MINUTE_US + 1_000_000);
+    assert_eq!(asks(&h).unwrap().deadline.0, now.0 + 30 * MINUTE_US);
     assert!(at_the_pause(&mut h).is_empty(), "once");
 }
 
