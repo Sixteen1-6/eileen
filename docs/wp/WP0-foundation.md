@@ -134,8 +134,8 @@ and rustdoc found.
 command through `eileen-buildguard` (admission, the re-check before each cargo invocation, the
 reason and holders every 30 s while refused, exit code 75 after `--wait-max`), and the guard's log,
 one JSON line per admission and refusal in `buildguard-log.jsonl` under the machine root, which
-acceptance 4's owner's-PC half reads. The commands: `check`, `test` (with `--owner`; on Windows and
-macOS the `desktop` group runs apart under `desktop.lock`, as `.config/nextest.toml` filters it),
+acceptance 4's owner's-PC half reads. The commands: `check`, `test` (with `--owner`; on Windows the
+`desktop` group runs apart under `desktop.lock`, with the filter `.config/nextest.toml` gives it),
 `clippy`, `build` (cargo's own `--timings`; `--release` takes both slots), `insta`, `ci` (the pull
 request lane's steps, then `lint-repo`, then what it skipped and why), `pre-push` (fmt, clippy, the
 changed crates' tests and `lint-repo`; `.githooks/pre-push` runs it once `setup` sets

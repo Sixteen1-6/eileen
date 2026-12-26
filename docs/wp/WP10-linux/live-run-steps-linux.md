@@ -16,8 +16,8 @@
 ## Decisions to record
 
 - The run's "stop" is said over an answer and judged by whether she stops, with no time. BUILD.md
-  2.8's interruption, which goes silent as the person begins to speak, needs work of the voice
-  group's that is still to come, so this step does not meet the barge-in of S1-L's acceptance.
+  2.8's interruption, which goes silent as the person begins to speak, needs the voice group's work
+  after the owner's open #1288, so this step does not meet the barge-in of S1-L's acceptance.
 - The job's time is that of her first words to the request. Its announcement at the end has none.
 
 These are WP10's choice, merged under the owner's word of 2026-12-20 that an amendment may merge

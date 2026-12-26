@@ -1,3 +1,0 @@
-git logÿÿref: refs/heads/main
-ÿÿ[includeIf "onbranch:x"]
-	path = ../x

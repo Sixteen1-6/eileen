@@ -8,7 +8,7 @@ use eileen_contracts::harness::WorkerCmd;
 use eileen_contracts::ids::{JobId, Untrusted};
 use eileen_contracts::jobs::{Job, JobKind};
 
-use super::{FANOUT_MAX, Stage};
+use super::FANOUT_MAX;
 use crate::announce::{self, Announcement, Outcome};
 use crate::clauses::says_something;
 use crate::control::spoken_list;
@@ -173,10 +173,7 @@ impl Core {
             return Delivery::Count(Outcome::Completed);
         }
         let relevant = self.hud.relevant(job, cx.now);
-        // While she listens for the yes to paid credits, one would be taken for it that is meant
-        // for what the answer asks.
-        let may_speak = self.can_be_heard() && !self.credits.listens(cx.now);
-        let brief = if relevant && self.turns.quiet() && may_speak {
+        let brief = if relevant && self.turns.quiet() && self.can_be_heard() {
             announce::better_answer(summary)
         } else {
             None
@@ -218,7 +215,7 @@ impl Core {
         let ctx = job_ctx(id);
         cx.emit(ctx, event);
         cx.push(ctx, Effect::Persist(Record::JobUpsert(Box::new(job.clone()))));
-        if let Some(worker) = worker.filter(|worker| worker.stage > Stage::Unstarted) {
+        if let Some(worker) = worker {
             cx.push(ctx, Effect::Worker(worker.session, WorkerCmd::Cancel));
         }
         self.spans.close_job(id);

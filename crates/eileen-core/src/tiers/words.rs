@@ -62,104 +62,95 @@ impl Why {
     /// The name of the rule, for a record, or for whoever has words of their own for it.
     #[must_use]
     pub const fn rule(self) -> &'static str {
-        match self {
-            Self::EileenData => "eileen_data",
-            Self::VendorSignIn => "vendor_sign_in",
-            Self::Credential => "credential",
-            Self::BrowserProfile => "browser_profile",
-            Self::Snapshot => "snapshot",
-            Self::VendorFolder => "vendor_folder",
-            Self::SecuritySetting => "security_setting",
-            Self::OtherRights => "other_rights",
-            Self::Subagent => "subagent",
-            Self::NotItsTool => "not_its_tool",
-            Self::Unclear(_) => "unclear",
-            Self::OldCli => "old_cli",
-            Self::PowerShell => "powershell",
-            Self::Field => "field",
-            Self::SandboxOff => "sandbox_off",
-            Self::Unplaced => "unplaced",
-            Self::GitInternals => "git_internals",
-            Self::ProgramSettings => "program_settings",
-            Self::GitSetting => "git_setting",
-            Self::NoRepository => "no_repository",
-            Self::Checkout => "checkout",
-            Self::GitGrep => "git_grep",
-            Self::StashPop => "stash_pop",
-            Self::MayWrite => "may_write",
-            Self::RunsOthers => "runs_others",
-            Self::UnknownAmongOthers => "unknown_among_others",
-            Self::Outside(_) => "outside",
-            Self::Toolchain => "toolchain",
-            Self::Hooks => "hooks",
-            Self::NamedProgram => "named_program",
-            Self::OtherRepository => "other_repository",
-            Self::RunsProject => "runs_project",
-            Self::Network => "network",
-            Self::WebAfterPrivate => "web_after_private",
-            Self::UnknownCommand => "unknown_command",
-            Self::EileenTool => "eileen_tool",
-            Self::OtherServer => "other_server",
-        }
+        self.said().0
     }
 
     /// What the rule says of a call, in one sentence.
     #[must_use]
     pub const fn words(self) -> &'static str {
+        self.said().1
+    }
+
+    const fn said(self) -> (&'static str, &'static str) {
         match self {
-            Self::EileenData => "It uses Eileen's own files.",
-            Self::VendorSignIn => "It uses the file with an AI vendor's sign-in.",
-            Self::Credential => "It uses a store of passwords, keys or tokens.",
-            Self::BrowserProfile => "It uses a browser's cookies and passwords.",
-            Self::Snapshot => "It changes the skills that Eileen gave the agent.",
-            Self::VendorFolder => {
-                "It changes what other sessions of an AI tool load when they start."
+            Self::EileenData => ("eileen_data", "It uses Eileen's own files."),
+            Self::VendorSignIn => {
+                ("vendor_sign_in", "It uses the file with an AI vendor's sign-in.")
             }
-            Self::SecuritySetting => "It changes a security setting, or reads what one guards.",
-            Self::OtherRights => "It takes the rights of another user.",
-            Self::Subagent => "It starts another agent.",
-            Self::NotItsTool => "It is a tool that the agent does not have.",
-            Self::Unclear(what) => unclear(what),
-            Self::OldCli => {
-                "This Claude Code is too old to be sure that the line runs as Eileen read it."
+            Self::Credential => ("credential", "It uses a store of passwords, keys or tokens."),
+            Self::BrowserProfile => {
+                ("browser_profile", "It uses a browser's cookies and passwords.")
             }
-            Self::PowerShell => "Eileen cannot read PowerShell.",
-            Self::Field => "It has a part that Eileen does not know.",
-            Self::SandboxOff => "It asks to run outside the sandbox.",
-            Self::Unplaced => "Eileen cannot tell where this path leads.",
-            Self::GitInternals => "It may change what git keeps for itself.",
-            Self::ProgramSettings => {
-                "It may change settings from which a program starts by itself later."
+            Self::Snapshot => ("snapshot", "It changes the skills that Eileen gave the agent."),
+            Self::VendorFolder => (
+                "vendor_folder",
+                "It changes what other sessions of an AI tool load when they start.",
+            ),
+            Self::SecuritySetting => {
+                ("security_setting", "It changes a security setting, or reads what one guards.")
             }
-            Self::GitSetting => "It sets which configuration, repository or program git uses.",
-            Self::NoRepository => "Eileen cannot tell which repository this git command uses.",
-            Self::Checkout => {
+            Self::OtherRights => ("other_rights", "It takes the rights of another user."),
+            Self::Subagent => ("subagent", "It starts another agent."),
+            Self::NotItsTool => ("not_its_tool", "It is a tool that the agent does not have."),
+            Self::Unclear(what) => ("unclear", unclear(what)),
+            Self::OldCli => (
+                "old_cli",
+                "This Claude Code is too old to be sure that the line runs as Eileen read it.",
+            ),
+            Self::PowerShell => ("powershell", "Eileen cannot read PowerShell."),
+            Self::Field => ("field", "It has a part that Eileen does not know."),
+            Self::SandboxOff => ("sandbox_off", "It asks to run outside the sandbox."),
+            Self::Unplaced => ("unplaced", "Eileen cannot tell where this path leads."),
+            Self::GitInternals => ("git_internals", "It may change what git keeps for itself."),
+            Self::GitSetting => {
+                ("git_setting", "It sets which configuration, repository or program git uses.")
+            }
+            Self::NoRepository => {
+                ("no_repository", "Eileen cannot tell which repository this git command uses.")
+            }
+            Self::Checkout => (
+                "checkout",
                 "It goes to a branch or throws away what was written into a file, and its words do \
-                 not say which."
+                 not say which.",
+            ),
+            Self::GitGrep => {
+                ("git_grep", "It prints from files behind links too, which can lead anywhere.")
             }
-            Self::GitGrep => "It prints from files behind links too, which can lead anywhere.",
-            Self::StashPop => "It takes a stash away, which can be one of the user's.",
-            Self::MayWrite => {
-                "Eileen does not know what this does to a place that nothing may change."
+            Self::StashPop => {
+                ("stash_pop", "It takes a stash away, which can be one of the user's.")
             }
-            Self::RunsOthers => "It runs whatever its words or its input say.",
-            Self::UnknownAmongOthers => "Eileen does not know this one of its commands.",
-            Self::Outside(access) => outside(access),
-            Self::Toolchain => "It changes a folder with programs that builds use.",
-            Self::Hooks => "It runs the repository's hooks, which the agent may have written.",
-            Self::NamedProgram => {
+            Self::MayWrite => (
+                "may_write",
+                "Eileen does not know what this does to a place that nothing may change.",
+            ),
+            Self::RunsOthers => ("runs_others", "It runs whatever its words or its input say."),
+            Self::UnknownAmongOthers => {
+                ("unknown_among_others", "Eileen does not know this one of its commands.")
+            }
+            Self::Outside(access) => ("outside", outside(access)),
+            Self::Toolchain => ("toolchain", "It changes a folder with programs that builds use."),
+            Self::Hooks => {
+                ("hooks", "It runs the repository's hooks, which the agent may have written.")
+            }
+            Self::NamedProgram => (
+                "named_program",
                 "It may run a program that the repository's settings name, which the agent may \
-                 have written."
+                 have written.",
+            ),
+            Self::OtherRepository => {
+                ("other_repository", "It uses a repository that is not the agent's.")
             }
-            Self::OtherRepository => "It uses a repository that is not the agent's.",
-            Self::RunsProject => "It runs the project's code, which the agent may have written.",
-            Self::Network => "It uses the network.",
-            Self::WebAfterPrivate => {
-                "It could tell the web what the agent read outside its folder."
+            Self::RunsProject => {
+                ("runs_project", "It runs the project's code, which the agent may have written.")
             }
-            Self::UnknownCommand => "Eileen does not know this command.",
-            Self::EileenTool => "It is a tool of Eileen's that needs a yes.",
-            Self::OtherServer => "It is a tool of another program.",
+            Self::Network => ("network", "It uses the network."),
+            Self::WebAfterPrivate => (
+                "web_after_private",
+                "It could tell the web what the agent read outside its folder.",
+            ),
+            Self::UnknownCommand => ("unknown_command", "Eileen does not know this command."),
+            Self::EileenTool => ("eileen_tool", "It is a tool of Eileen's that needs a yes."),
+            Self::OtherServer => ("other_server", "It is a tool of another program."),
         }
     }
 }

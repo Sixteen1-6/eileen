@@ -44,7 +44,12 @@ unsafe extern "C" {
 }
 
 /// One reference to an object, given back when this goes.
+#[derive(Debug, PartialEq)]
 pub(super) struct Owned(NonNull<c_void>);
+
+// SAFETY: any thread may hold an object of Core Foundation's and give it back. None of them changes here,
+// and a window that is kept is asked by one thread at a time.
+unsafe impl Send for Owned {}
 
 impl Owned {
     /// Takes over the reference that a `Create` or a `Copy` function gave, or `None` for null.
@@ -58,6 +63,14 @@ impl Owned {
     /// The object, to look at while this holds it.
     pub(super) const fn value(&self) -> Value<'_> {
         Value(self.0, PhantomData)
+    }
+}
+
+impl Clone for Owned {
+    fn clone(&self) -> Self {
+        // SAFETY: an object, which gets one reference more. It answers the object itself.
+        let _same = unsafe { CFRetain(self.0.as_ptr()) };
+        Self(self.0)
     }
 }
 
@@ -149,19 +162,23 @@ impl<'a> Value<'a> {
         is_number && unsafe { CFNumberGetValue(self.as_ptr(), kind, room) } != 0
     }
 
-    /// What the array holds, in order.
+    /// What the array holds, in order. What is no array holds nothing.
     pub(super) fn items(self) -> impl Iterator<Item = Self> {
+        self.list().into_iter().flatten()
+    }
+
+    /// What the array holds, in order, or `None` for what is no array.
+    pub(super) fn list(self) -> Option<impl Iterator<Item = Self>> {
         // SAFETY: it takes nothing.
-        let count = if self.kind() == unsafe { CFArrayGetTypeID() } {
-            // SAFETY: an array.
-            unsafe { CFArrayGetCount(self.as_ptr()) }
-        } else {
-            0
-        };
-        (0..count).filter_map(move |nth| {
+        if self.kind() != unsafe { CFArrayGetTypeID() } {
+            return None;
+        }
+        // SAFETY: an array.
+        let count = unsafe { CFArrayGetCount(self.as_ptr()) };
+        Some((0..count).filter_map(move |nth| {
             // SAFETY: the array, which holds more than `nth` objects and does not change.
             self.inside(unsafe { CFArrayGetValueAtIndex(self.as_ptr(), nth) })
-        })
+        }))
     }
 
     /// What the dictionary has under this name.

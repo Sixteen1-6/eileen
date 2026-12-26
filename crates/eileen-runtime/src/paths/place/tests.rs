@@ -1,20 +1,195 @@
 //! Placing path arguments over an in-memory disk: the spellings, the working folder, shares,
 //! the allow-list, links, git directories, hard links, shortcuts and probe failures.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use eileen_contracts::core_io::{PathAccess, PathClass};
-use eileen_platform::{Deadline, FakePathProbe, PathForm, PathProbe, PlatformError, ShareKind};
+use eileen_platform::{
+    Deadline, FakePathProbe, FileHandler, FinalPath, PathForm, PathProbe, PlatformError, ShareKind,
+};
 use serde_json::json;
 
 use super::{MAX_DEPTH, MAX_NAMES, Place, Placed, place, tool_facts};
-use crate::paths::PathScope;
-use crate::paths::tests::disk::Disk;
+use crate::paths::{PathScope, separator};
 
 mod linux;
 
 const DEADLINE: Deadline = Deadline::after(Duration::from_secs(1));
+
+/// A disk of one form's paths, a drive's by default, spelled exactly as tests write them: the
+/// paths that exist, the links and junctions among them, and what the other probe calls answer.
+struct Disk {
+    form: PathForm,
+    exists: BTreeSet<String>,
+    links: BTreeMap<String, String>,
+    shares: BTreeMap<String, ShareKind>,
+    names: BTreeMap<String, Vec<String>>,
+    shortcuts: BTreeMap<String, String>,
+    calls: Mutex<Vec<(&'static str, String)>>,
+}
+
+impl Default for Disk {
+    fn default() -> Self {
+        Self::new(PathForm::Windows)
+    }
+}
+
+impl Disk {
+    fn new(form: PathForm) -> Self {
+        Self {
+            form,
+            exists: BTreeSet::new(),
+            links: BTreeMap::new(),
+            shares: BTreeMap::new(),
+            names: BTreeMap::new(),
+            shortcuts: BTreeMap::new(),
+            calls: Mutex::default(),
+        }
+    }
+
+    /// Makes `path` and every folder above it exist.
+    fn add(&mut self, path: &str) -> &mut Self {
+        let mut at = String::new();
+        for (n, part) in path.split(separator(self.form)).enumerate() {
+            if n > 0 {
+                at.push(separator(self.form));
+            }
+            at.push_str(part);
+            if n > 0 {
+                self.exists.insert(at.clone());
+            }
+        }
+        self
+    }
+
+    fn link(&mut self, path: &str, target: &str) -> &mut Self {
+        self.add(path);
+        self.links.insert(path.to_owned(), target.to_owned());
+        self
+    }
+
+    /// Makes `folder` a git directory.
+    fn git_dir(&mut self, folder: &str) -> &mut Self {
+        for entry in ["HEAD", "objects", "refs"] {
+            self.add(&format!("{folder}{}{entry}", separator(self.form)));
+        }
+        self
+    }
+
+    fn opened(&self) -> Vec<String> {
+        let calls = self.calls.lock().unwrap();
+        calls
+            .iter()
+            .filter(|(call, _)| {
+                matches!(*call, "final_path" | "link_names" | "short_path" | "shortcut_target")
+            })
+            .map(|(_, path)| path.clone())
+            .collect()
+    }
+
+    fn record(&self, call: &'static str, path: &str) {
+        self.calls.lock().unwrap().push((call, path.to_owned()));
+    }
+}
+
+impl PathProbe for Disk {
+    fn full_path(&self, path: &str) -> Result<String, PlatformError> {
+        self.record("full_path", path);
+        self.form.fully_qualified(path)?;
+        Ok(match self.form {
+            PathForm::Windows => path.replace('/', "\\"),
+            // As Linux's probe answers: `..` is kept for the walk.
+            PathForm::Linux => {
+                let names = path.split('/').filter(|name| !name.is_empty() && *name != ".");
+                format!("/{}", names.collect::<Vec<_>>().join("/"))
+            }
+        })
+    }
+
+    fn final_path(&self, path: &str, _deadline: Deadline) -> Result<FinalPath, PlatformError> {
+        self.record("final_path", path);
+        self.form.allow_listed(path)?;
+        let separator = separator(self.form);
+        let join = |parts: &[String]| parts.join(separator.to_string().as_str());
+        // Under these prefixes Windows applies nothing: a slash is part of a name.
+        let path = [r"\\?\", r"\??\"]
+            .into_iter()
+            .find_map(|prefix| path.strip_prefix(prefix))
+            .unwrap_or(path);
+        let mut parts: Vec<String> = path.split(separator).map(str::to_owned).collect();
+        let mut at = 1;
+        while at < parts.len() {
+            if parts[at] == ".." {
+                // The folder reached, which the root is for itself.
+                let folder = at.max(2) - 1;
+                parts.drain(folder..=at);
+                at = folder;
+                continue;
+            }
+            let here = join(&parts[..=at]);
+            if let Some(target) = self.links.get(&here) {
+                self.form.allow_listed(target)?;
+                let mut resolved: Vec<String> =
+                    target.split(separator).map(str::to_owned).collect();
+                let depth = resolved.len();
+                resolved.extend(parts.drain(at + 1..));
+                parts = resolved;
+                // A drive's targets all exist here; Linux's are walked, as its probe does.
+                at = if self.form == PathForm::Linux { 1 } else { depth };
+                continue;
+            }
+            if !self.exists.contains(&here) {
+                break;
+            }
+            at += 1;
+        }
+        let existing = join(&parts[..at]);
+        let existing = if at == 1 { format!("{existing}{separator}") } else { existing };
+        Ok(FinalPath { existing, missing: parts.iter().skip(at).cloned().collect() })
+    }
+
+    fn link_names(&self, path: &str, _deadline: Deadline) -> Result<Vec<String>, PlatformError> {
+        self.record("link_names", path);
+        self.form.allow_listed(path)?;
+        Ok(self.names.get(path).cloned().unwrap_or_else(|| vec![path.to_owned()]))
+    }
+
+    fn short_path(&self, path: &str, _deadline: Deadline) -> Result<Option<String>, PlatformError> {
+        self.record("short_path", path);
+        Ok(None)
+    }
+
+    fn share(
+        &self,
+        host: &str,
+        share: &str,
+        _deadline: Deadline,
+    ) -> Result<ShareKind, PlatformError> {
+        let key = format!(r"\\{host}\{share}").to_ascii_lowercase();
+        self.record("share", &key);
+        Ok(self.shares.get(&key).copied().unwrap_or(ShareKind::NotThisMachine))
+    }
+
+    fn shortcut_target(
+        &self,
+        path: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<String>, PlatformError> {
+        self.record("shortcut_target", path);
+        self.form.allow_listed(path)?;
+        Ok(self.shortcuts.get(path).cloned())
+    }
+
+    fn handler(
+        &self,
+        _extension: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<FileHandler>, PlatformError> {
+        Ok(None)
+    }
+}
 
 fn scope() -> PathScope {
     PathScope {

@@ -23,10 +23,9 @@ distribute a signed and notarized app.
   `crates/eileen-apps-mac`, `crates/eileen-hud-mac`, `scenarios/macos/`, `docs/MACOS.md`
   and this file. Changes to CI, the supervisor, the build guard, neutral crates and
   contracts need separate amendments.
-- Hold `desktop.lock` for every desktop test on the owner's Mac: `cargo xtask test` does so for the
-  `desktop` test group and, with `--owner`, for its whole run, and `cargo xtask desktop-lock --hold`
-  for anything else, including the signed permission probes before A2. Touch only windows and devices
-  the test created or the owner agreed to.
+- Hold `desktop.lock` with `cargo xtask desktop-lock --hold` for every desktop
+  test on the owner's Mac, including the signed permission probes before A2.
+  Touch only windows and devices the test created or the owner agreed to.
 
 ## Done when
 
@@ -460,9 +459,18 @@ pixels a point (`every_sample_can_be_drawn`).
 `eileen-audio-mac` reads which processes capture or play at this moment, by process id and bundle
 identifier, and `eileen doctor audio` prints it on a Mac beside the microphone's permission. The
 core knows what to do when another program uses the microphone (section 2.8: stay silent, and answer
-only to the name), but nothing on a Mac tells it so yet. That follows once the list has been read on
-a real Mac in a call, with a paused video, with dictation and with "Hey Siri" on: a listener of
-macOS' own must not count as a call, and which of them show up is not written anywhere.
+only to the name), but nothing on a Mac tells it so yet. `microphone_users` is there for that, and
+the desktop process goes by it already ([The screen](#the-screen-eileen-desktop-mac)).
+
+It is the list of all who capture, without the bundle `com.apple.CoreSpeech`. That is `corespeechd`,
+macOS' own listener for "Hey Siri" and dictation, which can capture all day. Which of macOS' own
+programs do so is not written anywhere. Two meeting recorders leave this one out: Hyprnote by the
+place of its program
+([detect.rs](https://github.com/fastrepl/hyprnote/blob/2f863454b7f526d8f4a38799668ca194dd82ebe9/apps/desktop/src/meeting/automation/detect.rs#L11-L56),
+MIT), and screenpipe by this name (ideas only, since its licence is a commercial one). Everybody
+else counts, `com.apple.avconferenced` too, through which FaceTime's sound goes. The list is still
+to be read on the owner's Mac in a call, with a paused video, with dictation, with "Hey Siri" on and
+with Voice Control, which may listen in a process of its own.
 
 Core Audio keeps an object for each process that uses audio since macOS 14.2
 (`kAudioHardwarePropertyProcessObjectList`), with whether it runs input and output. Read for it:
@@ -483,8 +491,8 @@ panels (`NSPanel`) that have neither a frame nor a shadow: the overlay, which le
 through, and above it the strip, which takes them. Both stand on every space, above every app's
 windows, the Dock and the menu bar, and leave the keyboard and the front to the user's app. A panel
 holds a finished picture, and gets a new one only when its layer changed, so nothing is drawn while
-the HUD stands still. The tests of the program (below) show the windows: they need the first thread
-of a process, which a test does not have.
+the HUD stands still. The tests of the program show the windows, once there is one on a Mac: they
+need the first thread of a process, which a test does not have.
 
 - **Read.** Handy 0.10.3, whose overlay shows while the user dictates
   ([overlay.rs](https://github.com/cjpais/Handy/blob/v0.10.3/src-tauri/src/overlay.rs), MIT); the
@@ -564,183 +572,6 @@ can yet tell a press of the user's hand from one that a program made.
   ([tapjacking](https://developer.android.com/privacy-and-security/risks/tapjacking)). On a Mac no
   click counts as the user's yet. The first that does has to settle this too, and a tool that dims
   the whole screen must not take every answer from the user.
-
-### The HUD's program on a Mac (`claude/project-thread-4aet1j`)
-
-`eileen-hud` runs on a Mac. It reads the core's state lines from standard input, shows them in the
-two panels and writes the clicks that count to standard output, until the core closes its pipe. What
-goes wrong it says on standard error, which the supervisor takes into the core's log. The runtime
-does not start it yet.
-
-Its tests start it as the core would and look at it as any other program can: the window server's
-list says where each window is, how strong it shows and that nobody shares it; a script clicks; a
-screenshot is taken; the display gets another size; a small program moves the windows
-(`it_goes_back_when_a_program_moves_it`); and an app of the tests' own is in front of the HUD or
-behind it. GitHub's Macs have a screen and let a program do all that, so CI's Mac lane runs the
-tests.
-
-- **Read.** Electron 38's tests
-  ([screen-helpers.ts](https://github.com/electron/electron/blob/v38.0.0/spec/lib/screen-helpers.ts),
-  [api-browser-window-spec.ts](https://github.com/electron/electron/blob/v38.0.0/spec/api-browser-window-spec.ts),
-  MIT) and those of Chromium 140's windows
-  ([native_widget_mac_unittest.mm](https://github.com/chromium/chromium/blob/140.0.7339.80/ui/views/widget/native_widget_mac_unittest.mm),
-  [ui_controls_mac.mm](https://github.com/chromium/chromium/blob/140.0.7339.80/ui/base/test/ui_controls_mac.mm),
-  BSD-3-Clause). Ideas only; no code was copied.
-- **The same.** As in Electron, a test on one of CI's Macs takes a picture of the real screen and
-  looks for a colour that nothing else there has.
-- **Better here.**
-  - Of its switch that keeps a window out of screenshots, Electron only tests that it reads back as
-    it was set. Here a screenshot has to show what is behind the HUD, and only that, in every pixel
-    of its place (`a_screenshot_shows_what_is_behind_it`).
-  - Electron and Chromium ask the program itself whether its window shows. Here the window server
-    says so, and what a program only believes to show fails the test.
-  - Chromium's tests put a click into the program's own queue, for the window that the program finds
-    under the pointer. Here a click takes the way that a mouse's takes, through the window server
-    (`a_program_s_click_is_not_the_user_s`). And the window server says who gets a click at a place:
-    on the overlay the app behind it, on the strip the HUD
-    (`a_click_goes_through_the_overlay_and_not_through_the_strip`).
-
-### When the HUD hides on a Mac (`claude/project-thread-4aet1j`)
-
-`MacHudSurface` tells the HUD when an app has the first display for itself, and until it no longer
-has, the HUD hides, all but the bar of the bypass mode. An app has it while it hides the menu bar,
-as a slide show or a game does, and while it is in full-screen mode and keeps the display awake, as
-for a film. An app for calls may do that too; none was tried. Over an app that is only in
-full-screen mode the HUD stays, since many people work in that mode all day. Terminals, editors and
-players that have a full-screen mode of their own count the same in it: such an app covers the
-display with a window and has the menu bar and the Dock hide by themselves.
-
-macOS has no function that says whether an app in full-screen mode has a display. So the HUD shows a
-window of one point there, all but clear, which may stand on every desktop and beside no such app
-(`fullScreenNone`), and asks whether that window is visible. The system tells the HUD when the
-answer changes, and when the app in front hides or shows the menu bar. It tells nobody when an app
-starts to keep the display awake, so the HUD looks every 2 seconds, and only while that window does
-not show. A look took 0.4 to 1.2 ms on GitHub's Macs, with macOS 15, 26 and 27. It looks anew for a
-place of that window when something else has moved it off the display.
-
-The system tells a program only some moments after its start who has the display: on GitHub's Macs
-after up to 259 ms, in 72 starts during slides. A HUD that did not wait showed up on the slides for
-a moment in 4 of 54 tries. So one that starts waits half a second before its first look, and shows
-nothing but that bar until then.
-
-An app that has the display may have put its window above every other. To show over Keynote's
-slides, a window had to stand above the screen saver's level when [somebody
-asked](https://stackoverflow.com/questions/6233702), and a game that uses SDL 2 puts its window at
-the level of the one that covers a display which a program has taken for itself. The bar has to show
-there too. So while an app has the display, the strip stands one level above that
-(`CGShieldingWindowLevel`), and a click on the bar goes to the HUD
-(`the_bar_of_the_bypass_mode_stays_over_slides_and_a_film`). Apple says that such a window [may not
-show](https://developer.apple.com/documentation/coregraphics/cgshieldingwindowlevel%28%29) over a
-display that a program has taken (`CGDisplayCapture`), as a game of SDL 2 does in a display mode of
-its own. On GitHub's Macs with macOS 15, 26 and 27 it did, and the test does that too. Since macOS
-10.13 no app's window shows above the screen saver ([Apple's
-reply](https://developer.apple.com/forums/thread/91303)), so on a locked Mac it tells nobody
-anything.
-
-- **Read.** What keeps the display awake for a film, and in which process: Safari's engine
-  ([WebPageProxy.cpp](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/WebPageProxy.cpp),
-  [SleepDisablerCocoa.cpp](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/PAL/pal/system/cocoa/SleepDisablerCocoa.cpp),
-  BSD-2-Clause), Chromium 140
-  ([power_save_blocker_mac.cc](https://github.com/chromium/chromium/blob/140.0.7339.80/services/device/wake_lock/power_save_blocker/power_save_blocker_mac.cc),
-  [video_wake_lock.cc](https://github.com/chromium/chromium/blob/140.0.7339.80/third_party/blink/renderer/core/html/media/video_wake_lock.cc),
-  BSD-3-Clause), Firefox
-  ([nsAppShell.mm](https://github.com/mozilla-firefox/firefox/blob/main/widget/cocoa/nsAppShell.mm),
-  MPL-2.0), IINA 1.4.1
-  ([SleepPreventer.swift](https://github.com/iina/iina/blob/v1.4.1/iina/SleepPreventer.swift),
-  GPL-3.0), mpv 0.41
-  ([common.swift](https://github.com/mpv-player/mpv/blob/v0.41.0/video/out/mac/common.swift),
-  LGPL-2.1) and VLC
-  ([iokit-inhibit.c](https://github.com/videolan/vlc/blob/master/modules/misc/inhibit/iokit-inhibit.c),
-  LGPL-2.1). In all six it is the process that owns the window. What apps ask of the menu bar in a
-  full-screen mode of their own: iTerm2 3.5.14
-  ([iTermPresentationController.m](https://github.com/gnachman/iTerm2/blob/v3.5.14/sources/iTermPresentationController.m),
-  GPL-2.0), kitty
-  ([cocoa_window.m](https://github.com/kovidgoyal/kitty/blob/master/glfw/cocoa_window.m), GPL-3.0),
-  Emacs ([nsterm.m](https://github.com/emacs-mirror/emacs/blob/master/src/nsterm.m), GPL-3.0), MacVim
-  ([MMFullScreenWindow.m](https://github.com/macvim-dev/macvim/blob/master/src/MacVim/MMFullScreenWindow.m),
-  Vim), Electron for VS Code
-  ([native_window_mac.mm](https://github.com/electron/electron/blob/main/shell/browser/native_window_mac.mm),
-  MIT), and again mpv
-  ([window.swift](https://github.com/mpv-player/mpv/blob/v0.41.0/video/out/mac/window.swift)), IINA
-  ([MainWindowController.swift](https://github.com/iina/iina/blob/v1.4.1/iina/MainWindowController.swift))
-  and VLC
-  ([NSScreen+VLCAdditions.m](https://github.com/videolan/vlc/blob/master/modules/gui/macosx/extensions/NSScreen%2BVLCAdditions.m)).
-  Where games and overlays put their window: SDL 2.32.10
-  ([SDL_cocoawindow.m](https://github.com/libsdl-org/SDL/blob/release-2.32.10/src/video/cocoa/SDL_cocoawindow.m),
-  zlib), SDL 3.2.24, GLFW 3.4
-  ([cocoa_window.m](https://github.com/glfw/glfw/blob/3.4/src/cocoa_window.m), zlib), Godot 4.5
-  ([display_server_macos.mm](https://github.com/godotengine/godot/blob/4.5-stable/platform/macos/display_server_macos.mm),
-  MIT) and Hammerspoon's canvas
-  ([libcanvas.m](https://github.com/Hammerspoon/hammerspoon/blob/master/extensions/canvas/libcanvas.m),
-  MIT). How boring.notch 2.7.3 finds an app in full-screen mode
-  ([FullscreenMediaDetection.swift](https://github.com/TheBoredTeam/boring.notch/blob/v2.7.3/boringNotch/observers/FullscreenMediaDetection.swift),
-  GPL-3.0;
-  [FullScreenMonitor.swift](https://github.com/TheBoredTeam/MacroVisionKit/blob/v0.2.0/Sources/MacroVisionKit/FullScreenMonitor.swift),
-  MIT). Ideas only; no code was copied.
-- **The same.** As in boring.notch, full-screen mode alone need not hide what stands above: it can
-  stay for all but the app that plays something.
-- **Better here.**
-  - boring.notch asks the window server through functions that Apple documents nowhere
-    (`CGSCopyManagedDisplaySpaces`), and which any update can change. Here every call is a public one.
-  - It hides for the app that macOS names as the one that plays, which is a browser in full-screen
-    mode with music in another tab too. Here the app has to keep the display awake, and browsers do
-    that only for a video that shows. A tool that keeps the Mac awake all day does not count, nor
-    does the sound system, which asks for it while music plays on the display's own speakers: neither
-    has a window that goes from one side of the display to the other.
-  - All eight apps with a full-screen mode of their own ask the same two things of the system, that
-    the menu bar and the Dock hide by themselves. A menu bar that the user has set to hide by itself
-    reads so to other programs too, but without the Dock, even when both are set to hide (macOS 15.8,
-    26.7 and 27.0 on GitHub's Macs, 2026-12-25). So the HUD goes by both.
-  - In such a mode the window stands on the desktop, among those of other apps. The system lists a
-    film that plays in a browser behind an editor as on the screen, so only the front one counts of
-    the windows that go from one side of the display to the other
-    (`a_film_counts_in_the_front_one_of_the_wide_windows`). IINA puts its window above those of other
-    apps there, so a window counts at every level below the Dock's.
-  - An overlay of Hammerspoon's stands at the screen saver's level all day. There a game of SDL 2
-    covers it, and it covers open menus and the system's questions. The strip goes above all others
-    only while an app has the display for itself, and to a level that such a game stays below.
-  - For a film the answer is about the display that the HUD is on. `isOnActiveSpace` of a window, the
-    other public sign, is about the display that the user works on: with a film on the first display
-    and the user's click on the second, the HUD would come back over the film.
-- **Left.**
-  - For slides, and for a film in an app's own full-screen mode, the answer is about the app in front,
-    since the system knows no other: a click into an app on a second display brings the menu bar back,
-    and the HUD with it.
-  - A web app that Chromium installed shows its windows from a process of its own, and the browser
-    asks to keep the display awake
-    ([remote_cocoa](https://github.com/chromium/chromium/blob/140.0.7339.80/components/remote_cocoa/README.md)).
-    So the HUD stays over a film in such an app.
-  - While the display sleeps or is locked over an app in full-screen mode, the HUD goes on looking
-    every 2 seconds for as long as the Mac itself is awake.
-
-### A demo of the HUD (`claude/project-thread-4aet1j`)
-
-The example `demo` of `eileen-hud` shows the HUD on a Mac with nobody behind it. A short story plays
-the core's part: what Eileen hears and says, a long reply in pages, two jobs, an approval, the bar
-of the bypass mode with its list, the settings and a question. It answers the clicks, waits while the
-microphone is off, hears nothing, and neither sends nor changes anything. The loop, the layout and
-the windows are the program's own,
-with two pipes between them and the story. With the word `shared` after its name, screenshots and
-screen shares show the demo too.
-
-Eileen takes some clicks only from the user's own hand, and nothing on a Mac can tell that yet. The
-story takes such a click all the same and says that it would not do for real. The terminal gets the
-line of each click, and with it the two marks of [section 4](../MACOS.md#4-each-trait-on-macos) that
-tell the user's hand from a program, as `pid=` and `device=` (`hud.click_source` in the log). So one
-sitting at the owner's Mac shows what section 9 has to find out about them. Until then they decide
-nothing.
-
-- **Read.** egui 0.33's demos
-  ([demo_app_windows.rs](https://github.com/emilk/egui/blob/0.33.0/crates/egui_demo_lib/src/demo/demo_app_windows.rs),
-  MIT or Apache-2.0) and the preview of Zed 0.200's components
-  ([component_preview.rs](https://github.com/zed-industries/zed/blob/v0.200.4/crates/zed/src/zed/component_preview.rs),
-  GPL-3.0). Ideas only; no code was copied.
-- **The same.** A test draws every step, as egui's draws every demo, so a change that breaks the demo
-  fails CI on every system. As in Zed, stand-ins take the place of what is behind the parts shown.
-- **Better here.** The test also clicks every control of every step, which neither of the two does,
-  so no button of the demo is dead (`the_hud_shows_every_step_and_no_control_is_dead`). And on a Mac
-  the demo is started, clicked and looked at on the real screen
-  (`the_demo_shows_its_words_and_takes_a_click`).
 
 ## Surprises
 
@@ -850,13 +681,20 @@ has to allow Accessibility.
   other. The window server is asked what exists before the apps are, and what shows after them,
   because an app does not answer while it puts a window away. One that closed in between counts as
   hidden until the next look: a window that is there and not listed would count as closed for good
-  to whoever waits for that. Those of an app that hangs are not listed while it does, which is left
-  to mend.
+  to whoever waits for that. On its way to the Dock a window shrinks to 36 points, which is as small
+  as the helpers of an app that are no windows, so one from Eileen's last list counts at any size.
+- **On another desktop** of the user's a window is hidden too, and there its app names it no more, nor
+  for half a second while it leaves full-screen mode. So Eileen keeps what stands for each window of
+  her last list, and asks the window itself when its app does not name it. It answers on every desktop.
+  Within 25 ms of closing it answers nothing more, also when its app keeps it for the next time. One
+  that was on another desktop before Eileen looked for the first time is not listed until the user has
+  been there.
 - **An app that hangs** answers nothing, since the answer comes from its main thread. All questions
   together have 1.5 s, for the app in front first, and each has 700 ms: an app also says nothing for
-  about half a second while one of its windows minimizes or comes back, on macOS 15 and 26 alike. An
-  app that let its time run out has windows without titles, and is left alone for three seconds. One
-  that has only just started says at once that it has no answer, and is asked again the next time.
+  about half a second while one of its windows minimizes or comes back, on macOS 15, 26 and 27 alike,
+  and now and then for longer. An app that let its time run out is left alone for three seconds. Its
+  windows stay listed as they stood, and without titles, because those may be others by then. One that
+  has only just started says at once that it has no answer, and is asked again the next time.
 - **Browsers.** macOS knows which apps the user can choose as their browser: those that open web
   addresses and the files of web pages too. Each of them counts, and so does an app that does not say
   which one it is. The ones on a list count without that, since macOS leaves out what runs from a folder
@@ -878,8 +716,16 @@ has to allow Accessibility.
   close it, and unlike a film in a small window it has the level of the others.
 - **Without the permission** there is an answer that tells the user where to give it, and nothing
   makes macOS ask for it. Which window is in front is known all the same.
-- **Not read yet.** A window on another desktop of the user's, the address of a browser's page and what
-  is in a window.
+- **With the permission for some apps alone.** From macOS 27.3 on the user can
+  [choose the apps](https://developer.apple.com/documentation/macos-release-notes/macos-27_3-release-notes)
+  that a program may control. It then counts as allowed, and each question to any other app fails at
+  once. The windows of such an app stay listed, without titles, and whoever wants to change one hears
+  which setting is in the way. While it is in front nobody knows whether it is in full-screen mode, so
+  nobody but the user changes anything. No Mac of GitHub's has that macOS yet, so this is not tried on
+  a screen. Rectangle
+  ([the apps it may move](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/AccessibilityAuthorization/AppControlAccess.swift#L5-L42),
+  MIT) asks macOS about the app in front before each change, and shows a question of its own.
+- **Not read yet.** The address of a browser's page and what is in a window.
 - **Read** in code: cua
   ([an app's list with the window in use beside it](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L1370-L1420),
   [how the wait tells an app that hangs from one with no answer](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/responsiveness.rs#L4-L11),
@@ -997,4 +843,73 @@ pointer nor presses a key.
 - **Tests** do each of these things to windows of an app of their own, on the real screen of GitHub's
   Mac: ones that grow in steps, that keep their size or that are as large as the screen, that have no
   button to close them or a greyed out one, that ask before they close or are only hidden then, an app
-  that shows a new size by and by, and ones that hang, one of them just when its window is back.
+  that shows a new size by and by, and ones that hang, one of them just when its window is back. The
+  program's own tests move a window through `eileen-desktop call`, as somebody at a terminal does.
+
+**How loud the Mac is** goes through Core Audio, to the output that the sound goes to at that
+moment.
+
+- **One level.** Core Audio has one for all channels of an output together
+  (`kAudioHardwareServiceDeviceProperty_VirtualMainVolume`), beside the one that each channel can
+  have. Eileen reads and sets that one, in whole percents.
+- **Never louder on the way.** A change mutes before it sets a level, and has the level before it
+  lets the sound come back.
+- **What came of it** is read again, for up to 300 ms, because an output need not have it at once.
+  `eileen-desktop` then tells the user what the output says, and not what was asked for.
+- **An output without a level**, such as the speakers of many a screen, has an answer that says so,
+  and one that cannot be muted says that. Without any output there is an answer for that too.
+- **Read** in code: Hammerspoon
+  ([the level and the mute of a device](https://github.com/Hammerspoon/hammerspoon/blob/f3928953b584a91ed74d0402ddd6dfb2f9b97629/extensions/audiodevice/libaudiodevice.m#L585-L1060),
+  MIT). cua and Peekaboo set no volume.
+- **Taken.** The one level, and that a device is asked first whether it has one at all.
+- **Better here.** Hammerspoon says that a change was made as soon as the call for it is back, and
+  the order of a level and a mute is its caller's to know.
+- **Tests** compare the level with the one that macOS shows, and set levels and mutes on GitHub's Mac,
+  whose output nobody hears.
+
+**Whether somebody may be watching** decides who may change what: while the user presents, films or
+shares the screen, nobody but the user changes a window or the volume.
+
+- **macOS does not say that the user presents.** So two signs count, and either is enough.
+- **A film of the screen** or of a window, as a recording takes one, or a call that shares it. The
+  window server knows of it, and the function that tells (`CGSIsScreenWatcherPresent`) is one that
+  Apple does not document. So it is looked up, and a macOS without it gives an error and no guess. On
+  macOS 15, 26 and 27 it told of a film by the system's own tool and of a stream through
+  ScreenCaptureKit, and not of a single picture. Somebody who watches from another computer has not
+  been tried.
+- **An app that has a whole display**, the menu bar too, as slides have it. It need not be the one
+  in front: slides stay on the projector while the user looks something up. In full-screen mode a
+  window beside a notch covers less than its display, so the app in front is asked whether it is in
+  that mode. While it hangs that stays open, and nobody but the user changes anything then either.
+- **Careful on purpose.** An editor that somebody uses in full-screen mode all day looks no
+  different from slides. Eileen still does there what the user asks her for.
+- **How long the user has been away** is what macOS counts for the hardware. What a program sends to
+  an app or to the user's session does not count, and what it sends in the hardware's place does.
+  Whoever holds a mouse button or a key such as Command makes no event and is at the Mac all the
+  same.
+- **Read** in code: cua
+  ([what the user does with the hardware](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/focus_guard.rs#L118-L175),
+  MIT). MacPaw's
+  [study of a captured screen](https://macpaw.tech/research/is-mac-screen-captured) names the function.
+- **Taken.** From cua, that the hardware's state counts, with the buttons that are held.
+- **Better here.** cua counts no key that is held, and neither it nor Peekaboo asks whether the user
+  presents or films the screen.
+- **Tests** have GitHub's Mac filmed, a key held down there and one sent by a program, and show an app
+  with a whole display in front of another one and behind it.
+
+**Whether the user is in a call** counts in the same way, and macOS does not say it either.
+
+- **Whoever uses the microphone** counts as a call (`microphone_users`,
+  [above](#which-programs-use-the-microphone)), so a recording does too, and a talk with another
+  assistant. Nothing tells those apart, and somebody may be listening in each.
+- **Not Eileen.** She has the microphone open all day. Her programs go by the names of their files, as
+  her windows do. A process that nobody can name is not known to be hers, so it counts.
+- **A list that cannot be read** is an error, and nobody but the user changes anything then.
+- **Read** in code: Hyprnote
+  ([when it takes something for a meeting](https://github.com/fastrepl/hyprnote/blob/2f863454b7f526d8f4a38799668ca194dd82ebe9/apps/desktop/src/meeting/automation/detect.rs#L11-L75),
+  MIT).
+- **Better here.** Hyprnote leaves out a list of apps for dictation and recording, and waits 15
+  seconds before it takes the rest for a meeting. Here everybody counts at once, because the first
+  seconds of a call are no better a time for a window to move. cua and Peekaboo ask nothing of the
+  kind.
+- **Tests** open the microphone of GitHub's Mac and close it again.

@@ -53,7 +53,7 @@ fn a_steers_own_turn_can_get_no_answer_and_names_its_own_cause() {
 }
 
 /// Asks for three agents on the flaky login tests.
-pub(super) fn fan_out(world: &mut World) {
+fn fan_out(world: &mut World) {
     let fan_out = json!({
         "kind": "coding",
         "task": "fix the flaky login tests",

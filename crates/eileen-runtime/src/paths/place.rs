@@ -36,10 +36,8 @@
 //! A relative or driveless path is placed against the tracked working folder, as section 2.12
 //! says; a tool that resolved it against another folder would open another file, so the
 //! tracked folder must be the one the session's tools use. Grep over a folder is placed at the
-//! folder only: links and hard links inside it are read unplaced. The paths of a shell line come
-//! through `paths::shell`, which settles what the shell makes of each word and then takes the steps
-//! from "Shares first" on. Not here yet: `runs_code` and `opens_web`, which only `apps_open_path`
-//! reads.
+//! folder only: links and hard links inside it are read unplaced. Not here yet: `runs_code` and `opens_web`, which only `apps_open_path` reads,
+//! and the paths in a shell command line.
 //!
 //! In Linux's form:
 //!
@@ -52,8 +50,9 @@
 //!   probe's `final_path` applies on its walk.
 //! - **No shares.** `//host/share/x` is `/host/share/x`. The allow-list is
 //!   [`PathForm::allow_listed`]'s: nothing in `/dev`, `/sys` or `/proc` but a process's folder.
-//! - **One reading.** Linux reads every name one way, one that ends in a dot too. But an argument
-//!   that starts or ends with a blank is `Unknown`, whole and unopened: the claude CLI trims
+//! - **One reading.** A component ending in a dot or a space stays `Unknown`, at either
+//!   separator, though Linux reads it one way: a cost for rare names, and no exception to keep.
+//!   So is an argument that starts or ends with a blank, whole and unopened: the claude CLI trims
 //!   a path before it expands `~` or tests for `/`, and can post the hook the text untrimmed, so
 //!   a tab before `/etc` is a name in the working folder here and `/etc` to the tool.
 //! - **Git directories.** A `HEAD` that is a link to a ref git has packed or not made yet counts
@@ -63,14 +62,13 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
 
 use eileen_contracts::core_io::{PathAccess, PathClass, PathFact};
 use eileen_contracts::ids::Personal;
 use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind};
 use serde_json::Value;
 
-use super::{Located, PathForm, PathScope, classify_new, separator};
+use super::{Located, PathForm, PathScope, classify, separator};
 
 /// The most components of a final path the git-directory test walks.
 pub const MAX_DEPTH: usize = 64;
@@ -151,21 +149,6 @@ pub struct Placed {
     pub canonical: String,
 }
 
-impl Placed {
-    /// The fact of the argument `arg` that this name gives, used as `access` says.
-    pub(super) fn fact(self, arg: &str, access: PathAccess) -> PathFact {
-        PathFact {
-            arg: arg.to_owned(),
-            class: self.class,
-            access,
-            canonical: Personal::new(self.canonical),
-            runs_code: false,
-            opens_web: false,
-            git_component: self.git_component,
-        }
-    }
-}
-
 /// The path arguments of a built-in tool: the argument's name, how the call uses it, and
 /// whether a call without it uses the working folder.
 fn tool_args(tool: &str) -> &'static [(&'static str, PathAccess, bool)] {
@@ -204,7 +187,15 @@ pub fn tool_facts(
             None => continue,
             Some(other) => vec![unknown(&other.to_string())],
         };
-        facts.extend(placed.into_iter().map(|placed| placed.fact(arg, access)));
+        facts.extend(placed.into_iter().map(|placed| PathFact {
+            arg: arg.to_owned(),
+            class: placed.class,
+            access,
+            canonical: Personal::new(placed.canonical),
+            runs_code: false,
+            opens_web: false,
+            git_component: placed.git_component,
+        }));
     }
     facts
 }
@@ -215,7 +206,7 @@ pub fn place(text: &str, at: Place<'_>, probe: &dyn PathProbe, deadline: Deadlin
     if at.form == PathForm::Linux && (text.starts_with(trimmed) || text.ends_with(trimmed)) {
         return vec![unknown(text)];
     }
-    let counted = Counted::new(probe, MAX_CALLS);
+    let counted = Counted { probe, left: AtomicUsize::new(MAX_CALLS) };
     let ask = Ask { at, probe: &counted, deadline };
     let mut all = Vec::new();
     for spelling in spellings(text, at) {
@@ -237,36 +228,54 @@ const fn trimmed(c: char) -> bool {
 
 /// What placing a path reads from: the session and the probe, with each call's deadline.
 #[derive(Clone, Copy)]
-pub(super) struct Ask<'a> {
-    pub(super) at: Place<'a>,
-    pub(super) probe: &'a dyn PathProbe,
-    pub(super) deadline: Deadline,
+struct Ask<'a> {
+    at: Place<'a>,
+    probe: &'a dyn PathProbe,
+    deadline: Deadline,
 }
 
 /// Places one spelling, relative to `base`, into `all`; `follow` places its other names too.
-pub(super) fn place_one(
-    spelling: &str,
-    base: &str,
-    ask: Ask<'_>,
-    follow: bool,
-    all: &mut Vec<Placed>,
-) {
-    let at = ask.at;
-    let qualified = qualify(spelling, base, at.form);
-    let Some(qualified) = qualified.filter(|path| !read_two_ways(path, at.form)) else {
+fn place_one(spelling: &str, base: &str, ask: Ask<'_>, follow: bool, all: &mut Vec<Placed>) {
+    let Ask { at, probe, deadline } = ask;
+    let Some(qualified) = qualify(spelling, base, at.form).filter(|path| !read_two_ways(path))
+    else {
         all.push(unknown(spelling));
         return;
     };
-    let (written, found) = match settle(qualified, ask) {
-        Ok(settled) => settled,
-        Err(unopened) => return all.push(unopened),
+    let written = if is_verbatim(&qualified) {
+        qualified
+    } else {
+        match probe.full_path(&qualified) {
+            Ok(full) => full,
+            Err(_) => return all.push(unknown(&qualified)),
+        }
+    };
+    let written = match share_of(&written, at.form) {
+        None => written,
+        Some((host, share, rest)) => match probe.share(host, share, deadline) {
+            Ok(ShareKind::AdminDrive(drive)) => format!(r"{drive}:\{}", rest.replace('/', "\\")),
+            Ok(ShareKind::NotThisMachine) => {
+                return all.push(Placed {
+                    class: PathClass::Elsewhere,
+                    git_component: false,
+                    canonical: written,
+                });
+            }
+            Ok(ShareKind::OtherShare) | Err(_) => return all.push(unknown(&written)),
+        },
+    };
+    if at.form.allow_listed(&written).is_err() {
+        return all.push(unknown(&written));
+    }
+    let Ok(found) = probe.final_path(&written, deadline) else {
+        return all.push(unknown(&written));
     };
     let final_path = joined(&found, at.form);
     let Ok(under_git_dir) = git_dir_above(&found, ask) else {
         return all.push(unknown(&final_path));
     };
     let located = Located { written: &written, final_path: &final_path, under_git_dir };
-    let classified = classify_new(located, found.missing.len(), at.scope, at.form);
+    let classified = classify(located, at.scope, at.form);
     all.push(Placed {
         class: classified.class,
         git_component: classified.git_component,
@@ -274,39 +283,6 @@ pub(super) fn place_one(
     });
     if follow && found.missing.is_empty() {
         other_names(&final_path, ask, all);
-    }
-}
-
-/// The full path of `path`, a fully qualified one that is read one way, and where that leads. What
-/// may not be opened or cannot be settled has its name as the error: another machine's share is
-/// `Elsewhere`, and everything else `Unknown`.
-pub(super) fn settle(path: String, ask: Ask<'_>) -> Result<(String, FinalPath), Placed> {
-    let Ask { at, probe, deadline } = ask;
-    let written = if is_verbatim(&path) {
-        path
-    } else {
-        probe.full_path(&path).map_err(|_| unknown(&path))?
-    };
-    let written = match share_of(&written, at.form) {
-        None => written,
-        Some((host, share, rest)) => match probe.share(host, share, deadline) {
-            Ok(ShareKind::AdminDrive(drive)) => format!(r"{drive}:\{}", rest.replace('/', "\\")),
-            Ok(ShareKind::NotThisMachine) => {
-                return Err(Placed {
-                    class: PathClass::Elsewhere,
-                    git_component: false,
-                    canonical: written,
-                });
-            }
-            Ok(ShareKind::OtherShare) | Err(_) => return Err(unknown(&written)),
-        },
-    };
-    if at.form.allow_listed(&written).is_err() {
-        return Err(unknown(&written));
-    }
-    match probe.final_path(&written, deadline) {
-        Ok(found) => Ok((written, found)),
-        Err(_) => Err(unknown(&written)),
     }
 }
 
@@ -346,7 +322,7 @@ fn other_names(final_path: &str, ask: Ask<'_>, all: &mut Vec<Placed>) {
 }
 
 /// An `Unknown` name.
-pub(super) fn unknown(canonical: &str) -> Placed {
+fn unknown(canonical: &str) -> Placed {
     Placed { class: PathClass::Unknown, git_component: false, canonical: canonical.to_owned() }
 }
 
@@ -445,14 +421,11 @@ fn qualify(path: &str, base: &str, form: PathForm) -> Option<String> {
 }
 
 /// Whether `path` could name one file to `full_path` and another to the tool that opens it, so
-/// placing it could miss a link. In Windows' form that is a component ending in a dot or a space,
-/// which `full_path` drops and a tool opening the exact name keeps, or under `\\?\` or `\??\`,
-/// where Windows applies nothing, a slash, an empty component or a `.` or `..` component, which a
-/// tool normalises before it adds the prefix itself. In Linux's it is nothing.
-pub(super) fn read_two_ways(path: &str, form: PathForm) -> bool {
-    if form == PathForm::Linux {
-        return false;
-    }
+/// placing it could miss a link: a component ending in a dot or a space, which `full_path`
+/// drops and a tool opening the exact name keeps, or under `\\?\` or `\??\`, where Windows
+/// applies nothing, a slash, an empty component or a `.` or `..` component, which a tool
+/// normalises before it adds the prefix itself.
+fn read_two_ways(path: &str) -> bool {
     let trailing = |part: &str| part != "." && part != ".." && part.ends_with(['.', ' ']);
     if path.split(['\\', '/']).any(trailing) {
         return true;
@@ -471,7 +444,7 @@ fn is_verbatim(path: &str) -> bool {
 }
 
 /// The host, share and the rest of a UNC path in any of its spellings; no Linux path has them.
-pub(super) fn share_of(path: &str, form: PathForm) -> Option<(&str, &str, &str)> {
+fn share_of(path: &str, form: PathForm) -> Option<(&str, &str, &str)> {
     if form == PathForm::Linux {
         return None;
     }
@@ -496,7 +469,7 @@ pub(super) fn share_of(path: &str, form: PathForm) -> Option<(&str, &str, &str)>
 }
 
 /// The final path: the existing part's, then the parts that do not exist.
-pub(super) fn joined(found: &FinalPath, form: PathForm) -> String {
+fn joined(found: &FinalPath, form: PathForm) -> String {
     let separator = separator(form);
     let mut path = found.existing.trim_end_matches(separator).to_owned();
     for part in &found.missing {
@@ -532,23 +505,13 @@ fn git_dir_above(found: &FinalPath, ask: Ask<'_>) -> Result<bool, Unclear> {
     Ok(false)
 }
 
-/// What a probe said of each path asked for its final path.
-type Finals = BTreeMap<String, Result<FinalPath, PlatformError>>;
-
-/// A probe that fails every call once it has made as many as it was given. A final path it was
-/// asked for before is answered as before and costs none, so a folder that many paths of one call
-/// share is looked at once, and leads to one place for all of them.
-pub(super) struct Counted<'a> {
+/// A probe that fails every call once [`MAX_CALLS`] have been made.
+struct Counted<'a> {
     probe: &'a dyn PathProbe,
     left: AtomicUsize,
-    finals: Mutex<Finals>,
 }
 
-impl<'a> Counted<'a> {
-    pub(super) fn new(probe: &'a dyn PathProbe, most: usize) -> Self {
-        Self { probe, left: AtomicUsize::new(most), finals: Mutex::default() }
-    }
-
+impl Counted<'_> {
     fn spend(&self, call: &'static str) -> Result<(), PlatformError> {
         self.left
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1))
@@ -564,15 +527,8 @@ impl PathProbe for Counted<'_> {
     }
 
     fn final_path(&self, path: &str, deadline: Deadline) -> Result<FinalPath, PlatformError> {
-        let finals = || self.finals.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = finals().get(path).cloned();
-        if let Some(answer) = before {
-            return answer;
-        }
         self.spend("final_path")?;
-        let answer = self.probe.final_path(path, deadline);
-        finals().insert(path.to_owned(), answer.clone());
-        answer
+        self.probe.final_path(path, deadline)
     }
 
     fn link_names(&self, path: &str, deadline: Deadline) -> Result<Vec<String>, PlatformError> {
@@ -615,8 +571,8 @@ impl PathProbe for Counted<'_> {
 }
 
 /// A name the probe could not settle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Unclear;
+#[derive(Debug)]
+struct Unclear;
 
 /// Whether `folder`, a final path, holds `HEAD`, `objects` and `refs`, git's own test for a git
 /// directory.
@@ -636,7 +592,7 @@ fn is_git_dir(folder: &str, ask: Ask<'_>) -> Result<bool, Unclear> {
 
 /// The length of a final path's root (`C:\`, `\\?\C:\`, `\\?\Volume{GUID}\`, or Linux's `/`),
 /// with its separator.
-pub(super) fn root_len(path: &str, form: PathForm) -> Option<usize> {
+fn root_len(path: &str, form: PathForm) -> Option<usize> {
     if form == PathForm::Linux {
         return path.starts_with('/').then_some(1);
     }

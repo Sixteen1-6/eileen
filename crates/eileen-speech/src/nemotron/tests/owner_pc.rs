@@ -58,12 +58,8 @@ const QUIET_BAR: f64 = 0.0539;
 const QUIETER_BAR: f64 = 0.5404;
 
 /// The longest a settle may take at p50: section 2.8 has the final words about 0.4 s after
-/// speech ends, and the settle starts at the third quiet window, 96 ms in. Linux under WSL2 does
-/// not reach that in every run, so there the bar holds what it does: 298 to 348 ms, against 395 or
-/// more when the encoder's threads sleep inside a run, and 472 or more when it also packs its
-/// weights in each.
-const SETTLE_BAR: Duration =
-    Duration::from_millis(if cfg!(target_os = "linux") { 360 } else { 400 - 96 });
+/// speech ends, and the settle starts at the third quiet window, 96 ms in.
+const SETTLE_BAR: Duration = Duration::from_millis(400 - 96);
 
 /// The longest one chunk may take: its own 560 ms of sound, past which the recognizer falls
 /// behind the speaker.
@@ -302,7 +298,7 @@ fn short_commands_spoken_by_phonon_are_heard() {
         Phonon::open(&phonon_models, Options { threads }, &SystemClock::new()).unwrap();
     let beat = Beat::new(Arc::new(ManualClock::new(WallTime(0))));
     let written = std::env::var_os("EILEEN_NEMOTRON_WAVS").map(PathBuf::from);
-    let (mut right, mut settles) = (0, Vec::new());
+    let mut right = 0;
     for (index, command) in COMMANDS.iter().enumerate() {
         let clause = Clause { text: (*command).to_owned(), voice: String::new(), ids_max: 60 };
         let mut spoken = Vec::new();
@@ -323,17 +319,10 @@ fn short_commands_spoken_by_phonon_are_heard() {
         let (heard, _, settle) = recognized(&mut nemotron, &audio);
         let same = words(&heard.text) == words(command);
         right += usize::from(same);
-        settles.push(settle);
         println!("{command:?} -> {heard:?} in {settle:?}{}", if same { "" } else { ", wrong" });
     }
-    settles.sort();
-    let settle = settles[settles.len() / 2];
-    println!(
-        "{right} of {} short commands heard word for word; settle p50 {settle:?}",
-        COMMANDS.len()
-    );
+    println!("{right} of {} short commands heard word for word", COMMANDS.len());
     assert_eq!(right, COMMANDS.len());
-    assert!(settle <= SETTLE_BAR, "settle p50 {settle:?}");
 }
 
 /// This process's resident memory in bytes: its working set as Windows' `PowerShell` reads it,
@@ -382,29 +371,11 @@ fn resident() -> u64 {
 /// What the loaded model may hold. On Windows, where the budget is: the 740 MB section 2.8
 /// measured, and a tenth more, since the process has 1.25 GB for all four engines (section 2.16,
 /// row 1). Elsewhere no budget is set, and the bar is a guard against a change: a tenth over the
-/// 0.77 GB Linux read with [`HEAP`], and over the 0.99 to 1.01 GB of an Apple silicon Mac.
-const MEMORY_BAR: u64 = if cfg!(windows) {
-    814_000_000
-} else if cfg!(target_os = "linux") {
-    850_000_000
-} else {
-    1_100_000_000
-};
-
-/// What the core adds on Linux to the environment of the speech process (`OsLaunch` in
-/// `eileen-runtime`): without it the process keeps 280 MB the encoder's weights no longer need.
-const HEAP: [(&str, &str); 2] =
-    [("MALLOC_MMAP_THRESHOLD_", "1048576"), ("MALLOC_TRIM_THRESHOLD_", "67108864")];
+/// 0.99 to 1.01 GB an Apple silicon Mac read.
+const MEMORY_BAR: u64 = if cfg!(windows) { 814_000_000 } else { 1_100_000_000 };
 
 #[test]
 fn the_loaded_model_stays_within_its_memory() {
-    if models().is_none() {
-        return;
-    }
-    let unset = HEAP.iter().any(|(name, _)| std::env::var_os(name).is_none());
-    if cfg!(target_os = "linux") && unset {
-        return memory_test_with_the_heap_s_settings();
-    }
     let before = resident();
     let Some(nemotron) = opened() else { return };
     let loaded = resident();
@@ -412,28 +383,6 @@ fn the_loaded_model_stays_within_its_memory() {
     drop(nemotron);
     println!("resident after load: {} MB", loaded / 1_000_000);
     assert!(loaded < MEMORY_BAR, "{loaded}");
-}
-
-/// Runs the test above in a process of its own that has [`HEAP`], which glibc reads as it starts.
-fn memory_test_with_the_heap_s_settings() {
-    use tokio::io::AsyncReadExt as _;
-
-    let test = "nemotron::tests::owner_pc::the_loaded_model_stays_within_its_memory";
-    let spec = eileen_supervisor::ChildSpec::new("memory", std::env::current_exe().unwrap())
-        .args([test, "--exact", "--nocapture"])
-        .envs(HEAP);
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let run = async {
-        let mut child = eileen_supervisor::spawn(&spec).unwrap();
-        let mut out = String::new();
-        child.take_stdout().unwrap().read_to_string(&mut out).await.unwrap();
-        (child.wait().await.unwrap(), out)
-    };
-    // A guard against a hang, never a measurement.
-    let run = async { tokio::time::timeout(Duration::from_secs(120), run).await };
-    let (ended, out) = runtime.block_on(run).expect("a hang");
-    println!("{out}");
-    assert!(ended.success() && out.contains("resident after load"), "{ended:?}");
 }
 
 #[test]

@@ -7,7 +7,7 @@
 //! # Owns
 //!
 //! - `MacHudSurface`: this process as an app with no icon in the Dock, the two panels, what is new
-//!   about the display, when an app has it for itself, and the clicks on the strip.
+//!   about the display, and the clicks on the strip.
 //! - The engine that says how many lines a text takes and draws those very lines, and the painting
 //!   of a layer. The feature `testing` gives both without a window, to the tests of `eileen-hud`.
 //! - The private `ffi` module: every call into the system's frameworks.
@@ -34,10 +34,10 @@
 //!
 //! # Boundaries
 //!
-//! - Called by `eileen-hud` under its macOS target table: by its program, on the first thread of
-//!   the process, and by its tests, to draw their samples.
+//! - `eileen-hud` calls it under its macOS target table, on the first thread of the process, once
+//!   its program does. Until then only its tests do, to draw their samples.
 //! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`; today
-//!   it needs the first and the last. It links system frameworks, and no crate brings one.
+//!   it needs the first alone. It links system frameworks, and no crate brings one.
 //! - Must not depend on `eileen-hud` (the dependency runs the other way), another `-mac` crate or
 //!   rmcp, nor know vendor CLI flags (section 3.1).
 //! - Wire types: none.
@@ -46,8 +46,8 @@
 //!
 //! - Fast command: `cargo xtask test -p eileen-hud-mac` on a Mac; elsewhere it runs no test.
 //! - Layers: unit tests of the texts with the system's real font, of the pictures pixel by pixel,
-//!   and of the places on a display, on any Mac. None needs a screen. The windows need a process's
-//!   first thread, which no test has, so the `desktop` tests of `eileen-hud` look at its program.
+//!   and of the places on a display, on any Mac. None needs a screen. The windows need the first
+//!   thread of a process, which a test does not have, so the program's own tests will show them.
 //! - A bug here starts as a HUD in someone's screen share, or a button that answers beside itself.
 //!
 //! # Traps
@@ -56,24 +56,19 @@
 //! - The system's font has other shapes and distances at each size in points, so a text measured
 //!   for one screen is wrong for another.
 //! - A picture's origin is its lower left corner, and `AppKit` counts points from the lower left
-//!   corner of the first display. The frame's pixels and an event's points count from the upper
-//!   left.
+//!   corner of the first display. The frame's pixels and an event's points count from the upper left.
 //! - A window goes by whole points, so on a display with two pixels a point it can be a pixel wider
 //!   than its layer on each side.
 //! - The system ends a process that starts `AppKit` in a session with no screen, as over SSH.
 //! - Only the thread that made the windows may touch them. Another ends its wait with an event of
 //!   the HUD's own.
-//! - The system tells nobody when an app begins to keep the display awake, so the HUD looks every 2
-//!   seconds while an app has it in full-screen mode, the system's or one of its own.
 //! - No loop of `AppKit`'s runs here, so each entry of the surface makes the pool that what the
 //!   frameworks leave behind goes into. Without one it stays until the process ends.
 //!
 //! # Logs and tracing
 //!
-//! - `hud.click_source` (`eileen_trace::names`), at debug level: the two marks that tell a press of
-//!   the user's hand from a program's (docs/MACOS.md section 4), of each press on the strip.
-//! - Nothing of what fails: a text that cannot be laid out is `None` to the caller, and a layer
-//!   that cannot be drawn a `PlatformError`, which holds no text of the frame.
+//! - None: a text that cannot be laid out is `None` to the caller, and a layer that cannot be drawn
+//!   a `PlatformError`, which holds no text of the frame.
 //!
 //! # Do not change without a decision record
 //!

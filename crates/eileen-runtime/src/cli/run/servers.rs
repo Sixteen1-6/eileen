@@ -204,7 +204,6 @@ fn make_allowed(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
         owner: owner_token(&*random)?,
         shim: shim_image()?,
         origins,
-        door: loopback.door(),
         tools,
         clock: Arc::clone(root.clock),
         random,

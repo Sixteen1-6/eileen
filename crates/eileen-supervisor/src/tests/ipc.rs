@@ -10,8 +10,6 @@ use crate::ipc::{IpcError, MAX_PIPE_NAME, ServerFacts, pipe_path};
 pub(super) mod linux;
 #[cfg(target_os = "macos")]
 pub(super) mod macos;
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-mod owner;
 mod read;
 
 #[test]
