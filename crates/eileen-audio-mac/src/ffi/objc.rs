@@ -1,8 +1,9 @@
-//! `AVFoundation`'s word on who may use the microphone, through the Objective-C runtime: two class
-//! methods of `AVCaptureDevice`, one that reads the state and one that asks the user.
+//! What needs the Objective-C runtime. `AVFoundation`'s word on who may use the microphone: two
+//! class methods of `AVCaptureDevice`, one that reads the state and one that asks the user. And
+//! the text of a string that Core Audio hands over.
 
 use std::ffi::{CStr, c_char, c_void};
-use std::mem;
+use std::{mem, ptr};
 
 // objc/runtime.h and objc/message.h. The runtime exports the pool calls that a `@autoreleasepool`
 // compiles to.
@@ -12,12 +13,14 @@ unsafe extern "C" {
     fn sel_registerName(name: *const c_char) -> *mut c_void;
     fn objc_autoreleasePoolPush() -> *mut c_void;
     fn objc_autoreleasePoolPop(pool: *mut c_void);
+    fn objc_release(object: *const c_void);
     fn objc_msgSend();
 }
 
 // `objc_msgSend` is called through the C type of the method it is to call.
 type StatusFor = unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_void) -> isize;
 type RequestFor = unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_void, *const Block);
+type CopyText = unsafe extern "C" fn(*const c_void, *mut c_void, *mut c_char, usize, usize) -> bool;
 
 // AVFoundation/AVMediaFormat.h.
 #[link(name = "AVFoundation", kind = "framework")]
@@ -98,6 +101,54 @@ pub(crate) fn request_microphone() {
     });
 }
 
+/// `NSUTF8StringEncoding`.
+const UTF_8: usize = 4;
+
+/// The longest text read, with its closing zero. Apple allows a bundle identifier 255 characters.
+const TEXT_ROOM: usize = 512;
+
+/// A `CFStringRef` whose receiver has to release it, or null. A `CFString` is an `NSString`
+/// (toll-free bridging), which Foundation, loaded with `AVFoundation`, gives its methods.
+#[derive(Debug)]
+#[repr(transparent)]
+pub(super) struct Text(*const c_void);
+
+impl Default for Text {
+    fn default() -> Self {
+        Self(ptr::null())
+    }
+}
+
+impl Drop for Text {
+    fn drop(&mut self) {
+        // SAFETY: an object that this value alone holds, or null, which the runtime takes.
+        unsafe { objc_release(self.0) };
+    }
+}
+
+impl Text {
+    /// The text; `None` when there is none, or it is empty or longer than [`TEXT_ROOM`].
+    pub(super) fn read(&self) -> Option<String> {
+        if self.0.is_null() {
+            return None;
+        }
+        // SAFETY: a C string, which the runtime copies.
+        let method = unsafe { sel_registerName(c"getCString:maxLength:encoding:".as_ptr()) };
+        // SAFETY: a function pointer either way, of the type `objc_msgSend` has for this method.
+        let send = unsafe { mem::transmute::<unsafe extern "C" fn(), CopyText>(objc_msgSend) };
+        let mut room = [0_u8; TEXT_ROOM];
+        // SAFETY: popped below, on this thread.
+        let pool = unsafe { objc_autoreleasePoolPush() };
+        // SAFETY: an `NSString` that lives as long as `self` has this method, which writes at most
+        // `room.len()` bytes, the closing zero among them.
+        let whole = unsafe { send(self.0, method, room.as_mut_ptr().cast(), room.len(), UTF_8) };
+        // SAFETY: the pool pushed above, the innermost one.
+        unsafe { objc_autoreleasePoolPop(pool) };
+        let text = CStr::from_bytes_until_nul(&room).ok().filter(|_| whole)?;
+        text.to_str().ok().filter(|text| !text.is_empty()).map(str::to_owned)
+    }
+}
+
 /// Runs `call` with the class, the selector `method` names and the audio media type, inside an
 /// autorelease pool, since a device thread has none of its own.
 fn with_capture_device<T>(
@@ -123,17 +174,20 @@ fn with_capture_device<T>(
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::{CStr, c_void};
-    use std::mem::offset_of;
+    use std::ffi::{CStr, CString, c_char, c_void};
+    use std::mem::{self, offset_of};
 
-    use super::{ANSWERED, Block, DESCRIPTOR, Descriptor, TAKES_A_BOOL, microphone_status};
+    use super::{
+        ANSWERED, Block, DESCRIPTOR, Descriptor, TAKES_A_BOOL, TEXT_ROOM, Text, microphone_status,
+        objc_getClass, objc_msgSend, sel_registerName,
+    };
 
     // dispatch/dispatch.h and Block.h, in libSystem.
     unsafe extern "C" {
         fn dispatch_get_global_queue(class: isize, flags: usize) -> *mut c_void;
         fn dispatch_sync(queue: *mut c_void, block: *const Block);
         fn _Block_copy(block: *const Block) -> *const Block;
-        fn _Block_signature(block: *const Block) -> *const std::ffi::c_char;
+        fn _Block_signature(block: *const Block) -> *const c_char;
     }
 
     /// Asking cannot be tested here without a dialog on someone's screen, so the block it hands
@@ -153,6 +207,34 @@ mod tests {
         let queue = unsafe { dispatch_get_global_queue(0, 0) };
         // SAFETY: the queue is the system's, and the block reads neither of its arguments.
         unsafe { dispatch_sync(queue, block) };
+    }
+
+    type NewText = unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *const c_void;
+
+    /// An `NSString` of `text` that its receiver has to release, as Core Audio hands them over.
+    fn text(text: &str) -> Text {
+        let text = CString::new(text).unwrap();
+        // SAFETY: a function pointer either way, of the type `objc_msgSend` has for both methods.
+        let send = unsafe { mem::transmute::<unsafe extern "C" fn(), NewText>(objc_msgSend) };
+        // SAFETY: a C string.
+        let class = unsafe { objc_getClass(c"NSString".as_ptr()) };
+        // SAFETY: as above.
+        let alloc = unsafe { sel_registerName(c"alloc".as_ptr()) };
+        // SAFETY: as above.
+        let init = unsafe { sel_registerName(c"initWithUTF8String:".as_ptr()) };
+        // SAFETY: the class has this method, which reads no argument.
+        let made = unsafe { send(class, alloc, std::ptr::null()) };
+        // SAFETY: a string just allocated, and a C string that it copies.
+        Text(unsafe { send(made.cast_mut(), init, text.as_ptr()) })
+    }
+
+    #[test]
+    fn a_text_is_read_whole_or_not_at_all() {
+        assert_eq!(text("com.example.app").read().as_deref(), Some("com.example.app"));
+        assert_eq!(text("com.example.\u{e9}").read().as_deref(), Some("com.example.\u{e9}"));
+        assert_eq!(text(&"a".repeat(TEXT_ROOM)).read(), None, "never cut short");
+        assert_eq!(text("").read(), None);
+        assert_eq!(Text::default().read(), None);
     }
 
     #[test]

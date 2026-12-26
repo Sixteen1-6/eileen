@@ -124,11 +124,13 @@ mod tests {
     fn nothing_in_a_title_ends_it_or_hides() {
         let says = "a\x07b\x1b\\c\u{9c}d\n\r\te\u{202e}\u{200b}\u{7f} “Büro” «U+202E» 東京";
         let long = "é".repeat(1_000);
+        let hides = "\u{200b}".repeat(200) + "42 minutes left";
         for (in_screen, says, shows) in [
             (false, says, "ab\\cde “Büro” «U+202E» 東京"),
             (true, says, "ab\\cde ?B?ro? ?U+202E? ??"),
             (false, &long, &"é".repeat(200)),
             (true, &long, &"?".repeat(200)),
+            (false, &hides, "42 minutes left"),
         ] {
             let written = title("screen", in_screen).unwrap().turn(Some(says));
             assert_eq!(written, Some(format!("\x1b[22;0t\x1b]0;{shows}\x07")));

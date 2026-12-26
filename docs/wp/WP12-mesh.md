@@ -20,7 +20,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 | Stage | State |
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What a fault lost is made good on the next connection, by S2's requests |
-| S2, node and Claude | built but for what shows the bypass mode where the agents run: the node with its connections and pairing (`eileen_mesh::serve`), its book of agents and their host (`agents`, `host`), the way to another computer (`remote`, `backend`), the MCP tools (`tools`), Claude on a node and what it may do there (`eileen-cli`'s `mesh::{starter, hub, agent}`), the question to the person about what an agent wants and the bypass mode where the orders come from (`mesh::asks`), and the command `eileen mesh`. `eileen-cli`'s `tests/it/mesh/e2e.rs` pairs two computers on one and runs an agent on the other one through the real `eileen-shim`, with a stub in place of the claude CLI. No real Claude has run on another computer yet. What shows the mode there is next: until then nothing goes through by it, and the person is asked as before |
+| S2, node and Claude | built: the node with its connections and pairing (`eileen_mesh::serve`), its book of agents and their host (`agents`, `host`), the way to another computer (`remote`, `backend`), the MCP tools (`tools`), Claude on a node and what it may do there (`eileen-cli`'s `mesh::{starter, hub, agent}`), the question to the person about what an agent wants (`mesh::asks`), the bypass mode where the orders come from (`mesh::asks`) and where the agents work (`mesh::mode`), and the command `eileen mesh`. `eileen-cli`'s `tests/it/mesh/e2e.rs` pairs two computers on one and runs an agent on the other one through the real `eileen-shim`, with a stub in place of the claude CLI. No real Claude has run on another computer yet |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
@@ -154,6 +154,10 @@ Read in their code on 2026-12-23.
 | Claude Code (closed), by its page on [worktrees](https://code.claude.com/docs/en/worktrees), read on 2026-12-25 | | `.worktreeinclude`, a lock while an agent works, and a worktree without changes goes by itself | the base is what is checked out and not the remote's branch; a name used again overwrites no branch; a file that git ignores counts as something new |
 | Rashomon ([390731a](https://github.com/altrace-dev-role/rashomon/tree/390731ad80), read on 2026-12-25) | `internal/report/report.go`, `docs/design-notes.md` | the ids of all results are held against those that the hook recorded; a call that the CLI refused before its hooks is no gap | there a report says so afterwards; here each result is looked at as it comes, and against what was let run, not only against what was asked about |
 | Kontext ([3d790bf](https://github.com/kontext-security/kontext/tree/3d790bf144)) and Gensee Crate ([0a47b53](https://github.com/GenseeAI/gensee-crate/tree/0a47b53c4a)), read on 2026-12-25 | `docs/hook-installation.md`, `docs/macos-app.md` | healthy settings do not show that a session uses its hook; only what comes from the hook does | no settings are read, which come from many places; what ran shows it |
+| RustDesk ([c73b624d42](https://github.com/rustdesk/rustdesk/tree/c73b624d42), read on 2026-12-25) | `src/server/connection.rs` | whoever sits at the computer that is controlled sees it, and can end it there | without the window that shows it, a connection there ends on Windows alone. Here the mode ends everywhere, also when the terminal only stands still |
+| Codex (`codex-rs`, [f8cc658d46](https://github.com/openai/codex/tree/f8cc658d46/codex-rs), read on 2026-12-25) | `prompts/src/permissions_instructions.rs`, `core/src/session/world_state.rs` | the model is told in words what has changed, and not the whole again | there it waits for the next turn. Here it comes with the next result |
+| opencode ([16cf4bee32](https://github.com/anomalyco/opencode/tree/16cf4bee32b7d609fbd7e6116464d10e2fff60dc), read on 2026-12-25) | `packages/core/src/session/instruction-state.ts`, `packages/core/src/instructions/agent.ts` | what the model was last told is kept, and it hears what differs, in the middle of a turn too. The end of a mode says what still holds | what an interrupt may have lost is said again |
+| Gemini CLI ([65067659da](https://github.com/google-gemini/gemini-cli/tree/65067659da4db7a7f354379b7aa118b3cf2b749a), read on 2026-12-25) | `packages/core/src/config/config.ts`, `packages/cli/src/utils/windowTitle.ts` | nothing: it writes its system prompt anew | what a model has read stays as it was, so a mode that is over is told as over |
 
 ## What nodes say to each other
 
@@ -481,6 +485,49 @@ checks that each hook and each call has one answer, that nothing runs without a 
 that only a lasting yes to a build holds for the next one, and only until the agent reads something that
 its person did not know of, and that an agent whose tool ran unasked is ended.
 `crates/eileen-cli/tests/it/mesh/permits.rs` does one yes and one no between two nodes over TCP.
+
+## The bypass mode at an agent's computer, as built
+
+What whoever sits at an agent's computer sees of the mode, and what the agent hears of it. `eileen-cli`'s
+`mesh::mode::node` shows it in the terminal of `eileen mesh serve`, and `mesh::agent::permits::mode` tells
+the agent. What building it settled:
+
+- **Nothing goes on that nobody could see.** Where the output of `serve` is no terminal, no mode counts
+  there at all. All that is on ends once the terminal has gone, takes a line no more, or has stood still
+  for ten seconds with a line to show, as while somebody selects text in a Windows console or has stopped
+  it with Ctrl+S. At first only a mode whose first line had not come to the screen ended then. One that was
+  on already went on unseen until its time was over, and an `off` that was typed meanwhile was not heard.
+- **The lines say for whom, from where, until when and how it ends.** One comes when the mode begins, one
+  when it is over, and one every five minutes. The title of the window has the time that is left. What
+  stands there is looked at every second, since a timer rings late after a sleep.
+- **`off` ends all that is on here**, without a question, whoever types it and whether the home can be
+  reached or not. Typed while nothing is on, it ends nothing later. What already runs goes on.
+- **Two halves show it.** One waits beside the node, and the other shows on the terminal's own thread. An
+  agent hears that the time is over only while somebody waits for that, and a terminal can stand still for
+  as long as somebody selects text in it.
+- **Nothing here says yes.** What only the mode allows still goes home, and each yes comes from there, for
+  one call. So the mode has one judge, and with the link cut it lets nothing run that needs a yes. What
+  needs none goes on. In the CLI's own bypass that is also what the CLI itself would have asked about, as a
+  write to `.claude/settings.json` in the agent's own folder. Eileen's own files stay refused at once.
+- **An agent hears it once, and as soon as it can**: beside the result of its next call, or before its
+  next message. The words are Eileen's own and hold no name of a computer or an agent. They say until when
+  it lasts, that what the agent does is left to its own judgment, and, once it is over, what holds again.
+  What an interrupt may have lost is said again. Of a mode that began and ended between two calls an agent
+  hears nothing. Nor does it hear of more time, or of a new mode after one that ended between two calls. So
+  the time that it knows can be wrong.
+- **What the CLI asks for by itself goes home as well.** In its own bypass it still asks before some
+  things, without a word of its hook before, and nobody has the whole list of them. The mode answers each.
+  Only its `AskUserQuestion` is denied, since that needs an answer and not a yes: the agent hears to use
+  `ask_user`.
+- **An agent that starts under the mode starts in the CLI's own bypass**, leaves it with the mode and
+  enters it again. Any other cannot enter it later. It hears that the CLI still refuses a few things, and
+  that a new agent could do them.
+- **A request has a limit here too.** One that is too long is refused also under the mode, since the home
+  could not say what it had allowed. Of one with too many reasons the strongest go home.
+
+The drawn test plays all of it against the agent, with the CLI's own questions, in any order.
+`tests/it/mesh/permits.rs` lets one node turn the mode on for an agent of another over TCP, runs what no
+yes allows, and ends it where the agent works.
 
 ## Pairing, as built
 
@@ -913,7 +960,6 @@ The first real use is tried on a copy of a small test repository and not on anyb
   no settings yet.
 - Whether the real CLI asks for a permission with the very input that its hook had is known for its shell
   only. For another tool, a difference would be a no.
-- On macOS an agent can use no file tool, since Eileen cannot tell there yet where a path leads.
 - No person has answered the system's real window for an agent yet. The tests play it.
 - What a person reads of a request marks no letter that looks like another one, as a Cyrillic a does, and the
   order of letters that are written from right to left is the terminal's. A window that is made narrower
@@ -928,6 +974,16 @@ The first real use is tried on a copy of a small test repository and not on anyb
   from then. The agent's computer still closes the request when its own time is over.
 - The tools say that an agent needs a permission, and not yet that its person gives it in the terminal of
   `eileen mesh serve`.
+- A mode that begins and ends while the terminal of an agent's computer stands still is told in the log
+  alone. That a terminal stands still shows once it has something to show, which can take five minutes.
+- A terminal in a tmux or a screen that nobody is attached to counts as seen, since it takes every line. The
+  mode goes on there, and its lines and its title wait for whoever attaches to it again.
+- On Windows no window's title says yet that a mode is on, at either computer. A console there shows what
+  sets a title as text until a call of the system that Eileen does not make yet.
+- What an agent hears of the mode beside a call is lost when the node answers the call's hook too late: the
+  loopback server has denied the call by then. The node takes it for heard, since the call has a result. It
+  sees only that this is an error, as that of a command that failed is. The CLI's `hook_response` line holds
+  the answer that it took, so the harness could tell the node.
 - On Windows a node and `eileen run` cannot run at the same time. That needs a way for each to know what
   the other started, such as one Job Object for the whole logon that every child joins first.
 - What the real CLI does with an interrupt, how long it waits for an answer, and whether it sends its id of

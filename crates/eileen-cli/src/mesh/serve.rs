@@ -14,11 +14,15 @@
 //!   its home, and who comes and goes (`news`). The rest is in the logs.
 //! - **It asks the person** what the agents that this computer started elsewhere want a permission
 //!   for (`asks`), where somebody is at its terminal and the system can tell that it is them. Where
-//!   that is missing it does not offer to ask, so the other computers say no by themselves, and it
-//!   does not read the terminal either: in the background it would be stopped for that. There they
-//!   can also allow everything for a while (section 2.20).
+//!   that is missing it does not offer to ask, so the other computers say no by themselves. Whoever
+//!   is asked can also allow everything for a while (section 2.20).
 //! - **What that let through stays on record** for 30 days in Mesh's folder (`Record`). Each start
 //!   and each day removes what is older, also where nobody can be asked.
+//! - **It shows the bypass mode** that the computer it joined has turned on for the agents here, and
+//!   whoever sits here ends it with a line (`mode::node`). Where its output goes to no terminal,
+//!   nobody would see it, and it allows nothing here.
+//! - **It reads its terminal in the foreground alone.** In the background it would be stopped for
+//!   that.
 //! - **A terminal that stands still holds up nothing.** It has a thread of its own
 //!   (`asks::terminal`), and the end does not wait for that one for long. A fault of that thread
 //!   ends the rest, since nobody would read or answer anything any more.
@@ -28,7 +32,7 @@ mod news;
 use std::convert::Infallible;
 use std::fmt;
 use std::future::{Future, pending};
-use std::io::{self, Write};
+use std::io::Write;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::pin::pin;
@@ -56,10 +60,11 @@ use tokio::time::{sleep, timeout};
 
 use self::news::News;
 use super::asks::name;
-use super::asks::terminal::{self, Keeps, Record};
+use super::asks::terminal::{self, Keeps, Record, Side};
 use super::door::{self, MAX_WAITING};
 use super::folder::{Folder, Held, draw};
 use super::hub::{Hub, HubError, OwnersCall};
+use super::mode::node::halves;
 use super::pairing::{listen, reached_at};
 use super::starter::{self, Door, owner_pipe};
 use super::talk::{Talk, is_somebody_there, may_read};
@@ -92,8 +97,8 @@ pub(super) fn serve(at: SocketAddr) -> Result<(), MeshError> {
         })?;
         // A computer that gives no orders asks nobody anything.
         let person = if made.listener.is_some() { person() } else { None };
-        let reads = person.is_some() && is_somebody_there() && may_read();
-        let talk = if reads { Talk::here()? } else { Talk::nobody(io::stdout()) };
+        let reads = is_somebody_there() && may_read();
+        let talk = if reads { Talk::here()? } else { Talk::output() };
         process.run("Mesh", |shutdown| made.run(shutdown, talk, person))
     })
 }
@@ -185,7 +190,8 @@ impl Served {
         let Self { hub, data_dir, folder, clock, session, node, service, listener, door, at } =
             self;
         let (lines, opens) = (hub.lines(), door.is_some());
-        // Before the service runs, which tells the other computers whether anybody is asked here.
+        // Both before the service runs, which tells the other computers whether anybody is asked
+        // here, and whether anybody would see that everything is allowed.
         let gives_orders = listener.is_some();
         let (ways, told) = asker(&node, gives_orders && talk.hears(), person).await;
         let asks = ways.map(|(permits, person)| {
@@ -193,6 +199,9 @@ impl Served {
             let keeps = Keeps { record, clock, ids: Arc::new(OsIds) };
             terminal::asks(node.clone(), permits, person, keeps)
         });
+        let modes = if talk.is_seen() { node.modes() } else { None };
+        let (link, board) = modes.map(halves).unzip();
+        let board = board.map(|board| -> Box<dyn Side<W>> { Box::new(board) });
         let (goes_on, ended) = oneshot::channel::<()>();
         let over = {
             let shutdown = shutdown.clone();
@@ -207,7 +216,7 @@ impl Served {
         // From here on, so that whoever comes first is told too.
         let mut news = News::new(&node, greeting(&paired(&node), &reached_at(at), opens, &told));
         let says = async move || news.next().await;
-        let sides = asks.into_iter().collect();
+        let sides = asks.into_iter().chain(board).collect();
         let mut terminal = terminal::starts(talk, sides, node.events(), says, over);
 
         let (failed, parts) = (Shutdown::new(), Shutdown::new());
@@ -223,6 +232,12 @@ impl Served {
                 None => pending().await,
             }
         };
+        let shows = async {
+            if let Some(link) = link {
+                link.runs().await;
+            }
+            pending::<Infallible>().await
+        };
         let hub = hub.run(&data_dir, session, parts.clone());
         let (hub, service) = (pin!(hub), pin!(service.run(listener, stop)));
         let ends = in_order(hub, service, &failed, &parts);
@@ -231,6 +246,7 @@ impl Served {
             biased;
             ended = ends => ended,
             never = answers => match never {},
+            never = shows => match never {},
             never = forgets(Record::new(&folder), clock) => match never {},
         };
         drop(goes_on);

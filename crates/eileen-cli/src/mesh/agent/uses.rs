@@ -48,9 +48,12 @@ impl Uses {
         remember(&mut self.told, (id.to_owned(), logged(tool).to_owned()));
     }
 
-    /// Eileen lets a use run.
+    /// Eileen lets a use run. It says so twice of one that the CLI asks for by itself as well, in its
+    /// own bypass.
     pub(super) fn may_run(&mut self, id: String) {
-        remember(&mut self.let_run, id);
+        if !self.let_run.contains(&id) {
+            remember(&mut self.let_run, id);
+        }
     }
 
     /// A use has its result, without an error if it is `ok`. Gives what ran, if that was not let

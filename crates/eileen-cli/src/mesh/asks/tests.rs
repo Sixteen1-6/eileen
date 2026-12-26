@@ -13,6 +13,7 @@ mod off;
 mod requests;
 mod system;
 
+use std::cell::Cell;
 use std::io::{self, ErrorKind};
 
 use eileen_contracts::ids::{Untrusted, WallTime};
@@ -126,6 +127,8 @@ struct Did {
     told: BTreeMap<MachineId, Vec<(BypassId, Option<Duration>)>>,
     /// What it says of each. Without a word here it shows it at once, until its time is over.
     shows: BTreeMap<u128, Shows>,
+    /// After how many more looks none of them shows any, if that changes between two of them.
+    until_none: Cell<Option<u8>>,
 }
 
 /// The number of an id that [`Did`] drew.
@@ -246,6 +249,11 @@ impl Out for Did {
     fn shown(&self, machine: &MachineId, id: BypassId) -> Shows {
         let mut told = self.told.get(machine).into_iter().flatten();
         let Some((_, until)) = told.find(|(told, _)| *told == id) else { return Shows::No };
+        match self.until_none.get() {
+            None => {}
+            Some(0) => return Shows::No,
+            Some(looks) => self.until_none.set(Some(looks - 1)),
+        }
         let is_over = until.is_some_and(|until| until <= self.now);
         let by_itself = if is_over { Shows::No } else { Shows::Yes };
         self.shows.get(&number_of(id)).copied().unwrap_or(by_itself)

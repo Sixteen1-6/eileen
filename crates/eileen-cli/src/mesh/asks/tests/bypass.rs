@@ -291,6 +291,23 @@ fn nothing_waits_in_silence_where_it_is_not_shown_any_more() {
     assert_eq!(home.look(), all(["record: 1 by 1", "1 runs by 1"]));
 }
 
+/// The other computer can answer at any moment, also between two looks of one turn.
+#[test]
+fn the_person_hears_that_it_cannot_begin_before_they_are_asked_again() {
+    for looks in 0..6 {
+        let mut home = paired();
+        home.did.shows.insert(1, Shows::NotYet);
+        assert_eq!(home.wants(run(1)), all(["rings", "asks 1"]));
+        home.did.until_none.set(Some(looks));
+        let mut did = allows(&mut home, "allow everything on studio");
+        did.extend(home.later(LOOKS));
+        let is_told = |line: &String| line.starts_with("It cannot begin on studio, ");
+        let told = did.iter().position(is_told).unwrap();
+        assert_eq!(did[told + 1..], all(["rings", "asks 1"]), "{looks}: {did:?}");
+        assert!(!did[..told].contains(&"asks 1".to_owned()), "{looks}: {did:?}");
+    }
+}
+
 #[test]
 fn a_computer_that_shows_it_no_more_ends_it_there_and_says_why() {
     let is_over = |why: &str| {
@@ -299,7 +316,9 @@ fn a_computer_that_shows_it_no_more_ends_it_there_and_says_why() {
     let cannot = |why: &str| format!("It cannot begin on studio, since {why}");
     for (was_shown, is_paired, shows, why, says) in [
         (true, true, Shows::No, End::There, {
-            is_over("somebody ended it there, or Eileen was started again there")
+            is_over(
+                "somebody ended it there, its window there stood still, or Eileen was started again there",
+            )
         }),
         (true, false, Shows::No, End::Unpaired, {
             is_over("this computer is not paired with it any more")
@@ -544,7 +563,7 @@ fn a_computer_that_takes_no_yes_by_it_has_ended_it() {
     let mut home = on();
     home.wants(run(1));
     let says = is_over(
-        ": somebody ended it there, or Eileen was started again there",
+        ": somebody ended it there, its window there stood still, or Eileen was started again there",
         "It let 1 call through, as “record” says",
     );
     let ends = "record: 1 ended, There, 1";
