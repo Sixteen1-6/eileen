@@ -162,7 +162,7 @@ jobs:
       - name: Workflow audit (zizmor, check 20)
         # Annotations rather than code scanning, whose upload needs `security-events: write`.
         # `lint-repo` also enforces the pins and permissions; zizmor audits each whole workflow.
-        uses: zizmorcore/zizmor-action@85b2b9fb8e3325e7a23d7d0a9d7ba5ae0f999e3e # v0.7.1
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           version: 1.31.1
           inputs: .github
@@ -172,7 +172,7 @@ jobs:
         run: rustup toolchain install --no-self-update && rustup show active-toolchain
       - name: Formatting
         run: cargo fmt --all --check
-      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: cargo-deny@0.20.2,cargo-machete@0.9.2
       - name: Licenses, advisories, bans and sources (cargo-deny)
@@ -255,7 +255,7 @@ jobs:
         with:
           shared-key: linux
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: cargo-nextest@0.9.148
       - name: Clippy, warnings denied
@@ -375,7 +375,7 @@ jobs:
         with:
           shared-key: macos
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: cargo-nextest@0.9.148
       - name: Clippy, warnings denied
@@ -547,7 +547,7 @@ jobs:
         with:
           shared-key: win-test
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: cargo-nextest@0.9.148
       - name: Fetch the pinned ONNX Runtime and check it (cargo xtask fetch-native)

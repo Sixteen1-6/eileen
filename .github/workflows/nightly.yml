@@ -66,7 +66,7 @@ jobs:
       - name: Install the toolchain rust-toolchain.toml pins
         timeout-minutes: 10
         run: rustup toolchain install --no-self-update && rustup show active-toolchain
-      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: cargo-nextest@0.9.148
       - name: Fetch the pinned ONNX Runtime and check it (cargo xtask fetch-native)
@@ -106,7 +106,7 @@ jobs:
       - name: Install the toolchain rust-toolchain.toml pins
         timeout-minutes: 10
         run: rustup toolchain install --no-self-update && rustup show active-toolchain
-      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: cargo-nextest@0.9.148
       - name: Every order the audio ring's threads can meet in
@@ -160,7 +160,7 @@ jobs:
       - name: Install the toolchain rust-toolchain.toml pins
         timeout-minutes: 10
         run: rustup toolchain install --no-self-update && rustup show active-toolchain
-      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: cargo-deny@0.20.2
       - name: Licenses, advisories, bans and sources with every feature on (cargo-deny)
