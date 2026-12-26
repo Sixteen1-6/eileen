@@ -27,6 +27,9 @@ use eileen_trace::Redactor;
 
 use crate::support;
 
+/// Whether `eileen doctor audio` is built here: on a Mac it is (`wiring::sound::check`).
+const AUDIO_CHECK: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+
 /// One invocation of every form section 3.5 lists, flags included.
 const COMMANDS: &[&[&str]] = &[
     &["run", "--console", "--test-harness", "--audio-sink", "capture:never-made.wav"],
@@ -159,6 +162,9 @@ fn every_built_command_parses() {
 fn every_command_of_section_3_5_says_not_built_yet() {
     for args in COMMANDS {
         let line = args.join(" ");
+        if AUDIO_CHECK && line == "doctor audio" {
+            continue;
+        }
         support::no_real_device(args.iter().copied());
         let cli = Cli::try_parse_from(std::iter::once("eileen").chain(args.iter().copied()))
             .unwrap_or_else(|error| panic!("`eileen {line}` does not parse: {error}"));

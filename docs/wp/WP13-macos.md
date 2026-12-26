@@ -454,6 +454,26 @@ pixels a point (`every_sample_can_be_drawn`).
   - Core Graphics ends the process when it is asked for round corners larger than the rectangle.
     Here they are the largest that fit
     (`corners_are_round_and_never_more_than_the_rectangle_has_room_for`).
+### Which programs use the microphone
+
+`eileen-audio-mac` reads which processes capture or play at this moment, by process id and bundle
+identifier, and `eileen doctor audio` prints it on a Mac beside the microphone's permission. The
+core knows what to do when another program uses the microphone (section 2.8: stay silent, and answer
+only to the name), but nothing on a Mac tells it so yet. That follows once the list has been read on
+a real Mac in a call, with a paused video, with dictation and with "Hey Siri" on: a listener of
+macOS' own must not count as a call, and which of them show up is not written anywhere.
+
+Core Audio keeps an object for each process that uses audio since macOS 14.2
+(`kAudioHardwarePropertyProcessObjectList`), with whether it runs input and output. Read for it:
+side-huddle 0.2.1, a meeting recorder, whose macOS part polls the same list, and an article by the
+author of another on the listeners for it, which fire in bursts and have to be told apart from one's
+own process. Taken from both: the process list and not "the device runs somewhere", which is always
+true while Eileen keeps the microphone open herself. Different here: one plain read that says who,
+with an error when the list cannot be read, so that not known never passes for nobody. The caller
+leaves out Eileen's own processes, since the core and the desktop process both read it.
+
+The bundle identifier comes as a `CFString`. Section 4.1 lets this crate link no Core Foundation, so
+it is read as the `NSString` that it is too, through the Objective-C runtime the crate links already.
 
 ### The HUD's windows (`claude/project-thread-4aet1j`)
 
