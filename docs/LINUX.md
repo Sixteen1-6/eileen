@@ -508,7 +508,7 @@ WSL2 is fine for the neutral crates and the D-Bus fakes. It is not a Linux deskt
         grep -ho '"fields":{[^}]*Eileen answered aloud[^}]*}' data/logs/eileen.*.jsonl | tail -n 3
         ```
 
-     5. **With the real `claude`**, after step 5 of the attended run: the command of step 3 here without its `--stub-harness` line. The last question then goes to Claude and uses a little of the account's limits.
+     5. **With the real `claude`**, after step 5 of the attended run: the command of step 3 here, ended after `wav:asked.wav`, so without the script. The last question then goes to Claude and uses a little of the account's limits.
 4. **L3.**
    - Builds:
      - packages: `.deb` first, then Flatpak, whose sandbox already expects the portals. Each restarts a running core on an upgrade, or tells the user to: the clients' check of the core (`ServerFacts`, section 5) finds no `image` for a process whose executable was replaced since it started (`Peer::image`), so after an upgrade the speech process and every shim refuse the running core until it restarts;
