@@ -1,4 +1,4 @@
-//! What the crate does to real windows: where they go and how they stand.
+//! What the crate does to real windows: where they go, how they stand, and that they close.
 
 use std::time::Duration;
 
@@ -10,8 +10,9 @@ use eileen_platform::{
 };
 use eileen_stdx::clock::{Clock as _, system};
 use eileen_stdx::thread::spawn_named;
+use eileen_supervisor::ChildSpec;
 
-use super::app::{App, until};
+use super::app::{App, ended, until};
 use super::{front, of};
 
 /// A test never runs on its process's first thread, which alone hears of the real screens.
@@ -235,6 +236,40 @@ async fn a_window_that_the_user_turns_to_meanwhile_stays_in_front() {
     app.quit().await;
 }
 
+#[tokio::test]
+async fn the_window_that_is_asked_for_comes_to_the_front_alone() {
+    let mut app =
+        App::open("Asked For", &["window:100,120,500,400", "window:160,180,500,400"]).await;
+    let [first, second] = [app.windows[0], app.windows[1]];
+    let other = App::open("Was There", &["window:200,220,400,300"]).await;
+    let between = other.windows[0];
+    let order = || {
+        let ours = |window: &WindowInfo| [app.pid, other.pid].contains(&window.pid);
+        let windows = super::SCREEN.windows(true).unwrap().into_iter().filter(ours);
+        windows.map(|window| window.hwnd).collect::<Vec<_>>()
+    };
+    let is = |wanted: [i64; 3]| move || (order() == wanted).then_some(());
+    assert_eq!(CONTROL.focus(second, HANG), Ok(true));
+    until(is([second, between, first])).await;
+    seen_in_front(&app, second).await;
+    CONTROL.minimize(first, HANG).unwrap();
+    assert_eq!(CONTROL.focus(between, HANG), Ok(true));
+    until(is([between, second, first])).await;
+    seen_in_front(&other, between).await;
+    assert_eq!(CONTROL.focus(first, HANG), Ok(true));
+    until(is([first, between, second])).await;
+    seen_in_front(&app, first).await;
+    assert_eq!(now(first).state, Normal);
+    app.have("hide 0").await;
+    // Which app comes in front then is up to macOS.
+    until(|| listed(&app, second).filter(|listed| listed.is_cloaked)).await;
+    assert_eq!(CONTROL.focus(second, HANG), Ok(true));
+    let listed = until(|| listed(&app, second).filter(|listed| !listed.is_cloaked)).await;
+    assert!(listed.is_foreground, "{listed:?}");
+    other.quit().await;
+    app.quit().await;
+}
+
 /// Such a window has a desktop of its own, and its app names it as another one while it leaves.
 #[tokio::test]
 async fn a_window_in_full_screen_mode_counts_as_maximized() {
@@ -270,6 +305,65 @@ async fn a_window_as_large_as_the_screen_leaves_full_screen_mode_too() {
     app.quit().await;
 }
 
+#[tokio::test]
+async fn a_window_closes_unless_its_app_asks_first() {
+    let windows = [
+        "window:100,120,300,200",
+        "window:420,120,300,200",
+        "sheet:100,340,300,200",
+        "question:420,340,300,200",
+        "bare:740,120,250,200",
+        "grey:740,340,250,200",
+        "last:100,560,300,150",
+        "hides:420,560,300,150",
+    ];
+    let app = App::open("Asks First", &windows).await;
+    let [plain, minimized, sheet, question] =
+        [app.windows[0], app.windows[1], app.windows[2], app.windows[3]];
+    CONTROL.minimize(minimized, HANG).unwrap();
+    for window in [plain, minimized, app.windows[7]] {
+        assert_eq!(CONTROL.close(window, HANG), Ok(true));
+        assert_eq!(listed(&app, window), None);
+        let gone = PlatformError::NotFound { what: "the window" };
+        assert_eq!(CONTROL.placement(window, HANG), Err(gone.clone()));
+        assert_eq!(CONTROL.close(window, HANG), Err(gone));
+    }
+    for asks in [sheet, question] {
+        assert_eq!(CONTROL.close(asks, Deadline::after(Duration::from_secs(2))), Ok(false));
+        assert!(listed(&app, asks).is_some());
+    }
+    // The first one has a question before it now.
+    for window in [app.windows[4], app.windows[5], sheet] {
+        let refused = CONTROL.close(window, HANG).unwrap_err();
+        assert!(matches!(refused, PlatformError::Refused { .. }), "{refused:?}");
+    }
+    // Its app does not answer what had it close, but there is time left to look.
+    let last = Deadline::after(Duration::from_secs(2));
+    assert_eq!(CONTROL.close(app.windows[6], last), Ok(true));
+    app.quit().await;
+}
+
+/// The user can turn to another desktop while the app asks. Whether its app still names the window then
+/// is up to the app.
+#[tokio::test]
+async fn a_window_that_asks_first_is_open_on_a_desktop_that_the_user_has_left_too() {
+    let mut app = App::open("Asks There", &["sheet:100,340,300,200"]).await;
+    let mut other = App::open("Goes Away", &["window:160,180,500,400"]).await;
+    let window = app.windows[0];
+    let close = spawn_named("close", move || CONTROL.close(window, HANG)).unwrap();
+    app.asks().await;
+    other.have("fill 0").await;
+    let has_left = || listed(&app, window).is_none_or(|listed| listed.is_cloaked);
+    until(|| has_left().then_some(())).await;
+    // Time enough for the change to look at the window a few times more.
+    ended(ChildSpec::new("sleep", "/bin/sleep").args(["0.2"])).await;
+    assert!(!close.is_finished(), "it is open on the other desktop");
+    app.have("answer 0").await;
+    assert_eq!(close.join().unwrap(), Ok(true));
+    other.quit().await;
+    app.quit().await;
+}
+
 /// The list knows such an app by its name alone.
 #[tokio::test]
 async fn a_window_in_which_macos_asks_for_the_user_is_left_alone() {
@@ -279,6 +373,8 @@ async fn a_window_in_which_macos_asks_for_the_user_is_left_alone() {
     assert!(is_refused(CONTROL.placement(window, HANG).err()));
     assert!(is_refused(CONTROL.place(window, FREE, HANG).err()));
     assert!(is_refused(CONTROL.minimize(window, HANG).err()));
+    assert!(is_refused(CONTROL.focus(window, HANG).err()));
+    assert!(is_refused(CONTROL.close(window, HANG).err()));
     shows(&app, window, Rect { x: 100, y: 120, w: 500, h: 400 });
     app.quit().await;
 }
@@ -294,6 +390,8 @@ async fn an_app_that_hangs_keeps_its_window_and_nobody_waiting() {
     let late = |call| Some(PlatformError::DeadlineExceeded { call });
     assert_eq!(CONTROL.place(window, there, soon).err(), late("place"));
     assert_eq!(CONTROL.minimize(window, soon).err(), late("minimize"));
+    assert_eq!(CONTROL.focus(window, soon).err(), late("focus"));
+    assert_eq!(CONTROL.close(window, soon).err(), late("close"));
     let took = Duration::from_nanos(system().mono().0 - from.0);
     assert!(took < Duration::from_secs(3), "{took:?}");
     until(|| CONTROL.placement(window, soon).ok()).await;

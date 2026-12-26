@@ -160,7 +160,7 @@ pub(super) fn answers<const N: usize>(answer: &Owned) -> [Option<Value<'_>>; N] 
     std::array::from_fn(|_| values.next())
 }
 
-fn is_element(value: Value<'_>) -> bool {
+pub(super) fn is_element(value: Value<'_>) -> bool {
     // SAFETY: it takes nothing.
     value.kind() == unsafe { AXUIElementGetTypeID() }
 }

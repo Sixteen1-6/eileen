@@ -110,6 +110,11 @@ impl App {
         until(|| self.folder.join("hangs").exists().then_some(())).await;
     }
 
+    /// Waits until it asks before it closes a window.
+    pub(super) async fn asks(&self) {
+        until(|| self.folder.join("asks").exists().then_some(())).await;
+    }
+
     fn state(&self) -> Option<State> {
         let says = std::fs::read_to_string(self.folder.join("state")).ok()?;
         let mut words = says.split(' ');
@@ -149,7 +154,7 @@ fn information(id: Option<&str>, more: &str) -> String {
 }
 
 /// Runs a program that ends by itself, and well.
-async fn ended(spec: ChildSpec) {
+pub(super) async fn ended(spec: ChildSpec) {
     let spec = ChildSpec { raw_stderr: true, ..spec.class(ChildClass::Tool) };
     let mut child = spawn(&spec).unwrap();
     let (mut said, mut stderr) = (String::new(), child.take_stderr().unwrap());

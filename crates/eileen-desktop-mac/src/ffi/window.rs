@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 
-use super::accessibility::{Numbered, Silence, answers, app, ask, put};
+use super::accessibility::{Numbered, Silence, answers, app, ask, is_element, put};
 use super::cf::{Owned, Ref, Value, flag, string};
 use super::window_server::Frame;
 use crate::patience::Patience;
@@ -71,6 +71,12 @@ impl Window {
         }))
     }
 
+    /// Whether it has closed. Its app then knows nothing of it any more, also when it keeps the window
+    /// for later, while one that is minimized or on another desktop still has its answers.
+    pub(crate) fn is_gone(&self, patience: &Patience<'_>) -> Result<bool, Silence> {
+        Ok(ask(self.0.value(), &["AXRole"], patience)?.is_none())
+    }
+
     /// Puts its upper left corner there.
     pub(crate) fn go_to(&self, x: f64, y: f64, patience: &Patience<'_>) -> Result<bool, Silence> {
         self.set_pair("AXPosition", POINT, [x, y], patience)
@@ -94,6 +100,20 @@ impl Window {
         perform(self.0.value(), "AXRaise", patience)
     }
 
+    /// The button that closes it, or nothing when it has none, or one that is greyed out: a press on
+    /// that does nothing, and says that it did.
+    pub(crate) fn close_button(&self, patience: &Patience<'_>) -> Result<Option<Button>, Silence> {
+        let Some(answer) = ask(self.0.value(), &["AXCloseButton"], patience)? else {
+            return Ok(None);
+        };
+        let [button] = answers(&answer);
+        let Some(button) = button.filter(|button| is_element(*button)) else { return Ok(None) };
+        let Some(says) = ask(button, &["AXEnabled"], patience)? else { return Ok(None) };
+        let [is_enabled] = answers(&says);
+        let is_greyed_out = is_enabled.and_then(Value::flag) == Some(false);
+        Ok(if is_greyed_out { None } else { button.keep().map(Button) })
+    }
+
     fn set_flag(&self, name: &str, is: bool, patience: &Patience<'_>) -> Result<bool, Silence> {
         self.set(name, flag(is), patience)
     }
@@ -115,6 +135,16 @@ impl Window {
             // SAFETY: an element, a text and an object, each of which lives until this is over.
             unsafe { AXUIElementSetAttributeValue(window, name.value().as_ptr(), value.as_ptr()) }
         })
+    }
+}
+
+/// A button of a window.
+pub(crate) struct Button(Owned);
+
+impl Button {
+    /// Does what a click on it does.
+    pub(crate) fn press(&self, patience: &Patience<'_>) -> Result<bool, Silence> {
+        perform(self.0.value(), "AXPress", patience)
     }
 }
 
