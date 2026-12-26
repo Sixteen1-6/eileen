@@ -1726,7 +1726,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "type": "null"
             }
           ],
-          "description": "Why what is said without the name is not judged now, so that the name is needed, while\n`conversation.unnamed` asks for the judge (section 2.8)."
+          "description": "Why the name is needed even in quiet; `None` while it is not (section 2.8). A call and other\naudio, beside which it always is, are no reason here."
         },
         "off_the_record": {
           "description": "Off the record.",
@@ -1787,6 +1787,16 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "Why the judge of unnamed speech is not asked.",
       "oneOf": [
         {
+          "const": "turned_off",
+          "description": "`conversation.unnamed` leaves it out, as the user set it.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "The speech process has not said whether it has one: it may still load.",
+          "type": "string"
+        },
+        {
           "const": "files_missing",
           "description": "Files of its model are missing.",
           "type": "string"
@@ -1804,6 +1814,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         {
           "const": "late",
           "description": "It answered too late too often, and gets a minute's rest.",
+          "type": "string"
+        },
+        {
+          "const": "credits",
+          "description": "The brain waits for the user's yes to paid credits, so nothing goes on without the name.",
           "type": "string"
         }
       ]
