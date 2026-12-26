@@ -20,8 +20,8 @@ testing = []
 
 # Apple silicon only, as the -win and -linux crates are Windows and Linux only: elsewhere the
 # crate is empty and has no dependencies (docs/MACOS.md section 2). The frameworks it links
-# (Core Foundation, Core Graphics, Core Text, AppKit and QuartzCore) are part of macOS, so no
-# crate brings them.
+# (Core Foundation, Core Graphics, Core Text, AppKit, QuartzCore and IOKit) are part of macOS, so
+# no crate brings them.
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 eileen-platform.workspace = true
 # The name of what goes in the log.
