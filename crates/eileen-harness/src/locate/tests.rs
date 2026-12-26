@@ -656,6 +656,73 @@ fn the_native_link_on_unix_resolves_to_its_release() {
     assert_eq!(install.version, Some(version("2.1.316")), "named by the release");
 }
 
+/// The release's path as Claude Code 2.1.358 lays it out on macOS, under `versions`.
+#[cfg(unix)]
+const MAC_BUNDLE: &str = "bundles/2.1.358@2e91923ba1d1.7b359c16/claude.app/Contents/MacOS/claude";
+
+#[cfg(unix)]
+#[test]
+fn a_native_release_in_a_macos_app_bundle_resolves_to_the_program_in_it() {
+    let scratch = Scratch::new();
+    let versions = scratch.path().join("home/.local/share/claude/versions");
+    let exe = scratch.file(&format!("home/.local/share/claude/versions/{MAC_BUNDLE}"), "MZ");
+    // `~/.local/bin/claude` leads to `versions/2.1.358`, itself a link into the bundle, beside
+    // the release before it, which is a file.
+    scratch.file("home/.local/share/claude/versions/2.1.351", "MZ");
+    std::os::unix::fs::symlink(MAC_BUNDLE, versions.join("2.1.358")).unwrap();
+    fs::create_dir_all(scratch.path().join("home/.local/bin")).unwrap();
+    let link = scratch.path().join("home/.local/bin/claude");
+    std::os::unix::fs::symlink(versions.join("2.1.358"), &link).unwrap();
+    let env =
+        LocateEnv { windows: false, ..windows_env(&[&scratch.path().join("home/.local/bin")]) };
+
+    let install = locate_claude(&env).unwrap();
+
+    assert_eq!(install.kind, InstallKind::Native, "the native installer's link");
+    assert_eq!(install.exe, exe, "the program inside the bundle is the binary");
+    assert_eq!(install.version, Some(version("2.1.358")), "named by the bundle's folder");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_app_bundle_that_is_not_a_native_release_is_passed_over() {
+    let inside = "claude.app/Contents/MacOS/claude";
+    for elsewhere in [
+        // Not under the installer's `versions/bundles`.
+        format!("home/Downloads/2.1.358@2e91923ba1d1.7b359c16/{inside}"),
+        format!("home/.local/share/claude/versions/2.1.358@2e91923ba1d1.7b359c16/{inside}"),
+        format!("home/.local/share/other/versions/bundles/2.1.358@2e91923ba1d1.7b359c16/{inside}"),
+        // A folder that names no version, or no build of one.
+        format!("home/.local/share/claude/versions/bundles/latest@2e91923ba1d1.7b359c16/{inside}"),
+        format!("home/.local/share/claude/versions/bundles/2.1.358/{inside}"),
+        // Another program, and another app.
+        "home/.local/share/claude/versions/bundles/2.1.358@2e91923ba1d1.7b359c16/claude.app/\
+         Contents/MacOS/helper"
+            .to_owned(),
+        "home/.local/share/claude/versions/bundles/2.1.358@2e91923ba1d1.7b359c16/other.app/\
+         Contents/MacOS/claude"
+            .to_owned(),
+    ] {
+        let scratch = Scratch::new();
+        let exe = scratch.file(&elsewhere, "MZ");
+        fs::create_dir_all(scratch.path().join("bin")).unwrap();
+        let link = scratch.path().join("bin/claude");
+        std::os::unix::fs::symlink(&exe, &link).unwrap();
+        let env = LocateEnv { windows: false, ..windows_env(&[&scratch.path().join("bin")]) };
+
+        let found = locate_claude(&env);
+
+        assert_eq!(
+            found,
+            Err(LocateError::NoUsableCli {
+                windows: false,
+                refused: vec![Refusal { path: link, reason: RefusalReason::UnknownInstall }],
+            }),
+            "{elsewhere}"
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_unix_claude_outside_both_layouts_is_passed_over() {
