@@ -1833,9 +1833,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `default`, `const`, `enum` or `examples` value keeps its keys, since it is a value and not a
     schema.
   - **Sizes**, in bytes with empty descriptions (the connectors that write them are crates
-    `eileen-mcp` cannot depend on), before and after: brain 20,163 to 17,347; act 18,383 to
-    16,457; worker 4,461 to 2,930; desktop 23,582 to 20,244; apps 19,657 to 17,502; learn 12,713
-    to 11,689; session 2,992 to 1,576; mesh 6,777 to 5,334; dev 3,878 to 2,580. Brain, act,
+    `eileen-mcp` cannot depend on), before and after: brain 25,127 to 17,347; act 24,523 to
+    19,969; worker 8,299 to 4,274; desktop 34,963 to 26,145; apps 26,128 to 21,053; learn 14,465
+    to 11,689; session 5,036 to 1,576; mesh 9,405 to 5,334; dev 6,506 to 2,580. Brain, act,
     desktop and apps stay over about 15 KB under `FIXME(#257)` until WP5's tool-specs work
     shortens the contract descriptions.
   - **Tests.** `bridge::tests::a_tool_is_served_without_what_only_eileen_reads` and

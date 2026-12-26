@@ -1,9 +1,8 @@
 //! Eileen's one doorway to MCP (BUILD.md sections 2.1 and 3.3.9): the sidecars' servers and the
 //! core's clients over supervised stdio, and the protocol `eileen-shim` speaks to the claude CLI.
 //! Built so far: the shim's side, which is the [`bridge`] between the claude CLI and the core's
-//! dispatcher with the [`handshake`] it answers on its own, the lines both ends of the
-//! dispatcher's pipe read and write ([`dispatch`]), and the [`catalogue`] every connector lists
-//! its tools with.
+//! dispatcher with the [`handshake`] it answers on its own, the lines both ends of the pipe read
+//! and write ([`dispatch`]), and the [`catalogue`] every connector lists its tools with.
 //!
 //! # Owns
 //!
@@ -40,13 +39,8 @@
 //!   until the caller is checked, and no error quotes a line
 //!   (`dispatch::tests::an_unchecked_caller_gets_a_small_bound_and_an_admitted_one_the_full`,
 //!   `dispatch::tests::no_error_quotes_the_line`).
-//! - A tool is served with its contract schema less `$schema`, `title`, the top level's
-//!   `description` and every `x-eileen-*` key, which only Eileen reads, and each toolset's
-//!   `tools/list` entries, measured with empty tool descriptions, stay under a ceiling in bytes
-//!   (section 2.6;
-//!   `bridge::tests::a_tool_is_served_without_what_only_eileen_reads`,
-//!   `bridge::tests::each_toolset_is_served_within_its_ceiling`). The contract schema and its
-//!   hash are not changed.
+//! - A tool is served without the schema keys only Eileen reads, and each toolset's list, with
+//!   empty descriptions, stays under a measured ceiling in bytes (section 2.6; `bridge::tests`).
 //! - [`catalogue::specs`] gives no spec of a tool that does not match its contract, and a result
 //!   over its budget becomes an error that names the tool (`catalogue::tests`).
 //!
@@ -63,11 +57,10 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-mcp`.
-//! - Layers: unit tests for the bridge, the handshake and every byte prefix of each
-//!   `mcp_handshake` seed.
-//!   `it::fuzz_corpus` replays the corpora and regressions of `mcp_handshake` and
-//!   `dispatch_line` through their fuzz entries on every OS. WP2 adds the client against
-//!   stand-in sidecars, the shuttle test of a dropped shim pipe and the other two fuzz targets.
+//! - Layers: unit tests for the bridge, the handshake and every byte prefix of each `mcp_handshake`
+//!   seed; `it::fuzz_corpus` replays the corpora and regressions of `mcp_handshake` and
+//!   `dispatch_line` through their fuzz entries on every OS. WP2 adds the client against stand-in
+//!   sidecars, the shuttle test of a dropped shim pipe and the other two fuzz targets.
 //! - A bug here starts as a session whose `system/init` lists no `eileen` server.
 //!
 //! # Traps

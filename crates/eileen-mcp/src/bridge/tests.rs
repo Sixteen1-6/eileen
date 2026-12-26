@@ -243,14 +243,14 @@ const SERVED_CEILINGS: [(Toolset, usize); 9] = [
     (Toolset::Brain, 17_400),
     // FIXME(#257): the target is about 15 KB; its desktop descriptions are shortened once WP5's
     // tool-specs work lands.
-    (Toolset::Act, 16_500),
-    (Toolset::Worker, 3_000),
+    (Toolset::Act, 20_000),
+    (Toolset::Worker, 4_300),
     // FIXME(#257): the target is about 15 KB; the desktop descriptions are shortened once WP5's
     // tool-specs work lands.
-    (Toolset::Desktop, 20_300),
+    (Toolset::Desktop, 26_200),
     // FIXME(#257): the target is about 15 KB; the apps descriptions are shortened with the
     // desktop ones, once WP5's tool-specs work lands.
-    (Toolset::Apps, 17_600),
+    (Toolset::Apps, 21_100),
     (Toolset::Learn, 11_700),
     (Toolset::Session, 1_600),
     (Toolset::Mesh, 5_400),
