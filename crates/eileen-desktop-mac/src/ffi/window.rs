@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 
-use super::accessibility::{Numbered, Silence, answers, app, ask, ended, is_element, is_window};
+use super::accessibility::{Numbered, Silence, answers, app, ask, ended, is_element};
 use super::cf::{Owned, Ref, Value, flag, string};
 use super::window_server::Frame;
 use crate::patience::Patience;
@@ -56,8 +56,7 @@ impl Window {
         let Some(answer) = ask(app.value(), &names, patience)? else { return Ok(None) };
         let [listed, focused, main] = answers(&answer);
         for window in listed.into_iter().flat_map(Value::items).chain(focused).chain(main) {
-            // A part of a window has the number of that window.
-            if numbered.of(window, patience)? == Some(number) && says_so(window, patience)? {
+            if numbered.of(window, patience)? == Some(number) {
                 return Ok(window.keep().map(Self));
             }
         }
@@ -153,15 +152,6 @@ pub(crate) fn is_full_screen(pid: u32, patience: &Patience<'_>) -> Result<bool, 
         }
     }
     Ok(false)
-}
-
-/// Whether an element says of itself that it is a window.
-fn says_so(element: Value<'_>, patience: &Patience<'_>) -> Result<bool, Silence> {
-    let Some(answer) = ask(element, &["AXRole", "AXMinimized"], patience)? else {
-        return Ok(false);
-    };
-    let [role, minimized] = answers(&answer);
-    Ok(is_window(role, minimized))
 }
 
 /// A button of a window.

@@ -1,6 +1,7 @@
 //! Which apps are on this Mac, opening one for the user and its main window, for `eileen-platform`'s
 //! `Apps`.
 
+use std::collections::BTreeSet;
 use std::env;
 use std::path::Path;
 use std::time::Duration;
@@ -22,14 +23,21 @@ use crate::{bundles, ffi, listing};
 const OPENS: Duration = Duration::from_secs(4);
 
 /// How long an app may take to run once the system has opened it.
-const RUNS: Duration = Duration::from_secs(1);
+const RUNS: Duration = Duration::from_secs(2);
+
+/// Nothing opens now: what comes to the front could get what the user types there.
+const ASKED: PlatformError = PlatformError::Refused {
+    what: "opening an app",
+    reason: "macOS asks the user for their finger or password now",
+};
 
 /// The apps of this Mac.
 ///
 /// They are looked for anew for each list, in the folders in which macOS and the user keep them, and
 /// none of them is started or asked for that. The system opens an app, as it does for a click in the
 /// Dock: one that runs already comes to the front as it is. Its window takes the permission for
-/// Accessibility, and opening it does not.
+/// Accessibility, and opening it does not. Nothing opens while macOS asks for the user's finger or
+/// password.
 #[derive(Debug, Default)]
 pub struct MacApps(());
 
@@ -57,17 +65,24 @@ impl Apps for MacApps {
     fn launch(&self, app: &AppEntry) -> Result<u32, PlatformError> {
         let folder = app.path.as_ref().map(Personal::get);
         let folder = folder.ok_or(PlatformError::NotFound { what: "the app" })?;
-        open_app(Path::new(folder), OPENS).map_err(|error| why(error, &app.name, folder))?;
+        if listing::asks_for_the_person(&ffi::on_screen()?, ffi::program) {
+            return Err(ASKED);
+        }
         let place = bundles::real(folder);
+        open_app(Path::new(folder), OPENS).map_err(|error| match error {
+            UserLaunchError::NotAsked(_) => PlatformError::Unavailable { what: "/usr/bin/open" },
+            UserLaunchError::NotOpened { said } => {
+                let detail = bundles::why(&said, &[folder, &place], &app.name);
+                PlatformError::Invalid { what: "app", detail }
+            }
+            UserLaunchError::NoAnswer => PlatformError::DeadlineExceeded { call: "open" },
+        })?;
+        // One that does not say which app it is runs under no identifier.
+        let id = Some(app.id.as_str()).filter(|id| id != folder);
         let patience = Patience::until(system(), RUNS);
         loop {
             let front = ffi::front_process().ok().flatten();
-            // One that does not say which app it is runs under no identifier.
-            let mut running: Vec<_> = if app.id == *folder {
-                front.and_then(|pid| Some((pid, ffi::folder(pid)?))).into_iter().collect()
-            } else {
-                ffi::running(&app.id)
-            };
+            let mut running = id.map_or_else(|| with_a_window(front), ffi::running);
             for (_, folder) in &mut running {
                 *folder = bundles::real(folder);
             }
@@ -76,7 +91,7 @@ impl Apps for MacApps {
             }
             if !patience.rest() {
                 // It has handed over to another copy of it that runs, or to another app and has ended.
-                let other = running.first().filter(|_| app.id != *folder);
+                let other = running.first().filter(|_| id.is_some());
                 return Ok(other.map_or(0, |(pid, _)| *pid));
             }
         }
@@ -128,14 +143,9 @@ impl Apps for MacApps {
     }
 }
 
-/// Why an app was not opened, in the system's words but without the place that it has on the user's
-/// disk.
-fn why(error: UserLaunchError, name: &str, folder: &str) -> PlatformError {
-    match error {
-        UserLaunchError::NotAsked(_) => PlatformError::Unavailable { what: "/usr/bin/open" },
-        UserLaunchError::NotOpened { said } => {
-            PlatformError::Invalid { what: "app", detail: said.replace(folder, name) }
-        }
-        UserLaunchError::NoAnswer => PlatformError::DeadlineExceeded { call: "open" },
-    }
+/// The apps that have a window, and the one in front, each with its folder.
+fn with_a_window(front: Option<u32>) -> Vec<(u32, String)> {
+    let windows = ffi::everywhere().unwrap_or_default();
+    let apps: BTreeSet<u32> = windows.iter().map(|window| window.pid).chain(front).collect();
+    apps.into_iter().filter_map(|pid| Some((pid, ffi::folder(pid)?))).collect()
 }

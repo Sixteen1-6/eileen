@@ -69,9 +69,12 @@ pub trait Apps: Send + Sync {
     fn index(&self) -> Result<Vec<AppEntry>, PlatformError>;
     /// Opens `app` through the shell, as a click on it there does: one that runs already can come
     /// to the front instead of starting again. Returns its process id once the system has taken
-    /// the request, or 0 when that process has ended by then.
+    /// the request, or 0 when no process of it is found by then.
     ///
-    /// After `DeadlineExceeded` it can open all the same: the system may be asking the user first.
+    /// `Refused`, and nothing opens, while the system asks the user for their finger or password:
+    /// what comes to the front then could get what they type. Whoever calls may not be allowed to
+    /// see that. After `DeadlineExceeded` it can open all the same: the system may be asking the
+    /// user first.
     fn launch(&self, app: &AppEntry) -> Result<u32, PlatformError>;
     /// The main window of `pid`, waiting up to `deadline` for it to appear, and never the picture
     /// that an app shows while it starts. `NotFound` when the process has ended, and `Refused` when

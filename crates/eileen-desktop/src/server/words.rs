@@ -298,7 +298,9 @@ pub(super) fn started(
     (reason, failed): (WindowUnknown, Option<&Failure>),
     waited_ms: u32,
 ) -> String {
-    let failed = failed.filter(|why| !matches!(why, Failure::Slow)).map(Failure::told);
+    // Those two ask for another try, which is what must not come of this.
+    let failed = failed.filter(|why| !matches!(why, Failure::Slow | Failure::NoAnswer));
+    let failed = failed.map(Failure::told);
     let app = app(one);
     match reason {
         WindowUnknown::NotInTime => {
@@ -317,8 +319,8 @@ pub(super) fn started(
             )
         }
         WindowUnknown::Ended => format!(
-            "{app} was started and has ended since. It may have handed over to another app, so \
-             look at the windows.\n"
+            "{app} was started, and no process of it was found after that. It may have handed over \
+             to another app, so look at the windows, and do not start it again.\n"
         ),
     }
 }

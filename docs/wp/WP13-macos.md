@@ -928,9 +928,7 @@ behind the rules of `eileen-desktop` ([WP5](WP5-desktop.md)). It comes in steps.
   bars, menus and helpers. A window to the user is an ordinary one, a dialog that its app waits for
   or one that floats above the others (levels 0, 8 and 3), which shows and is at least 40 points
   wide and high. Where macOS asks for the user's finger or password the window counts on any level,
-  also while another app is in front, because nothing may come in front of that question. Stage Manager
-  puts windows aside in a strip, with a picture of each and the icon of its app. Those are ordinary
-  windows of a program of macOS' own, and none to the user: the windows themselves are listed.
+  also while another app is in front, because nothing may come in front of that question.
 - **The one in front** is the first window of the process in front that is no palette, and with
   Accessibility the one that has the keys. `NSWorkspace` knows the app in front only as of the last
   time that the process ran its main loop. So this asks `GetFrontProcess`, which Apple has had
@@ -949,7 +947,6 @@ behind the rules of `eileen-desktop` ([WP5](WP5-desktop.md)). It comes in steps.
   ([which windows it lists](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Utilities/WindowFiltering.swift),
   MIT) and Rectangle
   ([its list](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/Utilities/WindowUtil.swift),
-  [the programs whose windows are none](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L600-L609),
   MIT).
 - **Taken.** cua's levels 0 and 8 with a least size, and its question to the window server for the
   process in front, here through a public function in place of a private one.
@@ -967,14 +964,6 @@ has to allow Accessibility.
   is only a part of another one, such as the list under a browser's address bar. The two are joined
   by the window's number, through a function that Apple's headers do not have. It is looked up at run
   time, and a macOS without it gives an error and no guess.
-- **A window, or only a part of one.** While the user is in Safari's address field, on macOS 15, 26
-  and 27, the first six that Safari names as its windows are pictures below that field, and each has
-  the number of the window that it is in. So one counts only when it says that it is a window, or when
-  it can be minimized, because Emacs 28 calls its windows text fields. Hammerspoon goes by
-  [the same two signs](https://github.com/Hammerspoon/hammerspoon/blob/f3928953b584a91ed74d0402ddd6dfb2f9b97629/Hammerspoon/HSuicore.m#L390-L393),
-  and Rectangle by
-  [the kind of window](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L323-L330)
-  in place of the second one.
 - **Minimized and hidden.** A window that its app names and that is not on the screen is one or the
   other. The window server is asked what exists before the apps are, and what shows after them,
   because an app does not answer while it puts a window away. One that closed in between counts as
@@ -994,6 +983,11 @@ has to allow Accessibility.
   millisecond. Such a window is listed as hidden and without a title. Which desktops a window is on does
   not tell enough: a minute after an app has put one away, the window server still names its desktop, and
   it would count as open. A palette that was never in sight is not listed, as it is neither kind.
+- **Put away by the user, by an app that says nothing.** One that is busy at the first look names
+  neither its windows in the Dock nor the hidden ones, and a window that an "open" then brought back
+  would count as new. The window server has a mark for each of the two, alike on macOS 15, 26 and 27,
+  and what an app has put away itself has neither. They count only while its app says nothing, since one
+  that answers names both.
 - **An app that hangs** answers nothing, since the answer comes from its main thread. All questions
   together have 1.5 s, for the app in front first, and each has 700 ms: an app also says nothing for
   about half a second while one of its windows minimizes or comes back, on macOS 15, 26 and 27 alike,
@@ -1474,11 +1468,12 @@ Nobody's keyboard is taken for it, and their own cursor is where it was.
 **Which apps there are, and opening one** are for `desktop_launch_app`. `eileen-desktop` decides which
 app a said name means. Here is what it chooses from, and what macOS does then.
 
-- **Where they are.** In the folders in which macOS and the user keep apps, and up to two folders down,
-  where Adobe and Native Instruments have theirs. Nobody looks into a place that macOS asks the user
-  about: an app to which only a link leads there goes by the link's name. Safari is reached by three
-  paths, and is there once. The list is made anew each time, in TIMES for about 100 apps on GitHub's
-  Macs, and in FIRST the first time.
+- **Where they are.** In the folders in which macOS and the user keep apps, and up to two folders
+  down, where Adobe and Native Instruments have theirs. Nobody looks into a place that macOS asks
+  the user about, such as another disk: an app to which only a link leads there goes by the link's
+  name, and the user's own folder for apps is left out when it is such a link itself. Safari is
+  reached by three paths, and is there once. The list is made anew each time, in 28 to 63 ms for
+  about 100 apps on GitHub's Macs, and in 101 to 221 ms the first time.
 - **What people call them.** Each app is in the list once for every name that somebody may say: the one
   that the system shows, those that it has in the user's language, its English ones, those that Apple
   still lists for it, such as System Preferences for System Settings, that of its file, and `Apple
@@ -1487,13 +1482,19 @@ app a said name means. Here is what it chooses from, and what macOS does then.
   it shows, on a German Mac too, so the user's language is asked for by itself.
 - **Copies** of one app have the same identifier. The one with the plainest name comes first, and of
   equal ones the newest, so `Xcode` is before `Xcode_16` and `Xcode-beta`.
-- **Opened as from the Dock,** by `user_launch`: an app that runs comes to the front as it is, out of
-  the Dock and out of being hidden too. One that was downloaded and never opened has macOS ask the user
-  first, and there is no answer before they have. After four seconds the answer is that nobody knows
-  whether it was opened.
-- **Its process** is the one that runs from that folder, because `open` names none. It was known 40 to
-  80 ms after Calculator or TextEdit was asked for, and 0.5 to 1.3 s after Notes was. One that hands
-  over to another app and ends, as Mission Control does, has none.
+- **Opened as from the Dock,** by `user_launch`: an app that runs comes to the front as it is, out
+  of the Dock and out of being hidden too. One that was downloaded and never opened has macOS ask
+  the user first, and there is no answer before they have. After four seconds the answer is that
+  nobody knows whether it was opened. Why macOS did not open one is passed on in quotation marks,
+  because the sentence has the app's own name in it, and without the app's place on the disk.
+- **Nothing opens while macOS asks for the user's finger or password,** since the app would come to
+  the front and get what they type. The window server shows that question also to a program without
+  the permission for Accessibility.
+- **Its process** is the one that runs from that folder, because `open` names none. It was known 40
+  to 80 ms after Calculator or TextEdit was asked for, and 0.5 to 1.3 s after Notes was. An app that
+  is reached by a link runs from where the link leads, so it is looked for there, also where nobody
+  may look into the folder itself. One without an identifier is looked for among the apps that have
+  a window. One that hands over to another app and ends, as Mission Control does, has none.
 - **Its main window** is the one that the app names as such, or else the one with the typing or the
   first. A picture that an app shows while it starts has no kind and no button to close it, so it is
   none. The same goes for a game whose window has no frame.
@@ -1515,4 +1516,5 @@ app a said name means. Here is what it chooses from, and what macOS does then.
   and refuses two equally good copies. An app that Peekaboo opens gets Peekaboo's own variables. cua
   starts a helper with variables that it puts together, and `open` with none at all does the same.
 - **Tests** open an app of their own that shows a picture before its window, minimize it, ask for it
-  again and end it, and have one that ends at once and one that cannot open.
+  again and end it, and have one that ends at once, one that cannot open and one that has to wait
+  for a question for the person.

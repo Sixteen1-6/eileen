@@ -8,14 +8,15 @@
 //! - **Nobody says the maker or the year.** An app is called by the last words of its name, and the
 //!   first ones say whose it is. So `chrome` is `Google Chrome` and not `Chrome Remote Desktop`, and
 //!   `photoshop` is `Adobe Photoshop 2026`.
-//! - **Only what was said opens an app.** One whose name merely resembles it is a suggestion, and so
-//!   is each of several that it can mean equally well.
+//! - **Only what was said opens an app.** That is its name, words of it, or how one of them begins, from
+//!   three letters on. So `word` opens `WordPress` where nothing is called Word. One whose name merely
+//!   resembles it is a suggestion, and so is each of several that it can mean equally well.
 //! - **Nobody who opens an app wants to be rid of it.** One that takes another away stands beside it
 //!   with its name, and is meant only when somebody says what it does.
 //!
 //! An app has as many entries as it has names, all with the same identifier and path, and is shown
 //! under the first. Copies of one app in two places share their identifier. The first of those counts,
-//! unless a name tells them apart, as it does for two versions.
+//! unless a name tells them apart, as it does for two versions, or the path of one was said.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,14 +38,28 @@ const LONGEST: usize = 64;
 /// The fewest letters in which one that is wrong still leaves a name to be known.
 const ENOUGH: usize = 5;
 
+/// The fewest letters that open an app by a part of its name. At the end of a name one less does, as for
+/// `Adobe XD`.
+const PART: usize = 3;
+
 /// What is said around a name: `the calculator app`.
 const BEFORE: [&str; 2] = ["the", "my"];
 const AFTER: [&str; 3] = ["app", "application", "program"];
 
-/// How the word begins that says of an app that it takes another one away, in the languages that make it
-/// as English does. Accents count for nothing.
-const REMOVES: [&str; 7] =
-    ["uninstall", "deinstall", "desinstal", "disinstall", "avinstall", "afinstall", "odinstal"];
+/// How the word begins that says of an app that it takes another one away: in English, and in the
+/// languages that make it as English does. Accents count for nothing.
+const REMOVES: [&str; 10] = [
+    "uninstall",
+    "remove",
+    "removal",
+    "removing",
+    "deinstall",
+    "desinstal",
+    "disinstall",
+    "avinstall",
+    "afinstall",
+    "odinstal",
+];
 
 /// The numbers that a name can have as a digit and as a word.
 const NUMBERS: [&str; 10] =
@@ -73,16 +88,17 @@ impl<'a> Found<'a> {
     }
 }
 
-/// Finds the apps that `said` can mean. An identifier means its app and no other: whoever was told of
-/// two with one name has it from there.
+/// Finds the apps that `said` can mean. An identifier means its app and no other, and so does the path of
+/// one of several copies: whoever was told of two with one name has it from there.
 #[must_use]
 pub fn find<'a>(apps: &'a [AppEntry], said: &str) -> Found<'a> {
-    if let Some(app) = apps.iter().find(|app| app.id == said) {
+    let is_there = |app: &&AppEntry| app.path.as_ref().is_some_and(|path| path.get() == said);
+    let exact = apps.iter().find(|app| app.id == said).or_else(|| apps.iter().find(is_there));
+    if let Some(app) = exact {
         return Found { likely: vec![(app, 1000)] };
     }
-    let said = words(said);
-    let is_removal = said.iter().any(Word::removes);
-    let said = said_names(&said);
+    let said = said_names(&words(said));
+    let is_removal = said.iter().any(Name::removes);
     let mut fits: BTreeMap<_, (usize, u16, bool)> = BTreeMap::new();
     for (at, app) in apps.iter().enumerate() {
         let written = words(&app.name);
@@ -91,7 +107,7 @@ pub fn find<'a>(apps: &'a [AppEntry], said: &str) -> Found<'a> {
         let place = app.path.as_ref().map(|path| path.get().as_str());
         let (_, best, removes) = fits.entry((app.id.as_str(), place)).or_insert((at, 0, false));
         *best = scores.fold(*best, u16::max);
-        *removes |= written.iter().any(Word::removes);
+        *removes |= names.iter().any(Name::removes);
     }
     let fits = fits.into_values().map(|(at, score, removes)| {
         // So it neither opens nor leaves open whether the app beside it is meant.
@@ -143,12 +159,6 @@ struct Word {
 impl Word {
     fn is(&self, word: &str) -> bool {
         self.letters.iter().copied().eq(word.chars())
-    }
-
-    /// Whether it says that something is taken away.
-    fn removes(&self) -> bool {
-        let begins = |with: &str| with.chars().eq(self.letters.iter().copied().take(with.len()));
-        REMOVES.into_iter().any(begins)
     }
 }
 
@@ -253,6 +263,15 @@ impl Name {
         self.letters.get(..self.own).unwrap_or(&self.letters)
     }
 
+    /// Whether it says that something is taken away. A capital can stand within that word too, as in
+    /// `UnInstall`.
+    fn removes(&self) -> bool {
+        self.starts.iter().any(|&(start, _)| {
+            let letters = self.letters.iter().skip(start).copied();
+            REMOVES.iter().any(|word| word.chars().eq(letters.clone().take(word.len())))
+        })
+    }
+
     /// Whether one of its words begins or ends there.
     fn has_edge(&self, at: usize) -> bool {
         at == self.letters.len() || self.starts.iter().any(|&(start, _)| start == at)
@@ -277,6 +296,7 @@ impl Name {
     /// | 700 to 900 | The words at its end: `chrome` |
     /// | 400 to 600 | Other words of it: `premiere` for `Adobe Premiere Pro` |
     /// | 200 to 350 | The beginning of a word: `calc` |
+    /// | 100 to 150 | Too few letters of it: `ca` |
     /// | 100 to 150 | Its words with one wrong letter, or more than its name: `disc utility` |
     /// | 1 to 50 | Its letters, with others left out: `phtshp` |
     fn fits(&self, name: &Self) -> u16 {
@@ -326,7 +346,10 @@ impl Name {
         });
         let scores = begun.map(|&(start, stands_apart)| {
             let end = start + said.len();
-            if stands_apart && (end == name.own || end == name.letters.len()) {
+            let is_last = stands_apart && (end == name.own || end == name.letters.len());
+            if said.len() + usize::from(is_last) < PART {
+                100 + share / 4
+            } else if is_last {
                 700 + share
             } else if name.has_edge(end) {
                 400 + share

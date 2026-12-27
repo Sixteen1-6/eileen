@@ -1,5 +1,6 @@
 //! Which app opens, for whom, and what is said of its window.
 
+use eileen_contracts::ids::Personal;
 use eileen_contracts::tools::desktop::{LaunchAppOutput, UnverifiedLaunch, WindowUnknown};
 
 use super::leave::{callers, company};
@@ -207,11 +208,7 @@ async fn an_app_whose_window_is_not_known_was_started_all_the_same() {
             "it answers nothing",
             Some(1_000),
             Some(late),
-            format!(
-                "{} The last look for it failed: the app did not answer in time: try again, or ask \
-                 the user to look at it. {again}",
-                none(1_000)
-            ),
+            format!("{} {again}", none(1_000)),
             "not_in_time",
             1_000,
         ),
@@ -229,9 +226,21 @@ async fn an_app_whose_window_is_not_known_was_started_all_the_same() {
             "it has ended",
             None,
             Some(PlatformError::NotFound { what: "the app" }),
-            "has ended since. It may have handed over to another app, so look at the windows."
+            "no process of it was found after that. It may have handed over to another app, so look \
+             at the windows, and do not start it again."
                 .to_owned(),
             "ended",
+            0,
+        ),
+        (
+            "nobody knows why",
+            Some(0),
+            Some(PlatformError::Os { call: "the app", code: 5 }),
+            format!(
+                "{} The last look for it failed: the app failed with OS error 5. {again}",
+                none(0)
+            ),
+            "not_in_time",
             0,
         ),
     ] {
@@ -242,8 +251,13 @@ async fn an_app_whose_window_is_not_known_was_started_all_the_same() {
         let began = desktop.server.0.now();
         let args = json!({ "name": "resolve", "wait_main_window_ms": wait_ms });
         let answer = desktop.launch(args).await;
-        let joined = if reason == "not_readable" { ". " } else { " and " };
-        let told = format!("\"DaVinci Resolve\" was started{joined}{told}\n");
+        let joined = match reason {
+            "not_readable" => ".",
+            "ended" => ",",
+            _ => "",
+        };
+        let and = if joined == "." { "" } else { "and " };
+        let told = format!("\"DaVinci Resolve\" was started{joined} {and}{told}\n");
         assert_eq!((text(&answer), checked(&answer)), (told, None), "{case}");
         assert_eq!(desktop.since(began), took_ms, "{case}");
         assert_eq!(answer.observed, Some(ObservedSource::Tree), "{case}");
@@ -365,14 +379,90 @@ async fn nobody_but_the_user_opens_an_app_while_they_are_at_something() {
 #[tokio::test(start_paused = true)]
 async fn no_app_opens_over_a_question_for_the_users_password() {
     let asks = window(3, "CredentialUIBroker.exe", "Your password");
+    let notes = window(1, "notepad.exe", "Notes");
     for (caller, _) in callers() {
+        // The user can turn to something else while it asks.
+        for windows in [[asks.clone(), notes.clone()], [notes.clone(), asks.clone()]] {
+            let desktop = with_apps();
+            desktop.screen.show(&windows);
+            let launch = json!({ "name": "resolve" });
+            let answer = desktop.call_as(caller.clone(), "desktop_launch_app", launch).await;
+            let told = text(&answer);
+            assert!(told.starts_with("the system is asking the user for their finger"), "{told}");
+            assert_eq!(desktop.screen.apps.launched(), [""; 0]);
+        }
+    }
+}
+
+/// So it is on a Mac whose user has not given the permission for that. Nobody else opens anything
+/// then, because what the user is at cannot be seen.
+#[tokio::test(start_paused = true)]
+async fn what_the_user_asks_for_opens_also_where_nobody_may_look_at_windows() {
+    let refused = |desktop: &Desktop, question| {
+        let error = PlatformError::Refused { what: "reading windows", reason: "a setting is off" };
+        desktop.screen.fail(question, error);
+    };
+    let launch = json!({ "name": "resolve" });
+    let why = "reading windows was refused: a setting is off";
+    for (caller, is_the_user) in callers() {
         let desktop = with_apps();
-        desktop.screen.show(&[asks.clone(), window(1, "notepad.exe", "Notes")]);
-        let launch = json!({ "name": "resolve" });
-        let answer = desktop.call_as(caller, "desktop_launch_app", launch).await;
-        let told = text(&answer);
-        assert!(told.starts_with("the system is asking the user for their finger"), "{told}");
-        assert_eq!(desktop.screen.apps.launched(), [""; 0]);
+        refused(&desktop, "windows");
+        refused(&desktop, "main window");
+        let answer = desktop.call_as(caller, "desktop_launch_app", launch.clone()).await;
+        let opened = desktop.screen.apps.launched().len();
+        assert_eq!((opened, answer.result.is_error), (is_the_user.into(), !is_the_user));
+        // They need not wait until the system has said whether they are in a call.
+        assert_eq!(desktop.screen.asked().contains(&"microphone"), !is_the_user);
+        if is_the_user {
+            let told = format!(
+                "\"DaVinci Resolve\" was started. Which window is its own is not known: {why}. Do \
+                 not start the app again.\n"
+            );
+            assert_eq!(text(&answer), told);
+        } else {
+            assert_eq!(text(&answer), why);
+        }
+    }
+    // They allow it while the app opens. Nobody closes a window that may have been there before.
+    let desktop = with_apps();
+    refused(&desktop, "windows");
+    desktop.screen.upon("launch", |screen, _| {
+        lock(&screen.fails).clear();
+        screen.opens_over_the_others();
+    });
+    let answer = desktop.call_as(CallOrigin::Core, "desktop_launch_app", launch.clone()).await;
+    let output = output::<LaunchAppOutput>(answer);
+    assert_eq!(output.window, Some(reference_to(&cut())));
+    assert_eq!((output.newly_opened, output.previous_foreground), (false, None));
+    // Whatever else is wrong can hide a question for their password.
+    let desktop = with_apps();
+    desktop.screen.fail("windows", PlatformError::Unavailable { what: "the list" });
+    let answer = desktop.call_as(CallOrigin::Core, "desktop_launch_app", launch).await;
+    assert_eq!(text(&answer), "the list is not available here");
+    assert_eq!(desktop.screen.apps.launched(), [""; 0]);
+}
+
+/// Two versions of an app share its identifier, which means the first of them.
+#[tokio::test(start_paused = true)]
+async fn a_candidate_that_is_asked_for_opens_and_no_other_version_of_it() {
+    let desktop = with_apps();
+    let version = |year: &str| AppEntry {
+        path: Some(Personal::new(format!("/Applications/Photo {year}.app"))),
+        ..app("com.example.photo", &format!("Photo Maker {year}"))
+    };
+    let other = AppEntry { path: None, ..app("viewer", "Photo Maker 2025 Viewer") };
+    desktop.screen.apps.set_index(vec![version("2026"), version("2025"), other]);
+    let ids = ["com.example.photo", "/Applications/Photo 2025.app", "viewer"];
+    for (said, first) in [("photo maker", ids[0]), ("maker 2025", ids[1])] {
+        let find = json!({ "name": said, "dry_run": true });
+        let found = output::<LaunchAppOutput>(desktop.launch(find).await);
+        let found: Vec<_> = found.candidates.into_iter().map(|one| one.id.into_inner()).collect();
+        assert_eq!(found, [first, ids[2]], "{said}");
+    }
+    let names = ["Photo Maker 2026", "Photo Maker 2025", "Photo Maker 2025 Viewer"];
+    for (id, name) in ids.into_iter().zip(names) {
+        let told = text(&desktop.launch(json!({ "name": id, "dry_run": true })).await);
+        assert_eq!(told, format!("That would open \"{name}\". Nothing was opened yet.\n"));
     }
 }
 

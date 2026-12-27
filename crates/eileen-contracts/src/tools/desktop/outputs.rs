@@ -271,7 +271,7 @@ pub enum WindowUnknown {
     NotInTime,
     /// The system does not let Eileen look, as macOS does not without the user's permission.
     NotReadable,
-    /// The app has ended since. It may have handed over to another one.
+    /// Nobody found a process of it after that. It may have handed over to another app and ended.
     Ended,
 }
 
@@ -291,7 +291,8 @@ pub struct LaunchAppOutput {
     /// one, and then nothing was opened.
     #[serde(default)]
     pub app: Option<LaunchCandidate>,
-    /// The main window once ready, or `None` for a dry run or an ambiguous match.
+    /// The main window once ready, or `None` for a dry run, an ambiguous match or an app that was
+    /// started and is `unverified`.
     pub window: Option<WindowRef>,
     /// True only if this call opened the window. Undo must never close a reused window.
     pub newly_opened: bool,

@@ -124,7 +124,8 @@ there too. So Eileen keeps the elements of the windows that she has listed. Of t
 server itself tells, through undocumented calls that yabai uses (`SLSWindowQueryWindows` and those that
 read its answer): whether a window shows on its desktop, and whether it is an ordinary one and no part
 of another. Such a window is listed as hidden and without a title. On a macOS without those calls it is
-listed once the user has been on its desktop.
+listed once the user has been on its desktop. The same answer says which windows are in the Dock or
+hidden with their app, for an app that says nothing itself.
 
 **Closing.** No app says in a way that can be trusted that its work is saved. `AXEdited` on the
 close button stays false in one that saves by itself, [also after typing][cua-edit]. So every close
@@ -137,13 +138,15 @@ the app is known to hold no documents.
 the app has what it would have from the Dock. It names the app by its bundle's path, so that no
 other copy of it opens instead, and asks for nothing but a bundle, because `open -a` also runs a
 script. `open` names no process, so `Apps::launch` finds the running app whose bundle is at that
-path and returns its PID. For `desktop_launch_app`, `Apps::main_window` waits within the deadline
-for that process's main window, ignoring any splash. If Accessibility is withheld or revoked, only
-the window check returns `PlatformError::Refused`. Report "launched, main window unverified" with
-the PID and reason, without a window handle. Never retry the launch. Block window actions until the
-user restores access and requests a fresh check that verifies the same process's main window.
+path and returns its PID. It opens nothing while macOS asks for the user's finger or password, which
+it can see without Accessibility: the app would come to the front and get what they type. For
+`desktop_launch_app`, `Apps::main_window` waits within the deadline for that process's main window,
+ignoring any splash. If Accessibility is withheld or revoked, only the window check returns
+`PlatformError::Refused`. Report "launched, main window unverified" with the PID and reason, without
+a window handle. Never retry the launch. Block window actions until the user restores access and
+requests a fresh check that verifies the same process's main window.
 [Section 2.6](BUILD.md#26-computer-use-eileens-own-desktop-server) has this partial result, and the
-tool's contract gets a place for the reason with WP5's server.
+tool's answer names the reason (`LaunchAppOutput::unverified`).
 
 **Local time.** `CoreConfig.local_time` (BUILD.md section 3.3.3) is not a trait. At start
 `eileen-cli` reads the zone's offsets for this year and the next from

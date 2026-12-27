@@ -65,9 +65,11 @@ struct Likely {
 struct Opened {
     app: LaunchCandidate,
     pid: u32,
-    /// The windows that were there before.
-    before: Vec<WindowInfo>,
+    before: Before,
 }
+
+/// The windows that were there before, unless nobody may look at them.
+type Before = Option<Vec<WindowInfo>>;
 
 /// The app's main window, with what the look counts as having seen.
 type Shown = (WindowInfo, Option<ObservedSource>);
@@ -111,8 +113,15 @@ impl Shared {
     fn likely(&self, said: &str) -> Result<Likely, Failure> {
         let apps = self.apps.index()?;
         let found = app_name::find(&apps, said);
+        // Copies of an app share its identifier, which means the first of them. Any other goes by its
+        // place, so that whoever asks for it with that gets no other version.
+        let id = |app: &AppEntry| {
+            let first = apps.iter().find(|one| one.id == app.id);
+            let place = app.path.clone().filter(|_| first.is_some_and(|it| it.path != app.path));
+            place.unwrap_or_else(|| Personal::new(app.id.clone()))
+        };
         let candidate = |&(app, score): &(&AppEntry, u16)| LaunchCandidate {
-            id: Personal::new(app.id.clone()),
+            id: id(app),
             name: Untrusted::new(app.name.clone()),
             score,
         };
@@ -127,7 +136,7 @@ impl Shared {
         app: &AppEntry,
         by: &Asker,
         longest: Duration,
-    ) -> Result<(u32, Vec<WindowInfo>), Failure> {
+    ) -> Result<(u32, Before), Failure> {
         let before = self.may_come_forward(by)?;
         self.begin_for(by, longest)?;
         let pid = self.apps.launch(app).map_err(|error| {
@@ -204,11 +213,15 @@ impl Opened {
     /// The answer, once the window is known or nobody waits for it any more.
     fn told(self, shown: Result<Shown, Unknown>, wait_ms: u32) -> Result<Reply, Failure> {
         let Self { app, pid, before } = self;
+        // Of one that nobody could look for before, nobody knows whether it is new.
+        let is_new = |window: WindowRef| {
+            before.as_ref().is_some_and(|before| before.iter().all(|was| was.hwnd != window.hwnd))
+        };
         let output = |window: Option<WindowRef>, unverified| LaunchAppOutput {
             app: Some(app.clone()),
             window,
-            newly_opened: window.is_some_and(|it| before.iter().all(|was| was.hwnd != it.hwnd)),
-            previous_foreground: front(&before).map(reference_to),
+            newly_opened: window.is_some_and(is_new),
+            previous_foreground: before.as_deref().and_then(front).map(reference_to),
             candidates: Vec::new(),
             unverified,
         };

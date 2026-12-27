@@ -15,7 +15,7 @@
 //! - **Nothing comes in front of a question for the user's password that they have before them,**
 //!   whoever asks, because they would type it into something else. Nobody but the user changes any
 //!   window while they type it: the question goes away with the app that it is about. And nothing at
-//!   all is pressed while one is open.
+//!   all is pressed and no app is opened while one shows, also behind something else.
 //! - **The last look is as late as it can be.** A handle can go to another window, a question can
 //!   come up and the user can minimize the window or turn to it, all while a call is under way.
 //! - **No change begins once nobody waits for the call.** The platform may have kept it for so long
@@ -31,6 +31,7 @@ use eileen_contracts::desktop::{PresentationState, WindowInfo, WindowRef};
 use eileen_contracts::ids::{MonoTime, Untrusted};
 use eileen_contracts::jobs::{CallOrigin, Tier, TurnAuthority};
 use eileen_contracts::tools::desktop::ElementRef;
+use eileen_platform::PlatformError;
 
 use super::desk::front;
 use super::words::one_line;
@@ -407,17 +408,24 @@ impl Shared {
 
     /// The windows as they are now, when an app may come forward over all of them. It has no window
     /// yet by which that could be judged.
-    pub(super) fn may_come_forward(&self, by: &Asker) -> Result<Vec<WindowInfo>, Failure> {
+    ///
+    /// Nothing when nobody may look at them, as on a Mac without the user's permission. What the user
+    /// has just asked for opens then all the same. `Apps::launch` sees a question for their password
+    /// without that.
+    pub(super) fn may_come_forward(&self, by: &Asker) -> Result<Option<Vec<WindowInfo>>, Failure> {
         // The system can take a while to answer this, so it comes before the last look.
         let company = (!by.is_the_user()).then(|| self.company());
-        let windows = self.desk.windows()?;
-        if self.is_asked_for_the_person(&windows) {
+        let windows = match self.desk.windows() {
+            Err(PlatformError::Refused { .. }) if company.is_none() => return Ok(None),
+            windows => windows?,
+        };
+        if self.asks_for_the_person(&windows) {
             return Err(Failure::PersonCheck);
         }
         if let Some(company) = company {
             decide(&self.conditions_now(company, &windows))?;
         }
-        Ok(windows)
+        Ok(Some(windows))
     }
 
     /// Whether the volume may change now. In a call or a presentation the user, and others with

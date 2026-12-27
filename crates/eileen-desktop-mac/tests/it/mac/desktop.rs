@@ -232,6 +232,30 @@ async fn a_window_that_was_on_another_desktop_from_the_start_is_listed_too() {
     app.quit().await;
 }
 
+/// It is busy at the first look, and what it had put away itself is no window.
+#[tokio::test]
+async fn what_the_user_has_put_away_is_listed_while_its_app_hangs() {
+    let windows = ["window:100,120,500,400", "window:160,180,500,400", "window:220,240,500,400"];
+    let mut app = App::open("Put Away", &windows).await;
+    app.have("put 2").await;
+    app.have("minimize 0").await;
+    app.have("hide 0").await;
+    let in_order = |listed: &[WindowInfo]| {
+        let mut states = states(listed);
+        states.sort_unstable();
+        states
+    };
+    let mut put_away = [(app.windows[0], true, false), (app.windows[1], false, true)];
+    put_away.sort_unstable();
+    until(|| (in_order(&of(&app)) == put_away).then_some(())).await;
+    app.hang(4).await;
+    let mut listed = MacGrounding::system().windows(true).unwrap();
+    listed.retain(|window| window.pid == app.pid);
+    assert_eq!(titles(&listed), ["", ""], "its app has said nothing");
+    assert_eq!(in_order(&listed), put_away);
+    app.quit().await;
+}
+
 /// Nobody asks such an app about windows that do not show, but for those that did.
 #[tokio::test]
 async fn an_app_without_a_place_in_the_dock_keeps_a_minimized_window() {

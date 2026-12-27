@@ -17,7 +17,6 @@
 //   bare      one that has no buttons
 //   picture   one without a frame, as many an app shows while it starts
 //   grey      one whose button to close it is greyed out
-//   text      one that says it is a text field, as those of Emacs 28 do
 //   sheet     one that asks before it closes, in a sheet
 //   question  one that asks before it closes, and does nothing else until it has an answer
 //   last      one that closes, and whose app then does nothing until it has an answer
@@ -67,17 +66,6 @@ static void takeAnEvent(void) {
 }
 
 static NSWindow *opened(NSString *description);
-
-@interface Text : NSWindow
-@end
-
-@implementation Text
-
-- (NSAccessibilityRole)accessibilityRole {
-    return NSAccessibilityTextFieldRole;
-}
-
-@end
 
 // Goes where it is told to, over the menu bar too.
 @interface Whole : NSWindow
@@ -475,7 +463,6 @@ static NSWindow *opened(NSString *description) {
     if ([kind isEqualToString:@"picture"]) style = NSWindowStyleMaskBorderless;
     if ([kind isEqualToString:@"grey"]) style &= ~NSWindowStyleMaskClosable;
     Class class = isPalette ? NSPanel.class : isWhole ? Whole.class : NSWindow.class;
-    if ([kind isEqualToString:@"text"]) class = Text.class;
     NSWindow *window = [[class alloc] initWithContentRect:frame
                                                 styleMask:style
                                                   backing:NSBackingStoreBuffered
@@ -582,14 +569,6 @@ static void carryOut(NSString *order, NSMutableArray<NSWindow *> *windows) {
     } else if ([verb isEqualToString:@"write"]) {
         // The user writes on in "Note".
         [note insertText:@" and stamps" replacementRange:NSMakeRange(note.string.length, 0)];
-    } else if ([verb isEqualToString:@"picture"]) {
-        // The app names a picture in the window before its windows, as Safari does while the user is in
-        // its address field.
-        NSImage *image = [NSImage imageNamed:NSImageNameFolder];
-        NSImageView *picture = [NSImageView imageViewWithImage:image];
-        picture.frame = NSMakeRect(20, 20, 32, 32);
-        [window.contentView addSubview:picture];
-        NSApp.accessibilityWindows = [@[ picture ] arrayByAddingObjectsFromArray:windows];
     } else if ([verb isEqualToString:@"animate"]) {
         // What a screen reader or a tool like it turns on: a new size then shows by and by.
         [NSApp accessibilitySetValue:@YES forAttribute:@"AXEnhancedUserInterface"];

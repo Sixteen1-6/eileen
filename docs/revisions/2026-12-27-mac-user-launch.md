@@ -16,8 +16,11 @@ macOS ahead of WP0's phase B (section 6.7).
   [each app it opens](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/apps/launch_env.rs#L1-L30).
 - **Only a bundle is opened.** `open -a` with the path of a script runs it, seen on the same Macs.
   So `user_launch` refuses whatever is not the full path of a folder that is called an app.
-- **`Apps::launch` answers 0 for an app whose process has ended by then** (section 3.4), as one that
-  hands over to another app has. An app of several names is in `Apps::index` once for each, so that
-  the user can say any of them. The docs of the trait say so.
+- **`Apps::launch` answers 0 for an app of which no process is found by then** (section 3.4), as when
+  it has handed over to another app and ended. An app of several names is in `Apps::index` once for
+  each, so that the user can say any of them. The docs of the trait say so.
+- **Nothing opens over a question for the user's finger or password** (section 3.4). The server sees
+  such a question in the list of windows, which takes the permission for Accessibility on a Mac, and
+  an app opens without that permission too. So `Apps::launch` looks for one itself.
 
 Contract change: none. No decision changes.

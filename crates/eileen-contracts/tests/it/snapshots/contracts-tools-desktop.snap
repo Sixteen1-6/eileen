@@ -827,7 +827,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "type": "null"
             }
           ],
-          "description": "The main window once ready, or `None` for a dry run or an ambiguous match."
+          "description": "The main window once ready, or `None` for a dry run, an ambiguous match or an app that was\nstarted and is `unverified`."
         }
       },
       "required": [
@@ -1991,7 +1991,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "const": "ended",
-          "description": "The app has ended since. It may have handed over to another one.",
+          "description": "Nobody found a process of it after that. It may have handed over to another app and ended.",
           "type": "string"
         }
       ]
@@ -4112,7 +4112,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               },
               {
                 "const": "ended",
-                "description": "The app has ended since. It may have handed over to another one.",
+                "description": "Nobody found a process of it after that. It may have handed over to another app and ended.",
                 "type": "string"
               }
             ]
@@ -4176,7 +4176,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "null"
               }
             ],
-            "description": "The main window once ready, or `None` for a dry run or an ambiguous match."
+            "description": "The main window once ready, or `None` for a dry run, an ambiguous match or an app that was\nstarted and is `unverified`."
           }
         },
         "required": [

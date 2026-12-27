@@ -59,9 +59,10 @@ pub(crate) fn find(home: Option<&Path>) -> Vec<(String, bool)> {
     apps
 }
 
-/// Where apps are looked for.
+/// Where apps are looked for. The user can have made their own folder a link to another disk.
 fn places(home: Option<&Path>) -> impl Iterator<Item = PathBuf> {
-    let own = home.map(|home| home.join("Applications")).filter(|own| is_open(own));
+    let own = home.map(|home| home.join("Applications"));
+    let own = own.filter(|own| own.to_str().is_some_and(|own| is_open(Path::new(&real(own)))));
     FOLDERS.iter().map(PathBuf::from).chain(own)
 }
 
@@ -85,13 +86,14 @@ fn inside(places: impl Iterator<Item = PathBuf>) -> Vec<(String, bool)> {
     apps.into_values().collect()
 }
 
-/// Where a folder really is, if anybody can look there without a question to the user. macOS reaches
-/// Safari by three paths.
+/// Where a folder really is, as far as anybody can look without a question to the user. macOS reaches
+/// Safari by three paths. A link into a folder of which it would ask gives the name that it has there.
 pub(crate) fn real(folder: &str) -> String {
     let path = Path::new(folder);
-    let target = target(path).unwrap_or_else(|| path.to_owned());
-    let real = if is_open(&target) { fs::canonicalize(target).ok() } else { None };
-    real.as_deref().and_then(Path::to_str).unwrap_or(folder).to_owned()
+    let target = if is_open(path) { target(path) } else { None };
+    let at = target.as_deref().unwrap_or(path);
+    let real = if is_open(at) { fs::canonicalize(at).ok() } else { None };
+    real.as_deref().unwrap_or(at).to_str().unwrap_or(folder).to_owned()
 }
 
 /// Which folder an entry of one is, and whether anybody can read there. A file is none, and neither is
@@ -204,6 +206,15 @@ pub(crate) fn process(running: &[(u32, String)], folder: &str, front: Option<u32
     let is_moved = |at: &str| at.contains("/AppTranslocation/") && file(at) == file(folder);
     let there = running.iter().filter(|(_, at)| at == folder || is_moved(at)).map(|(pid, _)| *pid);
     there.clone().find(|pid| Some(*pid) == front).or_else(|| there.clone().next())
+}
+
+/// Why the system did not open an app, from what it `said`. That is a quotation, because it has the app's
+/// name in it, which whoever made the app has chosen. Where the app is on the user's disk stays out, and
+/// so do the details, which can have that place in a spelling of their own.
+pub(crate) fn why(said: &str, places: &[&str], name: &str) -> String {
+    let said = said.split(", error=").next().unwrap_or(said);
+    let said = places.iter().fold(said.to_owned(), |said, place| said.replace(place, name));
+    format!("macOS says {said:?}")
 }
 
 #[cfg(test)]

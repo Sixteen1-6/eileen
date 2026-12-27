@@ -4087,8 +4087,9 @@ pub trait Apps: Send + Sync {                    // index and launch: eileen-des
     /// Reads the Start menu's shortcuts, which Folder Redirection can move to a server; Linux: the desktop entries,
     /// some under the home folder.
     fn index(&self, deadline: Deadline) -> Result<Vec<AppEntry>, PlatformError>;
-    /// Returns the pid, or 0 when that process has ended by then. A desktop app starts from a shortcut that may sit in
-    /// the redirected Start menu; Linux may read the desktop entries again to find the app.
+    /// Returns the pid, or 0 when no process of the app is found by then. `Refused` while the system asks the user for
+    /// their finger or password. A desktop app starts from a shortcut that may sit in the redirected Start menu; Linux
+    /// may read the desktop entries again to find the app.
     fn launch(&self, app: &AppEntry, deadline: Deadline) -> Result<u32, PlatformError>;
     fn main_window(&self, pid: u32, deadline: Deadline) -> Result<Option<WindowRef>, PlatformError>;
     fn open_url(&self, url: &str) -> Result<(), PlatformError>;

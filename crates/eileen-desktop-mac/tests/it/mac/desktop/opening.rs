@@ -69,7 +69,10 @@ async fn an_app_is_opened_once_and_its_window_is_not_the_picture_before() {
     app.have("minimize 1").await;
     until(|| of(&app).iter().any(|window| window.is_minimized).then_some(())).await;
     let other = App::open("In Between", &["window:220,240,500,400"]).await;
-    assert_eq!(APPS.launch(&entry(&app)).unwrap(), pid);
+    // An app that does not say which one it is goes by its place.
+    let entry = entry(&app);
+    let id = entry.path.as_ref().unwrap().get().clone();
+    assert_eq!(APPS.launch(&AppEntry { id, ..entry }).unwrap(), pid);
     until(|| (front() == Some(main)).then_some(())).await;
     assert_eq!(APPS.main_window(pid, HANG), Ok(Some(main)));
     other.quit().await;
@@ -86,6 +89,21 @@ async fn an_app_that_ends_at_once_has_no_window() {
     assert!(matches!(ended(pid).await, PlatformError::NotFound { .. }), "{pid}");
 }
 
+/// It would come to the front and get what they type.
+#[tokio::test]
+async fn nothing_opens_while_macos_asks_for_the_person() {
+    let mut app = App::installed("Opens", &["window:300,200,400,300"]).await;
+    let asks = App::open("coreautha", &["high:100,120,300,200"]).await;
+    let refused = APPS.launch(&entry(&app)).unwrap_err();
+    assert!(matches!(refused, PlatformError::Refused { .. }), "{refused:?}");
+    asks.quit().await;
+    let pid = APPS.launch(&entry(&app)).unwrap();
+    app.comes_up(1).await;
+    assert_eq!(pid, app.pid);
+    app.end();
+    assert!(matches!(ended(pid).await, PlatformError::NotFound { .. }));
+}
+
 #[tokio::test]
 async fn an_app_that_cannot_open_says_why_and_not_where_it_is() {
     let app = App::installed("Cannot Open", &[]).await;
@@ -94,7 +112,8 @@ async fn an_app_that_cannot_open_says_why_and_not_where_it_is() {
     let error = APPS.launch(&entry).unwrap_err();
     let PlatformError::Invalid { what: "app", detail } = &error else { panic!("{error:?}") };
     let place = app.bundle.parent().unwrap().to_str().unwrap();
-    assert!(detail.contains("Opens") && !detail.contains(place), "{detail}");
+    assert!(detail.starts_with("macOS says \"") && detail.contains("Opens"), "{detail}");
+    assert!(!detail.contains(place), "{detail}");
     entry.path = None;
     assert_eq!(APPS.launch(&entry), Err(PlatformError::NotFound { what: "the app" }));
 }

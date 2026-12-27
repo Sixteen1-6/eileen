@@ -7,7 +7,7 @@ use super::{MOST, find};
 /// An app, with the names that it has.
 fn app(names: &[&str]) -> Vec<AppEntry> {
     let name = names.first().unwrap();
-    copy(&format!("id of {name}"), name, names)
+    copy(&format!("id of {name}"), &format!("place of {name}"), names)
 }
 
 /// A copy of an app.
@@ -140,6 +140,8 @@ fn what_can_mean_several_is_asked() {
     }
     let one_of_them = apps(&["Adobe Premiere Pro 2026", "DaVinci Resolve"]);
     assert_eq!(opened(&one_of_them, "premiere"), Some("Adobe Premiere Pro 2026"));
+    // 980 against 880 is just enough.
+    assert_eq!(opened(&apps(&["A Notebooks", "Notebooks 2"]), "notebooks"), Some("Notebooks 2"));
 }
 
 /// Nobody has an app opened that they have not named.
@@ -154,6 +156,9 @@ fn what_only_resembles_a_name_is_a_suggestion() {
         ("phtshp", "Adobe Photoshop"),
         ("google calendar", "Calendar"),
         ("calendar of the family", "Calendar"),
+        // Speech is full of such short words.
+        ("ca", "Calendar"),
+        ("n", "Notes"),
     ];
     for (said, name) in near {
         assert_eq!((opened(&all, said), likely(&all, said)), (None, vec![name]), "{said}");
@@ -175,6 +180,11 @@ fn what_takes_an_app_away_is_meant_only_when_somebody_says_so() {
     assert_eq!(alone, (None, vec!["Uninstall Resolve"]), "without the app itself");
     let in_others = [
         "Resolve Uninstaller",
+        "UnInstall Resolve",
+        "Remove Resolve",
+        "Resolve Removal Tool",
+        "ResolveRemover",
+        "Removing Resolve",
         "Resolve deinstallieren",
         "Deïnstalleren Resolve",
         "Désinstaller Resolve",
@@ -215,6 +225,10 @@ fn of_copies_the_first_counts_unless_a_name_tells_them_apart() {
     assert_eq!(path("xcode 26.3"), "/Applications/Xcode_26.3.app");
     assert_eq!(path("xcode 16.4"), "/Applications/Xcode_16.4.app");
     assert_eq!(find(&all, "xcode").likely().len(), 1);
+    // Who was told of one by its path means that one.
+    assert_eq!(path("com.apple.dt.Xcode"), "/Applications/Xcode_26.3.app");
+    assert_eq!(path("/Applications/Xcode_16.4.app"), "/Applications/Xcode_16.4.app");
+    assert_eq!(find(&all, "/Applications/Xcode_16.4.app").likely().len(), 1);
 }
 
 /// Two apps with one name leave open which of them is meant, and only an identifier says it.
@@ -238,7 +252,8 @@ fn the_score_says_how_well_a_name_fits() {
         ("Visual Studio 2022", "visual studio", 980),
         ("iTerm2", "iterm", 980),
         ("2048", "2048", 1000),
-        ("2048", "20", 275),
+        ("2048", "204", 312),
+        ("2048", "20", 125),
         ("Photos", "photo", 950),
         ("Photo", "photos", 950),
         ("Visual Studio Code", "vs code", 800),
@@ -256,6 +271,15 @@ fn the_score_says_how_well_a_name_fits() {
         ("Re\u{301}sume\u{301}", "sume", 0),
         ("Code Blocks Code", "code", 757),
         ("Calculator", "calc", 260),
+        ("Xcode", "xco", 290),
+        ("Xcode", "xc", 120),
+        ("Xcode", "x", 110),
+        // The first word, and the last.
+        ("iTerm2", "i", 110),
+        ("Logic Pro X", "x", 105),
+        ("Adobe XD", "xd", 757),
+        ("AdobeXD", "xd", 114),
+        ("X", "x", 1000),
         ("Disk Utility", "disc utility", 150),
         ("Calendar", "google calendar", 128),
         ("Photo", "phoot", 150),

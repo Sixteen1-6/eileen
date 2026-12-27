@@ -2,7 +2,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use super::{Bundle, entries, find, inside, places, process, real};
+use super::{Bundle, entries, find, inside, places, process, real, why};
 
 /// A folder for one test, which goes with it.
 struct Place(PathBuf);
@@ -25,8 +25,11 @@ impl Place {
     /// Where the apps are that are found from these folders of it, and whether anybody can read there.
     fn found(&self, folders: &[&str]) -> Vec<(String, bool)> {
         let own = format!("{}/", self.0.display());
-        let found = inside(folders.iter().map(|folder| self.0.join(folder)));
-        found.into_iter().map(|(app, is_open)| (app.replace(&own, ""), is_open)).collect()
+        let found = inside(folders.iter().map(|folder| self.0.join(folder))).into_iter();
+        let mut found: Vec<_> =
+            found.map(|(app, is_open)| (app.replace(&own, ""), is_open)).collect();
+        found.sort();
+        found
     }
 }
 
@@ -94,6 +97,10 @@ fn nobody_looks_where_a_link_leads_into_a_closed_folder() {
         ("store/more/Far.app", true),
     ];
     assert_eq!(place.found(&["apps"]), found.map(|(app, is_open)| (app.to_owned(), is_open)));
+    // The process of one that runs has the name that it has there.
+    let real = |name: &str| real(place.0.join("apps").join(name).to_str().unwrap());
+    assert_eq!(real("Game.app"), "/Users/ana/Downloads/Game.app");
+    assert_eq!(real("Film.app"), "/Volumes/Big/Film.app");
 }
 
 /// So it is with Safari, which macOS keeps apart from its other apps and links from two places.
@@ -127,6 +134,13 @@ fn the_user_s_own_apps_are_found_where_no_question_comes() {
     for home in ["", "ana", "/Volumes/Other/ana", "/Users/ana/Desktop"] {
         assert_eq!(Some(last(home)), places(None).last(), "{home}");
     }
+    // It can be on another disk.
+    let linked = Place::new("linked").with(&["near", "far", "more/Here.app"]);
+    symlink("../more", linked.0.join("near/Applications")).unwrap();
+    symlink("/Volumes/Big/Apps", linked.0.join("far/Applications")).unwrap();
+    let home = |name: &str| linked.0.join(name);
+    assert_eq!(places(Some(&home("near"))).last(), Some(home("near/Applications")));
+    assert_eq!(places(Some(&home("far"))).last(), places(None).last());
 }
 
 #[test]
@@ -211,4 +225,23 @@ fn a_process_is_the_app_whose_folder_it_has() {
     for nobody in [&[][..], &[(8, "/Users/ana/Edit.app")], &[(9, other.as_str())]] {
         assert_eq!(process(&running(nobody), app, Some(8)), None);
     }
+}
+
+#[test]
+fn why_an_app_did_not_open_is_told_as_the_system_s_words_and_without_its_place() {
+    let places = ["/Users/ana/Applications/My Tool.app", "/Volumes/Big/Apps/My Tool.app"];
+    let told = |said: &str| why(said, &places, "My \"Tool\"");
+    let missing = "cannot be opened because its executable is missing.";
+    for place in places {
+        let said = format!("The application {place} {missing}");
+        assert_eq!(
+            told(&said),
+            format!("macOS says \"The application My \\\"Tool\\\" {missing}\"")
+        );
+    }
+    let unexpected = "The application Tool cannot be opened for an unexpected reason";
+    let details = "error=Error Domain=NSCocoaErrorDomain Code=260 UserInfo={NSURL=\
+                   file:///Users/ana/Applications/My%20Tool.app/}";
+    assert_eq!(told(&format!("{unexpected}, {details}")), format!("macOS says {unexpected:?}"));
+    assert_eq!(told("exit status: 1"), "macOS says \"exit status: 1\"");
 }

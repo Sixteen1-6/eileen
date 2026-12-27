@@ -216,8 +216,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the heartbeat need the backend and the server.
 - `eileen_desktop::app_name` finds the app that a said name means. How a name is written counts for
   nothing, an app is called by the words at its end (`chrome`, `photoshop`), and one that a name
-  only resembles, or two that it fits equally well, are suggestions. Nothing calls it yet: that
-  comes with `desktop_launch_app`.
+  only resembles, or two that it fits equally well, are suggestions. `desktop_launch_app` goes by
+  it.
 - The input schemas carry the desktop caps as bounds, from consts in
   `eileen_contracts::tools::desktop`: `text` of `desktop_type_text` and `desktop_insert_text` at
   most 2,000 characters (`TEXT_MAX_CHARS`), `desktop_launch_app`'s `wait_main_window_ms` at most
@@ -240,19 +240,20 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `Automation::refresh` reads a few elements again, and `desktop_click_element` goes by all this.
 - `eileen_desktop::server` answers calls over the platform's traits, and `eileen_desktop::specs`
   lists the tools it has. Five only look: `desktop_state`, `desktop_windows`, `desktop_tree`,
-  `desktop_selection` and `desktop_wait_for`. Four act: `desktop_window`, `desktop_volume`,
-  `desktop_click_element` and `desktop_set_value`. An answer is text for the model, within the
-  tool's budget, and the tool's result struct. Each call reads the desktop anew, and what it tells
-  was so at one moment. A private window shows its app and its place alone, and what could not be
-  read is named. A property test compares it with a user who turns to other windows, pages and
-  fields while it reads. A state has a number, and a caller who gives it back learns whether
-  anything has changed. What was read of a window is kept for its caller, and an app that hangs is
-  left alone for a while. A wait goes on listing the windows meanwhile. A window that is moved,
-  snapped, brought forward or closed is read back, and the answer says what came of it. A control is
-  pressed, and a text put into a field, only while that still reads as its caller saw it. Closing a
-  window whose work could be lost, and pressing what sends or deletes, bring back what to ask the
-  user, and are done with their yes. Next come opening an app and the sidecar's wire. Until then the
-  binary answers one call at a time: `eileen-desktop call`, on a Mac so far.
+  `desktop_selection` and `desktop_wait_for`. Five act: `desktop_window`, `desktop_volume`,
+  `desktop_click_element`, `desktop_set_value` and `desktop_launch_app`. An answer is text for the
+  model, within the tool's budget, and the tool's result struct. Each call reads the desktop anew,
+  and what it tells was so at one moment. A private window shows its app and its place alone, and
+  what could not be read is named. A property test compares it with a user who turns to other
+  windows, pages and fields while it reads. A state has a number, and a caller who gives it back
+  learns whether anything has changed. What was read of a window is kept for its caller, and an app
+  that hangs is left alone for a while. A wait goes on listing the windows meanwhile. A window that
+  is moved, snapped, brought forward or closed is read back, and the answer says what came of it. A
+  control is pressed, and a text put into a field, only while that still reads as its caller saw it.
+  Closing a window whose work could be lost, and pressing what sends or deletes, bring back what to
+  ask the user, and are done with their yes. An app opens by its name, once, and the answer comes
+  with its main window. Next comes the sidecar's wire. Until then the binary answers one call at a
+  time: `eileen-desktop call`, on a Mac so far.
 
 ## Surprises
 
@@ -1360,14 +1361,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
     ends so, and where there are two, somebody is asked.
   - **What was said, and what it is like.** The name comes from speech, and nobody looks at a list
     before the app opens. So a name that was said opens an app: all of it, words of it, first
-    letters (`vs code`, `fcp`), or the beginning of a word (`calc`). One wrong letter, more words
-    than the name has, or letters with others left out make a suggestion at most. Peekaboo opens the
-    best of whatever holds what was said.
+    letters (`vs code`, `fcp`), or the beginning of a word (`calc`), whatever is installed: `word`
+    is WordPress on a computer without Word. Two letters do it only at the end of a name, as for
+    Adobe XD, and one letter never, since speech is full of such short words. One wrong letter, more
+    words than the name has, or letters with others left out make a suggestion at most. Peekaboo
+    opens the best of whatever holds what was said.
   - **Two that fit.** The first has to be ahead of the next by 100 of 1,000 points, else both are
     suggestions. The share of a name that was said decides within a kind, so among `OBS Studio` and
     `Android Studio` nobody guesses, and `code` is Visual Studio Code although CodeEdit is there.
     Where two apps have one name, their identifiers tell them apart, and one in place of a name
-    means its app and no other.
+    means its app and no other. Two versions of an app can share their identifier, so a path does
+    the same.
   - **Uninstallers.**
     [Uninstall Resolve](https://www.blackmagicdesign.com/us/support/content/readme/dfbb6e4233c144d1b328c109c7ebc11e)
     comes with DaVinci Resolve, and its name ends the way people call the app: 787 points against
@@ -1375,7 +1379,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
     [can leave such apps out](https://github.com/Flow-Launcher/Flow.Launcher/blob/603d3bfe99fae217e812324ee55d4979e8290afd/Plugins/Flow.Launcher.Plugin.Program/Main.cs#L41-L75)
     by how their names begin in many languages. Here one has a tenth of its points wherever the word
     stands, unless it was said. So it never opens for the app's own name and never leaves that one
-    open, and somebody can still ask for it.
+    open, and somebody can still ask for it. `Remove` counts too, and so does `UnInstall`.
   - **The same in another form.** `one password` is 1Password, `seven zip` is 7-Zip, and
     `visual studio` is Visual Studio 2022: a number is the same as its word, and the numbers at the
     end of a name need not be said.
@@ -1384,6 +1388,40 @@ Every pull request also meets the rules section 6.1 sets for every package.
     entry of the copy that is to open comes before those of the others.
   - **Stays open.** What only the user calls an app is not known here, such as `my editor`. That is
     a thing to remember, not a name to match.
+- Opening an app (`wp5/launch-app`):
+  - **Read.** cua
+    ([it looks for windows for half a second, whichever they are](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/launch_app.rs#L296-L310),
+    MIT) and Peekaboo
+    ([it waits for one when it is told to, and fails when none comes in time](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/System/ApplicationService+Lifecycle.swift#L734-L755),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From Peekaboo, a look every 100 ms, which ends early when the app has ended.
+  - **Better here: it is opened once.** With Peekaboo a slow app is a failed call, and a model that
+    reads of a failure asks again, which in many an app opens a second window. Here no look for the
+    window makes a call fail once the system has taken the request. The answer says then that the
+    app was started, why its window is not known, and that it is not to be started again.
+  - **Better here: the window is the app's main one.** With cua it is whatever shows after half a
+    second, which can be the picture that an app shows while it starts. Here the wait takes as long
+    as the call says, ten seconds by itself, and the window that it brings can be moved or snapped
+    at once.
+  - **Whose screen it is.** An opened app comes forward over all that the user has there. What they
+    have just asked for opens at once. Anybody else's idea waits for a pause of theirs, and not in a
+    call or a presentation. Nothing opens while the system asks for their password, also when they
+    have turned to something else meanwhile.
+  - **Where nobody may look at windows,** as on a Mac without the permission for Accessibility, what
+    the user has just asked for opens all the same. Nobody else opens anything then, because what
+    the user is at cannot be seen.
+  - **What an undo may close.** The answer says whether the window is new, by the windows that were
+    there before. An app that ran already brings back one of the user's own, which no undo may
+    close. When nobody could look before, no window counts as new.
+  - **Two versions of an app** can share its identifier, which means the first of them. A suggestion
+    for any other goes by its place, so whoever asks for it with that gets the version that they
+    were told of.
+  - **What the model is offered.** With this tool the list of tools grew past the 18,000 bytes that
+    a test allows, so the places of a snap and the reasons to show a window are served by their
+    names. The contracts still say what each means.
+  - **Stays open.** To say "Opening Premiere Pro." before that happens, the core asks first which
+    app a name means, with `dry_run`. That, and saying so when a window takes more than three
+    seconds, come with its side of the wire.
 
 - A command that asks one tool (`eileen-desktop call desktop_state '{"detail":"full"}'`):
   - **Read.** cua
