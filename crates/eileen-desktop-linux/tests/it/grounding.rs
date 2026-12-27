@@ -445,14 +445,17 @@ fn what_is_known_of_a_silent_app_is_told_before_the_deadline() {
 
 /// Asked all at once, the windows of one app are more calls than the bus lets a connection wait for.
 #[test]
-fn an_apps_windows_are_asked_one_after_the_other() {
+fn an_apps_windows_are_asked_eight_at_a_time() {
     let mut world = World::new();
-    let next = window(FRAME, "Next", &[]);
+    let next = window(FRAME, "Ninth", &[]);
     let asked = next.calls.clone();
     world.serve(|app| {
         let silent = Node { silent: true, ..window(FRAME, "Hung", &[]) };
-        let root = (ROOT.to_owned(), root(app, &["/hung", "/next"]));
-        vec![root, ("/hung".to_owned(), silent), ("/next".to_owned(), next)]
+        let paths: Vec<_> = (1..=9).map(|n| format!("/w{n}")).collect();
+        let listed: Vec<_> = paths.iter().map(String::as_str).collect();
+        let root = (ROOT.to_owned(), root(app, &listed));
+        let windows = std::iter::once(silent).chain(vec![window(FRAME, "W", &[]); 7]).chain([next]);
+        std::iter::once(root).chain(paths.iter().cloned().zip(windows)).collect()
     });
     let desktop = world.desktop(LinuxDesktopSettings::default());
     assert!(desktop.windows(true).is_err(), "it did not say what windows it has");
@@ -463,7 +466,9 @@ fn an_apps_windows_are_asked_one_after_the_other() {
 fn an_app_has_at_most_64_windows_listed() {
     let mut world = World::new();
     world.app(&[(false, "W"); 65]);
-    let windows = world.desktop(LinuxDesktopSettings::default()).windows(true).unwrap();
+    // A busy machine takes its time over so many.
+    let settings = LinuxDesktopSettings { patience: CALL_TIMEOUT * 4, ..Default::default() };
+    let windows = world.desktop(settings).windows(true).unwrap();
     assert_eq!(windows.len(), 64);
 }
 

@@ -14,6 +14,9 @@ use crate::atspi::{Accessible, Atspi, ObjectRef, State};
 
 /// The most windows of one app that a listing reads.
 const WINDOWS_PER_APP: u32 = 64;
+/// How many windows of an app are asked at once, each with five calls. The bus refuses a connection
+/// that waits for too many answers: more than 128 where it is not set up otherwise.
+const AT_ONCE: usize = 8;
 
 /// What one app said: plain data, which a bridge job can answer.
 #[derive(Debug, Clone)]
@@ -56,20 +59,19 @@ async fn read_app(atspi: &Atspi, root: ObjectRef, until: Instant) -> Option<AppR
 /// those that closed since the app listed them. Any other window that cannot be read fails the
 /// whole app: a list without it would say that it has closed. An object of another connection is
 /// no window of this app, whose process is not that object's.
-///
-/// They are asked one after the other. An app answers its calls in turn anyway, and the bus refuses
-/// a connection that waits for too many answers, 128 where it is not set up otherwise.
 async fn windows(atspi: &Atspi, root: &ObjectRef) -> Result<Vec<Accessible>, DbusError> {
     let app = atspi.accessible(root).await?;
     let mut seen = HashSet::new();
     let mut objects = atspi.children(&app, WINDOWS_PER_APP).await?;
     objects.retain(|object| object.bus == root.bus && seen.insert(object.clone()));
     let mut windows = Vec::with_capacity(objects.len());
-    for object in &objects {
-        match atspi.accessible(object).await {
-            Ok(window) if !window.states.contains(State::DEFUNCT) => windows.push(window),
-            Ok(_) | Err(DbusError::NotFound { .. }) => {}
-            Err(error) => return Err(error),
+    for some in objects.chunks(AT_ONCE) {
+        for window in side_by_side(some.iter().map(|object| atspi.accessible(object))).await {
+            match window {
+                Ok(window) if !window.states.contains(State::DEFUNCT) => windows.push(window),
+                Ok(_) | Err(DbusError::NotFound { .. }) => {}
+                Err(error) => return Err(error),
+            }
         }
     }
     Ok(windows)
