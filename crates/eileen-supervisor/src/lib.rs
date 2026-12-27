@@ -7,14 +7,14 @@
 //!
 //! - The one `Command::new` for every child of the running product, and how it is wrapped (on
 //!   Linux, LINUX.md section 5: own session, parent-death signal, tree and group kills).
-//! - [`spawn_detached`] for `eileen-guard.exe`: `CREATE_BREAKAWAY_FROM_JOB`, null handles; and
-//!   [`run_in_place`], for a command that is only another program's name.
+//! - [`spawn_detached`] for `eileen-guard.exe`: `CREATE_BREAKAWAY_FROM_JOB`, null handles;
+//!   [`run_in_place`], for a command that is only another program's name; and `user_launch`, which
+//!   has macOS open an app for the user. That one is in no job of Eileen's (`tests::user_launch`).
 //! - [`watch`] (deadlines, heartbeats, backoff), [`qos`] (`EcoQoS`, MMCSS), [`files`], [`ipc`].
 //!
 //! # Does not own
 //!
-//! - Launching apps for the user (`user_launch`, phase B), the guard itself (`eileen-guard`), cargo
-//!   under the build guard (`eileen-buildguard::spawn_cargo`), worker flags (`eileen-harness`).
+//! - The guard (`eileen-guard`), cargo (`eileen-buildguard`), worker flags (`eileen-harness`).
 //!
 //! # Invariants
 //!

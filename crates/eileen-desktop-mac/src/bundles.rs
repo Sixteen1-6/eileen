@@ -1,8 +1,8 @@
 //! Which apps are on this Mac, what people call each, and which process is one of them.
 //!
-//! An app is a folder that says of itself what it is called. The system shows it under a name in the
-//! user's language, and people also say its English one, an older one, or `Apple Notes` for `Notes`.
-//! `eileen-desktop` compares what was said with every one of these.
+//! An app is a folder that says of itself what it is called, also in the user's language. People say that
+//! name, and its English one, an older one, or `Apple Notes` for `Notes`. `eileen-desktop` compares what
+//! was said with every one of these.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, VecDeque};
@@ -65,7 +65,8 @@ fn places(home: Option<&Path>) -> impl Iterator<Item = PathBuf> {
     FOLDERS.iter().map(PathBuf::from).chain(own)
 }
 
-/// The apps in these places. Those nearest to the top are found first, should there be too many.
+/// The apps in these places, each once, whatever leads there. Those nearest to the top are found first,
+/// should there be too many.
 fn inside(places: impl Iterator<Item = PathBuf>) -> Vec<(String, bool)> {
     let mut places: VecDeque<_> = places.map(|place| (place, 0)).collect();
     let (mut apps, mut left) = (BTreeMap::new(), MOST);
@@ -75,13 +76,22 @@ fn inside(places: impl Iterator<Item = PathBuf>) -> Vec<(String, bool)> {
             left -= 1;
             let Some((path, is_open)) = leads_to(&entry) else { continue };
             if path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("app")) {
-                apps.extend(path.to_str().map(|path| (path.to_owned(), is_open)));
+                apps.extend(path.to_str().map(|path| (real(path), (path.to_owned(), is_open))));
             } else if is_open && deep < DEEPEST {
                 places.push_back((path, deep + 1));
             }
         }
     }
-    apps.into_iter().collect()
+    apps.into_values().collect()
+}
+
+/// Where a folder really is, if anybody can look there without a question to the user. macOS reaches
+/// Safari by three paths.
+pub(crate) fn real(folder: &str) -> String {
+    let path = Path::new(folder);
+    let target = target(path).unwrap_or_else(|| path.to_owned());
+    let real = if is_open(&target) { fs::canonicalize(target).ok() } else { None };
+    real.as_deref().and_then(Path::to_str).unwrap_or(folder).to_owned()
 }
 
 /// Which folder an entry of one is, and whether anybody can read there. A file is none, and neither is
@@ -94,13 +104,17 @@ fn leads_to(entry: &DirEntry) -> Option<(PathBuf, bool)> {
     if !kind.is_symlink() {
         return kind.is_dir().then_some((path, true));
     }
-    // A look at what it leads to can be what macOS asks the user about, so its name is judged first.
-    let target = straight(&path.parent()?.join(fs::read_link(&path).ok()?));
+    let target = target(&path)?;
     if !is_open(&target) {
         return Some((path, false));
     }
     let target = fs::canonicalize(target).ok()?;
     if is_open(&target) { target.is_dir().then_some((target, true)) } else { Some((path, false)) }
+}
+
+/// What a link names. A look at that can be what macOS asks the user about, so its name is judged first.
+fn target(link: &Path) -> Option<PathBuf> {
+    Some(straight(&link.parent()?.join(fs::read_link(link).ok()?)))
 }
 
 fn is_open(folder: &Path) -> bool {
@@ -125,14 +139,17 @@ fn straight(path: &Path) -> PathBuf {
 /// The apps, each once for every one of its names, all with the same identifier and path. The first
 /// name is the one that it is shown under.
 ///
-/// Of copies of one app the one that counts comes first: the one that is shown under the shortest name,
-/// so that `Xcode` does before `Xcode-beta`, and then the newest.
+/// Of copies of one app the one that counts comes first: the one that is shown under the name with the
+/// fewest letters, so that `Xcode` does before `Xcode-beta`, then one without a number in it, and then
+/// the newest.
 pub(crate) fn entries(bundles: Vec<Bundle>) -> Vec<AppEntry> {
     let apps = bundles.into_iter().filter(|bundle| !bundle.is_background);
     let mut apps: Vec<_> = apps.map(|bundle| (names(&bundle), bundle)).collect();
     apps.sort_by_cached_key(|(names, bundle)| {
-        let shown = names.first().map(|name| name.chars().count());
-        (shown, Reverse(version(bundle)), bundle.path.clone())
+        let shown = names.first().map(String::as_str).unwrap_or_default();
+        let letters = shown.chars().filter(|letter| letter.is_alphabetic()).count();
+        let is_numbered = shown.chars().any(char::is_numeric);
+        (letters, is_numbered, Reverse(version(bundle)), bundle.path.clone())
     });
     let entry = |(names, Bundle { path, id, .. }): (Vec<String>, Bundle)| {
         let id = id.unwrap_or_else(|| path.clone());
@@ -160,7 +177,8 @@ fn names(bundle: &Bundle) -> Vec<String> {
     let is_apples = bundle.id.as_deref().is_some_and(|id| id.starts_with("com.apple."));
     let shown = names.first().filter(|name| is_apples && !name.starts_with("Apple"));
     let with_its_maker = shown.map(|name| format!("Apple {name}"));
-    names.extend(with_its_maker);
+    let is_new = |name: &String| !names.contains(name);
+    names.extend(with_its_maker.filter(is_new));
     names
 }
 
@@ -179,7 +197,7 @@ fn version(bundle: &Bundle) -> Vec<u64> {
 }
 
 /// Which process is the app from this folder, of those that run under its identifier, each with its own
-/// folder. Of several it is the one in front.
+/// folder. Both are [`real`] ones. Of several it is the one in front.
 pub(crate) fn process(running: &[(u32, String)], folder: &str, front: Option<u32>) -> Option<u32> {
     let file = |path: &str| path.rsplit('/').next().map(str::to_owned);
     // macOS runs an app that was downloaded and never moved from a place of its own.

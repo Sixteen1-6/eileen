@@ -120,8 +120,11 @@ element. `_AXUIElementGetWindow` gives the number of an element. Apple does not 
 cua's driver, Rectangle and Peekaboo all use it, so Eileen looks it up when she starts. Without it
 there is an error, because a match by app and frame can take one window for another. Accessibility
 leaves out an app's windows on other desktops (Spaces), though the element of such a window answers
-there too. So Eileen keeps the elements of the windows that she has listed. A second undocumented call
-would tell her of the others, which cua's driver uses. Nothing needs it yet.
+there too. So Eileen keeps the elements of the windows that she has listed. Of the others the window
+server itself tells, through undocumented calls that yabai uses (`SLSWindowQueryWindows` and those that
+read its answer): whether a window shows on its desktop, and whether it is an ordinary one and no part
+of another. Such a window is listed as hidden and without a title. On a macOS without those calls it is
+listed once the user has been on its desktop.
 
 **Closing.** No app says in a way that can be trusted that its work is saved. `AXEdited` on the
 close button stays false in one that saves by itself, [also after typing][cua-edit]. So every close
@@ -129,16 +132,18 @@ asks first, as [section 3.3.9](BUILD.md#339-mcp-tools) has it for an app that do
 the app is known to hold no documents.
 
 **App launch.** Launch Services gives an app the environment of the program that asks for it
-([`open(1)`][open]). So `eileen_supervisor::user_launch` asks through `/usr/bin/open`, started
-with the user's own variables and no others, and names the app by its bundle's path, so that no
-other copy of it opens instead. `open` names no process, so `Apps::launch` finds the running app
-whose bundle is at that path and returns its PID. For `desktop_launch_app`, `Apps::main_window`
-waits within the deadline for that process's main window, ignoring any splash. If Accessibility is
-withheld or revoked, only the window check returns `PlatformError::Refused`. Report "launched, main
-window unverified" with the PID and reason, without a window handle. Never retry the launch. Block
-window actions until the user restores access and requests a fresh check that verifies the same
-process's main window. [Section 2.6](BUILD.md#26-computer-use-eileens-own-desktop-server) has this
-partial result, and the tool's contract gets a place for the reason with WP5's server.
+([`open(1)`][open]), on top of the variables that `launchd` gives every app of the user's. So
+`eileen_supervisor::user_launch` asks through `/usr/bin/open`, started with no variables at all, and
+the app has what it would have from the Dock. It names the app by its bundle's path, so that no
+other copy of it opens instead, and asks for nothing but a bundle, because `open -a` also runs a
+script. `open` names no process, so `Apps::launch` finds the running app whose bundle is at that
+path and returns its PID. For `desktop_launch_app`, `Apps::main_window` waits within the deadline
+for that process's main window, ignoring any splash. If Accessibility is withheld or revoked, only
+the window check returns `PlatformError::Refused`. Report "launched, main window unverified" with
+the PID and reason, without a window handle. Never retry the launch. Block window actions until the
+user restores access and requests a fresh check that verifies the same process's main window.
+[Section 2.6](BUILD.md#26-computer-use-eileens-own-desktop-server) has this partial result, and the
+tool's contract gets a place for the reason with WP5's server.
 
 **Local time.** `CoreConfig.local_time` (BUILD.md section 3.3.3) is not a trait. At start
 `eileen-cli` reads the zone's offsets for this year and the next from

@@ -83,6 +83,7 @@ fn what_was_not_opened_says_why() {
     let dir = TempDir::new("user-launch-why");
     let why = said(asked(&helper("stderr", &dir.0), EXITS_WITHIN));
     assert!(why.starts_with("eileen helper says hello"), "in its own words: {why}");
+    assert_eq!(why, why.trim(), "and as a part of a sentence");
     let silent = ChildSpec::new("test.false", "/usr/bin/false");
     let why = said(asked(&silent, EXITS_WITHIN));
     assert_eq!(why, "exit status: 1", "one that says nothing has still ended badly");

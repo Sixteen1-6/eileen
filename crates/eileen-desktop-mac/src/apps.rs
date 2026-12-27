@@ -1,9 +1,9 @@
 //! Which apps are on this Mac, opening one for the user and its main window, for `eileen-platform`'s
 //! `Apps`.
 
+use std::env;
 use std::path::Path;
 use std::time::Duration;
-use std::{env, fs};
 
 use eileen_contracts::desktop::WindowRef;
 use eileen_contracts::ids::Personal;
@@ -58,18 +58,20 @@ impl Apps for MacApps {
         let folder = app.path.as_ref().map(Personal::get);
         let folder = folder.ok_or(PlatformError::NotFound { what: "the app" })?;
         open_app(Path::new(folder), OPENS).map_err(|error| why(error, &app.name, folder))?;
-        let real = fs::canonicalize(folder).ok();
-        let real = real.as_deref().and_then(Path::to_str).unwrap_or(folder);
+        let place = bundles::real(folder);
         let patience = Patience::until(system(), RUNS);
         loop {
             let front = ffi::front_process().ok().flatten();
             // One that does not say which app it is runs under no identifier.
-            let running = if app.id == *folder {
+            let mut running: Vec<_> = if app.id == *folder {
                 front.and_then(|pid| Some((pid, ffi::folder(pid)?))).into_iter().collect()
             } else {
                 ffi::running(&app.id)
             };
-            if let Some(pid) = bundles::process(&running, real, front) {
+            for (_, folder) in &mut running {
+                *folder = bundles::real(folder);
+            }
+            if let Some(pid) = bundles::process(&running, &place, front) {
                 return Ok(pid);
             }
             if !patience.rest() {

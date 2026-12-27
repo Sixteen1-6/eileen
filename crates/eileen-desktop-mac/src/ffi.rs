@@ -32,6 +32,6 @@ pub(crate) use volume::Output;
 pub(crate) use window::{Stand, Window, is_full_screen};
 use window_server::found;
 pub(crate) use window_server::{
-    Described, Frame, bring_forward, everywhere, front_process, is_filmed, on_a_desktop, on_screen,
+    Described, Frame, Marks, bring_forward, everywhere, front_process, is_filmed, marks, on_screen,
 };
 pub(crate) use words::words;

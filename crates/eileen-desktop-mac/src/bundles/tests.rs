@@ -2,7 +2,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use super::{Bundle, entries, find, inside, places, process};
+use super::{Bundle, entries, find, inside, places, process, real};
 
 /// A folder for one test, which goes with it.
 struct Place(PathBuf);
@@ -96,6 +96,25 @@ fn nobody_looks_where_a_link_leads_into_a_closed_folder() {
     assert_eq!(place.found(&["apps"]), found.map(|(app, is_open)| (app.to_owned(), is_open)));
 }
 
+/// So it is with Safari, which macOS keeps apart from its other apps and links from two places.
+#[test]
+fn an_app_that_is_reached_by_several_paths_is_there_once() {
+    let place = Place::new("paths").with(&["volume/Web.app", "volume/Tool.app", "apps"]);
+    symlink("volume", place.0.join("shown")).unwrap();
+    symlink("../shown/Web.app", place.0.join("apps/Web.app")).unwrap();
+    // It goes by the place that has it, and not by where a link ends.
+    assert_eq!(place.found(&["apps", "shown"]), open(&["shown/Tool.app", "shown/Web.app"]));
+    assert_eq!(place.found(&["apps"]), open(&["volume/Web.app"]));
+    let path = |path: &str| place.0.join(path).to_str().unwrap().to_owned();
+    for app in ["apps/Web.app", "shown/Web.app", "volume/Web.app"] {
+        assert_eq!(real(&path(app)), path("volume/Web.app"));
+    }
+    // The last one is there, and nobody knows whether it is in a closed folder.
+    for unknown in ["/no/such/Web.app", "/Users/ana/Downloads/Web.app", "src"] {
+        assert_eq!(real(unknown), unknown);
+    }
+}
+
 #[test]
 fn the_user_s_own_apps_are_found_where_no_question_comes() {
     let place = Place::new("home").with(&["Applications/Mine.app"]);
@@ -116,7 +135,8 @@ fn an_app_goes_by_every_name_that_people_say() {
         "/System/Applications/System Settings.app",
         "com.apple.systempreferences",
         &[
-            "Systemeinstellungen.app",
+            // As it is in German, with a character that shows nothing between the words.
+            "System\u{ad}einstellungen.app",
             "System Settings",
             "Settings\n ",
             "ALTERNATE_NAME_1",
@@ -129,6 +149,9 @@ fn an_app_goes_by_every_name_that_people_say() {
     assert_eq!(listed(settings), names);
     let music = bundle("/System/Applications/Music.app", "com.apple.Music", &["Apple Music"], "1");
     assert_eq!(listed(music), ["Apple Music", "Music"]);
+    let books = bundle("/System/Applications/Books.app", "com.apple.iBooksX", &["Books"], "1");
+    let books = Bundle { names: vec!["Books".to_owned(), "Apple Books".to_owned()], ..books };
+    assert_eq!(listed(books), ["Books", "Apple Books"]);
     let edge = bundle("/Applications/Microsoft Edge.app", "com.microsoft.edgemac", &["Edge"], "1");
     assert_eq!(listed(edge), ["Edge", "Microsoft Edge"]);
     let vlc = bundle("/Applications/VLC Player.app", "org.videolan.vlc", &["VLC"], "3.0.21");
@@ -149,8 +172,12 @@ fn of_copies_the_plain_and_newest_one_counts() {
         let path = format!("/Applications/Photo {year}/Photo {year}.app");
         bundle(&path, "com.example.photo", &[&format!("Photo {year}")], year)
     };
-    let copies =
-        [xcode("Xcode-beta", "27.1"), xcode("Xcode", "26.9"), xcode("Xcode_26.10", "26.10")];
+    let copies = [
+        xcode("Xcode-beta", "27.1"),
+        xcode("Xcode_16", "16.4"),
+        xcode("Xcode", "26.9"),
+        xcode("Xcode_26.10", "26.10"),
+    ];
     let same = |place: &str, version: &str| {
         bundle(&format!("{place}/Notes.app"), "com.example.notes", &["Notes"], version)
     };
@@ -161,7 +188,7 @@ fn of_copies_the_plain_and_newest_one_counts() {
         let of = entries.iter().filter(|app| app.id == id && !app.name.starts_with("Apple"));
         of.filter_map(|app| app.path.as_ref()?.get().rsplit("Applications/").next()).collect()
     };
-    let xcodes = ["Xcode.app", "Xcode-beta.app", "Xcode_26.10.app"];
+    let xcodes = ["Xcode.app", "Xcode_26.10.app", "Xcode_16.app", "Xcode-beta.app"];
     assert_eq!(paths_of("com.apple.dt.Xcode"), xcodes);
     let photos = ["Photo 2026/Photo 2026.app", "Photo 2025/Photo 2025.app"];
     assert_eq!(paths_of("com.example.photo"), photos);

@@ -46,26 +46,36 @@ pub enum AppKind {
     Desktop,
 }
 
-/// One app in the index.
+/// One app in the index, under one of its names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppEntry {
-    /// Its AUMID, or its executable's path for a desktop app.
+    /// Its AUMID, its bundle identifier on macOS or its desktop file ID on Linux; the path of its
+    /// executable or bundle when it has none.
     pub id: String,
-    /// The name the Start menu shows.
+    /// The name the Start menu shows, or another one that people call it by.
     pub name: String,
     /// How it is installed.
     pub kind: AppKind,
-    /// Where its executable or shortcut lives, which may be under the user's profile.
+    /// Where its executable, shortcut, bundle or desktop entry lives, which may be under the user's
+    /// profile.
     pub path: Option<Personal<String>>,
 }
 
 /// The app index and launch.
 pub trait Apps: Send + Sync {
-    /// Every app the Start menu knows.
+    /// Every app the Start menu knows, or what the other systems have in its place. An app that
+    /// people call by several names is there once for each, always with the same `id` and `path`,
+    /// and first under the name that the system shows.
     fn index(&self) -> Result<Vec<AppEntry>, PlatformError>;
-    /// Starts `app` through the shell; returns its process id.
+    /// Opens `app` through the shell, as a click on it there does: one that runs already can come
+    /// to the front instead of starting again. Returns its process id once the system has taken
+    /// the request, or 0 when that process has ended by then.
+    ///
+    /// After `DeadlineExceeded` it can open all the same: the system may be asking the user first.
     fn launch(&self, app: &AppEntry) -> Result<u32, PlatformError>;
-    /// The main window of `pid`, waiting up to `deadline` for it to appear.
+    /// The main window of `pid`, waiting up to `deadline` for it to appear, and never the picture
+    /// that an app shows while it starts. `NotFound` when the process has ended, and `Refused` when
+    /// the user has not allowed a look at its windows.
     fn main_window(&self, pid: u32, deadline: Deadline)
     -> Result<Option<WindowRef>, PlatformError>;
     /// Opens a web address in the default browser.

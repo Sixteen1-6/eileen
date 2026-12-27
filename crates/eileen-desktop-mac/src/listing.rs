@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use eileen_contracts::desktop::{Rect, WindowInfo, sanitize};
 
 use crate::browsers::Browser;
-use crate::ffi::{Described, Frame, Said, SaidWindow};
+use crate::ffi::{Described, Frame, Marks, Said, SaidWindow};
 use crate::names;
 use crate::seen::Seen;
 
@@ -31,12 +31,19 @@ const TITLE: usize = 500;
 /// their own. `eileen-desktop`'s guard knows the same ones, and leaves the user alone while one asks.
 const ASK_FOR_THE_PERSON: [&str; 3] = ["SecurityAgent", "coreautha", "loginwindow"];
 
+/// The program that draws Stage Manager's strip at the side of the screen. The picture of each window that
+/// is put aside there, and the icon of its app, are windows of this program's.
+const STAGE_MANAGER: &str =
+    "/System/Library/CoreServices/WindowManager.app/Contents/MacOS/WindowManager";
+
 /// A process that has windows.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct App {
     /// What the user knows it by.
     pub(crate) name: String,
     pub(crate) is_eileens: bool,
+    /// Whether its windows only show pictures of others, which are listed themselves.
+    pub(crate) has_pictures: bool,
     /// How its windows show that they are not private, if it is a browser.
     pub(crate) browser: Option<Browser>,
     /// What it says of its windows, if it answered.
@@ -49,14 +56,18 @@ pub(crate) struct App {
 impl App {
     /// The app that runs this program.
     pub(crate) fn new(program: &str) -> Self {
-        let name = names::process(program).to_owned();
-        Self { name, is_eileens: names::is_eileens(program), ..Self::default() }
+        Self {
+            name: names::process(program).to_owned(),
+            is_eileens: names::is_eileens(program),
+            has_pictures: program == STAGE_MANAGER,
+            ..Self::default()
+        }
     }
 
     /// Whether anybody asks it about its windows. Eileen leaves her own alone, and those that ask for
     /// the person's finger or password answer to nobody.
     pub(crate) fn is_asked(&self) -> bool {
-        !self.is_eileens && !self.asks_for_the_person()
+        !self.is_eileens && !self.has_pictures && !self.asks_for_the_person()
     }
 
     fn asks_for_the_person(&self) -> bool {
@@ -72,6 +83,9 @@ impl App {
     /// Whether one of its windows is a window to the user, by what the app says, or nothing when that
     /// does not tell.
     fn has(&self, window: &Described) -> Option<bool> {
+        if self.has_pictures {
+            return Some(false);
+        }
         if self.unnamed.iter().any(|said| said.number == window.number) {
             return Some(true);
         }
@@ -101,7 +115,8 @@ pub(crate) fn owners(everywhere: &[Described], seen: &Seen) -> impl Iterator<Ite
 }
 
 /// The numbers of the windows that are not on the screen and of which nobody says anything, neither their
-/// apps nor the list from before. Each is on another desktop, or its app keeps it for later.
+/// apps nor the list from before. Each is on another desktop, or no window to the user: an app keeps some
+/// for later, and macOS has its own. [`elsewhere`] tells them apart.
 pub(crate) fn unnamed<'a>(
     everywhere: &'a [Described],
     on_screen: &'a [Described],
@@ -113,6 +128,29 @@ pub(crate) fn unnamed<'a>(
         is_one(window) && app.is_none_or(|app| app.said(window.number).is_none())
     };
     away(everywhere, on_screen, seen).filter(is_unnamed).map(|window| window.number)
+}
+
+/// Which of the [`unnamed`] windows are on another desktop of the user's, by the marks that the window
+/// server keeps of them.
+pub(crate) fn elsewhere(marks: &[Marks]) -> BTreeSet<u32> {
+    marks.iter().filter(|marks| is_elsewhere(marks)).map(|marks| marks.number).collect()
+}
+
+/// Whether a window shows on its desktop, whether the user is there or not, and is one of its own. yabai
+/// tells them by the same marks.
+///
+/// One that its app has put away does not show, nor does a tab behind another one, though the window
+/// server still has both on that desktop for as long as the app keeps them. A sheet and a popover are
+/// parts of another window. What macOS itself adds is neither an ordinary window nor a dialog, such as
+/// the bar over an app in full-screen mode.
+const fn is_elsewhere(marks: &Marks) -> bool {
+    /// Of the attributes.
+    const SHOWS: u64 = 1 << 1;
+    /// Of the tags, which `CGSInternal` calls document, floating and modal.
+    const ORDINARY: u64 = 1;
+    const DIALOG: u64 = 1 << 1 | 1 << 31;
+    let is_one = marks.tags & ORDINARY != 0 || marks.tags & DIALOG == DIALOG;
+    marks.parent == 0 && marks.attributes & SHOWS != 0 && is_one
 }
 
 /// The windows with something to see that are not on the screen.

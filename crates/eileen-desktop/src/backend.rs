@@ -18,7 +18,7 @@ pub(crate) fn setup(first: u32) -> Option<Setup> {
     use std::sync::Arc;
 
     use eileen_desktop_mac::{
-        MacAutomation, MacGrounding, MacInput, MacSystemVolume, MacWindowControl,
+        MacApps, MacAutomation, MacGrounding, MacInput, MacSystemVolume, MacWindowControl,
     };
     use eileen_stdx::clock::SystemClock;
     use eileen_trace::redact::Redactor;
@@ -28,6 +28,7 @@ pub(crate) fn setup(first: u32) -> Option<Setup> {
         automation: Arc::new(MacAutomation::system()),
         control: Arc::new(MacWindowControl::system()),
         volume: Arc::new(MacSystemVolume::system()),
+        apps: Arc::new(MacApps::system()),
         input: Arc::new(MacInput::system()),
         clock: Arc::new(SystemClock::new()),
         redactor: Arc::new(Redactor::new()),

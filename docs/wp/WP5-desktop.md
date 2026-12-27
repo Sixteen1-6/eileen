@@ -214,6 +214,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   answer. A restart takes three apps whose calls never came back, or 32 such calls, and does not
   come within three minutes of the start. Abandoning the worker, saying that its call came back, and
   the heartbeat need the backend and the server.
+- `eileen_desktop::app_name` finds the app that a said name means. How a name is written counts for
+  nothing, an app is called by the words at its end (`chrome`, `photoshop`), and one that a name
+  only resembles, or two that it fits equally well, are suggestions. Nothing calls it yet: that
+  comes with `desktop_launch_app`.
 - The input schemas carry the desktop caps as bounds, from consts in
   `eileen_contracts::tools::desktop`: `text` of `desktop_type_text` and `desktop_insert_text` at
   most 2,000 characters (`TEXT_MAX_CHARS`), `desktop_launch_app`'s `wait_main_window_ms` at most
@@ -1334,6 +1338,52 @@ Every pull request also meets the rules section 6.1 sets for every package.
     one. On a Mac no app says that all is saved, so that needs none.
   - **Stays open.** A line break asks for a yes in a mail or chat app, as typed text does, though no
     app that was tried on a Mac sent anything by it.
+- Which app a said name means (`wp5/app-name`):
+  - **Read.** cua
+    ([every name that an app has, and a tie that is refused](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/app_names.rs#L1-L15),
+    MIT), Peekaboo
+    ([100 for a name, 80 for its beginning, 50 for a part, and the best one opens](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/System/ApplicationService+Lifecycle.swift#L1336-L1402),
+    MIT), Talon's community scripts
+    ([words that no app is called by alone](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/core/app_switcher/app_switcher.py#L40-L65),
+    MIT) and PowerToys
+    ([more for the start of a word, nothing for accents and signs](https://github.com/microsoft/PowerToys/blob/0aadbb8c8229ad86d92aa143fc94b909ee47d173/src/modules/cmdpal/Microsoft.CmdPal.Common/Text/PrecomputedFuzzyMatcher.cs#L286-L305),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From cua, that an app counts under every name it has, that copies of it are one app,
+    and that a tie is refused with a few names to choose from. From PowerToys, what counts for
+    nothing. From Talon, that people call an app by a part of its name, and that some parts say
+    little.
+  - **Better here.** cua and Peekaboo go by how a name begins, but it begins with its maker. With
+    WordPress installed `word` opens that by the rules of both. Here the words at the end of a name
+    count for more than those at its beginning, and more than the beginning of a word, so `word` is
+    Microsoft Word and `photoshop` Adobe Photoshop 2026. Talon has a list of words that never stand
+    alone, such as `studio`. Here what is installed decides: `studio` opens the one app whose name
+    ends so, and where there are two, somebody is asked.
+  - **What was said, and what it is like.** The name comes from speech, and nobody looks at a list
+    before the app opens. So a name that was said opens an app: all of it, words of it, first
+    letters (`vs code`, `fcp`), or the beginning of a word (`calc`). One wrong letter, more words
+    than the name has, or letters with others left out make a suggestion at most. Peekaboo opens the
+    best of whatever holds what was said.
+  - **Two that fit.** The first has to be ahead of the next by 100 of 1,000 points, else both are
+    suggestions. The share of a name that was said decides within a kind, so among `OBS Studio` and
+    `Android Studio` nobody guesses, and `code` is Visual Studio Code although CodeEdit is there.
+    Where two apps have one name, their identifiers tell them apart, and one in place of a name
+    means its app and no other.
+  - **Uninstallers.**
+    [Uninstall Resolve](https://www.blackmagicdesign.com/us/support/content/readme/dfbb6e4233c144d1b328c109c7ebc11e)
+    comes with DaVinci Resolve, and its name ends the way people call the app: 787 points against
+    800, so nobody would know which one is meant. Flow Launcher (MIT)
+    [can leave such apps out](https://github.com/Flow-Launcher/Flow.Launcher/blob/603d3bfe99fae217e812324ee55d4979e8290afd/Plugins/Flow.Launcher.Plugin.Program/Main.cs#L41-L75)
+    by how their names begin in many languages. Here one has a tenth of its points wherever the word
+    stands, unless it was said. So it never opens for the app's own name and never leaves that one
+    open, and somebody can still ask for it.
+  - **The same in another form.** `one password` is 1Password, `seven zip` is 7-Zip, and
+    `visual studio` is Visual Studio 2022: a number is the same as its word, and the numbers at the
+    end of a name need not be said.
+  - **For the backends.** An app has an entry in the index for each of its names, all with its
+    identifier and path, and is shown under the first, so that one comes in the user's language. The
+    entry of the copy that is to open comes before those of the others.
+  - **Stays open.** What only the user calls an app is not known here, such as `my editor`. That is
+    a thing to remember, not a name to match.
 
 - A command that asks one tool (`eileen-desktop call desktop_state '{"detail":"full"}'`):
   - **Read.** cua

@@ -1,6 +1,5 @@
 //! What Eileen sees and does on a Mac's screen, behind `eileen-platform`'s traits, for the ten tools of
-//! decision D112 (BUILD.md sections 2.6 and 3.4, docs/MACOS.md section 4). The marked text and `Apps`
-//! are still to come.
+//! decision D112 (BUILD.md sections 2.6 and 3.4, docs/MACOS.md section 4). The marked text is to come.
 //!
 //! # Owns
 //!
@@ -11,7 +10,8 @@
 //!   done with it (`reading`, `pages`, `roles`, `elements`), with a number for each (`kept`), a click
 //!   on it (`within`, `pressing`) and a text put into it (`filling`). `MacWindowControl`: where a
 //!   window goes and how it stands (`standing`), bringing one to the front and closing one.
-//!   `MacSystemVolume`: how loud the Mac is. `MacInput`: how long the user is away.
+//!   `MacSystemVolume`: how loud the Mac is. `MacInput`: how long the user is away. `MacApps`: which
+//!   apps there are (`bundles`), opening one for the user, and its main window.
 //! - Which of the window server's windows are windows to the user (`listing`), which of a browser's may
 //!   be private (`browsers`), what a process is called (`names`) and how long an app or a service of
 //!   macOS is waited for (`patience`, `aside`).
@@ -30,7 +30,7 @@
 //!   dependencies. `logic-macos` in CI builds and tests it.
 //! - Unsafe code only in the private `ffi` module, one operation per block (check 10).
 //! - Nothing here moves the pointer or presses a key, or changes what is behind a question of its app.
-//! - No call makes macOS ask the user for something, a look at an app's files included.
+//! - No look makes macOS ask the user for something, nor does a change. Opening a downloaded app can.
 //! - A window in which macOS asks for the user's finger or password is always listed
 //!   (`listing::tests::a_question_for_the_person_is_listed_on_any_level`), and never changed.
 //! - No app that hangs keeps an answer waiting for longer than about 1.5 s, or a change for longer than

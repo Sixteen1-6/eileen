@@ -158,6 +158,17 @@ async fn a_call_shows_what_is_in_a_window() {
     window.close().await;
 }
 
+/// Nothing opens: it is somebody else's app.
+#[tokio::test]
+async fn a_call_finds_an_app_by_its_name() {
+    let find =
+        async |name| call("desktop_launch_app", json!({ "name": name, "dry_run": true })).await;
+    let told = find("the finder app").await.unwrap();
+    assert_eq!(told, "That would open \"Finder\". Nothing was opened yet.\n");
+    let nobody = find("qqqq zzzz").await.unwrap_err();
+    assert!(nobody.contains("no app here is called \"qqqq zzzz\""), "{nobody}");
+}
+
 /// Only GitHub's Mac is changed for it, whose output nobody hears.
 #[tokio::test]
 async fn a_call_sets_the_volume() {

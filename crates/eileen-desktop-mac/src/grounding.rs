@@ -162,7 +162,7 @@ impl Grounding for MacGrounding {
         seen.complete(&mut apps, |pid, window| self.answer(pid, || window.again(&patience)));
         let on_screen = ffi::on_screen()?;
         let unnamed = listing::unnamed(&everywhere, &on_screen, &apps, &seen);
-        let elsewhere = ffi::on_a_desktop(unnamed)?;
+        let elsewhere = listing::elsewhere(&ffi::marks(unnamed));
         // An app that has windows on other levels alone is not asked, but known by its name: macOS asks
         // for the user's finger or password there, also while another app is in front. So is a helper whose
         // only window is on another desktop.

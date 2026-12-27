@@ -63,6 +63,8 @@ async fn an_app_is_opened_once_and_its_window_is_not_the_picture_before() {
     let main = APPS.main_window(pid, HANG).unwrap().unwrap();
     app.comes_up(2).await;
     assert_eq!(main, WindowRef { hwnd: app.windows[1], pid });
+    // Such a picture goes once there is a window. While one shows, macOS brings no other one back.
+    app.have("close 0").await;
     windows_of(&app, 1).await;
     app.have("minimize 1").await;
     until(|| of(&app).iter().any(|window| window.is_minimized).then_some(())).await;

@@ -928,7 +928,9 @@ behind the rules of `eileen-desktop` ([WP5](WP5-desktop.md)). It comes in steps.
   bars, menus and helpers. A window to the user is an ordinary one, a dialog that its app waits for
   or one that floats above the others (levels 0, 8 and 3), which shows and is at least 40 points
   wide and high. Where macOS asks for the user's finger or password the window counts on any level,
-  also while another app is in front, because nothing may come in front of that question.
+  also while another app is in front, because nothing may come in front of that question. Stage Manager
+  puts windows aside in a strip, with a picture of each and the icon of its app. Those are ordinary
+  windows of a program of macOS' own, and none to the user: the windows themselves are listed.
 - **The one in front** is the first window of the process in front that is no palette, and with
   Accessibility the one that has the keys. `NSWorkspace` knows the app in front only as of the last
   time that the process ran its main loop. So this asks `GetFrontProcess`, which Apple has had
@@ -947,6 +949,7 @@ behind the rules of `eileen-desktop` ([WP5](WP5-desktop.md)). It comes in steps.
   ([which windows it lists](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Utilities/WindowFiltering.swift),
   MIT) and Rectangle
   ([its list](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/Utilities/WindowUtil.swift),
+  [the programs whose windows are none](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L600-L609),
   MIT).
 - **Taken.** cua's levels 0 and 8 with a least size, and its question to the window server for the
   process in front, here through a public function in place of a private one.
@@ -964,6 +967,14 @@ has to allow Accessibility.
   is only a part of another one, such as the list under a browser's address bar. The two are joined
   by the window's number, through a function that Apple's headers do not have. It is looked up at run
   time, and a macOS without it gives an error and no guess.
+- **A window, or only a part of one.** While the user is in Safari's address field, on macOS 15, 26
+  and 27, the first six that Safari names as its windows are pictures below that field, and each has
+  the number of the window that it is in. So one counts only when it says that it is a window, or when
+  it can be minimized, because Emacs 28 calls its windows text fields. Hammerspoon goes by
+  [the same two signs](https://github.com/Hammerspoon/hammerspoon/blob/f3928953b584a91ed74d0402ddd6dfb2f9b97629/Hammerspoon/HSuicore.m#L390-L393),
+  and Rectangle by
+  [the kind of window](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L323-L330)
+  in place of the second one.
 - **Minimized and hidden.** A window that its app names and that is not on the screen is one or the
   other. The window server is asked what exists before the apps are, and what shows after them,
   because an app does not answer while it puts a window away. One that closed in between counts as
@@ -973,9 +984,16 @@ has to allow Accessibility.
 - **On another desktop** of the user's a window is hidden too, and there its app names it no more, nor
   for half a second while it leaves full-screen mode. So Eileen keeps what stands for each window of
   her last list, and asks the window itself when its app does not name it. It answers on every desktop.
-  Within 25 ms of closing it answers nothing more, also when its app keeps it for the next time. One
-  that was on another desktop before Eileen looked for the first time is not listed until the user has
-  been there.
+  Within 25 ms of closing it answers nothing more, also when its app keeps it for the next time.
+- **There from the start.** Of a window that was on another desktop before Eileen looked for the first
+  time only the window server says anything. It keeps marks of every window, and three of them tell: it
+  shows on its desktop, it is an ordinary window or a dialog, and it has no parent. macOS 15, 26 and 27
+  give them alike. What an app has put away, a tab behind another one and macOS' own helpers do not
+  show. A sheet, a popover and a child window have a parent. The bar over an app in full-screen mode and
+  the pictures of Stage Manager are no ordinary windows. One question for 31 windows took less than a
+  millisecond. Such a window is listed as hidden and without a title. Which desktops a window is on does
+  not tell enough: a minute after an app has put one away, the window server still names its desktop, and
+  it would count as open. A palette that was never in sight is not listed, as it is neither kind.
 - **An app that hangs** answers nothing, since the answer comes from its main thread. All questions
   together have 1.5 s, for the app in front first, and each has 700 ms: an app also says nothing for
   about half a second while one of its windows minimizes or comes back, on macOS 15, 26 and 27 alike,
@@ -1024,8 +1042,16 @@ has to allow Accessibility.
   ([its words for them](https://github.com/screenpipe/screenpipe/blob/a9950dad63153f8bfbfcd7509b72ebd3753a43ec/crates/screenpipe-a11y/src/incognito/titles.rs#L57-L172),
   a commercial licence, so for the ideas alone) and ActivityWatch
   ([what it asks Chrome, Safari and Firefox](https://github.com/ActivityWatch/aw-watcher-window/blob/80d572820a9ae805bbd53ebf722afd5c2b03af90/aw_watcher_window/macos.swift#L968-L1030),
-  MPL-2.0).
-- **Taken.** cua's test for an app that hangs and its signs of a popup.
+  MPL-2.0). For windows on other desktops yabai
+  ([the marks that it goes by](https://github.com/asmvik/yabai/blob/b96339d1f8c2bbb45387154da830e96c987a116c/src/space.c#L17-L78),
+  MIT), and those that ask on which desktops a window is: cua
+  ([one window at a time](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs#L943-L1036)),
+  Hammerspoon
+  ([a window's desktops](https://github.com/Hammerspoon/hammerspoon/blob/f3928953b584a91ed74d0402ddd6dfb2f9b97629/extensions/spaces/libspaces.m#L206-L240),
+  MIT) and Peekaboo
+  ([the same](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Utilities/SpaceUtilities.swift#L88-L94),
+  MIT).
+- **Taken.** cua's test for an app that hangs and its signs of a popup, and yabai's marks.
 - **Better here.** cua gives each question two seconds, and one list of windows puts many of them.
   Here six questions to a window are one, and no answer waits for longer than 1.5 s. cua and
   Peekaboo tell a private browser window from no other, so its title goes to the model. screenpipe
@@ -1388,17 +1414,26 @@ Nobody's keyboard is taken for it, and their own cursor is where it was.
   the one that was filled in, so its app checks the text and keeps it. The Return key would do that
   too, but it can send.
 - **In a page** the fields say themselves which of them has the cursor. A page keeps it there while
-  the user is at another app, in another window or at the address field, and Safari names nobody
-  then, because it tells only of the page that the user writes in. So every field that was read in
-  that window is asked. Each one that says yes has its cursor back, and the one that the app names
-  comes last, because that is where the typing goes. Where nobody had it in the page, the field that
-  was filled in loses it again: only then does the page hear that the text is done.
+  the user is at another app, in another window or at the address field, and Safari names no field of
+  the page then, because it tells only of the page that the user writes in. So every field that was
+  read in that window is asked. Each one that says yes has its cursor back, and the one that the app
+  names comes last, because that is where the typing goes. Where nobody had it in the page, the field
+  that was filled in loses it before that. A page keeps it there otherwise, also once the typing is
+  in the address field again, and does not hear that the text is done.
 - **In another window of the app** a field of `AppKit` does not say that it has the cursor. The text
   goes in all the same. The cursor of the user's window has not moved then, so there is none to give
   back, and that app hears of the end once the user goes on in the other window.
 - **A longer text of the user's stays.** Setting a value replaces all of it. So a field of several
   lines is filled in only while it is empty, or holds what was put there the last time. Of that only
   a short number is kept, and not the text.
+- **A document is left to the user.** TextEdit shows a text that was put into a new document, and
+  does not count it as an edit. When the document is closed then, it is gone without a question, and
+  so is one of Script Editor's, on macOS 15, 26 and 27. So outside of a page a field of several lines
+  is not filled in where it can be a document: where the app says in its bundle that it edits some
+  (`CFBundleDocumentTypes`), and where nobody can tell. Nobody looks into a bundle in a place that
+  macOS asks the user about, such as their folder of downloads. Notes, Stickies and Contacts say that
+  they edit documents as well, but a text was still there after they had ended and were opened again,
+  so these three are filled in.
 - **What its app does not take goes back.** An app can keep the cursor in a field until the text
   there suits it, as one for numbers does with `a lot`, and a page can fetch it back a moment after
   it has left. The user would go on writing there. So the old text goes back in, then the cursor to
@@ -1409,7 +1444,9 @@ Nobody's keyboard is taken for it, and their own cursor is where it was.
   field can write `1,934` for `1934`, empty itself after `a lot`, or refuse what it does not want,
   and all of them answer as if they had taken it.
 - **Times.** Each of the three steps takes 1 to 30 ms on GitHub's Macs, in `AppKit`, SwiftUI and
-  Safari's pages, with macOS 15, 26 and 27.
+  Safari's pages, with macOS 15, 26 and 27. A field of Safari's page is filled in after 0.3 to 1 s
+  while the user is in its address field or at another app, because the page takes and loses the
+  cursor by and by.
 - **Read** in code: cua
   ([what an app does not hear of](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/document_edit.rs#L1-L24),
   [letters typed instead, and a field of several lines that is never done](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs#L736-L765),
@@ -1433,3 +1470,49 @@ Nobody's keyboard is taken for it, and their own cursor is where it was.
 - **Tests** fill in the fields of an app of their own and of a page while another app is in front.
   They compare what the app has heard with what it hears when somebody types, and look where its own
   cursor is.
+
+**Which apps there are, and opening one** are for `desktop_launch_app`. `eileen-desktop` decides which
+app a said name means. Here is what it chooses from, and what macOS does then.
+
+- **Where they are.** In the folders in which macOS and the user keep apps, and up to two folders down,
+  where Adobe and Native Instruments have theirs. Nobody looks into a place that macOS asks the user
+  about: an app to which only a link leads there goes by the link's name. Safari is reached by three
+  paths, and is there once. The list is made anew each time, in TIMES for about 100 apps on GitHub's
+  Macs, and in FIRST the first time.
+- **What people call them.** Each app is in the list once for every name that somebody may say: the one
+  that the system shows, those that it has in the user's language, its English ones, those that Apple
+  still lists for it, such as System Preferences for System Settings, that of its file, and `Apple
+  Notes` for `Notes`. A name that its maker has left open is none, such as `ALTERNATE_NAME_1` in
+  Apple's own Maps on macOS 27. macOS gives a program without a bundle the English name as the one that
+  it shows, on a German Mac too, so the user's language is asked for by itself.
+- **Copies** of one app have the same identifier. The one with the plainest name comes first, and of
+  equal ones the newest, so `Xcode` is before `Xcode_16` and `Xcode-beta`.
+- **Opened as from the Dock,** by `user_launch`: an app that runs comes to the front as it is, out of
+  the Dock and out of being hidden too. One that was downloaded and never opened has macOS ask the user
+  first, and there is no answer before they have. After four seconds the answer is that nobody knows
+  whether it was opened.
+- **Its process** is the one that runs from that folder, because `open` names none. It was known 40 to
+  80 ms after Calculator or TextEdit was asked for, and 0.5 to 1.3 s after Notes was. One that hands
+  over to another app and ends, as Mission Control does, has none.
+- **Its main window** is the one that the app names as such, or else the one with the typing or the
+  first. A picture that an app shows while it starts has no kind and no button to close it, so it is
+  none. The same goes for a game whose window has no frame.
+- **Without the permission** for Accessibility an app opens all the same. Only its window is not known.
+- **Times.** Calculator had its window 1.1 to 1.4 s after it was asked for, Safari 1.7 to 2.8 s and
+  System Settings 2.7 to 5.2 s, with macOS 15, 26 and 27. While a large app starts for the first time,
+  the window server itself can take 1.5 to 2.2 s to say which windows there are, so a look at such a
+  moment can come to nothing.
+- **Read** in code: cua
+  ([its list of apps](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/apps/names.rs#L46-L170),
+  [a helper that asks for the app](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/apps/launch_helper.rs#L4-L24),
+  MIT) and Peekaboo
+  ([how it finds an app](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/System/ApplicationService%2BLifecycle.swift#L1221-L1336),
+  MIT).
+- **Taken.** From cua, that an app is known by the names in its bundle and that some are a folder
+  further down.
+- **Better here.** Peekaboo looks for a file of exactly that name in five folders, then asks Spotlight
+  for up to two seconds and takes what holds the name. cua looks one folder down, where Kontakt is not,
+  and refuses two equally good copies. An app that Peekaboo opens gets Peekaboo's own variables. cua
+  starts a helper with variables that it puts together, and `open` with none at all does the same.
+- **Tests** open an app of their own that shows a picture before its window, minimize it, ask for it
+  again and end it, and have one that ends at once and one that cannot open.

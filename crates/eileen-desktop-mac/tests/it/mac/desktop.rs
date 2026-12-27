@@ -207,14 +207,15 @@ async fn a_window_on_a_desktop_that_the_user_has_left_is_listed_until_it_closes(
     app.quit().await;
 }
 
-/// No app names one that is there, and this is the first look at it. What an app has closed and keeps is
-/// on no desktop.
+/// No app names one that is there, and this is the first look at it. What an app has closed is no window
+/// any more, nor is what it has put away to show it again later.
 #[tokio::test]
 async fn a_window_that_was_on_another_desktop_from_the_start_is_listed_too() {
-    let windows = ["window:100,120,500,400", "window:160,180,500,400"];
+    let windows = ["window:100,120,500,400", "window:160,180,500,400", "window:220,240,500,400"];
     let mut app = App::open("Was There", &windows).await;
     app.have("close 0").await;
-    let mut other = App::open("Goes Away First", &["window:220,240,500,400"]).await;
+    app.have("put 2").await;
+    let mut other = App::open("Goes Away First", &["window:280,300,500,400"]).await;
     other.have("fill 0").await;
     let first_look = || {
         let mut windows = MacGrounding::system().windows(true).unwrap();
@@ -225,9 +226,9 @@ async fn a_window_that_was_on_another_desktop_from_the_start_is_listed_too() {
     until(|| Some(first_look()).filter(|listed| states(listed) == left)).await;
     assert_eq!(titles(&first_look()), [""]);
     other.quit().await;
-    let back = [(app.windows[1], false, false)];
-    until(|| Some(first_look()).filter(|listed| states(listed) == back)).await;
-    assert_eq!(titles(&first_look()), ["window"]);
+    // It can be in sight for a moment before its app names it.
+    until(|| Some(first_look()).filter(|listed| titles(listed) == ["window"])).await;
+    assert_eq!(states(&first_look()), [(app.windows[1], false, false)]);
     app.quit().await;
 }
 

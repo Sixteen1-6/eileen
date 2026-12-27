@@ -3,6 +3,7 @@
 use std::ptr;
 
 use super::cf::{Owned, Ref, Value, string};
+use super::words::names;
 use crate::bundles::Bundle;
 
 // CoreFoundation/CFURL.h and CFBundle.h.
@@ -35,7 +36,8 @@ fn says(url: &Owned) -> Option<Owned> {
     can_start.then_some(says)
 }
 
-/// The name that the system shows for what is at this address, in the user's language.
+/// The name that the system shows for what is at this address. It is in the user's language if this program
+/// has that too.
 fn shown(url: &Owned) -> Option<String> {
     // SAFETY: a constant that the framework sets as it loads.
     let key = unsafe { kCFURLLocalizedNameKey };
@@ -59,7 +61,7 @@ pub(crate) fn bundle(folder: &str) -> Option<Bundle> {
     Some(Bundle {
         path: folder.to_owned(),
         id: get("CFBundleIdentifier").and_then(Value::text).filter(|id| !id.is_empty()),
-        names: shown(&url).into_iter().chain(said).collect(),
+        names: shown(&url).into_iter().chain(names(&url)).chain(said).collect(),
         version: get("CFBundleShortVersionString").and_then(Value::text),
         is_background: get("LSBackgroundOnly").is_some_and(is_set),
     })
@@ -88,8 +90,9 @@ pub(crate) fn edits_documents(folder: &str) -> Option<bool> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{bundle, edits_documents};
+    use super::{Value, bundle, edits_documents};
     use crate::bundles::Bundle;
+    use crate::ffi::words::spoken;
 
     /// An app of a test's own, which goes with it.
     struct Made(PathBuf);
@@ -153,6 +156,10 @@ mod tests {
             text("CFBundleShortVersionString", "2.10"),
             entry("CFBundleAlternateNames", others),
         ];
+        let language = spoken().unwrap().value().items().find_map(Value::text).unwrap();
+        let words = app.0.join(format!("Made.app/Contents/Resources/{language}.lproj"));
+        std::fs::create_dir_all(&words).unwrap();
+        std::fs::write(words.join("InfoPlist.strings"), "CFBundleName = \"Theirs\";").unwrap();
         let folder = app.says(&all.concat());
         let Bundle { path, id, mut names, version, is_background } = bundle(&folder).unwrap();
         assert_eq!((path, is_background), (folder, false));
@@ -160,7 +167,7 @@ mod tests {
         assert_eq!(version.as_deref(), Some("2.10"));
         // The user can have the Finder show how a file's name ends.
         assert!(["Made", "Made.app"].contains(&names.remove(0).as_str()));
-        assert_eq!(names, ["Shown", "Own", "Said", "Older", "Other"]);
+        assert_eq!(names, ["Theirs", "Shown", "Own", "Said", "Older", "Other"]);
         for (mark, is_background) in [
             ("<true/>", true),
             ("<false/>", false),

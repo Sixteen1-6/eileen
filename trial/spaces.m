@@ -2,6 +2,8 @@
 // spaces all [file]               the windows of the usual levels: those that show, then each that does not.
 //                                 The file names some of them: lines of a number and a name
 // spaces own <seconds> <file>     opens windows of its own of every kind, and writes their numbers into the file
+// spaces alert|save <seconds> <file>  an ordinary window and a question that its app waits for: an alert, or the
+//                                 panel in which the user says where to save. It writes their numbers into the file
 // spaces set <pid> <name> <0|1>   AXFullScreen or AXMinimized of the main window, or AXHidden of the app
 // spaces close <pid>              presses the button that closes the main window
 // spaces slow <seconds> <app> …   how long what a list of windows asks takes, while these apps are opened
@@ -187,6 +189,34 @@ static void own(double seconds, NSString *file) {
     [NSApp run];
 }
 
+// An ordinary window, and a question that its app waits for.
+static void asks(double seconds, NSString *file, BOOL saves) {
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    kept = [NSMutableArray array];
+    NSUInteger usual = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+    NSWindow *plain = window(NSWindow.class, @"plain", usual, 100, saves ? 200 : 500);
+    [plain makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = @"Really?";
+    [alert addButtonWithTitle:@"OK"];
+    NSSavePanel *panel = saves ? [NSSavePanel savePanel] : nil;
+    // Also while the question has its own loop.
+    void (^later)(double, void (^)(void)) = ^(double after, void (^what)(void)) {
+        NSTimer *timer = [NSTimer timerWithTimeInterval:after repeats:NO block:^(NSTimer *it) { what(); }];
+        [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+    };
+    later(seconds, ^{ exit(0); });
+    later(3, ^{
+        NSWindow *asked = saves ? (NSWindow *)panel : alert.window;
+        NSString *lines = [NSString stringWithFormat:@"%ld beside\n%ld the %@\n", (long)plain.windowNumber, (long)asked.windowNumber, saves ? @"save panel" : @"alert"];
+        [lines writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    });
+    later(1, ^{ if (saves) [panel runModal]; else [alert runModal]; });
+    [NSApp run];
+}
+
 // Asks over and over on a thread of its own, and says when an answer took long.
 static void over(NSString *what, double seconds, double long_, void (^question)(void)) {
     double from = now();
@@ -240,6 +270,7 @@ int main(int count, const char **arguments) {
         NSString *what = count > 1 ? @(arguments[1]) : @"all";
         if ([what isEqualToString:@"all"]) all(count > 2 ? @(arguments[2]) : nil);
         else if ([what isEqualToString:@"own"]) own(atof(arguments[2]), @(arguments[3]));
+        else if ([what isEqualToString:@"alert"] || [what isEqualToString:@"save"]) asks(atof(arguments[2]), @(arguments[3]), [what isEqualToString:@"save"]);
         else if ([what isEqualToString:@"slow"]) {
             NSMutableArray *apps = [NSMutableArray array];
             for (int nth = 3; nth < count; nth += 1) [apps addObject:@(arguments[nth])];

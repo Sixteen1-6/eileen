@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use eileen_contracts::desktop::{Rect, WindowInfo};
 
-use super::{App, DIALOG, FLOATING, ORDINARY, main_window, owners, rect, unnamed};
+use super::{App, DIALOG, FLOATING, ORDINARY, elsewhere, main_window, owners, rect, unnamed};
 use crate::browsers::Browser;
-use crate::ffi::{Described, Frame, Said, SaidWindow, Silence};
+use crate::ffi::{Described, Frame, Marks, Said, SaidWindow, Silence};
 use crate::seen::Seen;
 
 const FRAME: Frame = Frame { x: 100.0, y: 50.0, w: 800.0, h: 600.0 };
@@ -119,6 +119,29 @@ fn a_question_for_the_person_is_listed_on_any_level() {
     assert_eq!(listed, [("loginwindow", false), ("SecurityAgent", true), ("coreautha", false)]);
     let asked: Vec<_> = apps.values().map(App::is_asked).collect();
     assert_eq!(asked, [false, false, false, true]);
+}
+
+/// Each window that is put aside has one there, and its app's icon another.
+#[test]
+fn the_pictures_in_the_strip_of_stage_manager_are_no_windows() {
+    let apps = BTreeMap::from([
+        (
+            1,
+            App::new("/System/Library/CoreServices/WindowManager.app/Contents/MacOS/WindowManager"),
+        ),
+        (2, App::new("/Applications/WindowManager.app/Contents/MacOS/WindowManager")),
+        (10, app("Pages", None, &[said(3, "Budget")])),
+    ]);
+    // A window that is put aside has the place and the size of its picture.
+    let strip = Frame { x: 16.0, y: 411.0, w: 79.0, h: 100.0 };
+    let aside = |number, pid| Described { frame: strip, ..window(number, pid, ORDINARY) };
+    let icon = Frame { x: -6.0, y: 468.0, w: 64.0, h: 64.0 };
+    let icon = Described { frame: icon, ..window(1, 1, ORDINARY) };
+    let all = [icon, aside(2, 1), aside(3, 10), window(4, 2, ORDINARY)];
+    let listed = windows(&all, &all, None, &apps);
+    let listed: Vec<_> = listed.iter().map(|w| (w.hwnd, w.process.as_str())).collect();
+    assert_eq!(listed, [(3, "Pages"), (4, "WindowManager")]);
+    assert_eq!(apps.values().map(App::is_asked).collect::<Vec<_>>(), [false, true, true]);
 }
 
 #[test]
@@ -388,6 +411,39 @@ fn a_window_that_was_on_another_desktop_from_the_start_is_listed_too() {
     let is_private = |window: &WindowInfo| window.is_private;
     assert_eq!(listed.iter().filter(|window| is_private(window)).count(), 1);
     assert!(is_private(&listed[4]), "a browser that says nothing of a window");
+}
+
+/// The marks are those that macOS 15, 26 and 27 gave.
+#[test]
+fn what_shows_on_another_desktop_is_told_from_what_an_app_has_put_away() {
+    let marks = |number, parent, attributes, tags| Marks { number, parent, attributes, tags };
+    let there = [
+        ("an ordinary window", marks(1, 0, 3, 0x0300_0001_0048_2001)),
+        ("one that a sheet stands in", marks(2, 0, 3, 0x0200_0001_0048_2001)),
+        (
+            "one without a frame, as many an app shows while it starts",
+            marks(3, 0, 3, 0x0001_0008_2001),
+        ),
+        ("one in full-screen mode", marks(4, 0, 3, 0x0300_0401_0008_2401)),
+        ("a dialog that its app waits for", marks(5, 0, 3, 0x8000_0002)),
+    ];
+    let not_there = [
+        ("one that its app has put away", marks(11, 0, 1, 0x0300_0001_0048_0001)),
+        ("one that is hidden, or minimized", marks(12, 0, 1, 0x1300_0001_0048_0001)),
+        ("a sheet", marks(13, 65, 3, 0x0001_000c_2082)),
+        ("a window that belongs to another one", marks(14, 66, 3, 0x0001_400c_2081)),
+        ("a popover", marks(15, 61, 3, 0x0001_400c_2481)),
+        ("the bar over an app in full-screen mode", marks(16, 0, 3, 0x0804_0401_400c_2080)),
+        ("what Stage Manager shows of a window", marks(17, 0, 3, 0x0484_2041_0001_1400)),
+        ("the mark beside the cursor in a field", marks(18, 0, 1, 0x2041_0008_0420)),
+        ("a palette", marks(19, 0, 3, 0x2001_004d_2002)),
+    ];
+    for (what, marks) in there {
+        assert_eq!(elsewhere(&[marks]), BTreeSet::from([marks.number]), "{what}");
+    }
+    for (what, marks) in not_there {
+        assert_eq!(elsewhere(&[marks]), BTreeSet::new(), "{what}");
+    }
 }
 
 /// So it is for half a second while one leaves full-screen mode.
