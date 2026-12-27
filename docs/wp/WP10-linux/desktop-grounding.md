@@ -53,8 +53,8 @@ What a listing says:
 - **The browser's name at the end of a title is not enough to call the window ordinary.** Firefox's
   private title ends in its name in French, Russian, Ukrainian, Greek, Hebrew and at least fifteen
   more languages, with other words before it. Hence the separator. In Czech even the separator is not
-  enough: where the build's name comes without the language's cases, the private title is "Anonymní
-  prohlížení", the dash and the name, so those words are looked for too.
+  enough: where the build's name comes without the language's cases, the private title is the Czech
+  for private browsing, the dash and the name, so those words are looked for too.
 - Chromium joins page and name with an en dash in some languages, Danish among them, so three
   separators count for it. Its private mark comes last in all 81 of its languages.
 - The names on the bus are `python3.14` and `gjs-console`, not `python3` and `gjs`: a version at the
