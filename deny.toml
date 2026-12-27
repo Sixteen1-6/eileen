@@ -1,7 +1,9 @@
 # cargo-deny 0.20.2 policy (BUILD.md section 4b.3): the rust-architecture report's file, with IJG
 # allowed for jpeg-encoder, the Linux target added so the Linux lane is checked too, and a ban that
 # keeps allocation-counter, whose global allocator replaces that of any binary linking it, inside
-# eileen-audio (decision D82). No advisory is ignored and no crate has a license of its own.
+# eileen-audio (decision D82). One advisory is ignored until its fix is past the cooling-off period,
+# with a ban that keeps the ignore to the crates that use the affected one today (decision D114). No
+# crate has a license of its own.
 
 [graph]
 targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
@@ -10,6 +12,14 @@ all-features = false
 [advisories]
 unmaintained = "workspace"
 yanked = "deny"
+# Decision D114: every zbus before 6.9.0 stops reading from its connection at a message with a header
+# field it does not know. 6.9.0 and the zbus_macros 6.9.0 it requires (both 2026-12-26) are inside the
+# cooling-off period until 2027-01-09, and BUILD.md section 4.1's security-patch rule admits neither:
+# 6.9.0 is not on the locked minor line, and no advisory lists zbus_macros. The ignore and the zbus
+# ban below come out in the pull request that moves the pin to 6.9.0 or later.
+ignore = [
+  { id = "RUSTSEC-2026-0724", reason = "D114: zbus before 6.9.0, in Eileen's Linux crates alone, until 2027-01-09" },
+]
 
 [licenses]
 # Permissive only; everything linked must be compatible with shipping one MIT binary.
@@ -39,6 +49,9 @@ highlight = "all"
 deny = [
   { crate = "openssl-sys", reason = "use rustls or SChannel" },
   { crate = "native-tls", reason = "use rustls" },
+  # D114 ignores one advisory against zbus; this keeps the ignore to the crates that use zbus today. It
+  # stops at 6.9.0, RUSTSEC-2026-0724's patched release, so any crate may take a patched zbus.
+  { crate = "zbus:<6.9.0", wrappers = ["eileen-apps-linux", "eileen-audio-linux", "eileen-dbus-linux", "eileen-desktop-linux", "eileen-shell-linux"], reason = "D114: below 6.9.0, only these crates may bring in zbus" },
   # D82: allocation-counter declares its own #[global_allocator]. eileen-audio's allocation tests
   # take it as a dev-dependency; this keeps every other crate from taking it. cargo-deny cannot tell
   # a dev-dependency from a normal one, so check 15 (BUILD.md section 4b.3, WP0's phase B) holds
