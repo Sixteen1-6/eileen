@@ -184,7 +184,7 @@ fn the_windows_are_each_apps_and_the_active_one_comes_first() {
         ],
         "the first active window that is still there, then the registry's order, each window once"
     );
-    let inbox = windows.get(1).unwrap();
+    let inbox = &windows[1];
     let exe = std::env::current_exe().unwrap();
     let expected = WindowInfo {
         hwnd: inbox.hwnd,
@@ -207,7 +207,7 @@ fn the_windows_are_each_apps_and_the_active_one_comes_first() {
         inbox, &expected,
         "its process from the bus's daemon, and no place, not even a size"
     );
-    let away = windows.get(2).unwrap();
+    let away = &windows[2];
     assert_eq!((away.class.as_str(), away.is_minimized), ("dialog", true));
     let shown = desktop.windows(false).unwrap();
     assert_eq!(shown.len(), 4, "a minimized window only when it is asked for");
