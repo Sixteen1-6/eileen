@@ -56,14 +56,17 @@ async fn read_app(atspi: &Atspi, root: ObjectRef, until: Instant) -> Option<AppR
 /// those that closed since the app listed them. Any other window that cannot be read fails the
 /// whole app: a list without it would say that it has closed. An object of another connection is
 /// no window of this app, whose process is not that object's.
+///
+/// They are asked one after the other. An app answers its calls in turn anyway, and the bus refuses
+/// a connection that waits for too many answers, 128 where it is not set up otherwise.
 async fn windows(atspi: &Atspi, root: &ObjectRef) -> Result<Vec<Accessible>, DbusError> {
     let app = atspi.accessible(root).await?;
     let mut seen = HashSet::new();
     let mut objects = atspi.children(&app, WINDOWS_PER_APP).await?;
     objects.retain(|object| object.bus == root.bus && seen.insert(object.clone()));
     let mut windows = Vec::with_capacity(objects.len());
-    for window in side_by_side(objects.iter().map(|object| atspi.accessible(object))).await {
-        match window {
+    for object in &objects {
+        match atspi.accessible(object).await {
             Ok(window) if !window.states.contains(State::DEFUNCT) => windows.push(window),
             Ok(_) | Err(DbusError::NotFound { .. }) => {}
             Err(error) => return Err(error),

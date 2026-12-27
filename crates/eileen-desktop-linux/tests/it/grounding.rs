@@ -4,6 +4,7 @@
 //! the fakes run on a runtime of their own. An app is a connection of the test's own process, or a
 //! program with a name of its own (`processes`) where that name matters.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eileen_contracts::desktop::{Point, Rect, WindowInfo, WindowRef};
@@ -440,6 +441,22 @@ fn what_is_known_of_a_silent_app_is_told_before_the_deadline() {
     let began = Instant::now();
     assert_eq!(told(&desktop.windows(true).unwrap()), [("", false)]);
     assert!(began.elapsed() < deadline.budget());
+}
+
+/// Asked all at once, the windows of one app are more calls than the bus lets a connection wait for.
+#[test]
+fn an_apps_windows_are_asked_one_after_the_other() {
+    let mut world = World::new();
+    let next = window(FRAME, "Next", &[]);
+    let asked = next.calls.clone();
+    world.serve(|app| {
+        let silent = Node { silent: true, ..window(FRAME, "Hung", &[]) };
+        let root = (ROOT.to_owned(), root(app, &["/hung", "/next"]));
+        vec![root, ("/hung".to_owned(), silent), ("/next".to_owned(), next)]
+    });
+    let desktop = world.desktop(LinuxDesktopSettings::default());
+    assert!(desktop.windows(true).is_err(), "it did not say what windows it has");
+    assert_eq!(asked.role_reads.load(Ordering::SeqCst), 0, "the first one is still to answer");
 }
 
 #[test]
