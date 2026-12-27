@@ -1,4 +1,4 @@
-# Tries on the hosted Macs how apps are found and opened. It never merges.
+# Tries on the hosted Macs what the window server says of windows on other desktops. It never merges.
 name: Trial
 on:
   push:
@@ -11,25 +11,13 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        include:
-          - { image: xcode-27, part: crate desks opens }
-          - { image: macos-15, part: crate desks opens }
-          - { image: macos-26, part: crate desks opens }
-          - { image: xcode-27, part: mistakes }
-          - { image: macos-26, part: mistakes }
+        image: [macos-15, xcode-27, macos-26]
     runs-on: ${{ matrix.image }}
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install --no-self-update && rustup show active-toolchain
-      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
-        with:
-          tool: cargo-nextest@0.9.148
       - name: Look
         shell: bash
-        env:
-          PART: ${{ matrix.part }}
-          CARGO_TERM_PROGRESS_WHEN: never
-        run: bash trial/run.sh "$PART"
+        run: bash trial/run.sh

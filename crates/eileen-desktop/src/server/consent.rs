@@ -185,8 +185,7 @@ pub(super) struct Changes(Mutex<Begun>);
 struct Begun {
     /// How many have begun.
     count: u64,
-    /// Those that are not over, with the time from which each counts as over all the same: a
-    /// platform that hangs may never be done with one.
+    /// Those that are not over, with when each began.
     under_way: BTreeMap<u64, MonoTime>,
 }
 
@@ -199,14 +198,14 @@ struct Change {
 }
 
 impl Changes {
-    /// One begins that takes no longer than this.
-    fn begin(self: &Arc<Self>, now: MonoTime, longest: Duration) -> Change {
+    fn begin(self: &Arc<Self>, now: MonoTime) -> Change {
         let mut begun = lock(&self.0);
-        begun.under_way.retain(|_, until| now < *until);
+        // A platform that hangs may never be done with one.
+        begun.under_way.retain(|_, since| now.0.saturating_sub(since.0) < nanos(LONGEST));
         let is_alone = begun.under_way.is_empty();
         begun.count += 1;
         let number = begun.count;
-        begun.under_way.insert(number, MonoTime(now.0.saturating_add(nanos(longest))));
+        begun.under_way.insert(number, now);
         drop(begun);
         Change { all: Arc::clone(self), number, is_alone }
     }
@@ -347,13 +346,8 @@ impl Shared {
     /// A change begins, when somebody still waits for it. It is under way until the call is done
     /// with.
     pub(super) fn begin(&self, by: &Asker) -> Result<(), Failure> {
-        self.begin_for(by, LONGEST)
-    }
-
-    /// The same for one that can take this long.
-    pub(super) fn begin_for(&self, by: &Asker, longest: Duration) -> Result<(), Failure> {
         by.begin()?;
-        by.change.get_or_init(|| self.changes.begin(self.now(), longest));
+        by.change.get_or_init(|| self.changes.begin(self.now()));
         Ok(())
     }
 
@@ -395,27 +389,15 @@ impl Shared {
             return Err(Failure::PersonCheck);
         }
         if let Some(company) = company {
-            let now = self.conditions_now(company, &windows);
+            // The user can begin to type at any moment, so this is asked last.
+            let idle = self.input.user_idle_ms().ok();
+            let idle = idle.map(|ms| Duration::from_millis(ms.into()));
+            let now = ShowConditions { idle, ..self.conditions(company, &windows) };
             // A dialog of the app is a window of its own. While nobody knows what is in front, it
             // may be this one.
             let is_its_own = front.is_none_or(|front| reference_to(front).pid == named.pid);
             let is_at_it = is_asked || is_its_own;
             if is_raised || is_at_it { decide(&now) } else { decide_behind(&now) }?;
-        }
-        Ok(windows)
-    }
-
-    /// The windows as they are now, when an app may come forward over all of them. It has no window
-    /// yet by which that could be judged.
-    pub(super) fn may_come_forward(&self, by: &Asker) -> Result<Vec<WindowInfo>, Failure> {
-        // The system can take a while to answer this, so it comes before the last look.
-        let company = (!by.is_the_user()).then(|| self.company());
-        let windows = self.desk.windows()?;
-        if self.is_asked_for_the_person(&windows) {
-            return Err(Failure::PersonCheck);
-        }
-        if let Some(company) = company {
-            decide(&self.conditions_now(company, &windows))?;
         }
         Ok(windows)
     }
@@ -441,14 +423,6 @@ impl Shared {
         ShowConditions { idle: None, call, presentation }
     }
 
-    /// The same with how long the user has touched nothing. They can begin to type at any moment, so
-    /// this is asked last.
-    fn conditions_now(&self, company: Company, windows: &[WindowInfo]) -> ShowConditions {
-        let idle = self.input.user_idle_ms().ok();
-        let idle = idle.map(|ms| Duration::from_millis(ms.into()));
-        ShowConditions { idle, ..self.conditions(company, windows) }
-    }
-
     /// Whether the user has a question of the system for their finger or password before them. While
     /// nothing says what is in front, it is any that shows.
     fn is_asked_for_the_person(&self, windows: &[WindowInfo]) -> bool {
@@ -468,7 +442,6 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::time::Duration;
 
     use eileen_contracts::ids::MonoTime;
     use eileen_contracts::jobs::CallOrigin;
@@ -478,18 +451,14 @@ mod tests {
     #[test]
     fn a_change_is_alone_when_no_other_is_under_way_and_none_has_begun_since() {
         let all = Arc::new(Changes::default());
-        let begin = |at| all.begin(MonoTime(at), Duration::from_nanos(10));
-        let first = begin(0);
+        let first = all.begin(MonoTime(0));
         assert!(first.is_alone());
-        let second = begin(1);
+        let second = all.begin(MonoTime(1));
         assert!(!first.is_alone() && !second.is_alone());
         drop(first);
         assert!(!second.is_alone(), "the first was under way when it began");
         drop(second);
-        let third = begin(2);
-        assert!(third.is_alone());
-        assert!(!begin(11).is_alone(), "that one can still be under way");
-        assert!(begin(21).is_alone(), "it can no more, though nobody has heard of its end");
+        assert!(all.begin(MonoTime(2)).is_alone());
         let (asker, _waits) = Asker::new(CallOrigin::Core, None);
         assert!(!asker.is_alone(), "it has not begun, so nothing is its doing");
     }
