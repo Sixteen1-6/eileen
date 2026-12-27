@@ -1609,7 +1609,7 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   for a range that ends past their text: it now asks for no more than `CharacterCount`, and once
   more when the text shrank in between. Nothing in the product calls it yet. The draft #112 does
   (`set_value`'s read back); #94's `Atspi::selection` and `is_password` went by the role
-  alone then, and take the rule since (its line below). The tests are `eileen-desktop-linux::it::text`, on the
+  alone, were cut from it since, and take `Atspi::hides_text` when they come. The tests are `eileen-desktop-linux::it::text`, on the
   fake; what the toolkits answer is read in their source (GTK 4.14.5, libadwaita 1.5.0, Qt 6.4.2 and
   Firefox's `accessible/atk`), not from a live desktop. The fake app now waits for its object server
   to listen, since zbus drops a call that comes before, and its caller then waits for good.
@@ -2093,24 +2093,6 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   `xtask`, merged under the owner's word of 2026-12-20 that an amendment may merge once its checks
   pass. The choice of runtime is D100's: WP10's, not an owner decision, and open to the owner's
   word.
-- `wp10/desktop-grounding`, #94 (feature): `LinuxDesktop` in `eileen-desktop-linux` serves four of
-  `Grounding`'s ten methods through the AT-SPI2 client (#87): `windows`, `foreground`,
-  `focused_element` and `selection`. The other six answer `Unavailable`, each method's doc saying
-  why. `Atspi::selection` and `ElementInfo::is_password` know a password field as `Atspi::text`
-  does (`wp10/atspi-hidden-text`, above): by the role `password text`, or by its text being hidden.
-  `is_password` asks only an element that serves `Text` under the role `text` or `entry`: three
-  calls more for an ordinary text, at most six. They end at half of what the focus search left of the
-  call's deadline, and the search ends at the focus, so a field in a window whose tree is slow is
-  still asked; a question that fails or comes late makes it true and leaves the element answered. A
-  password row whose user shows its text displays what it holds, so on GTK 4.14 it reads as any other
-  text field, and so does an empty one; an app that does not say what it displays is known by the
-  role alone. Tests, on two private buses: `eileen-desktop-linux::it::grounding`, 28, five of them in
-  its `hidden` module and four in `search`, and, for the client's selection, `eileen-desktop-linux::it::text::a_hidden_fields_selection_is_refused_without_asking_for_it`
-  and `eileen-desktop-linux::it::text::a_selection_in_a_visible_text_is_read`. The app that one test
-  runs in a process of its own starts through `eileen_supervisor::spawn`, a dev-dependency as in
-  `eileen-shell-linux`, which section 3.1's table of product dependencies does not limit, so
-  `lint-repo` reports nothing in this crate. Nothing in the product calls `Grounding` on Linux yet.
-  It advances BUILD.md 6.12 acceptance 3 by a piece of phase L2, and the item stays open.
 
 What `main` gained from 2026-11-11 to 2026-12-13 that concerns WP10, besides WP10's own pull
 requests (above). None of it is WP10's work; each item says what it changes for WP10's files or
@@ -2536,7 +2518,7 @@ tests named run in `logic-linux` too, and passed in `main`'s run 50722164280 at 
 
 Linux against Windows on `main` at 9c12b35 with WP10's #624, #625, #629, #623, #626 and #622
 (their lines above) merged after it, on 2026-12-20, recounted from the code, with the default
-endpoints of `wp10/audio-endpoints-defaults` added since: which of section
+endpoints of `wp10/audio-endpoints-defaults` and #94's window list added since: which of section
 3.4's trait methods each OS answers. A method counts for an OS when the implementation
 `main` has there answers something other than `PlatformError::Unavailable` where the service it
 reads runs, whether or not anything composes it (nothing did then, on either OS; since #641
@@ -2561,8 +2543,9 @@ streams, and `Unavailable` to opting back in (`eileen-audio-linux`'s `endpoints.
 | `Apps` (6) | 0 | 5: all but `main_window` (#66, #528, #538) |
 | `MediaSessions` (3) | 0 | 3, `LinuxMedia` (#65) |
 | `RecentSources` (3) | 0 | 3, `LinuxRecent` (#66, #453, #459) |
-| `SecretStore` (3), `SystemVolume` (2), `Grounding` (10), `Automation` (4), `Capture` (1), `TextInsertion` (1), `AppHost` (2), `HudSurface` (2) | 0 | 0: `SecretStore`, `Grounding` and `Automation` are the drafts #111, #94 and #112, and there is no Linux `AppHost` or `SystemVolume` type, nor an `eileen-hud-linux` crate |
-| All (67) | 7 | 36 |
+| `Grounding` (10) | 0 | 2, `LinuxDesktop`: `windows` and `foreground` (#94) |
+| `SecretStore` (3), `SystemVolume` (2), `Automation` (4), `Capture` (1), `TextInsertion` (1), `AppHost` (2), `HudSurface` (2) | 0 | 0: `SecretStore` and `Automation` are the drafts #111 and #112, `LinuxDesktop` refuses `Automation` and `SystemVolume` (#94), and there is no Linux `AppHost` type, nor an `eileen-hud-linux` crate |
+| All (67) | 7 | 38 |
 
 Linux answers every method Windows answers, and 29 more. Each trait it serves but `Input` runs
 its conformance suite in CI's `logic-linux` (Acceptance records), and `Input` is tested against
@@ -2651,15 +2634,10 @@ merged, merged after it in that order (their lines above).
     into #94's branch): `Grounding` and `Automation` on the AT-SPI2 client. Both came onto `main`
     and zbus 6.5.0 on 2026-12-17: #94 merged `main` at 2b764a1 and moved its own code to zbus 6
     (head 7bef753), and #112 took that head and did the same (head 613eca4), free of conflicts
-    with it. #94 then merged `main` at defe70c7, keeping #524's `LinuxInput` alongside
-    `Grounding` in the crate's `src/lib.rs` and both suites in `tests/it/main.rs`, and again at
-    70644508 (#644), 9fad1925 and 7d71866d, where only this record's Progress list conflicted, and
-    on 2026-12-22 at 17307a7c, keeping #805's hidden-text rule and its tests beside its own reads,
-    and at c3f4623b, 8b2c9df6, 817c21e9, ad779769, 6466ed8b,
-    ba034651 and 86e178f2. Each was a draft then for the two
-    `lint-repo` check 14 problems of #94's test, which started a copy of the test binary with `Command::new`
-    (`tests/it/grounding/processes.rs`). That test starts it through `eileen_supervisor::spawn`
-    now, so #94 waits for nothing, and #112 retargets to `main` once #94 merges.
+    with it. #94 was cut to the window list on 2026-12-27, and starts its test's program through
+    `eileen_supervisor::spawn`, which clears its two `lint-repo` check 14 problems
+    ([its record](WP10-linux/desktop-grounding.md)). The focus and the selection that it had come
+    in a pull request of their own, then the trees, then presses from #112.
   - #111 (`wp10/shell-secret-service`, draft, into `main`, which it conflicts with in LINUX.md):
     WP10's proposal, `SecretStore` over the Secret Service with a client of Eileen's own, on zbus
     6 since 2026-12-17: it merged `main` at 6abe75b, moved its client and fake to zbus 6 in
@@ -2698,7 +2676,7 @@ merged, merged after it in that order (their lines above).
     3.1 lets `eileen-dbus-linux` depend on `eileen-supervisor` under its `private-bus` feature, so
     the private test bus may start `dbus-daemon` through `eileen_supervisor::spawn`. A WP10 pull
     request, not yet opened, then clears the two check 14 problems at
-    `crates/eileen-dbus-linux/src/testing.rs`; #94's two took the same route (its line above).
+    `crates/eileen-dbus-linux/src/testing.rs`, and #94's two took the same route.
   - #512 (`wp10/brain-env-unix`, ready then, merged since, its line above): section 2.12
     and WP3's `eileen-harness`, a constructed allowlist per host for a session with no shell, so
     that a brain on Linux gets `HOME`, under which the claude CLI keeps its sign-in (Findings for
@@ -2945,8 +2923,8 @@ the user's later changes, on 2026-12-13. Still open:
   inside its async session start, so that call is to move to the blocking pool.
 - `SecretStore`, which waits for the owner's answer on #111 (the SecretStore record below).
 - `lint-repo` check 14 for tests that start a process: the private bus's `dbus-daemon` in
-  `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) is to start through
-  `eileen_supervisor::spawn`, as #94's copy of its test binary does. BUILD.md section 3.1 allows the
+  `crates/eileen-dbus-linux/src/testing.rs` (the 2 problems `main` reports) is to start
+  through `eileen_supervisor::spawn`, as #94's copy of its test binary does. BUILD.md section 3.1 allows the
   private bus that dependency since #113; the code is not written yet (Planned, above).
 - The GlobalShortcuts holder (#107, #199, `wp10/shortcuts-backend-restart`): section 3's
   fallback on Ubuntu 24.04 (GNOME custom shortcuts that run `eileen ctl`); a restart of a
@@ -2999,11 +2977,6 @@ the user's later changes, on 2026-12-13. Still open:
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
   allows up to 15 s (the AT-SPI2 record below). Its connect ends within `call_timeout` since
   `wp10/bus-connect-bound`, its handshake and `Hello` included.
-- `Grounding` (#94): monitors, points, presentation state, microphone use and change events are
-  `Unavailable`, and so is the clipboard, for a selection the `Text` interface does not give. A
-  password field without the role `password text` is not known as one while it is empty, while its
-  user shows its text, or where its app does not say what it displays (Qt before 6.5); and the rule
-  has met the fakes alone, not a libadwaita password row on a real accessibility bus.
 - The idle time (`wp10/desktop-input-idle`): `LinuxInput::user_idle_ms` reads GNOME's idle
   monitor alone, so it is `Unavailable` on KDE Plasma, wlroots compositors and weston, the
   desktop lane's session among them, where only CI's fake on the private bus checks it; Mutter
@@ -3534,8 +3507,8 @@ below).
     hotkey's unmute have worked in `eileen run` (the same file), and slice S1 itself, which
     has not passed on any OS (WP2's acceptance 1);
     LINUX.md section 7 has the steps of its live run on Ubuntu 26.04, which nobody has taken yet.
-  - Advanced by: #94 (`Grounding` on AT-SPI2, tested against fakes on two private buses,
-    `eileen-desktop-linux::it::grounding`, 28 tests) and the draft #112 (`Automation` on it),
+  - Advanced by: #94 (the window list and the window in front, from AT-SPI2, tested against
+    fakes, `eileen-desktop-linux::it::grounding`) and the draft #112 (`Automation`),
     #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
     a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
     folders, `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`,
@@ -5727,7 +5700,7 @@ log's grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   of those 15 s, and by 800 ms only after; this client keeps 800 ms from the start, so a read
   right after an app starts can time out where a screen reader waits. Whether the trait adapters
   give the first reads of a just-launched app a longer bound, within `eileen-dbus-linux`'s
-  deadline model, is still open: `Grounding` (#94) keeps `CALL_TIMEOUT`.
+  deadline model, is still open: #94 gives each app `CALL_TIMEOUT` for all of a listing.
 - Source: #87, on `main` as 4729302; libatspi 2.52's data, its `set_timeout` and its enum
   tables, and at-spi2-core 2.52's introspection.
 
@@ -6014,8 +5987,7 @@ log's grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   protocol); and `watch_endpoints`, from the server's events for sinks, sources and its
   defaults. In the desktop process (`eileen-desktop-linux`): `SystemVolume`, the default sink's
   volume and mute; and `Grounding::mic_in_use_elsewhere`, another client's capture from a source
-  that is not a monitor, which #94 answers `Unavailable` with a doc that names
-  this record. Beside them, `eileen-audio`'s `AudioSource` and `AudioSink`
+  that is not a monitor, which #94 answers `Unavailable`. Beside them, `eileen-audio`'s `AudioSource` and `AudioSink`
   need capture, playback and monitor streams on Linux (`crates/eileen-audio/src/stream.rs`),
   whose production streams were to be cpal's then, under its Windows target table alone.
 - Options, each held to section 2.1's rule 2 (every call to another process has a deadline) and
