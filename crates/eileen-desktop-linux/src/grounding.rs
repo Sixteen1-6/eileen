@@ -1,193 +1,112 @@
-//! `eileen-platform`'s `Grounding` for [`LinuxDesktop`]: what GNOME on Wayland lets AT-SPI2
-//! answer (docs/LINUX.md section 3), each call one bridge job as `src/adapter.rs` says.
+//! `eileen-platform`'s `Grounding` for [`LinuxDesktop`]: the windows and which one is in front, from
+//! AT-SPI2. The rest is `PlatformError::Unavailable`, each method's doc saying why.
 //!
-//! - `windows` and `foreground`: each app's top-level objects (`src/toplevel.rs`).
-//! - `focused_element`: the focused object of the foreground window (`src/element.rs`).
-//! - `selection`: that object's selected text, from its `Text` alone; the clipboard is not read.
-//! - The rest answer `PlatformError::Unavailable`, each method's doc saying why and what brings
-//!   it.
+//! Each error means what the desktop server takes it for (`eileen-desktop`'s `server`):
+//! `Unavailable` that there is nothing to ask, so asking again is no use, and `DeadlineExceeded`
+//! that an app did not say, so the same call can bring more later. None of them stands for a
+//! change that may have been made, since nothing here changes anything.
 
 use eileen_contracts::desktop::{
-    DesktopChange, ElementInfo, Monitor, Point, PresentationState, Selection, SelectionSource,
-    WindowInfo, WindowRef,
+    DesktopChange, ElementInfo, Monitor, Point, PresentationState, Selection, WindowInfo, WindowRef,
 };
-use eileen_dbus_linux::DbusError;
 use eileen_platform::{Deadline, Grounding, PlatformError, Subscription};
-use tokio::time::Instant;
 
 use crate::LinuxDesktop;
-use crate::atspi::Interfaces;
-use crate::element::{FOCUS, element_info, focus, question_budget, search_budget};
 
-/// The most characters of a selection kept, as `Selection::text` allows.
-const SELECTION_CHARS: usize = 4_000;
-
-/// What the calls' errors name.
-const WINDOWS: &str = "desktop windows";
-const FOREGROUND: &str = "foreground window";
-const SELECTION: &str = "selection";
-const CLIPBOARD: &str = "clipboard";
-const MONITORS: &str = "monitors";
-const WINDOW_AT: &str = "window under a point";
-const ELEMENT_AT: &str = "element under a point";
-const PRESENTATION: &str = "presentation state";
-const MIC: &str = "microphone use elsewhere";
-const CHANGES: &str = "desktop changes";
+const fn unavailable<T>(what: &'static str) -> Result<T, PlatformError> {
+    Err(PlatformError::Unavailable { what })
+}
 
 impl Grounding for LinuxDesktop {
-    /// `Unavailable`: this crate has no Wayland client (BUILD.md section 4.1 pins none), whose
-    /// `wl_output` and `xdg-output` would give each output's place and size, and GNOME's
-    /// `org.gnome.Mutter.DisplayConfig` on the session bus is not measured yet. Phase L2 brings
-    /// one of the two.
-    fn monitors(&self) -> Result<Vec<Monitor>, PlatformError> {
-        Err(PlatformError::Unavailable { what: MONITORS })
-    }
-
-    /// Each app's top-level objects, front to back: the first active window, then the rest in
-    /// the registry's order, the minimized ones only when asked for. A window's class is its
-    /// role's name (`frame`, `dialog`), its frame `(0, 0, width, height)` in its own
-    /// coordinates, and `z_order` counts the minimized windows too. Its process is the file name
-    /// of its app's executable, else the `comm` the process chose, empty when the name holds a
-    /// control character or anything `sanitize` would change (a bidirectional control, or one of
-    /// the invisible formatting characters `sanitize` removes); only an executable's name among
-    /// the settings' `own_processes` makes it `is_eileen`. A Flatpak app's pid and process are
-    /// those of its `xdg-dbus-proxy`, through which it reaches the accessibility bus. No
-    /// monitor, executable version, cloaking or page host is known: `url_host` is `None`, which
-    /// keeps BUILD.md section 2.12's URL rule closed. The windows of an app that cannot be read
-    /// are left out, and while one is, no window is `is_foreground`: the front window is
-    /// unknown, as [`Self::foreground`] says.
+    /// Each app's windows: the one in front, then the rest in the registry's order, which says
+    /// nothing of what covers what, since GNOME tells no program that. An app is asked anew each
+    /// time, all side by side.
     ///
-    /// A window is minimized when its toolkit reports `ICONIFIED`, which a native Wayland
-    /// window may never do: `xdg_toplevel` tells no client it is minimized, GTK 3 does not
-    /// report it there and GTK 4 has no such state. So `include_minimized: false` keeps a GTK
-    /// window the user minimized, listed as not minimized; an X11 app under Xwayland can say so.
+    /// - `hwnd` fits 53 bits, and is the same in every process for as long as the window is there.
+    /// - `process` is the file name of the app's executable. It is empty where the process is not the
+    ///   app itself: every Flatpak app is on the bus through `xdg-dbus-proxy`, and some run in
+    ///   `python3`, `gjs`, `node`, `java`, `perl` or `ruby`.
+    /// - `frame_rect` is empty. A Wayland desktop tells a program no window's place, and GTK 4 answers
+    ///   0,0 for it, so a size alone would be read as a window in the corner of the screen.
+    /// - `is_private` is true for a browser's window until its title shows that it is an ordinary
+    ///   one, which only Firefox's, Chrome's and Chromium's can, and for one whose app is not known.
+    /// - `is_minimized` is true only where the toolkit says so. GTK does not on Wayland, which tells
+    ///   an app nothing of it, so such a window is listed as any other.
+    /// - `is_cloaked` is never true, `url_host` and `exe_version` are `None`: nothing says.
     ///
-    /// `is_private` is true for a window whose name ends as an English Firefox's or Chromium's
-    /// private window's does (`Private Browsing`, `(Incognito)`). False means only that no mark
-    /// was found, as for another browser's or language's private window, or one whose title
-    /// runs past the 1,000 characters kept. So BUILD.md section 2.10's rule that private
-    /// windows are never recorded, and every rule that reads `is_private`, hold on Linux for
-    /// those two marks alone. Nor does a class name a terminal, as section 2.6's terminal tier
-    /// reads it on Windows: here that needs the `terminal` role or the terminal's process.
+    /// An app that does not answer in time is listed as it was, with empty titles, and then nobody
+    /// knows which window is in front, so none is marked so. When it has not answered since this
+    /// began, nobody knows what windows it has, and the call is `DeadlineExceeded`: a list without
+    /// them would say that they have closed. GNOME Shell's own stage is not listed, and while that has
+    /// the keyboard no window is in front. An app whose tree is not on the bus is not listed either:
+    /// Qt, Chromium, Electron and Firefox wait for the person to turn accessibility on.
     fn windows(&self, include_minimized: bool) -> Result<Vec<WindowInfo>, PlatformError> {
-        let mut windows = self.list(WINDOWS)?.windows;
+        let mut windows = self.list("desktop windows")?.windows;
         windows.retain(|window| include_minimized || !window.is_minimized);
         Ok(windows)
     }
 
-    /// The first active window that is not defunct. `None` without one, which is also the
-    /// answer when the app in front puts no tree on the accessibility bus. While an app's
-    /// windows cannot be read (it does not answer in time, or answers what this crate cannot
-    /// read), the front window is unknown, `DeadlineExceeded`: it may be that app's, and another
-    /// app's window that still says it is active would otherwise take its place.
+    /// The window that [`Self::windows`] marks as the one in front. It is `DeadlineExceeded` while
+    /// nobody knows, because an app did not answer that may have it.
     fn foreground(&self) -> Result<Option<WindowRef>, PlatformError> {
-        let listed = self.list(FOREGROUND)?;
-        if listed.unread {
-            return Err(PlatformError::DeadlineExceeded { call: FOREGROUND });
+        const CALL: &str = "foreground window";
+        let listing = self.list(CALL)?;
+        if !listing.front_known {
+            return Err(PlatformError::DeadlineExceeded { call: CALL });
         }
-        let front = listed.windows.iter().find(|window| window.is_foreground);
+        let front = listing.windows.first().filter(|window| window.is_foreground);
         Ok(front.map(|window| WindowRef { hwnd: window.hwnd, pid: window.pid }))
     }
 
-    /// `Unavailable`: Wayland gives a client no screen coordinates, and a point in a window
-    /// needs a contract amendment (docs/LINUX.md section 9).
+    /// Nobody could say which screen a window is on, whose place is not known.
+    fn monitors(&self) -> Result<Vec<Monitor>, PlatformError> {
+        unavailable("monitors")
+    }
+
+    /// GNOME gives a program no point on the screen to start from.
     fn window_from_point(&self, _p: Point) -> Result<Option<WindowRef>, PlatformError> {
-        Err(PlatformError::Unavailable { what: WINDOW_AT })
+        unavailable("window under a point")
     }
 
-    /// The focused element of the foreground window, its box in that window. `None` when no
-    /// window is active, or nothing in the window's whole tree is focused. A search the settings'
-    /// focus limits or four fifths of `deadline` cut short before it found one is
-    /// `DeadlineExceeded`: the focus is unknown, not absent. So is the focus while an app's windows
-    /// cannot be read, since the front window is then unknown ([`Self::foreground`]).
-    ///
-    /// `is_password` is true for the role `password text`, and for a text field (`text` or
-    /// `entry`) that hides its text, as a libadwaita password row does, whose role is `text`: it
-    /// displays a mask, or nothing, for what it holds. It is true too when the field's app does
-    /// not say within half of what the search left of `deadline`. An empty field reads as any
-    /// other, and so does a password row whose user shows its text; an app that does not serve
-    /// `GetStringAtOffset`, as Qt before 6.5, is known by the role alone.
-    fn focused_element(&self, deadline: Deadline) -> Result<Option<ElementInfo>, PlatformError> {
-        let limits = self.settings().focus_limits;
-        self.on_bus(FOCUS, deadline, move |atspi| async move {
-            let (started, budget) = (Instant::now(), deadline.budget());
-            let until = started + search_budget(budget);
-            let Some((element, window)) = focus(&atspi, limits, until).await? else {
-                return Ok(None);
-            };
-            let left = budget.saturating_sub(started.elapsed());
-            let until = Instant::now() + question_budget(left);
-            Ok(Some(element_info(&atspi, &element, window, until).await?))
-        })
-    }
-
-    /// `Unavailable`, as [`Self::window_from_point`] is.
+    /// As [`Self::window_from_point`].
     fn element_from_point(
         &self,
         _p: Point,
         _deadline: Deadline,
     ) -> Result<Option<ElementInfo>, PlatformError> {
-        Err(PlatformError::Unavailable { what: ELEMENT_AT })
+        unavailable("element under a point")
     }
 
-    /// The selected text of the focused element, found as [`Self::focused_element`] finds it,
-    /// with the same `DeadlineExceeded` when the focus is unknown: its `Text`'s first selected
-    /// range, at most 4,000 characters, as `SelectionSource::TextPattern`. `None` without a
-    /// focused element, for one without `Text` or with nothing selected, and for a password
-    /// field, by its role or because it hides its text, whose text the client refuses to read.
-    ///
-    /// The clipboard is not read yet: with `allow_clipboard`, a selection the `Text` route does
-    /// not find is `Unavailable { what: "clipboard" }`, never `None`. On Wayland a client reads
-    /// the clipboard only while one of its surfaces has the focus, or through the Clipboard
-    /// portal of a `RemoteDesktop` session (`RequestClipboard`, `SelectionRead`), which phase
-    /// L2's `Input` brings; GNOME's backend for it is measured then.
+    /// Not built yet.
+    fn focused_element(&self, _deadline: Deadline) -> Result<Option<ElementInfo>, PlatformError> {
+        unavailable("focused element")
+    }
+
+    /// Not built yet.
     fn selection(
         &self,
-        allow_clipboard: bool,
-        deadline: Deadline,
+        _allow_clipboard: bool,
+        _deadline: Deadline,
     ) -> Result<Option<Selection>, PlatformError> {
-        let limits = self.settings().focus_limits;
-        let selected = self.on_bus(SELECTION, deadline, move |atspi| async move {
-            let until = Instant::now() + search_budget(deadline.budget());
-            let Some((element, _window)) = focus(&atspi, limits, until).await? else {
-                return Ok(None);
-            };
-            if !element.interfaces.contains(Interfaces::TEXT) {
-                return Ok(None);
-            }
-            match atspi.selection(&element.object, SELECTION_CHARS).await {
-                Ok(text) => {
-                    Ok(text.map(|text| Selection { text, source: SelectionSource::TextPattern }))
-                }
-                Err(DbusError::Refused { .. }) => Ok(None),
-                Err(error) => Err(error.into()),
-            }
-        })?;
-        if selected.is_none() && allow_clipboard {
-            return Err(PlatformError::Unavailable { what: CLIPBOARD });
-        }
-        Ok(selected)
+        unavailable("selection")
     }
 
-    /// `Unavailable`: GNOME tells clients no presentation or do-not-disturb state over a D-Bus
-    /// interface this crate reads. Phase L2 measures the Settings portal.
+    /// GNOME tells a program neither whether a window fills the screen nor whether somebody
+    /// presents. To say that nobody does would let others than the user get in their way.
     fn presentation_state(&self) -> Result<PresentationState, PlatformError> {
-        Err(PlatformError::Unavailable { what: PRESENTATION })
+        unavailable("presentation state")
     }
 
-    /// `Unavailable`: the audio server knows which apps capture from the microphone, and no client
-    /// of it is built yet. `eileen-audioserver-linux` is to be one, which BUILD.md section 3.1 lets
-    /// this crate and `eileen-audio-linux` share.
+    /// The audio server knows who records, and Eileen's client of it does not ask for that list.
     fn mic_in_use_elsewhere(&self) -> Result<bool, PlatformError> {
-        Err(PlatformError::Unavailable { what: MIC })
+        unavailable("microphone use elsewhere")
     }
 
-    /// `Unavailable` until a later pull request brings AT-SPI's event listener: the registry's
-    /// `RegisterEvent`, and the `Event.Object` and `Event.Window` signals.
+    /// The desktop server asks anew at each call and follows nothing.
     fn subscribe(
         &self,
         _sink: Box<dyn Fn(DesktopChange) + Send + Sync>,
     ) -> Result<Subscription, PlatformError> {
-        Err(PlatformError::Unavailable { what: CHANGES })
+        unavailable("desktop changes")
     }
 }

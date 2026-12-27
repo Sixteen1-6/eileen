@@ -1,8 +1,6 @@
-//! The processes the fake apps of `grounding` run in: the test binary's own, and a copy of it
-//! under another name, [`OtherProcess`], started through `eileen_supervisor::spawn`, which serves
-//! one app from a process of its own for `a_window_names_its_apps_own_process`.
+//! An app in a process of its own, under a name of its own: a copy of this test binary, started
+//! through `eileen_supervisor::spawn`, which serves one fake app.
 
-use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -11,40 +9,28 @@ use eileen_supervisor::{Child, ChildSpec, spawn};
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::time::timeout;
 
-use super::{FRAME, root, window};
-use crate::fake::App;
+use super::app_nodes;
+use crate::fake::{App, ROOT, Reference};
 
-/// The file name of the test binary: every fake app's process.
-pub(super) fn this_process() -> String {
-    let exe = std::env::current_exe().unwrap();
-    exe.file_name().unwrap().to_str().unwrap().to_owned()
-}
-
-/// Where a copy of this binary in another process finds the bus to serve its app on. Set, it
-/// makes [`OTHER_TEST`] serve that app rather than check it.
-pub(super) const OTHER_BUS: &str = "EILEEN_TEST_OTHER_BUS";
-/// That copy's file name, which names its process.
-pub(super) const OTHER_EXE: &str = "eileen-fake-app";
-/// The test the copy runs, as the test harness names it: the one that starts the copy.
-const OTHER_TEST: &str = "grounding::a_window_names_its_apps_own_process";
+/// Where the copy finds the bus. Set, it makes [`a_copy_serves_its_app`] serve one.
+const BUS: &str = "EILEEN_TEST_APP_BUS";
+/// How often its app answers, or nothing.
+const ANSWERS: &str = "EILEEN_TEST_APP_ANSWERS";
+/// Its windows, one a line: whether it is active, and its title.
+const WINDOWS: &str = "EILEEN_TEST_APP_WINDOWS";
 /// What the copy prints before its app's unique name, after the test harness's own words on the
 /// same line.
-const OTHER_SAYS: &str = "fake app at ";
+const SAYS: &str = "fake app at ";
 /// How long the copy may take to say it, so that it fails by itself within nextest's 30 s.
-const WITHIN: Duration = Duration::from_secs(8);
+const WITHIN: Duration = Duration::from_secs(20);
 
-/// A copy of this test binary, named [`OTHER_EXE`], running [`OTHER_TEST`] in a process of its
-/// own, where [`OTHER_BUS`] makes the test serve its app until it is killed
-/// ([`serve_until_killed`]). Its fields drop in order, a panicking test's included: the process
-/// is killed, as it is when this one is, then its folder removed.
-pub(super) struct OtherProcess {
+/// The copy, killed as this drops, a panicking test's included, and then its folder removed.
+pub(super) struct Program {
     child: Child,
     _folder: Folder,
-    /// The unique name of its app's connection.
-    pub(super) name: String,
+    name: String,
 }
 
-/// A folder of the test's own, removed when it drops.
 struct Folder(PathBuf);
 
 impl Drop for Folder {
@@ -53,27 +39,39 @@ impl Drop for Folder {
     }
 }
 
-impl OtherProcess {
-    /// Starts the copy, its app on `bus`, once it has said its app's name. The copy is a hard
-    /// link where the target folder allows one, else a copy of the file.
-    pub(super) async fn start(bus: &PrivateBus) -> Self {
-        let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
-        let folder = Folder(tmp.join(format!("other-process-{}", std::process::id())));
+impl Program {
+    /// Starts a program with the file name `exe`, whose app is on `bus` with these windows and
+    /// answers `answers` times, or always. The copy is a hard link where the folder allows one.
+    pub(super) async fn start(
+        bus: &PrivateBus,
+        exe: &str,
+        windows: &[(bool, &str)],
+        answers: Option<u32>,
+    ) -> Self {
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        let folder = Folder(folder.join(format!("{}-{exe}", std::process::id())));
         let _ignored = std::fs::remove_dir_all(&folder.0);
         std::fs::create_dir_all(&folder.0).unwrap();
-        let (this, exe) = (std::env::current_exe().unwrap(), folder.0.join(OTHER_EXE));
+        let (this, exe) = (std::env::current_exe().unwrap(), folder.0.join(exe));
         if std::fs::hard_link(&this, &exe).is_err() {
             std::fs::copy(&this, &exe).unwrap();
         }
+        let windows: Vec<_> =
+            windows.iter().map(|(active, title)| format!("{active} {title}")).collect();
+        let test = "grounding::processes::a_copy_serves_its_app";
         let spec = ChildSpec::new("test.grounding", exe)
-            .args(["--exact", OTHER_TEST, "--nocapture", "--test-threads=1"])
-            .envs([(OTHER_BUS, bus.address())]);
+            .args(["--exact", test, "--nocapture", "--test-threads=1"])
+            .envs([
+                (BUS, bus.address().to_owned()),
+                (WINDOWS, windows.join("\n")),
+                (ANSWERS, answers.map(|answers| answers.to_string()).unwrap_or_default()),
+            ]);
         let mut child = spawn(&spec).unwrap();
         let mut lines = BufReader::new(child.take_stdout().unwrap()).lines();
         let said = async {
             loop {
                 let line = lines.next_line().await.unwrap().expect("the copy says its app's name");
-                if let Some((_, name)) = line.split_once(OTHER_SAYS) {
+                if let Some((_, name)) = line.split_once(SAYS) {
                     return name.to_owned();
                 }
             }
@@ -82,26 +80,33 @@ impl OtherProcess {
         Self { child, _folder: folder, name }
     }
 
-    /// The copy's process id.
+    pub(super) fn root(&self) -> Reference {
+        (self.name.clone(), ROOT.try_into().unwrap())
+    }
+
     pub(super) fn pid(&self) -> u32 {
         self.child.id().unwrap()
     }
 }
 
-/// What [`OTHER_TEST`] does in [`OtherProcess`]'s copy: serves an app with one window,
-/// `Elsewhere`, on the bus at `address`, says the app's name, and serves it until the process is
-/// killed, so the copy's test never ends, let alone passes.
-pub(super) fn serve_until_killed(address: &str) -> ! {
+/// In a [`Program`] this serves the app until it is killed. Anywhere else there is nothing to do.
+#[test]
+fn a_copy_serves_its_app() {
+    let Ok(address) = std::env::var(BUS) else { return };
+    let windows = std::env::var(WINDOWS).unwrap();
+    let windows: Vec<_> = windows
+        .lines()
+        .map(|line| line.split_once(' ').unwrap())
+        .map(|(active, title)| (active == "true", title))
+        .collect();
+    let answers = std::env::var(ANSWERS).unwrap().parse().ok();
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let serve = async {
-        let app = App::at(address).await;
-        let nodes =
-            [root(&app, &["/elsewhere"]), ("/elsewhere", window(FRAME, "Elsewhere", &[], vec![]))];
-        for (path, node) in nodes {
-            app.add(path, node).await;
+    runtime.block_on(async {
+        let app = App::at(&address).await;
+        for (path, node) in app_nodes(&app, &windows, answers) {
+            app.add(&path, node).await;
         }
-        println!("{OTHER_SAYS}{}", app.name());
-        std::future::pending::<Infallible>().await
-    };
-    match runtime.block_on(serve) {}
+        println!("{SAYS}{}", app.name());
+        std::future::pending::<()>().await;
+    });
 }

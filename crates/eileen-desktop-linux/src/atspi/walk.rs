@@ -54,32 +54,14 @@ impl Atspi {
         limits: TreeLimits,
         until: Instant,
     ) -> Result<Walk, DbusError> {
-        self.walk_to(root, limits, until, |_object| false).await.map(|(walk, _none)| walk)
-    }
-
-    /// [`Self::walk`] as far as the first object `wanted` takes, breadth first, then down to its
-    /// first wanted child while it has one: the walk, and that object's index in its nodes. Once
-    /// one is found the walk reads its children alone, so what it leaves out beside them does not
-    /// mark it `truncated`.
-    pub(crate) async fn walk_to(
-        &self,
-        root: &ObjectRef,
-        limits: TreeLimits,
-        until: Instant,
-        wanted: impl Fn(&Accessible) -> bool,
-    ) -> Result<(Walk, Option<usize>), DbusError> {
         if limits.max_nodes == 0 {
-            return Ok((Walk { nodes: Vec::new(), truncated: true }, None));
+            return Ok(Walk { nodes: Vec::new(), truncated: true });
         }
         let first = WalkNode { accessible: self.accessible(root).await?, parent: None, depth: 0 };
-        let mut found = wanted(&first.accessible).then_some(0);
         let mut walk = Walk { nodes: vec![first], truncated: false };
         let mut seen = HashSet::from([root.clone()]);
         let mut next = 0;
         while let Some(node) = walk.nodes.get(next) {
-            if found.is_some_and(|found| next > found) {
-                break;
-            }
             let Ok(parent) = u32::try_from(next) else { break };
             next += 1;
             let (object, depth) = (&node.accessible, node.depth);
@@ -107,23 +89,18 @@ impl Atspi {
                 }
                 if Instant::now() >= until {
                     walk.truncated = true;
-                    return Ok((walk, found));
+                    return Ok(walk);
                 }
                 match self.accessible(&child).await {
                     Ok(accessible) => {
-                        let (depth, wanted) = (depth + 1, wanted(&accessible));
+                        let depth = depth + 1;
                         walk.nodes.push(WalkNode { accessible, parent: Some(parent), depth });
-                        if wanted {
-                            next = walk.nodes.len() - 1;
-                            found = Some(next);
-                            break;
-                        }
                     }
                     Err(_) => walk.truncated = true,
                 }
             }
         }
-        Ok((walk, found))
+        Ok(walk)
     }
 }
 

@@ -1,99 +1,101 @@
 //! The desktop process's platform implementations on Linux, as `eileen-desktop-win`'s on Windows
-//! (BUILD.md sections 2.6 and 3.4; docs/LINUX.md sections 3 and 4): `Grounding` and idle time.
+//! (BUILD.md sections 2.6 and 3.4; docs/LINUX.md sections 3 and 4): the windows and idle time.
 //!
 //! # Owns
 //!
-//! - [`LinuxDesktop`], with [`LinuxDesktopSettings`]: `Grounding` on the bridge, from each app's
-//!   windows ([`window_id`] is their `hwnd`), the focus and its selection; the rest `Unavailable`.
-//! - [`Atspi`], Eileen's own client of the accessibility bus on zbus (no `atspi` crate is pinned):
-//!   the registry's apps and their processes, each object's name, role, states and interfaces
-//!   ([`Accessible`]), children, text, selection, box and automation id, and a bounded walk
-//!   ([`Walk`]); [`accessibility_bus`] with [`CALL_TIMEOUT`], and [`toolkit_accessibility`].
-//!   Tables: [`Role`], [`State`], [`StateSet`], [`Interfaces`].
-//! - [`LinuxInput`] serves `Input::user_idle_ms` from GNOME, counting virtual devices too.
+//! - [`LinuxDesktop`]: `Grounding`'s `windows` and `foreground`. The rest of it, `Automation`,
+//!   `WindowControl` and `SystemVolume` refuse, each method saying why.
+//! - [`LinuxInput`]: `Input` on the bridge, so far its `user_idle_ms`, from GNOME's idle monitor.
+//! - [`Atspi`], Eileen's own client of the accessibility bus ([`accessibility_bus`]) on zbus: the
+//!   apps and their processes, each object ([`Accessible`]), its children and text, a bounded
+//!   [`Walk`], AT-SPI's tables ([`Role`], [`State`], [`Interfaces`]), [`toolkit_accessibility`].
 //!
 //! # Does not own
 //!
-//! - The traits (`eileen-platform`, WP0). `Automation`, `TextInsertion`, the rest of `Input`,
-//!   `Capture`, `SystemVolume` and `Grounding::subscribe`, on AT-SPI's events, come next.
+//! - The traits (`eileen-platform`, WP0). `TextInsertion` and `Capture` are not implemented.
 //! - D-Bus plumbing ([`DbusError`], re-exported, the buses, the bridge): `eileen-dbus-linux`'s.
 //! - The desktop server's tools and safety rules (`eileen-desktop`, WP5).
 //!
 //! # Invariants
 //!
 //! - Linux only: `cfg(target_os = "linux")`, an empty library elsewhere.
-//! - It never reads the text of a field it knows to hide it (BUILD.md 2.6): [`Atspi::text`] and
-//!   [`Atspi::selection`] refuse role `password text` before any `Text` call, and one that displays
-//!   a mask, or nothing, before its text (the tests whose names hold `password` or `hid`).
-//! - It writes nothing: not `IsEnabled`, which would turn on every Qt, Chromium and Firefox tree
-//!   (2.6), nor any app's state (test `toolkit_accessibility_is_read_and_never_written`).
-//! - Every app text is sanitized and bounded, and no error carries it or an error name an app
-//!   chose. Roles, states and interfaces mean what this crate's tables say; a class is a role name.
-//! - A window's pid is the one the bus's daemon gives for its app's connection. Its process name
-//!   is kept only when clean, and marks it Eileen's only when read from the executable (test
-//!   `a_window_names_its_apps_own_process`).
-//! - Every call is bounded: on the accessibility bus by its connection's call timeout, the
-//!   connect's handshake and `Hello` too; a walk by its `TreeLimits` and its budget, checked
-//!   between reads; and a trait call by its deadline on the bridge (`eileen-dbus-linux`'s model).
-//!   The one timer ends what `is_password` asks at half the time left: an answer cut off is true.
-//! - Unix sockets only (`bus_at_within`): no launcher's answer runs a program or leaves the PC.
+//! - It never reads the text of a field it knows to hide it (BUILD.md 2.6). [`Atspi::text`] refuses
+//!   role `password text` before any `Text` call, and a field that displays a mask, or nothing,
+//!   before `GetText` (`password_text_is_refused_without_asking_for_it`, `hidden_text_is_refused`).
+//! - It writes nothing: not `IsEnabled`, which would turn on every Qt, Chromium and Firefox
+//!   tree (2.6 keeps Chromium out of accessibility mode too), and no app's state. Its proxies
+//!   declare no setter (test `toolkit_accessibility_is_read_and_never_written`).
+//! - Every app text is sanitized (`eileen_contracts::desktop::sanitize`) and bounded, and errors
+//!   never carry it, nor an error name an app chose. A role, a state or an interface means only
+//!   what this crate's tables say.
+//! - What nobody knows of a window is not told as known: its place, that it is not private
+//!   (`src/browsers.rs`), or that it closed or is in front while an app is silent (`src/known.rs`).
+//! - Every call is bounded by its connection's call timeout, and so is the connect, its handshake
+//!   and `Hello` included, and a walk by its `TreeLimits` and its budget, checked between reads.
+//!   A listing asks its apps side by side, all of them within one call timeout.
+//! - Unix sockets only: `eileen_dbus_linux::bus_at_within` refuses any other accessibility bus
+//!   address before connecting, so the launcher's answer never makes zbus start a program or
+//!   reach the network (test `an_address_that_is_not_a_unix_socket_is_refused`).
 //!
 //! # Boundaries
 //!
-//! - For the future desktop composition root. May depend on `eileen-platform`, `eileen-contracts`,
-//!   `eileen-dbus-linux`, `zbus`, `tokio` (3.1 adds `eileen-stdx`, `eileen-trace`); no wire types.
+//! - Called by the desktop process's composition root on Linux, which does not compose it yet.
+//! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-dbus-linux`, `zbus` and `tokio`;
+//!   BUILD.md 3.1 allows `eileen-stdx` and `eileen-trace` too. Wire types: none of its own.
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-desktop-linux`.
-//! - Layers: unit tests of the tables, the window id and process names; integration tests in
-//!   `tests/it/` of the client, `LinuxInput` with a fake idle monitor and `Grounding` on
-//!   two private buses, one app in its own process, started by `eileen-supervisor`. The walk's
-//!   tests run in paused time; `Grounding`'s real deadlines and call timeouts are 100 ms to 1.6 s.
+//! - Layers: unit tests of the tables, names and ids; integration tests in `tests/it/` with a fake
+//!   launcher on one private bus, a fake registry and apps on a second, some of them in a process
+//!   under a name of its own, and a fake idle monitor. A walk's budget passes in paused time;
+//!   real-time waits are call timeouts and deadlines, 1.6 s at most.
 //! - A bug starts as a list or tree that misses what is on screen, a slow call or a forbidden read.
 //!
 //! # Traps
 //!
 //! - Qt, Chromium and Electron, and Firefox put their trees on the bus only while `IsEnabled` is
 //!   on or a screen reader runs; GTK apps always do. A listing without them means both are off.
-//! - `ChildCount` can be wrong, and `GetChildren` on a big table makes the app build every child:
-//!   such an object is read child by child by index, and only as far as the room goes.
-//! - libatspi gives a new app 15 s, then 800 ms; [`CALL_TIMEOUT`] is 800 ms from an app's start.
-//! - Each grounding call reconnects to the accessibility bus. A listing reads apps in turn:
-//!   each that does not answer spends a call timeout and leaves the front window unknown.
+//! - An app that hangs costs each listing a call timeout, and leaves no window in front.
+//! - `ChildCount` can be wrong, and `GetChildren` on a big table makes the app build every
+//!   child: an object that manages its descendants, or has more children than there is room
+//!   for, is read child by child by index, and only as far as the room goes.
+//! - libatspi waits up to 15 s on an app it first saw less than 15 s ago, and 800 ms only after;
+//!   [`CALL_TIMEOUT`] is 800 ms from the start, so a read just after an app starts can time out.
 //! - [`accessibility_bus`] waits for the launcher's answer, then up to a call timeout to connect.
-//! - A process name is a hint: `comm`, the fallback, is the process's own choice, and a Flatpak
-//!   app reaches the bus through an `xdg-dbus-proxy` of its own, whose pid and name it gets.
-//! - Wayland tells a GTK window nothing of being minimized: only a toolkit's `ICONIFIED` says so.
-//! - Only Firefox's and Chromium's English names mark a private window, and a class is `frame` or
-//!   `dialog`: BUILD.md 2.6's and 2.10's private-window rules and 2.6's terminal tier need more.
-//! - A second at-spi-bus-launcher on the session's runtime folder and display takes the live bus.
-//! - nextest runs each test whose path holds `::desktop::` alone: no module here is so named.
+//! - [`LinuxInput`] reads GNOME's idle monitor alone, which counts virtual devices' input too.
+//! - A second at-spi-bus-launcher started with the session's `XDG_RUNTIME_DIR` and `DISPLAY`
+//!   takes over the live bus's socket path and display property, which cuts the desktop's apps
+//!   off from it: a test that runs a real launcher gives it a folder and a display of its own.
+//! - nextest runs every test whose path holds `::desktop::` one at a time (`.config/nextest.toml`,
+//!   for the Windows desktop's tests): no module here is named `desktop`.
 //!
 //! # Logs and tracing
 //!
-//! - None yet. A span should first mark an app left out.
+//! - None yet: spans join with the trait implementations, named from `eileen_trace::names`.
 //!
 //! # Do not change without a decision record
 //!
-//! - [`CALL_TIMEOUT`], the walk's bounds and [`FOCUS_LIMITS`] (BUILD.md section 2.1, rule 2), the
-//!   password rule, and [`window_id`]'s hash, which every process must compute alike.
+//! - [`CALL_TIMEOUT`] and the walk's bounds (BUILD.md section 2.1, rule 2), and the password rule.
+//! - How a window's id is made (`src/known.rs`): every process has to find the same one.
 
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
 mod adapter;
 mod atspi;
-mod element;
+mod browsers;
 mod grounding;
 mod input;
+mod known;
+mod process;
+mod refusals;
 mod toplevel;
 
-pub use adapter::{FOCUS_LIMITS, LinuxDesktop, LinuxDesktopSettings};
+pub use adapter::{LinuxDesktop, LinuxDesktopSettings};
 pub use atspi::{
     Accessible, Atspi, CALL_TIMEOUT, Interfaces, ObjectRef, Role, State, StateSet, Walk, WalkNode,
     accessibility_bus, toolkit_accessibility,
 };
 pub use eileen_dbus_linux::DbusError;
 pub use input::LinuxInput;
-pub use toplevel::{KnownWindow, window_id};
