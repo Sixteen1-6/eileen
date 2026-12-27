@@ -38,7 +38,8 @@ impl Grounding for LinuxDesktop {
     /// knows which window is in front, so none is marked so. When it has not answered since this
     /// began, nobody knows what windows it has, and the call is `DeadlineExceeded`: a list without
     /// them would say that they have closed. GNOME Shell's own stage is not listed, and while that has
-    /// the keyboard no window is in front. An app whose tree is not on the bus is not listed either:
+    /// the keyboard no window is in front. Nor are the title bars that `mutter-x11-frames` draws
+    /// around X11 apps' windows. An app whose tree is not on the bus is not listed either:
     /// Qt, Chromium, Electron and Firefox wait for the person to turn accessibility on.
     fn windows(&self, include_minimized: bool) -> Result<Vec<WindowInfo>, PlatformError> {
         let mut windows = self.list("desktop windows")?.windows;

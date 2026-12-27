@@ -9,7 +9,7 @@ use crate::atspi::NAME_CHARS;
 
 /// The browsers, by the file name of their program, which an edition of one goes on from: `zen-bin`,
 /// `brave-browser`. A name that has the word `browser` in it needs no line here.
-const BROWSERS: [&str; 35] = [
+const BROWSERS: [&str; 38] = [
     "arc",
     "basilisk",
     "brave",
@@ -34,6 +34,7 @@ const BROWSERS: [&str; 35] = [
     "microsoft-edge",
     "midori",
     "msedge",
+    "naver-whale",
     "nyxt",
     "opera",
     "orion",
@@ -42,8 +43,10 @@ const BROWSERS: [&str; 35] = [
     "seamonkey",
     "surf",
     "thorium",
+    "ungoogled-chromium",
     "vivaldi",
     "waterfox",
+    "whale",
     "zen",
 ];
 
@@ -57,8 +60,8 @@ struct Named {
     apart: &'static [&'static str],
 }
 
-/// The browsers whose private titles were read in each of the 81 languages that have one: none ends
-/// in what is given here but [`CZECH`]'s. Firefox writes the private title after the same dash, and in
+/// The browsers whose private titles were read in every language that has one: none ends in what is
+/// given here but [`CZECH`]'s. Firefox writes the private title after the same dash, and in
 /// some languages it ends in the browser's name with other words before it. Chromium puts a word in
 /// brackets last. Edge is not here, since it puts its mark before its name.
 const NAMED: [Named; 2] = [
@@ -115,10 +118,19 @@ mod tests {
 
     #[test]
     fn a_browser_is_known_by_its_program_and_its_editions() {
-        for browser in ["firefox-esr", "Firefox", "zen-bin", "brave-browser", "yandex_browser"] {
+        for browser in [
+            "firefox-esr",
+            "Firefox",
+            "zen-bin",
+            "brave-browser",
+            "yandex_browser",
+            "whale",
+            "naver-whale-stable",
+            "ungoogled-chromium",
+        ] {
             assert!(may_be_private(browser, "News"), "{browser}");
         }
-        for other in ["nautilus", "chromecast", "archive", "thunderbird", "surface"] {
+        for other in ["nautilus", "chromecast", "archive", "thunderbird", "surface", "whalebird"] {
             assert!(!may_be_private(other, "Private Browsing"), "{other} opens no private window");
         }
     }

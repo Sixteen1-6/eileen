@@ -50,6 +50,9 @@ impl Known {
     ///   since. A window that was private stays so, and one that was not stays that, since no
     ///   window becomes a private one. Nobody knows then which window is in front.
     /// - GNOME Shell's stage is no window. While that has the keyboard, no window is in front.
+    /// - The title bars that another program draws around X11 apps' windows are no windows either.
+    ///   They look active whenever the window inside does, so they say nothing of what is in front,
+    ///   and nothing is missed while that program is silent.
     /// - Of listings that ran at the same time, the one that began last is kept.
     pub(crate) fn take(
         &mut self,
@@ -64,6 +67,9 @@ impl Known {
         let (mut shell_has_keyboard, mut all_answered, mut all_known) = (false, true, true);
         for AppRead { root, pid, windows: read } in apps {
             let process = pid.map(&process);
+            if process.as_ref().is_some_and(Process::draws_title_bars) {
+                continue;
+            }
             let is_shell = process.as_ref().is_some_and(Process::is_shell);
             let (Some(pid), Some(process), Some(read)) = (pid, process, read) else {
                 all_answered = false;
@@ -222,27 +228,37 @@ mod tests {
         assert_eq!(ids.of(&object(":1.2", "/3"), MAX_ID), 2, "the next after the last");
     }
 
+    /// What one app said, whose windows have these titles; `None` for one that did not answer.
+    fn app(titles: Option<&[&str]>) -> Vec<AppRead> {
+        let window = |title: &&str| Accessible {
+            object: object(":1.1", &format!("/{title}")),
+            name: Untrusted::new((*title).to_owned()),
+            role: Role::FRAME,
+            states: StateSet::default(),
+            interfaces: Interfaces::default(),
+            child_count: 0,
+        };
+        let windows = titles.map(|titles| titles.iter().map(window).collect());
+        vec![AppRead { root: object(":1.1", "/root"), pid: Some(1), windows }]
+    }
+
+    #[test]
+    fn the_id_of_a_window_that_has_closed_is_forgotten() {
+        let mut known = Known::default();
+        for titles in [&["old", "new"][..], &["new"], &["new"]] {
+            assert!(known.take(Instant::now(), app(Some(titles)), Process::of).is_some());
+        }
+        assert_eq!(known.ids.0.keys().collect::<Vec<_>>(), [&object(":1.1", "/new")]);
+    }
+
     /// Two calls at the same time: the slower began first, and its app opened a window meanwhile.
     #[test]
     fn a_listing_that_ends_late_does_not_replace_a_newer_one() {
-        let root = object(":1.1", "/root");
-        let titled = |titles: &[&str]| {
-            let window = |title: &&str| Accessible {
-                object: object(":1.1", &format!("/{title}")),
-                name: Untrusted::new((*title).to_owned()),
-                role: Role::FRAME,
-                states: StateSet::default(),
-                interfaces: Interfaces::default(),
-                child_count: 0,
-            };
-            titles.iter().map(window).collect::<Vec<_>>()
-        };
-        let app = |windows| vec![AppRead { root: root.clone(), pid: Some(1), windows }];
         let (early, late) = (Instant::now(), Instant::now() + Duration::from_millis(1));
         let mut known = Known::default();
         let count = |listing: Option<Listing>| listing.unwrap().windows.len();
-        assert_eq!(count(known.take(late, app(Some(titled(&["old", "new"]))), Process::of)), 2);
-        assert_eq!(count(known.take(early, app(Some(titled(&["old"]))), Process::of)), 1);
+        assert_eq!(count(known.take(late, app(Some(&["old", "new"])), Process::of)), 2);
+        assert_eq!(count(known.take(early, app(Some(&["old"])), Process::of)), 1);
         assert_eq!(count(known.take(early, vec![], Process::of)), 0, "nor one without the app");
         let silent = known.take(late + Duration::from_millis(1), app(None), Process::of);
         assert_eq!(count(silent), 2, "both windows are still known");

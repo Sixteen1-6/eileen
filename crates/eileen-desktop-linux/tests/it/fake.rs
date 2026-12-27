@@ -47,6 +47,8 @@ pub(crate) const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMetho
 pub(crate) const UNKNOWN_OBJECT: &str = "org.freedesktop.DBus.Error.UnknownObject";
 /// The error for an interface the object does not have.
 pub(crate) const UNKNOWN_INTERFACE: &str = "org.freedesktop.DBus.Error.UnknownInterface";
+/// The error for a property the object does not have.
+pub(crate) const UNKNOWN_PROPERTY: &str = "org.freedesktop.DBus.Error.UnknownProperty";
 /// The error for a method the object has and does not support.
 pub(crate) const NOT_SUPPORTED: &str = "org.freedesktop.DBus.Error.NotSupported";
 /// The error for arguments the object cannot use.
@@ -206,11 +208,13 @@ pub(crate) struct Node {
     pub(crate) error_name: Option<&'static str>,
     /// `GetChildren` and `GetChildAtIndex` answer this error name, and every other read answers.
     pub(crate) listing_error: Option<&'static str>,
-    /// `GetChildren` and `GetChildAtIndex` each wait this long on tokio's clock first, for a
-    /// test that paused it with [`pause_clock`].
+    /// `GetChildren` and `GetChildAtIndex` each wait this long on tokio's clock first, which a
+    /// test on one runtime can pause with [`pause_clock`].
     pub(crate) slow_listing: Option<Duration>,
     /// `GetRole` never answers.
     pub(crate) silent: bool,
+    /// `GetRole` closes the app's connection in place of an answer, as an app that quits then does.
+    pub(crate) quits: bool,
     /// `GetRole` answers this many times, then never again.
     pub(crate) answers: Option<u32>,
     /// The text it holds, which `Text.GetText` and `GetCharacterAtOffset` answer from; `None`
@@ -285,8 +289,11 @@ impl Object {
         self.0.property().map(|()| self.0.child_count)
     }
 
-    async fn get_role(&self) -> Result<u32, Failure> {
+    async fn get_role(&self, #[zbus(connection)] conn: &zbus::Connection) -> Result<u32, Failure> {
         let asked = self.0.calls.role_reads.fetch_add(1, Ordering::SeqCst);
+        if self.0.quits {
+            conn.clone().close().await.unwrap();
+        }
         if self.0.silent || self.0.answers.is_some_and(|answers| asked >= answers) {
             std::future::pending::<()>().await;
         }
@@ -456,6 +463,12 @@ impl App {
         }
         assert!(server.at(path, Object(node)).await.unwrap().is_none(), "{path} is served");
         calls
+    }
+
+    /// Serves the object at `path` no longer: a call to it is `UnknownObject` from then on, from an
+    /// app that is still there.
+    pub(crate) async fn remove(&self, path: &str) {
+        assert!(self.conn.object_server().remove::<Object, _>(path).await.unwrap(), "{path}");
     }
 
     /// Serves a showing object at each path, with the children each lists by path.

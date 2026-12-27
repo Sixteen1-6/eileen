@@ -132,6 +132,8 @@ pub struct Atspi {
 struct Listing {
     refs: Vec<ObjectRef>,
     cut: bool,
+    /// Why no more were read, when an index read failed after the first.
+    failed: Option<DbusError>,
 }
 
 impl Atspi {
@@ -194,6 +196,17 @@ impl Atspi {
         at_most: u32,
     ) -> Result<Vec<ObjectRef>, DbusError> {
         self.list(parent, at_most, None).await.map(|listing| listing.refs)
+    }
+
+    /// [`Self::children`], for a caller to whom a child that is not listed is one that has gone: an
+    /// index read that fails fails the listing.
+    pub(crate) async fn all_children(
+        &self,
+        parent: &Accessible,
+        at_most: u32,
+    ) -> Result<Vec<ObjectRef>, DbusError> {
+        let Listing { refs, failed, .. } = self.list(parent, at_most, None).await?;
+        failed.map_or(Ok(refs), Err)
     }
 
     /// The process of the app at `bus`: `GetConnectionUnixProcessID` of the accessibility bus's
@@ -350,7 +363,7 @@ impl Atspi {
                     let mut refs = references(&children);
                     let cut = refs.len() > room;
                     refs.truncate(room);
-                    return Ok(Listing { refs, cut });
+                    return Ok(Listing { refs, cut, failed: None });
                 }
                 // The app has no GetChildren: read by index. Any other failure, an object or
                 // an app gone since its read included, is the listing's.
@@ -361,17 +374,19 @@ impl Atspi {
         let mut refs = Vec::new();
         for index in 0..parent.child_count.min(at_most) {
             if until.is_some_and(|until| Instant::now() >= until) {
-                return Ok(Listing { refs, cut: true });
+                return Ok(Listing { refs, cut: true, failed: None });
             }
             let Ok(index) = i32::try_from(index) else { break };
             match proxy.get_child_at_index(index).await {
                 Ok((bus, path)) => refs.extend(ObjectRef::new(&bus, &path)),
                 // A count that says too many, or a child gone since: what was read is kept.
-                Err(_) if index > 0 => return Ok(Listing { refs, cut: true }),
+                Err(error) if index > 0 => {
+                    return Ok(Listing { refs, cut: true, failed: Some(failed(error)) });
+                }
                 Err(error) => return Err(failed(error)),
             }
         }
-        Ok(Listing { refs, cut: parent.child_count > at_most })
+        Ok(Listing { refs, cut: parent.child_count > at_most, failed: None })
     }
 }
 

@@ -50,8 +50,8 @@ impl LinuxDesktop {
 
     /// Every window of every app the registry lists, minimized ones included; errors name `call`.
     ///
-    /// The apps have four fifths of the deadline at most, so that what is known of the silent ones
-    /// is still told within it. The processes are named here, on the caller's thread, so the
+    /// The apps have until four fifths of the deadline at most, so that what is known of the silent
+    /// ones is still told within it. The processes are named here, on the caller's thread, so the
     /// bridge's thread reads no file.
     pub(crate) fn list(&self, call: &'static str) -> Result<Listing, PlatformError> {
         let LinuxDesktopSettings { deadline, patience } = self.settings;
@@ -60,7 +60,7 @@ impl LinuxDesktop {
         let apps = self.bridge.call(call, deadline, move |buses| async move {
             let session = buses.session().await?;
             let atspi: Atspi = accessibility_bus(&session, patience).await?;
-            Ok(read_apps(&atspi, last.min(Instant::now() + patience)).await?)
+            Ok(read_apps(&atspi, patience, last).await?)
         })?;
         // A listing is taken in whole or, when a thread panicked in it, in a part that the next one
         // replaces, so a poisoned lock is used as it is.

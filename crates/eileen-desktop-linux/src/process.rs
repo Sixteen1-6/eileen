@@ -11,22 +11,14 @@ const DELETED: &str = " (deleted)";
 const PROCESS_CHARS: usize = 255;
 /// GNOME Shell, whose one window is its stage: the whole screen, with its top bar and dialogs.
 const SHELL: &str = "gnome-shell";
+/// The program that draws the title bars of X11 apps on GNOME, in a window of its own around each of
+/// theirs.
+const TITLE_BARS: &str = "mutter-x11-frames";
 /// The programs that stand on the bus for an app that is another: the proxy through which every
-/// Flatpak app reaches it, the one that draws X11 apps' title bars on GNOME, and what runs an
-/// app's scripts or classes. A version at the end of the file's name, as in `python3.14`, is not
-/// part of these.
-const NOT_THE_APP: [&str; 10] = [
-    "gjs",
-    "gjs-console",
-    "java",
-    "mutter-x11-frames",
-    "node",
-    "nodejs",
-    "perl",
-    "python",
-    "ruby",
-    "xdg-dbus-proxy",
-];
+/// Flatpak app reaches it, and what runs an app's scripts or classes. A version at the end of the
+/// file's name, as in `python3.14`, is not part of these.
+const NOT_THE_APP: [&str; 9] =
+    ["gjs", "gjs-console", "java", "node", "nodejs", "perl", "python", "ruby", "xdg-dbus-proxy"];
 
 /// A process's name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +60,12 @@ impl Process {
     /// its own priority hides its executable; what else calls itself so is only not listed.
     pub(crate) fn is_shell(&self) -> bool {
         self.name == SHELL
+    }
+
+    /// Whether it is the program that draws the title bars of X11 apps. Each of its windows is a
+    /// part of the app's own, which that app lists itself.
+    pub(crate) fn draws_title_bars(&self) -> bool {
+        self.name == TITLE_BARS
     }
 
     /// Whether it is one of Eileen's own, by its executable: any process can choose a `comm`.
@@ -122,7 +120,7 @@ mod tests {
 
     #[test]
     fn what_runs_or_carries_an_app_is_not_the_app() {
-        for name in ["python3.14", "perl5.40.1", "gjs-console", "nodejs", "mutter-x11-frames"] {
+        for name in ["python3.14", "perl5.40.1", "gjs-console", "nodejs"] {
             assert_eq!((program(name).app(), program(name).is_unsure()), ("", true), "{name}");
         }
         for name in ["nautilus", "pythonista", "node-editor", "javaws", "7zip", "gnome-shell"] {

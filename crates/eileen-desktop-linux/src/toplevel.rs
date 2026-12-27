@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::future::poll_fn;
 use std::pin::pin;
 use std::task::Poll;
+use std::time::Duration;
 
 use eileen_dbus_linux::DbusError;
 use tokio::time::{Instant, timeout_at};
@@ -15,7 +16,10 @@ use crate::atspi::{Accessible, Atspi, ObjectRef, State};
 /// The most windows of one app that a listing reads.
 const WINDOWS_PER_APP: u32 = 64;
 /// How many windows of an app are asked at once, each with five calls. The bus refuses a connection
-/// that waits for too many answers: more than 128 where it is not set up otherwise.
+/// that waits for too many answers, so this keeps one app's share of them small, however many
+/// windows it says it has. The apps are asked side by side, so their number has no such bound: a
+/// desktop full of apps relies on the 50,000 answers that at-spi2-core sets up its bus for, where a
+/// bus that nobody set up allows 128.
 const AT_ONCE: usize = 8;
 
 /// What one app said: plain data, which a bridge job can answer.
@@ -30,11 +34,17 @@ pub(crate) struct AppRead {
     pub(crate) windows: Option<Vec<Accessible>>,
 }
 
-/// What every app the registry lists says of its windows until `until`, in the registry's order,
-/// without the apps that have gone. No registry is [`DbusError::Unavailable`].
-pub(crate) async fn read_apps(atspi: &Atspi, until: Instant) -> Result<Vec<AppRead>, DbusError> {
+/// What every app the registry lists says of its windows within `patience`, which begins once the
+/// registry has answered, and until `last`: in the registry's order, without the apps that have
+/// gone. No registry is [`DbusError::Unavailable`].
+pub(crate) async fn read_apps(
+    atspi: &Atspi,
+    patience: Duration,
+    last: Instant,
+) -> Result<Vec<AppRead>, DbusError> {
     let mut seen = HashSet::new();
     let roots = atspi.applications().await?.into_iter().filter(|root| seen.insert(root.clone()));
+    let until = last.min(Instant::now() + patience);
     Ok(side_by_side(roots.map(|root| read_app(atspi, root, until)))
         .await
         .into_iter()
@@ -42,16 +52,18 @@ pub(crate) async fn read_apps(atspi: &Atspi, until: Instant) -> Result<Vec<AppRe
         .collect())
 }
 
-/// What the app at `root` says until `until`, or `None` for one that has gone.
+/// What the app at `root` says until `until`, or `None` for one that has gone. Only the bus says
+/// that it has: an app can answer that it has no such object, and still be there.
 async fn read_app(atspi: &Atspi, root: ObjectRef, until: Instant) -> Option<AppRead> {
-    let pid = match timeout_at(until, atspi.pid(&root.bus)).await {
-        Ok(Err(DbusError::NotFound { .. })) => return None,
-        said => said.ok().and_then(Result::ok),
+    let process = async || match timeout_at(until, atspi.pid(&root.bus)).await {
+        Ok(Err(DbusError::NotFound { .. })) => None,
+        said => Some(said.ok().and_then(Result::ok)),
     };
-    let windows = match timeout_at(until, windows(atspi, &root)).await {
-        Ok(Err(DbusError::NotFound { .. })) => return None,
-        said => said.ok().and_then(Result::ok),
-    };
+    let pid = process().await?;
+    let windows = timeout_at(until, windows(atspi, &root)).await.ok().and_then(Result::ok);
+    if windows.is_none() {
+        process().await?;
+    }
     Some(AppRead { root, pid, windows })
 }
 
@@ -62,7 +74,7 @@ async fn read_app(atspi: &Atspi, root: ObjectRef, until: Instant) -> Option<AppR
 async fn windows(atspi: &Atspi, root: &ObjectRef) -> Result<Vec<Accessible>, DbusError> {
     let app = atspi.accessible(root).await?;
     let mut seen = HashSet::new();
-    let mut objects = atspi.children(&app, WINDOWS_PER_APP).await?;
+    let mut objects = atspi.all_children(&app, WINDOWS_PER_APP).await?;
     objects.retain(|object| object.bus == root.bus && seen.insert(object.clone()));
     let mut windows = Vec::with_capacity(objects.len());
     for some in objects.chunks(AT_ONCE) {

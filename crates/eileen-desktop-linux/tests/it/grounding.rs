@@ -20,7 +20,8 @@ use tokio::time::Instant;
 
 use crate::fake::{
     ACCESS_DENIED, ACTIVE, App, DEFUNCT, ICONIFIED, NO_REPLY, Node, ROOT, Reference, SHOWING,
-    Session, registry, words,
+    Session, UNKNOWN_INTERFACE, UNKNOWN_METHOD, UNKNOWN_OBJECT, UNKNOWN_PROPERTY, registry,
+    registry_root, words,
 };
 
 mod processes;
@@ -352,6 +353,34 @@ fn a_silent_shell_hides_what_is_in_front_and_no_window() {
     assert_eq!(desktop.foreground(), NOBODY_KNOWS);
 }
 
+/// The shell alone says so: what is known of the silent app does not matter then.
+#[test]
+fn nothing_is_in_front_while_the_shell_has_the_keyboard_and_an_app_is_silent() {
+    let mut world = World::new();
+    world.serve(|app| app_nodes(app, &[(true, "Notes")], Some(1)));
+    world.program("gnome-shell", &[(true, "Main stage")], None);
+    let desktop = world.desktop(LinuxDesktopSettings::default());
+    assert_eq!(told(&desktop.windows(true).unwrap()), [("Notes", false)]);
+    assert_eq!(told(&desktop.windows(true).unwrap()), [("", false)], "it is silent by now");
+    assert_eq!(desktop.foreground(), Ok(None));
+}
+
+/// GNOME draws the title bar of an X11 app in another program's window, which is as active.
+#[test]
+fn the_title_bar_of_an_x11_app_is_no_window_and_never_in_front() {
+    for answers in [None, Some(0)] {
+        let mut world = World::new();
+        world.program("mutter-x11-frames", &[(true, "Notes")], answers);
+        let notes = world.program("notes", &[(true, "Notes")], None);
+        let desktop = world.desktop(LinuxDesktopSettings::default());
+        let windows = desktop.windows(true).unwrap();
+        assert_eq!(told(&windows), [("Notes", true)], "{answers:?}");
+        assert_eq!((windows[0].pid, windows[0].process.as_str()), (notes, "notes"));
+        let front = WindowRef { hwnd: windows[0].hwnd, pid: notes };
+        assert_eq!(desktop.foreground(), Ok(Some(front)), "{answers:?}");
+    }
+}
+
 #[test]
 fn an_app_that_stops_answering_stays_listed_without_its_titles_and_not_in_front() {
     let mut world = World::new();
@@ -381,6 +410,63 @@ fn an_app_that_stops_answering_stays_listed_without_its_titles_and_not_in_front(
     assert_eq!(desktop.foreground(), NOBODY_KNOWS);
 }
 
+/// It says that there is no such object, as the bus does for an app that has gone.
+#[test]
+fn an_app_without_its_root_is_silent_and_not_gone() {
+    let mut world = World::new();
+    let notes = world.app(&[(true, "Notes")]);
+    let desktop = world.desktop(LinuxDesktopSettings::default());
+    let before = desktop.windows(true).unwrap();
+    assert_eq!(told(&before), [("Notes", true)]);
+    world.runtime.block_on(world.apps[notes].remove(ROOT));
+    let after = desktop.windows(true).unwrap();
+    assert_eq!((told(&after), ids(&after)), (vec![("", false)], ids(&before)));
+    assert_eq!(desktop.foreground(), NOBODY_KNOWS);
+    world.close(notes);
+    assert_eq!(desktop.windows(true), Ok(vec![]), "gone, as the bus says");
+}
+
+#[test]
+fn an_app_that_quits_while_it_is_asked_is_gone() {
+    let mut world = World::new();
+    world.app(&[(true, "Notes")]);
+    world.serve(|_| vec![(ROOT.to_owned(), Node { quits: true, ..Node::default() })]);
+    let desktop = world.desktop(LinuxDesktopSettings::default());
+    assert_eq!(told(&desktop.windows(true).unwrap()), [("Notes", true)]);
+}
+
+#[test]
+fn an_app_that_does_not_list_all_its_windows_was_not_read() {
+    let mut world = World::new();
+    world.serve(|app| {
+        // It has more than are read at once, and does not give the eleventh.
+        let mut nodes = app_nodes(app, &[(false, "W"); 10], None);
+        nodes[0].1.child_count = 65;
+        nodes
+    });
+    let desktop = world.desktop(LinuxDesktopSettings::default());
+    let slow = Err(PlatformError::DeadlineExceeded { call: "desktop windows" });
+    assert_eq!(desktop.windows(true), slow);
+}
+
+/// Each takes more than half of an app's time.
+#[test]
+fn the_registrys_answer_takes_nothing_of_the_apps_time() {
+    let patience = Duration::from_secs(1);
+    let slow_listing = Some(patience * 3 / 5);
+    let mut world = World::new();
+    world.serve(|app| {
+        let mut nodes = app_nodes(app, &[(true, "Notes")], None);
+        nodes[0].1.slow_listing = slow_listing;
+        nodes
+    });
+    let root = Node { slow_listing, ..Node::showing("main", world.roots.clone()) };
+    world.registry = Some(world.runtime.block_on(registry_root(&world.a11y, root)));
+    let desktop =
+        world.desktop(LinuxDesktopSettings { patience, ..LinuxDesktopSettings::default() });
+    assert_eq!(told(&desktop.windows(true).unwrap()), [("Notes", true)]);
+}
+
 #[test]
 fn an_app_that_was_never_read_makes_the_call_fail() {
     let slow = Err(PlatformError::DeadlineExceeded { call: "desktop windows" });
@@ -388,8 +474,13 @@ fn an_app_that_was_never_read_makes_the_call_fail() {
     // time, a refusal, and an error name of the app's own.
     let silent = Node { silent: true, ..Node::default() };
     let says = |name| Node { error_name: Some(name), ..Node::default() };
-    for broken in [silent, says(NO_REPLY), says(ACCESS_DENIED), says("com.example.Busy")] {
-        for is_root in [true, false] {
+    let unread = [silent, says(NO_REPLY), says(ACCESS_DENIED), says("com.example.Busy")];
+    let unread = unread.map(|broken| (broken, &[true, false][..]));
+    // A window that is not there has closed. An app that is on the bus without its root has not.
+    let unknown = [UNKNOWN_METHOD, UNKNOWN_OBJECT, UNKNOWN_INTERFACE, UNKNOWN_PROPERTY];
+    let unknown = unknown.map(|name| (says(name), &[true][..]));
+    for (broken, places) in unread.into_iter().chain(unknown) {
+        for &is_root in places {
             let mut world = World::new();
             world.app(&[(true, "Notes")]);
             world.serve(|app| {
