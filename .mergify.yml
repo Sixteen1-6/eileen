@@ -49,8 +49,6 @@ merge_queue:
   max_parallel_checks: 3
   # A test that passes also merges the pull requests it was stacked on, even if their own test
   # failed, since it tested them as well. A flaky run then holds nothing up.
-  skip_intermediate_results: true
-
 merge_protections_settings:
   # The `automerge` label queues a pull request to main as soon as its checks pass. This takes
   # effect only while Merge Protections is switched on for the repository in Mergify's
