@@ -329,6 +329,21 @@ impl<'a> Chosen<'a> {
         self.then.reached(self.at).into_iter().filter_map(called).collect()
     }
 
+    /// What the row says that the element is in, such as the file that a `Delete` stands beside.
+    #[must_use]
+    pub fn row_says(&self) -> Option<&'a str> {
+        let title = self.row.filter(|row| *row != self.at).map(|row| self.then.title(row));
+        let told = title.filter(|title| *title != self.at);
+        let told = told.or_else(|| self.told_by.first().copied());
+        told.and_then(|at| self.then.get(at)).map(|own| own.name).filter(|name| !name.is_empty())
+    }
+
+    /// The element among [`Self::witnesses`] as they are now.
+    #[must_use]
+    pub fn own<'n>(&self, now: &'n [Option<ElementInfo>]) -> Option<&'n ElementInfo> {
+        now.get(self.counted.iter().position(|at| *at == self.at)?)?.as_ref()
+    }
+
     /// The elements to read again to see whether anything has changed that counts. `None` when
     /// these are many, when some have no handle of their own, and when something new could count, so
     /// that the window has to be read.
