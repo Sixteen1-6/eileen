@@ -2,7 +2,8 @@
 //! `Start` or `Restart` and says `Ready`, its client's pings come back as a `Heartbeat` every
 //! second while it is ready, and `HangDumpThenKill` ends it with `Exited`. A test or a fault can
 //! hang it (it sends nothing more), crash it (`Exited` at once), slow its next load or make its
-//! loads never finish. The speech process is one, with a voice beside its life.
+//! loads never finish. The speech process is one, with a voice beside its life, and the HUD's
+//! process another.
 
 use eileen_contracts::connectors::{
     ConnectorManifest, Platform, RunsIn, SidecarCmd, SidecarEvent, SidecarId,
@@ -20,8 +21,9 @@ pub const HEARTBEAT_MS: u64 = 1_000;
 const EXIT_MS: u64 = 50;
 /// The exit code of a crashed process.
 pub(super) const CRASH_CODE: i32 = 1;
-/// How much longer a slow load takes, ms (the fault [`crate::faults::SPEECH_SLOW_LOAD`]): well
-/// inside the core's 120 s for the speech process.
+/// How much longer a slow load takes, ms (the faults [`crate::faults::SPEECH_SLOW_LOAD`] and
+/// [`crate::faults::HUD_SLOW_LOAD`]): well inside the core's 120 s for the speech process and its
+/// 30 s for the HUD.
 pub const SLOW_LOAD_MS: u64 = 10_000;
 
 /// Where a simulated process stands.

@@ -234,6 +234,20 @@ fn invariant_8_fails_on_a_hung_child_never_killed() {
 }
 
 #[test]
+fn invariant_8_gives_the_hud_twice_as_long_to_answer_and_a_quarter_to_load() {
+    use ChildEvent::{Hung, Started, Stuck};
+    for (fault, due) in [(Hung, 20_000), (Stuck, 30_000)] {
+        let mut records = life(&[(0, Started), (10, fault)]);
+        for record in &mut records {
+            record.child = SidecarId::Hud;
+        }
+        assert_eq!(children_restart_with_bounded_backoff(&records, due), Ok(()), "{fault:?}");
+        let error = children_restart_with_bounded_backoff(&records, due + 1).unwrap_err();
+        assert!(error.detail.contains(&format!("not killed by {due} ms")), "{error}");
+    }
+}
+
+#[test]
 fn invariant_8_fails_on_a_restart_of_a_child_that_was_up() {
     use ChildEvent::{Restarted, Started};
     let error =

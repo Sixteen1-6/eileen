@@ -439,7 +439,7 @@ second time, and for none without.
 simulator optimized, with its assertions still in, and runs as many seeds at once as the guard gives
 compile jobs, each a process of its own. The next seed is always of the profile that has had a
 processor for the shortest time, until each has had its minutes. The handoffs to screen drivers and
-the outside agents each count as a profile here too, so the nine of them take 68 minutes at 30
+the outside agents each count as a profile here too, so the ten of them take 75 minutes at 30
 minutes each with four seeds at once. One seed of a profile in ten runs twice and has to give the
 same trace. A seed that still runs after 5 minutes hangs and has failed, and ten failures end a
 profile. The guard looks at memory every 10 s, and no seed starts while there is too little. The run

@@ -2,7 +2,7 @@
 # `long.yml` runs it on demand and for the `sim-30m` label. It runs on Linux and on Windows, each
 # with seeds of its own, since the core has to behave the same on both. A runner takes a seed on
 # each of its processors until every profile has had its minutes of one: with four processors, 30
-# minutes for each of nine profiles take 68. The run's summary has the report `cargo xtask sim`
+# minutes for each of ten profiles take 75. The run's summary has the report `cargo xtask sim`
 # writes on each: how many seeds of each profile passed and, for a failure, how to replay it. What
 # the failed seeds printed and the report are kept as an artifact.
 #
