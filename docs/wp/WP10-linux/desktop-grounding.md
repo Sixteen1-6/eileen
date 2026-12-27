@@ -62,6 +62,11 @@ What a listing says:
   of X11 apps on GNOME, is a GTK program with accessibility on, so its windows probably carry other
   apps' titles, and it counts as not the app too [inferred from its source].
 
+- The bus refuses a connection that waits for too many answers (`LimitsExceeded`): more than 128 where
+  its configuration sets no limit, as on the tests' private bus, and 50,000 on Ubuntu's session and
+  accessibility buses. An app's 64 windows asked at once are 320 calls, which failed a listing on a
+  busy machine only. They are asked eight at a time.
+
 ## Decisions to record
 
 - An app that has never answered fails the whole call, and one that stops is told from memory. The
@@ -83,8 +88,9 @@ once its checks pass; not an owner decision, and open to the owner's word.
 
 - On a WSL2 machine (Ubuntu 24.04, 12 cores), debug builds, on 2026-12-27: with eight apps that no
   longer answer, a listing ends inside a test of 1.0 s that also starts them, where one after the
-  other would take 6.4 s. The crate's 69 tests take 2.3 s and passed 6 times of 6.
-- Each rule above was broken on purpose, 36 breakages in all, and each time a test here failed and
+  other would take 6.4 s. The crate's 70 tests take 2.3 s. The
+  tests of the window list passed 25 times of 25 beside 24 busy loops.
+- Each rule above was broken on purpose, 37 breakages in all, and each time a test here failed and
   passed again after: the list is in the pull request's Evidence.
 - Read in source on 2026-12-27, not seen on a screen: Firefox's window titles in `mozilla-firefox` and
   `mozilla-l10n/firefox-l10n` (81 languages have them), Chromium's in its 81 `generated_resources`
