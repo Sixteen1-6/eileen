@@ -1,0 +1,8 @@
+Azure.Mcp.Server 4.0.0-beta.14
+
+Usage:
+  azmcp [command] [options]
+
+Options:
+  -?, -h, --help  Show help and usage information
+  --version       Show version information

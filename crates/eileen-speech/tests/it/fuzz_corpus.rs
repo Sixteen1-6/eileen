@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use eileen_contracts::speech::{Frame, FrameError, FrameHeader, FrameKind, FrameReader};
+use eileen_contracts::speech::{
+    Frame, FrameError, FrameHeader, FrameKind, FrameReader, JSON_BODY_MAX, PCM_BODY_MAX,
+};
 use eileen_speech::fuzz_entry;
 
 const MAX_SEED_BYTES: u64 = 4096;
@@ -51,8 +53,9 @@ fn download_head_corpus_replays() {
 #[test]
 fn every_kind_has_a_valid_seed() {
     let corpus = fuzz_dir().join("corpus/speech_frame");
-    for kind in FrameKind::ALL {
-        let seed = corpus.join(format!("{kind:?}").to_ascii_lowercase());
+    let kinds = FrameKind::ALL.map(|kind| (format!("{kind:?}").to_ascii_lowercase(), kind));
+    for (name, kind) in kinds.into_iter().chain([("event-voice-lost".into(), FrameKind::Event)]) {
+        let seed = corpus.join(name);
         let bytes = std::fs::read(&seed).unwrap();
         let (header, body) = bytes.split_first_chunk().unwrap();
         let (found, header) = FrameHeader::decode(header).unwrap();
@@ -62,18 +65,22 @@ fn every_kind_has_a_valid_seed() {
     }
 }
 
-/// A `Hello` whose body is a one-element JSON array instead of the `{"token": ...}` object.
-fn array_hello(token_len: usize) -> Vec<u8> {
-    let body = format!(r#"["{}"]"#, "x".repeat(token_len));
+/// A whole frame of `kind` with `body`, its header's other fields zero.
+fn whole(kind: FrameKind, body: &[u8]) -> Vec<u8> {
     let header = FrameHeader {
-        kind: FrameKind::Hello.code(),
+        kind: kind.code(),
         flags: 0,
         source: 0,
         len: u32::try_from(body.len()).unwrap(),
         seq: 0,
         turn: [0; 16],
     };
-    [header.encode().as_slice(), body.as_bytes()].concat()
+    [header.encode().as_slice(), body].concat()
+}
+
+/// A `Hello` whose body is a one-element JSON array instead of the `{"token": ...}` object.
+fn array_hello(token_len: usize) -> Vec<u8> {
+    whole(FrameKind::Hello, format!(r#"["{}"]"#, "x".repeat(token_len)).as_bytes())
 }
 
 #[test]
@@ -91,4 +98,67 @@ fn the_reader_refuses_an_array_hello_the_writer_could_not_write_back() {
         );
         assert_eq!(fuzz_entry::speech_frame(&bytes), Ok(()), "{len}-byte token");
     }
+}
+
+/// An event, command or PCM body within its kind's limit can be one the writer writes back over
+/// it: an `f32` read from `0` is written as `0.0`, and serde reads a struct from an array whose
+/// object form is longer. Such frames are too big for the seed cap, so they are built here.
+#[test]
+fn a_body_the_reader_takes_is_written_back_within_its_limit() {
+    let json_max = usize::try_from(JSON_BODY_MAX).unwrap();
+    let pcm_max = usize::try_from(PCM_BODY_MAX).unwrap();
+    let event = |vector: &str| {
+        let event = format!(r#"{{"embedding":{{"request":0,"vector":[{vector}]}}}}"#);
+        format!(r#"{{"ctx":{{"turn":null,"job":null,"call":null}},"span":0,"event":{event}}}"#)
+    };
+    // Each `0` takes two bytes with its comma and four once written back as `0.0`.
+    let zeros = (json_max - event("").len()).div_ceil(2);
+    let embedding = event(&vec!["0"; zeros].join(","));
+    assert!(embedding.len() <= json_max, "the event fits: {}", embedding.len());
+
+    let array_command =
+        |word: &str| format!(r#"[[null,null,null],0,{{"set_hotwords":[["{word}"]]}}]"#);
+    let hotwords = array_command(&"x".repeat(json_max - array_command("").len()));
+    assert_eq!(hotwords.len(), json_max, "the command is at the limit");
+
+    let pcm_header = r#"["speak_01K8ZQ3V2X4Y5Z6A7B8C9D0E1F",10,24000]"#;
+    let samples = pcm_max - pcm_header.len() - 1;
+    assert_eq!(samples % 2, 0, "whole samples");
+    let pcm = [pcm_header.as_bytes(), b"\n", &vec![0; samples]].concat();
+    assert_eq!(pcm.len(), pcm_max, "the PCM body is at the limit");
+
+    // Each with the reader of the end that receives it.
+    let cases = [
+        (
+            "an embedding of zeros",
+            FrameKind::Event,
+            embedding.into_bytes(),
+            FrameReader::for_core_after_hello(),
+        ),
+        ("an array command", FrameKind::Command, hotwords.into_bytes(), FrameReader::for_speech()),
+        ("an array PCM header", FrameKind::Pcm, pcm, FrameReader::for_core_after_hello()),
+    ];
+    for (name, kind, body, mut reader) in cases {
+        let bytes = whole(kind, &body);
+        assert_eq!(fuzz_entry::speech_frame(&bytes), Ok(()), "{name}: refused, nothing to write");
+        let Err(FrameError::BadLength { kind: refused, len }) = reader.feed(&bytes) else {
+            panic!("{name}: not refused for its length");
+        };
+        assert_eq!(refused, kind, "{name}");
+        assert!(len > kind.max_len(), "{name}: written back in {len} bytes");
+    }
+
+    // The same command as the object the writer writes, at the limit, reads and is written back
+    // byte for byte.
+    let object_command = |word: &str| {
+        let cmd = format!(r#"{{"set_hotwords":{{"words":["{word}"]}}}}"#);
+        format!(r#"{{"ctx":{{"turn":null,"job":null,"call":null}},"span":0,"cmd":{cmd}}}"#)
+    };
+    let body = object_command(&"x".repeat(json_max - object_command("").len()));
+    assert_eq!(body.len(), json_max, "the object is at the limit");
+    let bytes = whole(FrameKind::Command, body.as_bytes());
+    assert_eq!(fuzz_entry::speech_frame(&bytes), Ok(()), "the object round trips");
+    let (taken, frame) = FrameReader::for_speech().feed(&bytes).unwrap();
+    assert_eq!(taken, bytes.len(), "the whole frame");
+    assert_eq!(frame.unwrap().encode().unwrap(), bytes, "written back as it was read");
 }

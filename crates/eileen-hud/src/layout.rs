@@ -3,46 +3,68 @@
 //!
 //! The HUD is one column in the corner the user chose. The strip, the window that takes clicks,
 //! sits against the corner's edge and holds every control and the live thumbnail: the mic row
-//! nearest the corner (with a ring while the conversation window is open), the open approvals
-//! with Allow and Deny, the foreground lease, a "start it anyway" row per queued job, the open
-//! panel, what was heard, then the window a job works in. The rest stacks away from the strip on
-//! the overlay, nearest first, until the work area runs out: the indicators and the machine
-//! chip, who holds the input lock, what Eileen is saying, the jobs, then the suggestions. Sizes
-//! are written in device-independent pixels at 100 percent and scaled by the monitor's DPI and
-//! the user's `hud.scale` together.
+//! nearest the corner (with a ring while the conversation window is open), the bypass mode's bar
+//! while it is on, the first run's row while it shows, the open approvals with Allow and Deny, the
+//! foreground lease, a "start it anyway" row per queued job, the open panel, Back and "Save a
+//! test", what was heard, then the window a job works in. The rest stacks away from the strip on
+//! the overlay, nearest first, until the work area runs out: the indicators and the machine chip,
+//! who holds the input lock, Eileen's short note, what she is saying, the jobs, then the
+//! suggestions. Sizes are written in device-independent pixels at 100 percent and scaled by the
+//! monitor's DPI and the user's `hud.scale` together. While the HUD hides, only the bypass mode's
+//! bar stays ([`while_hidden`]).
 //!
-//! The layout has no fonts, so the height of a text that may wrap comes from an estimate of the
-//! characters per line (`CHAR_EM`); the renderer fits each text to its box and cuts what the
-//! estimate let through.
+//! The layout has no fonts, so it asks the engine that draws how many lines each text that may wrap
+//! takes ([`crate::text`]), and gives the text that many up to a limit of its own.
 //!
-//! The open panel sits on the strip too, after the controls, because every panel has one. Not
-//! drawn yet, and built in later pull requests: the intent outline, the Back button and the
-//! first run.
+//! A click that allows, answers, fixes, approves or runs something shows only when the user sees
+//! all that says what it does, or saw it on the pages before ([`crate::pages`]): every text whole,
+//! with no hidden characters and not too faint, and the picture that a question asks about. Where
+//! it is missing, the strip says why. Three clicks stand beside a text that may be cut: one on a
+//! contact sheet's image, which is itself the answer, and "Start anyway" and "Continue", which let
+//! a job go on that the user asked for.
+//!
+//! The open panel sits on the strip too, after the controls, because every panel has one. The
+//! intent outline goes on the overlay around a target on the HUD's work area, and the overlay
+//! grows to hold it.
 
+mod bypass;
+mod first_run;
+mod intent;
 mod overlay;
+mod pager;
 mod panel;
+mod room;
 mod strip;
+mod unseen;
+mod words;
 
-use eileen_contracts::hud::{Corner, HudState};
+use std::time::Duration;
+
+use eileen_contracts::desktop::sanitize;
+use eileen_contracts::hud::{Corner, HudLayout, HudPanel, HudState, Indicators};
 use eileen_contracts::ids::WallTime;
+pub use eileen_platform::hud::Screen;
 
-use crate::draw::{Align, Frame, Item, Layer, Rect, Rgba, Text, Weight};
-
-/// The monitor the HUD is drawn on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Screen {
-    /// The monitor's work area (the monitor without the taskbar), physical pixels.
-    pub work_area: Rect,
-    /// The monitor's DPI scale, percent: 100 at 96 DPI.
-    pub dpi_pct: u16,
-}
+use self::bypass::Bypass;
+pub(crate) use self::first_run::CONSENT;
+pub(crate) use self::panel::asks;
+pub(crate) use self::unseen::blank;
+use crate::draw::{Align, Frame, Item, Keep, Layer, Rect, Rgba, Text, Weight};
+use crate::pages::Pages;
+use crate::text::TextMeasure;
 
 /// The range `hud.scale` is held to, percent, so a typed value can neither shrink the HUD
-/// past reading nor grow it past the screen.
-pub const SCALE_RANGE: (u16, u16) = (50, 300);
+/// past reading nor grow it past the screen. At the least of it, small text is 9 pixels high on a
+/// monitor at 100 percent; at half size it would be 6.
+pub const SCALE_RANGE: (u16, u16) = (75, 300);
 
 /// The range `hud.opacity` is held to, percent, so the HUD never turns invisible.
 pub const OPACITY_RANGE: (u8, u8) = (20, 100);
+
+/// The least opacity of the strip, percent, while it asks something or everything is allowed, so a
+/// faint `hud.opacity` hides neither what a click agrees to nor the bypass mode. At this one every
+/// text on it keeps the contrast of 4.5:1 that WCAG 2.2 asks for, whatever is behind the HUD.
+const ASKING_OPACITY: u8 = 85;
 
 /// The range of DPI scales the layout accepts, percent.
 const DPI_RANGE: (u16, u16) = (100, 500);
@@ -71,30 +93,59 @@ const SMALL_LINE: u32 = 16;
 /// The width a text box's inner area has, the column less its padding.
 const INNER: u32 = WIDTH - 2 * PAD;
 
-/// A character's average width as a fraction of the font size, numerator and denominator: a
-/// generous 0.6 em, so a text estimated to fit seldom needs the renderer to cut it.
-const CHAR_EM: (u32, u32) = (3, 5);
+/// Whether the state being drawn is the last thing the core said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// It is.
+    Latest,
+    /// The core has said something since that the HUD could not read. The mic's row then says so
+    /// instead of a mic state, because "Muted" may no longer be true.
+    OutOfDate,
+}
 
 /// Lays out one frame. `now` is the HUD's own wall clock, for the countdown to each approval's
-/// deadline between the core's updates.
+/// deadline between the core's updates. `text` is the engine that then draws the frame. `pages`
+/// says where the user reads in a text that shows in pages.
 #[must_use]
-pub fn layout(state: &HudState, screen: &Screen, now: WallTime) -> Frame {
-    let scale = Scale::new(state.layout.scale_pct, screen);
-    let (theme, opacity_pct) = if state.layout.high_contrast {
-        (&HIGH_CONTRAST, OPACITY_RANGE.1)
+pub fn layout(
+    state: &HudState,
+    standing: Standing,
+    screen: &Screen,
+    now: WallTime,
+    text: &dyn TextMeasure,
+    pages: Pages,
+) -> Frame {
+    let (theme, opacity_pct) = look(state.layout);
+    // While the first run's lines render, the voice indicator would say what "getting ready"
+    // prepares, so it stays off (BUILD.md section 2.8: never what is being prepared).
+    let getting_ready = state.first_run.as_ref().is_some_and(|view| view.progress_pct.is_some());
+    let hidden_voice;
+    let indicators = if getting_ready && state.indicators.rendering_voice {
+        hidden_voice = Indicators { rendering_voice: false, ..state.indicators.clone() };
+        &hidden_voice
     } else {
-        (&NORMAL, state.layout.opacity_pct.clamp(OPACITY_RANGE.0, OPACITY_RANGE.1))
+        &state.indicators
     };
-    let ctx = Ctx { scale, theme, now };
-    let place = Place::new(state.layout.corner, screen, scale);
+    let at = |scale| {
+        let ctx = Ctx { scale, theme, standing, now, text, pages };
+        let place = Place::new(state.layout.corner, screen, scale);
+        let room = place.room().saturating_sub(overlay::indicators_room(indicators, ctx));
+        (ctx, place, strip::rows(state, room, ctx))
+    };
+    let always = always(indicators);
+    let mut fitted = at(Scale::new(state.layout.scale_pct, screen, always));
+    if state.panel == Some(HudPanel::CommonSettings) && !strip::offers_sizes(&fitted.2) {
+        // Draws it at a smaller size on offer that has room for them, or a click on a size could
+        // take away the click that takes it back.
+        let mut others = panel::sizes_under(state.layout.scale_pct)
+            .map(|pct| at(Scale { fitted: true, ..Scale::new(pct, screen, always) }));
+        fitted = others.find(|(.., rows)| strip::offers_sizes(rows)).unwrap_or(fitted);
+    }
+    let (ctx, place, rows) = fitted;
+    let strip = strip_of(&rows, &place, opacity_pct, ctx);
+    let strip_rect = strip.bounds;
 
-    let room = place.room().saturating_sub(overlay::indicators_room(&state.indicators, ctx));
-    let rows = strip::rows(state, room, ctx);
-    let strip_rect = place.strip(strip::height(&rows, ctx));
-    let mut strip = Layer { bounds: strip_rect, opacity_pct, items: Vec::new() };
-    strip::draw(&mut strip.items, &rows, strip_rect, place.up, ctx);
-
-    let gap = scale.px(GAP);
+    let gap = ctx.px(GAP);
     let start = if place.up {
         strip_rect.y.saturating_sub(signed(gap))
     } else {
@@ -102,12 +153,15 @@ pub fn layout(state: &HudState, screen: &Screen, now: WallTime) -> Frame {
     };
     let mut stack = Stack::new(strip_rect.x, strip_rect.w, start, place.up, place.far, gap);
     let mut overlay_items = Vec::new();
-    overlay::indicators(&mut overlay_items, &mut stack, &state.indicators, ctx);
-    if let Some(chip) = &state.indicators.machine {
+    overlay::indicators(&mut overlay_items, &mut stack, indicators, ctx);
+    if let Some(chip) = &indicators.machine {
         overlay::machine_chip(&mut overlay_items, &mut stack, chip, ctx);
     }
     if let Some(holder) = &state.input_lock {
         overlay::input_lock(&mut overlay_items, &mut stack, holder, ctx);
+    }
+    if let Some(hint) = &state.hint {
+        overlay::hint(&mut overlay_items, &mut stack, hint, ctx);
     }
     if let Some(speaking) = &state.speaking {
         overlay::speaking(&mut overlay_items, &mut stack, speaking, ctx);
@@ -115,16 +169,87 @@ pub fn layout(state: &HudState, screen: &Screen, now: WallTime) -> Frame {
     overlay::jobs(&mut overlay_items, &mut stack, &state.jobs, ctx);
     overlay::suggestions(&mut overlay_items, &mut stack, &state.suggestions, ctx);
 
-    let overlay = Layer { bounds: stack.bounds(), opacity_pct, items: overlay_items };
+    let mut overlay = Layer { bounds: stack.bounds(), opacity_pct, items: overlay_items };
+    let column = union(strip_rect, overlay.bounds);
+    if let Some(target) = &state.intent
+        && let Some(drawn) = intent::draw(&mut overlay.items, target, &column, screen, ctx)
+    {
+        overlay.bounds = union(overlay.bounds, drawn);
+        overlay.opacity_pct = opacity_pct.max(intent::MIN_OPACITY);
+    }
     Frame { overlay, strip }
 }
 
-/// What every part needs: the scale, the colours and the HUD's clock.
+/// Lays out what stays on the screen while the HUD hides, as for a presentation or a film: the bar
+/// of the bypass mode, by itself in the strip's corner, or `None` while the mode is off.
+#[must_use]
+pub fn while_hidden(
+    state: &HudState,
+    standing: Standing,
+    screen: &Screen,
+    now: WallTime,
+    text: &dyn TextMeasure,
+) -> Option<Frame> {
+    let mode = state.indicators.bypass.as_ref()?;
+    let (theme, opacity_pct) = look(state.layout);
+    let scale = Scale::new(state.layout.scale_pct, screen, always(&state.indicators));
+    let ctx = Ctx { scale, theme, standing, now, text, pages: Pages::default() };
+    let place = Place::new(state.layout.corner, screen, scale);
+    let rows = [strip::Row::Bypass(Bypass::new(mode, standing).by_itself())];
+    let strip = strip_of(&rows, &place, opacity_pct, ctx);
+    let overlay = Layer { bounds: Rect { h: 0, ..strip.bounds }, opacity_pct, items: Vec::new() };
+    Some(Frame { overlay, strip })
+}
+
+/// The colours, and the opacity in percent that the user set, held to its range.
+fn look(layout: HudLayout) -> (&'static Theme, u8) {
+    if layout.high_contrast {
+        (&HIGH_CONTRAST, OPACITY_RANGE.1)
+    } else {
+        (&NORMAL, layout.opacity_pct.clamp(OPACITY_RANGE.0, OPACITY_RANGE.1))
+    }
+}
+
+/// The strip with these rows, against the corner's edge.
+fn strip_of(rows: &[strip::Row<'_>], place: &Place, opacity_pct: u8, ctx: Ctx<'_>) -> Layer {
+    let bounds = place.strip(strip::height(rows, ctx));
+    let least = if rows.iter().any(strip::Row::must_be_read) { ASKING_OPACITY } else { 0 };
+    let mut strip = Layer { bounds, opacity_pct: opacity_pct.max(least), items: Vec::new() };
+    strip::draw(&mut strip, rows, place.up, ctx);
+    strip
+}
+
+/// The height in device-independent pixels of what the strip shows on every screen: the mic, and
+/// the bypass mode's bar while it is on.
+const fn always(indicators: &Indicators) -> u32 {
+    if indicators.bypass.is_some() { BUTTON + GAP + bypass::HEIGHT } else { BUTTON }
+}
+
+/// How long the frame of `state` stays as it is while the core says nothing: until the next step of
+/// an approval's countdown, of how long something has been paused, or of how long ago the bypass
+/// mode let a call through. `None` when nothing in it goes on with the time.
+#[must_use]
+pub fn changes_in(state: &HudState, now: WallTime) -> Option<Duration> {
+    let declines =
+        state.approvals.iter().filter_map(|open| strip::declines_for(open.deadline, now));
+    let panel = match &state.panel {
+        Some(HudPanel::Machine(view)) => panel::paused_for(view, now),
+        Some(HudPanel::Bypassed { calls, .. }) => panel::let_through_for(calls, now),
+        _ => None,
+    };
+    declines.chain(panel).min()
+}
+
+/// What every part needs: the scale, the colours, whether the state still holds, the HUD's clock,
+/// the engine that draws the text, and the page of it that shows.
 #[derive(Debug, Clone, Copy)]
 struct Ctx<'a> {
     scale: Scale,
     theme: &'a Theme,
+    standing: Standing,
     now: WallTime,
+    text: &'a dyn TextMeasure,
+    pages: Pages,
 }
 
 impl Ctx<'_> {
@@ -138,38 +263,49 @@ impl Ctx<'_> {
         self.scale.dips(px)
     }
 
+    /// The width inside a box's padding in physical pixels, which every row of the strip has.
+    fn inner(self) -> u32 {
+        self.px(WIDTH).saturating_sub(self.px(PAD).saturating_mul(2))
+    }
+
     /// A line width of 2 device-independent pixels, never under 1 pixel.
     fn line_width(self) -> u32 {
         self.px(2).max(1)
     }
 }
 
-/// The DPI and the user's scale together, as a product of percents.
+/// The DPI and the user's scale together.
 #[derive(Debug, Clone, Copy)]
-struct Scale(u64);
+struct Scale {
+    /// As a product of percents.
+    product: u64,
+    /// Whether it is another than the user set, because there is no room for that one.
+    fitted: bool,
+}
 
 impl Scale {
-    /// The user's scale times the monitor's, each held to its range, and lowered further when
-    /// the strip's mic row and its margins would not fit the work area, so a small screen gets
-    /// a smaller HUD rather than one that runs off it.
-    fn new(scale_pct: u16, screen: &Screen) -> Self {
+    /// The user's scale times the monitor's, each held to its range, and lowered further when what
+    /// the strip [`always`] shows and its margins would not fit the work area, so a small screen
+    /// gets a smaller HUD rather than one that runs off it.
+    fn new(scale_pct: u16, screen: &Screen, always: u32) -> Self {
         let scale = u64::from(scale_pct.clamp(SCALE_RANGE.0, SCALE_RANGE.1));
         let dpi = u64::from(screen.dpi_pct.clamp(DPI_RANGE.0, DPI_RANGE.1));
         let area = screen.work_area;
         let wide = u64::from(area.w) * 10_000 / u64::from(WIDTH + 2 * MARGIN);
-        let tall = u64::from(area.h) * 10_000 / u64::from(BUTTON + 2 * PAD + 2 * MARGIN);
-        Self((scale * dpi).min(wide).min(tall))
+        let tall = u64::from(area.h) * 10_000 / u64::from(always + 2 * PAD + 2 * MARGIN);
+        let product = (scale * dpi).min(wide).min(tall);
+        Self { product, fitted: product < scale * dpi }
     }
 
     /// Device-independent pixels at 100 percent to physical pixels, rounded to nearest.
     fn px(self, dips: u32) -> u32 {
-        let px = (u64::from(dips) * self.0 + 5_000) / 10_000;
+        let px = (u64::from(dips) * self.product + 5_000) / 10_000;
         u32::try_from(px).unwrap_or(u32::MAX)
     }
 
     /// The most device-independent pixels whose [`Scale::px`] stays within `px`.
     fn dips(self, px: u32) -> u32 {
-        let dips = (u64::from(px) * 10_000 + 4_999) / self.0.max(1);
+        let dips = (u64::from(px) * 10_000 + 4_999) / self.product.max(1);
         u32::try_from(dips).unwrap_or(u32::MAX)
     }
 }
@@ -276,16 +412,38 @@ fn panel(items: &mut Vec<Item>, rect: Rect, ctx: Ctx<'_>) {
     }
 }
 
-/// A text box drawn from its left edge.
-const fn text(rect: Rect, content: String, size: u32, colour: Rgba, max_lines: u8) -> Item {
-    let weight = Weight::Regular;
-    Item::Text(Text { rect, content, size, weight, colour, max_lines, align: Align::Start })
+/// Text on one line from the box's left edge. Text that may wrap is a [`words::Words`].
+const fn text(rect: Rect, content: String, size: u32, colour: Rgba) -> Item {
+    one_line(rect, content, size, Weight::Regular, colour, Align::Start)
 }
 
-/// A bold text box of one line, drawn from its left edge.
+/// Bold text on one line from the box's left edge.
 const fn bold(rect: Rect, content: String, size: u32, colour: Rgba) -> Item {
-    let weight = Weight::Bold;
-    Item::Text(Text { rect, content, size, weight, colour, max_lines: 1, align: Align::Start })
+    one_line(rect, content, size, Weight::Bold, colour, Align::Start)
+}
+
+/// Text on one line in the middle of the box.
+const fn centred_line(rect: Rect, content: String, size: u32, colour: Rgba) -> Item {
+    one_line(rect, content, size, Weight::Regular, colour, Align::Centre)
+}
+
+/// Bold text on one line in the middle of the box, as on a button.
+const fn bold_centred(rect: Rect, content: String, size: u32, colour: Rgba) -> Item {
+    one_line(rect, content, size, Weight::Bold, colour, Align::Centre)
+}
+
+/// Text on one line, which ends in an ellipsis when the box is too narrow for it, so nobody has to
+/// ask how much room it takes.
+const fn one_line(
+    rect: Rect,
+    content: String,
+    size: u32,
+    weight: Weight,
+    colour: Rgba,
+    align: Align,
+) -> Item {
+    let keep = Keep::First;
+    Item::Text(Text { rect, content, size, weight, colour, max_lines: 1, keep, align })
 }
 
 /// The colours of one theme.
@@ -313,12 +471,13 @@ struct Theme {
     track: Rgba,
 }
 
-/// The default theme: light text on a dark, slightly translucent panel.
+/// The default theme: light text on dark boxes. They are opaque, so that `hud.opacity_pct` alone
+/// says how much of what is behind them shows through.
 const NORMAL: Theme = Theme {
-    panel: Rgba([24, 24, 28, 230]),
+    panel: Rgba([24, 24, 28, 255]),
     border: None,
     text: Rgba([242, 242, 242, 255]),
-    dim: Rgba([160, 160, 168, 255]),
+    dim: Rgba([180, 180, 188, 255]),
     accent: Rgba([78, 161, 255, 255]),
     on_accent: Rgba([16, 16, 20, 255]),
     live: Rgba([61, 220, 132, 255]),
@@ -357,6 +516,51 @@ fn right(rect: &Rect) -> i32 {
     offset(rect.x, rect.w)
 }
 
+/// Rectangles stacked down a row, placed from a running total in device-independent pixels, so
+/// separately rounded parts never pass the row or close the gaps between them.
+struct Column<'a> {
+    top: i32,
+    dips: u32,
+    ctx: Ctx<'a>,
+}
+
+impl Column<'_> {
+    /// The next `h` device-independent pixels down the row; the caller sets `x` and `w`.
+    fn next(&mut self, h: u32) -> Rect {
+        let start = self.ctx.px(self.dips);
+        self.dips = self.dips.saturating_add(h);
+        let end = self.ctx.px(self.dips);
+        Rect { x: 0, y: offset(self.top, start), w: 0, h: end - start }
+    }
+}
+
+/// Untrusted text as the HUD shows it: through the contracts' `sanitize`, so control,
+/// bidirectional and invisible formatting characters cannot change what the user reads, at most
+/// `max` characters, and a line break inside it shown as a space so one box stays one row.
+fn shown(content: &str, max: usize) -> String {
+    sanitize(content, max).into_inner().replace('\n', " ")
+}
+
+/// The smallest rectangle holding both, where a rectangle with no width or height counts as
+/// nothing.
+fn union(a: Rect, b: Rect) -> Rect {
+    let empty = |rect: &Rect| rect.w == 0 || rect.h == 0;
+    match (empty(&a), empty(&b)) {
+        (_, true) => a,
+        (true, false) => b,
+        (false, false) => {
+            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+            let (end_x, end_y) = (right(&a).max(right(&b)), bottom(&a).max(bottom(&b)));
+            Rect { x, y, w: span(x, end_x), h: span(y, end_y) }
+        }
+    }
+}
+
+/// A rectangle's bottom edge, saturating.
+fn bottom(rect: &Rect) -> i32 {
+    offset(rect.y, rect.h)
+}
+
 /// The width from `x` to `end`, or zero when `end` is not past `x`.
 fn span(x: i32, end: i32) -> u32 {
     u32::try_from(end.saturating_sub(x)).unwrap_or(0)
@@ -370,61 +574,6 @@ fn centred(outer: Rect, size: u32) -> Rect {
         w: size,
         h: size,
     }
-}
-
-/// How many characters of `size` fit on one line `width` wide, by [`CHAR_EM`], at least one.
-/// Both are in device-independent pixels; the estimate does not change with the scale.
-fn per_line(width: u32, size: u32) -> usize {
-    let char_w = u64::from(size) * u64::from(CHAR_EM.0);
-    let chars = u64::from(width) * u64::from(CHAR_EM.1) / char_w.max(1);
-    usize::try_from(chars).unwrap_or(usize::MAX).max(1)
-}
-
-/// How many lines `content` takes at `size` on lines `width` wide, by [`CHAR_EM`], at least 1.
-/// A wide character counts as two ([`is_wide`]).
-fn lines_needed(content: &str, width: u32, size: u32) -> usize {
-    let units: usize = content.chars().map(|c| if is_wide(c) { 2 } else { 1 }).sum();
-    units.div_ceil(per_line(width, size)).max(1)
-}
-
-/// [`lines_needed`], from 1 to `max`.
-fn lines_for(content: &str, width: u32, size: u32, max: u8) -> u8 {
-    u8::try_from(lines_needed(content, width, size)).unwrap_or(u8::MAX).clamp(1, max.max(1))
-}
-
-/// Whether `c` takes about two columns: the East Asian wide and fullwidth blocks and the emoji
-/// blocks, so a line of them is not estimated at half its width.
-const fn is_wide(c: char) -> bool {
-    matches!(
-        c,
-        '\u{1100}'..='\u{115F}'
-            | '\u{2E80}'..='\u{303E}'
-            | '\u{3041}'..='\u{33FF}'
-            | '\u{3400}'..='\u{4DBF}'
-            | '\u{4E00}'..='\u{9FFF}'
-            | '\u{A000}'..='\u{A4CF}'
-            | '\u{AC00}'..='\u{D7A3}'
-            | '\u{F900}'..='\u{FAFF}'
-            | '\u{FE30}'..='\u{FE4F}'
-            | '\u{FF00}'..='\u{FF60}'
-            | '\u{FFE0}'..='\u{FFE6}'
-            | '\u{1F300}'..='\u{1F64F}'
-            | '\u{1F900}'..='\u{1F9FF}'
-            | '\u{20000}'..='\u{3FFFD}'
-    )
-}
-
-/// The end of `content` that fits in `max` lines by [`CHAR_EM`], after an ellipsis when the
-/// start was cut: for live words, whose newest part matters most.
-fn tail(content: &str, width: u32, size: u32, max: u8) -> String {
-    let room = per_line(width, size).saturating_mul(usize::from(max.max(1)));
-    let count = content.chars().count();
-    if count <= room {
-        return content.to_owned();
-    }
-    let mut cut = String::from("\u{2026}");
-    cut.extend(content.chars().skip(count - room + 1));
-    cut
 }
 
 /// The part of `whole` that is `pct` percent of it, at most all of it.

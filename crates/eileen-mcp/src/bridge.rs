@@ -3,14 +3,21 @@
 //! read, each change of the pipe and the time, and writes the lines it gets back.
 //!
 //! - **Handshake.** [`handshake`] answers it at once, with or without a pipe, so the CLI never
-//!   waits for Eileen to start a session.
+//!   waits for Eileen to start a session. A session that the user started is also told when to look
+//!   for the tools ([`Bridge::instructed`]).
 //! - **Tools.** `tools/list` waits for the dispatcher's welcome up to [`Limits::list_within`],
-//!   then gets an empty list. Whenever a welcome brings other tools than the client was last
-//!   given, the client is told that the list changed, so it asks again.
+//!   then gets an empty list, and waits for nothing while no Eileen is running
+//!   ([`Bridge::absent`]). Whenever a welcome brings other tools than the client was last given,
+//!   the client is told that the list changed, so it asks again. The list leaves out [`GUARD`],
+//!   which no model may call and the hook of a Codex calls without a look at the list. A tool's
+//!   schema is served without the keys only Eileen reads (`served`), since the list is in every
+//!   turn.
 //! - **Calls.** Each goes to the dispatcher under a number of the bridge's own, and its result
-//!   comes back under the client's id. With no pipe, or while [`Limits::sent`] others are
-//!   unanswered, it waits up to [`Limits::call_within`], then gets an error result. Once sent it
-//!   has the time its tool declares and [`Limits::grace`] more, then gets one too.
+//!   comes back under the client's id. The vendor's id for it goes along: by that the dispatcher
+//!   tells a model's call of [`GUARD`] from the hook's, which has none. With no pipe, or while
+//!   [`Limits::sent`] others are unanswered, a call waits up to [`Limits::call_within`], then
+//!   gets an error result. Once sent it has the time its tool declares and [`Limits::grace`]
+//!   more, then gets one too.
 //! - **A lost pipe.** Every call already sent gets an error result at once, saying that it may
 //!   have run. It is never sent again: a call can have an effect, and only the caller can look.
 //! - **Cancelled calls** get no reply. The dispatcher has no line for it, so one already sent
@@ -22,7 +29,7 @@ use std::time::Duration;
 
 use eileen_contracts::core_io::Content;
 use eileen_contracts::ids::{MonoTime, ToolName, Untrusted};
-use eileen_contracts::tools::{CallLine, CallMeta, ResultLine, ShimLine, ToolSpec, Welcome};
+use eileen_contracts::tools::{CallLine, CallMeta, GUARD, ResultLine, ShimLine, ToolSpec, Welcome};
 use serde_json::{Map, Value, json};
 
 use crate::handshake::{self, INVALID_PARAMS, failure, success};
@@ -93,16 +100,29 @@ struct Sent {
     until: MonoTime,
 }
 
+/// The dispatcher's end, as the shim last told of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Far {
+    /// The dispatcher welcomed the pipe now open.
+    Up,
+    /// There is no pipe, which says nothing of why.
+    #[default]
+    Down,
+    /// There is no pipe because no Eileen is running.
+    Absent,
+}
+
 /// The shim's state between its two ends.
 #[derive(Default)]
 pub struct Bridge {
     limits: Limits,
+    /// What the client is told of the server.
+    instructions: Option<&'static str>,
     /// The tools of the last welcome, `None` before the first.
     tools: Option<Vec<ToolSpec>>,
     /// The tools the client was last given, `None` before it asked.
     given: Option<Vec<ToolSpec>>,
-    /// Whether the dispatcher has welcomed the pipe now open.
-    up: bool,
+    far: Far,
     held: VecDeque<Held>,
     /// The calls the dispatcher has not answered, by the bridge's number.
     sent: BTreeMap<u64, Sent>,
@@ -115,7 +135,7 @@ pub struct Bridge {
 impl std::fmt::Debug for Bridge {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Bridge")
-            .field("up", &self.up)
+            .field("far", &self.far)
             .field("tools", &self.tools.as_ref().map(Vec::len))
             .field("held", &self.held.len())
             .field("sent", &self.sent.len())
@@ -129,13 +149,21 @@ impl Bridge {
     pub const fn new(limits: Limits) -> Self {
         Self {
             limits,
+            instructions: None,
             tools: None,
             given: None,
-            up: false,
+            far: Far::Down,
             held: VecDeque::new(),
             sent: BTreeMap::new(),
             last: 0,
         }
+    }
+
+    /// The same, which tells the client `text` of the server as it starts.
+    #[must_use]
+    pub const fn instructed(mut self, text: &'static str) -> Self {
+        self.instructions = Some(text);
+        self
     }
 
     /// The client wrote `line`, which is not blank.
@@ -159,13 +187,13 @@ impl Bridge {
                     }
                 }
             }
-            _ => out.extend(handshake::answer(&message).map(Out::Client)),
+            _ => out.extend(handshake::answer(&message, self.instructions).map(Out::Client)),
         }
     }
 
     /// The dispatcher welcomed the pipe: what is held goes out, in the order it came.
     pub fn welcomed(&mut self, now: MonoTime, welcome: Welcome, out: &mut Vec<Out>) {
-        self.up = true;
+        self.far = Far::Up;
         self.tools = Some(welcome.tools);
         self.release(now, out);
         if self.given.is_some() && self.given != self.tools {
@@ -188,11 +216,21 @@ impl Bridge {
     /// written yet, in `out` or queued by the shim, has to be dropped: its call is answered as
     /// one that may have run, so on the next pipe it could run twice.
     pub fn lost(&mut self, out: &mut Vec<Out>) {
-        self.up = false;
+        self.far = Far::Down;
         out.retain(|out| matches!(out, Out::Client(_)));
         for sent in std::mem::take(&mut self.sent).into_values() {
             out.extend(sent.id.map(|id| Out::Client(failed(&id, LOST))));
         }
+    }
+
+    /// The pipe is gone or could not be opened, as in [`Bridge::lost`], and the shim can tell
+    /// that no Eileen is running. Until it says otherwise a list waits for nothing, so a session
+    /// is not held up by an Eileen that is off. A call still waits its time, since one may be
+    /// starting again, and is then told plainly.
+    pub fn absent(&mut self, now: MonoTime, out: &mut Vec<Out>) {
+        self.lost(out);
+        self.far = Far::Absent;
+        self.release(now, out);
     }
 
     /// When [`Bridge::expire`] next has something to do.
@@ -224,11 +262,11 @@ impl Bridge {
     }
 
     /// Whether `ask` can be passed on now. `tools/list` needs no pipe once a welcome has named
-    /// the tools.
+    /// the tools, nor while there is no Eileen to name them.
     fn passes(&self, ask: &Ask) -> bool {
         match ask {
-            Ask::List => self.tools.is_some(),
-            Ask::Call(_) => self.up && self.sent.len() < self.limits.sent.get(),
+            Ask::List => self.tools.is_some() || self.far == Far::Absent,
+            Ask::Call(_) => self.far == Far::Up && self.sent.len() < self.limits.sent.get(),
         }
     }
 
@@ -265,16 +303,18 @@ impl Bridge {
     }
 
     fn give_up(&mut self, id: &Value, ask: &Ask, out: &mut Vec<Out>) {
-        match ask {
-            Ask::List => self.list(id, out),
-            Ask::Call(_) => out.push(Out::Client(failed(id, NOT_MADE))),
+        match (ask, self.far) {
+            (Ask::List, _) => self.list(id, out),
+            (Ask::Call(_), Far::Absent) => out.push(Out::Client(failed(id, NOT_RUNNING))),
+            (Ask::Call(_), Far::Up | Far::Down) => out.push(Out::Client(failed(id, NOT_MADE))),
         }
     }
 
     /// Gives the client the tools known now, none before the first welcome.
     fn list(&mut self, id: &Value, out: &mut Vec<Out>) {
         let given = self.tools.clone().unwrap_or_default();
-        let tools: Vec<Value> = given.iter().map(shown).collect();
+        let listed = given.iter().filter(|tool| tool.name.as_str() != GUARD);
+        let tools: Vec<Value> = listed.map(shown).collect();
         self.given = Some(given);
         out.push(Out::Client(success(id, &json!({ "tools": tools }))));
     }
@@ -292,13 +332,13 @@ fn call(message: &Value) -> Option<Call> {
     let args = params.get("arguments").cloned().unwrap_or_else(|| Value::Object(Map::new()));
     let traceparent =
         params.pointer("/_meta/traceparent").and_then(Value::as_str).map(str::to_owned);
-    // The claude CLI's own id for the call, which the dispatcher compares with those the harness
-    // read. An overlong one, which no vendor sends, is as good as none.
-    let tool_use_id = params
-        .pointer("/_meta/claudecode~1toolUseId")
-        .and_then(Value::as_str)
-        .filter(|id| id.len() <= MAX_TOOL_USE_ID)
-        .map(str::to_owned);
+    // The vendor's own id for the call, the claude CLI's or Codex's, which the dispatcher compares
+    // with those the harness read. An overlong one, which no vendor sends, is cut: it then fits no
+    // other, and the call still counts as one that has an id.
+    let tool_use_id = ["/_meta/claudecode~1toolUseId", "/_meta/callId"]
+        .into_iter()
+        .find_map(|at| params.pointer(at)?.as_str())
+        .map(|id| id.get(..id.floor_char_boundary(MAX_TOOL_USE_ID)).unwrap_or_default().to_owned());
     Some(Call { tool, args, meta: CallMeta { traceparent, tool_use_id } })
 }
 
@@ -307,11 +347,62 @@ fn shown(tool: &ToolSpec) -> Value {
     json!({
         "name": tool.name.as_str(),
         "description": tool.description,
-        "inputSchema": tool.input_schema,
+        "inputSchema": served(&tool.input_schema),
         "annotations": {
             "readOnlyHint": !tool.ops.is_empty() && tool.ops.iter().all(|op| op.read_only),
         },
     })
+}
+
+/// The copy of a contract schema a model is given, without what only Eileen reads, since every
+/// byte of it is in every turn of the session (section 2.6). The contract schema, its hash and
+/// the dispatcher's checks are unchanged: they read their own copy, never this one.
+///
+/// - `$schema`: MCP takes a schema without one as 2020-12, the dialect schemars writes.
+/// - `title`: the argument struct's Rust name, which tells the model nothing.
+/// - The top level's `description`: the argument struct's doc, written for Eileen's developers
+///   about the whole tool (its tier, its section). The tool's own `description`, which
+///   [`crate::catalogue::specs`] requires, says it to the model. rmcp drops both the same way.
+///   A limit the model must keep (`session_ask`'s 200 characters, say) therefore belongs in the
+///   tool's description, not only in the struct's doc.
+/// - `x-eileen-*` at any depth: marks for the dispatcher, the privacy walk and the share
+///   serializer, which read them from the contracts.
+///
+/// Everything else stays, `$defs` and every `$ref` into them included.
+fn served(schema: &Value) -> Value {
+    let mut schema = schema.clone();
+    if let Value::Object(top) = &mut schema {
+        for key in ["$schema", "title", "description"] {
+            top.remove(key);
+        }
+    }
+    unmark(&mut schema);
+    schema
+}
+
+/// Drops the `x-eileen-*` keywords from a schema and every schema in it.
+fn unmark(schema: &mut Value) {
+    match schema {
+        Value::Object(fields) => {
+            fields.retain(|key, _| !key.starts_with("x-eileen-"));
+            for (key, value) in fields {
+                match key.as_str() {
+                    // Values, not schemas: a default or a constant keeps every key it has.
+                    "const" | "default" | "enum" | "examples" => {}
+                    // Maps from a name to a schema: every name stays, whatever it is.
+                    "$defs" | "definitions" | "properties" | "patternProperties"
+                    | "dependentSchemas" => {
+                        if let Value::Object(named) = value {
+                            named.values_mut().for_each(unmark);
+                        }
+                    }
+                    _ => unmark(value),
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(unmark),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
 }
 
 /// A call's result as MCP has it.
@@ -338,6 +429,7 @@ const MAX_TOOL_USE_ID: usize = 128;
 
 const NOT_MADE: &str = "Eileen is not running, or is busy with other calls, so this call was not \
                         made.";
+const NOT_RUNNING: &str = "Eileen is not running, so this call was not made.";
 const LOST: &str = "The connection to Eileen was lost during this call. It may have run or not: \
                     check its effect before you make it again.";
 const LATE: &str = "Eileen did not answer this call in time. It may still run or have run: check \

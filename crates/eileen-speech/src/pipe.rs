@@ -256,9 +256,13 @@ pub(crate) struct Replies<'a> {
 }
 
 impl Replies<'_> {
+    /// The newest audio frame read, which what is sent now follows.
+    pub(crate) const fn heard(&self) -> u64 {
+        self.seq
+    }
+
     /// Whether an event or PCM sent now is refused by nothing but the codec. A refused reply is
     /// gone, so whoever has more to send than one frame causes asks this first.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the outbox and the speaking rules ask it"))]
     pub(crate) const fn has_room(&self) -> bool {
         self.out.len() <= WAITING_MAX
     }
@@ -298,6 +302,20 @@ impl<'a> Replies<'a> {
     pub(crate) const fn stamped(seq: u64, out: &'a mut Vec<u8>) -> Self {
         Self { seq, out }
     }
+}
+
+/// Every frame in `bytes`, read as the core reads them once the `Hello` is in.
+#[cfg(test)]
+pub(crate) fn decode(bytes: &[u8]) -> Vec<Frame> {
+    let mut reader = FrameReader::for_core_after_hello();
+    let mut frames = Vec::new();
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let (taken, frame) = reader.feed(rest).unwrap();
+        frames.extend(frame);
+        rest = &rest[taken..];
+    }
+    frames
 }
 
 /// What sits behind the pipe: the models, or the transcript stub. Its calls run on the

@@ -21,10 +21,14 @@
 //! window and the topic stay moved. What a mute had cut from that answer can still be asked for
 //! with "go on".
 //!
+//! An unsure turn may have cut her answer to another turn. When the brain ignores it, or ends it with
+//! nothing said, she says the rest of that answer ([`Core::finish_answer`]).
+//!
 //! What ends or replaces an unsure turn before that, and what becomes of its words, which stay
 //! off the bus:
 //! - It ends or fails, or the brain's process exits, with nothing said: greyed, so that a click
-//!   can run them. A failure is apologised for too, as on any turn. Text kept back is spoken
+//!   can run them. A failure is apologised for too, or told by its reason, as on any turn; one of
+//!   the calls to the model only when that reason is news (`service`). Text kept back is spoken
 //!   instead, and the words are then known.
 //! - A command stops it, sent or not (`drop_reply`: the time, stop, cancel, mute, "go on" with
 //!   something to play, one not built yet): greyed, even with a whole answer kept back.
@@ -65,8 +69,9 @@ const HELD_MAX_WORDS: usize = 30;
 pub(super) enum Addressee {
     /// Eileen: the gate was sure. Whether the brain asked for a job, or to change one.
     Sure { acted: bool },
-    /// The brain was asked and has not said yet: the reply's clauses so far that say something.
-    Unsure { held: Vec<String> },
+    /// The brain was asked and has not said yet: the reply's clauses so far, and whether the judge
+    /// of unnamed speech let any of the turn through.
+    Unsure { held: Vec<String>, judged: bool },
     /// Eileen: the brain was asked, and answered or acted. Whether it acted, as above.
     Taken { acted: bool },
     /// Not Eileen: the brain ignored it.
@@ -86,7 +91,7 @@ fn is_answer(clauses: &[String], cutter: &Cutter) -> bool {
 
 impl Live {
     /// All the words of the turn, those merged into it too; `None` for a call's.
-    fn take_words(&mut self) -> Option<String> {
+    pub(super) fn take_words(&mut self) -> Option<String> {
         match &mut self.transcript {
             Transcript::Words(words) => Some(std::mem::take(words)),
             Transcript::DuringCall { .. } => None,
@@ -112,9 +117,8 @@ impl Core {
                 None
             }
             Addressee::Sure { .. } | Addressee::Taken { .. } => Some(clauses),
-            Addressee::Unsure { held } => {
-                // Punctuation alone, such as a code fence or "...", answers nothing.
-                held.extend(clauses.into_iter().filter(|c| c.contains(char::is_alphanumeric)));
+            Addressee::Unsure { held, .. } => {
+                held.extend(clauses);
                 let answer =
                     cutter.has_screen() || is_answer(held, cutter) || (done && !held.is_empty());
                 answer.then(|| self.brain_took(cx))
@@ -126,7 +130,7 @@ impl Core {
     /// nothing on from it.
     pub(crate) fn drop_reply(&mut self, cx: &mut Cx<'_>) {
         self.unsure_unanswered(cx);
-        drop(self.interrupt_reply(cx));
+        drop(self.interrupt_reply(cx, false));
     }
 
     /// The newest turn is over. Still unsure, it got no answer: its words stay off the bus and
@@ -136,8 +140,7 @@ impl Core {
             Some(AfterStop::Brain(waiting)) => Some(waiting.as_mut()),
             _ => self.brain.live.as_mut(),
         };
-        let unsure = live.filter(|live| matches!(live.addressee, Addressee::Unsure { .. }));
-        let Some(live) = unsure else { return };
+        let Some(live) = live.filter(|live| live.unsure()) else { return };
         let (turn, words) = (live.turn, live.take_words());
         self.unsure_routed(cx, turn, TurnRoute::Brain, "no_answer");
         self.grey_words(cx, turn, words);
@@ -158,18 +161,21 @@ impl Core {
         }
     }
 
-    /// An unsure turn was for Eileen: its words may be known, and the clauses kept back are
-    /// returned to be spoken. Nothing for a turn already settled.
+    /// An unsure turn was for Eileen: its words may be known, an older line on the HUD goes as for
+    /// any question of hers, and the clauses kept back are returned to be spoken. Nothing for a
+    /// turn already settled.
     fn brain_took(&mut self, cx: &mut Cx<'_>) -> Vec<String> {
         let Some(live) = self.brain.live.as_mut() else { return Vec::new() };
-        let Addressee::Unsure { held } = &mut live.addressee else { return Vec::new() };
-        let held = std::mem::take(held);
+        let Addressee::Unsure { held, judged } = &mut live.addressee else { return Vec::new() };
+        let (held, judged) = (std::mem::take(held), *judged);
         live.addressee = Addressee::Taken { acted: false };
-        let (turn, authority) = (live.turn, live.authority);
+        let (turn, authority, news) = (live.turn, live.authority, live.news_at_start);
         if let Some(said) = live.known.clone() {
             cx.emit(turn_ctx(turn), BusEvent::Heard { text: Personal::new(said) });
         }
-        self.engaged(cx.now, turn, authority);
+        self.judge.was_for_eileen(turn, judged);
+        self.engaged_beside(cx.now, turn, authority, news);
+        self.hud.clear();
         held
     }
 
@@ -182,8 +188,12 @@ impl Core {
         live.silenced = true;
         let (turn, speak, on_hud, words) = (live.turn, live.speak, live.on_hud, live.take_words());
         self.grey_words(cx, turn, words);
-        if matches!(was, Addressee::Unsure { .. }) {
+        if let Addressee::Unsure { judged, .. } = was {
             self.unsure_routed(cx, turn, TurnRoute::Ignored, "not_for_eileen");
+            self.floor.ignored();
+            if judged {
+                self.judge.was_ignored(cx.now);
+            }
         }
         if on_hud {
             self.hud.take_back(Owner::turn(turn));
@@ -195,10 +205,11 @@ impl Core {
         if speak.is_some() && self.turns.speaking() == speak {
             self.stop_speaking(cx, false);
         }
+        self.finish_answer(cx, turn);
     }
 
     /// Shows all the words of `turn` greyed, those merged into it too.
-    fn grey_words(&mut self, cx: &mut Cx<'_>, turn: TurnId, words: Option<String>) {
+    pub(crate) fn grey_words(&mut self, cx: &mut Cx<'_>, turn: TurnId, words: Option<String>) {
         if let Some(words) = words {
             self.hud.grey(turn, words);
             let until = MonoTime(cx.now.0.saturating_add(GREYED_NS));

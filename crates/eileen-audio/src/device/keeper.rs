@@ -16,8 +16,9 @@ use std::time::Duration;
 
 use eileen_stdx::clock::Clock;
 
+use super::BLANK_AFTER;
 use super::feed::{Feed, Home, Reason, Run, Trouble, lock, now};
-use crate::stream::AudioError;
+use crate::stream::{AudioError, Refusal};
 
 /// The wait after a refused open, or after the second loss in a row. A first loss is made up at
 /// once, since most are a new default device that is already there.
@@ -48,6 +49,13 @@ pub(super) trait Host: Clone + Send + 'static {
     type Callback: Send + 'static;
     /// A running stream. Dropping it ends its callback for good and drops the feed.
     type Stream;
+
+    /// Why the system keeps the device from Eileen, if it does. Read before every open, so that a
+    /// refused device stays closed, and again while a stream gives nothing but zeros. It never
+    /// asks the user for anything.
+    fn refusal(&mut self) -> Option<Refusal> {
+        None
+    }
 
     /// Opens a stream on the device that is the default now, without starting it. Its audio
     /// thread gives each buffer to `feed`, and its error callback reports to `feed.trouble()`.
@@ -193,6 +201,11 @@ fn guarded<T>(call: impl FnOnce() -> T) -> Option<T> {
     catch_unwind(AssertUnwindSafe(call)).ok()
 }
 
+/// [`Host::refusal`]. A library that panics over it has not refused anything.
+fn refusal<H: Host>(host: &mut H) -> Option<Refusal> {
+    guarded(|| host.refusal()).flatten()
+}
+
 /// The device thread's state.
 pub(super) struct Keeper<H: Host> {
     host: H,
@@ -244,7 +257,12 @@ impl<H: Host> Keeper<H> {
             job.logged = None;
             tracing::info!(device = H::DEVICE, "the audio device is open");
         }
-        let Some(reason) = open.trouble(buffers, now) else {
+        let trouble = open.trouble(buffers, now).or_else(|| {
+            // Some systems take a device away by sending zeros in its place.
+            let blank = job.run.blank() >= BLANK_AFTER;
+            (blank && refusal(&mut self.host).is_some()).then_some(Reason::Refused)
+        });
+        let Some(reason) = trouble else {
             if now.saturating_sub(open.at) >= STEADY {
                 job.losses = 0;
             }
@@ -289,8 +307,12 @@ impl<H: Host> Keeper<H> {
         let Some(job) = job.as_mut() else { return };
         let trouble = Arc::new(Trouble::new(thread::current()));
         let first = job.run.buffers();
-        let opened = match Feed::take(&job.home, &job.run, clock, &trouble) {
-            Some(feed) => guarded(|| {
+        let refusal = refusal(host);
+        job.run.refuse(refusal);
+        let feed = Feed::take(&job.home, &job.run, clock, &trouble);
+        let opened = match (refusal, feed) {
+            (Some(refusal), _) => Err(AudioError::Io(io::Error::other(refusal))),
+            (None, Some(feed)) => guarded(|| {
                 let stream = host.open(feed)?;
                 if job.run.is_stopped() {
                     return Ok(None);
@@ -299,7 +321,7 @@ impl<H: Host> Keeper<H> {
                 Ok(Some(stream))
             })
             .unwrap_or_else(|| Err(failure("the audio library panicked"))),
-            None => Err(failure("the last stream still holds the callback")),
+            (None, None) => Err(failure("the last stream still holds the callback")),
         };
         // A device can take seconds to open.
         let at = now(&**clock);

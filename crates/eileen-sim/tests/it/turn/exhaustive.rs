@@ -1,6 +1,6 @@
 //! `turn::exhaustive` (section 6.3 acceptance 2): every sequence of the twelve turn-taking
 //! inputs to depth 6 from each start, with invariants 2, 3, 9 and 10 checked after every
-//! input. The nightly lane sets `EILEEN_EXHAUSTIVE_DEPTH=8`.
+//! input. The nightly lane sets `EILEEN_EXHAUSTIVE_DEPTH=12`.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -15,7 +15,7 @@ use eileen_sim::invariants::EXHAUSTIVE;
 const REACH_AT_PR_DEPTH: &str = "Idle: 288 states, 2112 inputs, 1691 pruned, 0 deadlines
 Speaking: 1437 states, 9216 inputs, 7226 pruned, 0 deadlines
 Paused: 1957 states, 15024 inputs, 11956 pruned, 0 deadlines
-PausedDecisionDue: 2222 states, 17436 inputs, 14014 pruned, 11 deadlines
+PausedDecisionDue: 2223 states, 17436 inputs, 14014 pruned, 11 deadlines
 DuckedDecisionDue: 1855 states, 14412 inputs, 11556 pruned, 11 deadlines
 ";
 

@@ -9,14 +9,17 @@ use eileen_contracts::core_io::{
     ShimRole, TimerId, ToolCallRequest, UserInput,
 };
 use eileen_contracts::harness::{
-    HookDecision, HookReply, HookRequest, PermissionDecision, SessionSpec, WorkerCmd, WorkerEvent,
-    WorkerRefusal,
+    AccountProblem, HookDecision, HookReply, HookRequest, PermissionDecision, SessionSpec,
+    WorkerCmd, WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::ids::{JobId, Personal, ToolName, TurnId, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::{CallOrigin, Cost, Job, JobKind, JobStatus, Route, TurnAuthority};
 use eileen_contracts::speech::VoiceEvent;
 use serde_json::{Value, json};
 
+use crate::{CoreConfig, LocalTime};
+
+use super::steering::{announcements, start};
 use super::{Harness, ask_brain, brain_turn, done, events, ready, speech, spoken, timer_set};
 
 pub(super) const BRAIN: Caller = Caller::Shim { connection: 1, role: ShimRole::Brain };
@@ -39,6 +42,7 @@ pub(super) fn dispatch_from(caller: Caller, origin: CallOrigin, args: Value) -> 
         paths: Vec::new(),
         urls: Vec::new(),
         traceparent: None,
+        tool_use_id: None,
     })
 }
 
@@ -80,6 +84,7 @@ fn path(class: PathClass) -> PathFact {
         runs_code: false,
         opens_web: false,
         git_component: false,
+        program_settings: false,
     }
 }
 
@@ -209,6 +214,29 @@ fn a_refusal_fails_the_job_once_with_its_own_reason() {
             WorkerRefusal::MemoryPathReported,
             "the worker reported a notes folder Eileen did not give it",
         ),
+        (WorkerRefusal::CliNotFound, "Eileen found no Claude Code to start"),
+        (
+            WorkerRefusal::CliTooOld,
+            "the worker's program needs an update before Eileen can use it safely",
+        ),
+        (
+            WorkerRefusal::Account(AccountProblem::Unpaid),
+            "your Claude account has a bill to pay or no credit left",
+        ),
+        (WorkerRefusal::Account(AccountProblem::OnHold), "your Claude account is on hold"),
+        (
+            WorkerRefusal::Account(AccountProblem::Unverified),
+            "your Claude account has to be verified first",
+        ),
+        (
+            WorkerRefusal::Account(AccountProblem::SubscriptionOff),
+            "your organization does not let Claude Code use its plan",
+        ),
+        (WorkerRefusal::TimedOut, "the worker took too long to start"),
+        (
+            WorkerRefusal::PermissionMode,
+            "the worker's program did not confirm the permissions Eileen set",
+        ),
     ] {
         let mut h = Harness::new();
         let turn = ask_brain(&mut h, "Eileen, create a file");
@@ -227,6 +255,22 @@ fn a_refusal_fails_the_job_once_with_its_own_reason() {
             assert!(h.step(Input::Worker(session, late)).is_empty(), "the session is gone");
         }
     }
+}
+
+#[test]
+fn a_signed_out_worker_fails_its_job_once_and_eileen_says_so() {
+    let mut h = Harness::new();
+    let (job, session) = start(&mut h, "general", "the hello file");
+    h.step(Input::Worker(session, worker_ready()));
+    let message = Untrusted::new("Not logged in \u{b7} Please run /login".to_owned());
+    let ended =
+        h.step(Input::Worker(session, WorkerEvent::AuthFailed { message: message.clone() }));
+    let error = "Claude is not signed in".to_owned();
+    assert_eq!(events(&ended), [&BusEvent::JobFailed { job, error }]);
+    let turn_done =
+        WorkerEvent::TurnDone { cost: Cost::default(), is_error: true, summary: message };
+    assert!(h.step(Input::Worker(session, turn_done)).is_empty(), "its turn's end adds nothing");
+    assert_eq!(announcements(&mut h), ["The hello file failed: Claude is not signed in."]);
 }
 
 #[test]
@@ -310,6 +354,7 @@ fn hooks_pass_only_file_tools_in_the_job_folder_and_never_allow() {
         (9, "Write", vec![PathFact { git_component: true, ..path(PathClass::JobFolder) }]),
         (10, "MultiEdit", vec![path(PathClass::JobFolder)]),
         (11, "Glob", vec![path(PathClass::JobFolder)]),
+        (12, "mcp__eileen__ask_user", Vec::new()),
     ] {
         let decision = decide(request, tool, paths);
         assert!(
@@ -348,7 +393,8 @@ fn a_completed_job_is_announced_once_after_a_second_of_quiet() {
     let turn = ask_brain(&mut h, "Eileen, create a file called hello dot txt");
     let session = started_session(&h.step(dispatch(turn))).unwrap();
     h.step(Input::Worker(session, worker_ready()));
-    h.step(done(turn));
+    let said = h.step(done(turn));
+    h.hear(&said);
     let effects = h.step(Input::Worker(
         session,
         WorkerEvent::TurnDone {
@@ -359,7 +405,7 @@ fn a_completed_job_is_announced_once_after_a_second_of_quiet() {
     ));
     assert!(events(&effects).iter().any(|e| matches!(e, BusEvent::JobCompleted { .. })), "done");
     assert!(effects.contains(&Effect::Worker(session, WorkerCmd::Cancel)), "the session ends");
-    assert!(spoken(&effects).is_empty(), "the brain only just went quiet: {effects:?}");
+    assert!(spoken(&effects).is_empty(), "she only just went quiet: {effects:?}");
     let (timer, at) = timer_set(&effects).expect("a second of quiet");
     h.now_ms = at.0 / 1_000_000;
     let effects = h.step(Input::Timer(timer));
@@ -437,7 +483,7 @@ fn a_dispatch_is_refused_with_a_sentence_unless_an_addressed_brain_turn_asked() 
     let session = WorkerSessionId::from_parts(7, 7);
     let worker = Caller::Shim { connection: 2, role: ShimRole::Worker(session) };
     let from_worker =
-        CallOrigin::Worker { job: JobId::from_parts(7, 7), session, route: Route::Claude };
+        CallOrigin::Worker { job: JobId::from_parts(7, 7), session, route: Route::CLAUDE };
     let with = |extra: Value| {
         let mut args = hello();
         if let (Some(args), Some(extra)) = (args.as_object_mut(), extra.as_object()) {
@@ -618,6 +664,23 @@ fn a_second_job_of_the_same_name_gets_a_slug_of_its_own() {
     assert_eq!(name, "the hello file", "the name the user knows");
     let slugs: Vec<String> = h.core.snapshot().jobs.iter().map(|job| job.slug.clone()).collect();
     assert_eq!(slugs, ["hello-file", "hello-file-2"], "slugs never collide");
+}
+
+#[test]
+fn a_general_job_works_in_a_folder_of_its_own_named_for_the_day_and_its_task() {
+    // The core's clock starts at 15:05 UTC on 2026-01-01, when it is already the 2nd here.
+    let config = CoreConfig { local_time: LocalTime::fixed(600), ..CoreConfig::default() };
+    let mut h = Harness::with(config, Vec::new());
+    for name in ["2026-01-02-hello-file", "2026-01-02-hello-file-2"] {
+        let turn = ask_brain(&mut h, "Eileen, create a file called hello dot txt");
+        let effects = h.step(dispatch(turn));
+        let session = started_session(&effects).expect("a session");
+        let spec = start_spec(&effects).expect("its spec");
+        assert_eq!(spec.cwd, format!("jobs/{session}/{name}"), "the user's day and the task");
+        h.step(Input::Worker(session, worker_ready()));
+        h.step(done(turn));
+        h.step(Input::Worker(session, finished()));
+    }
 }
 
 /// FIXME(#5): an absolute repository works in place behind `refs/eileen/<job id>`, or in a

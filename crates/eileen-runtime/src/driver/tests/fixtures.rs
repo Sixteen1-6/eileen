@@ -8,7 +8,7 @@ use eileen_contracts::core_io::{
     ToolResult,
 };
 use eileen_contracts::harness::{BrainCmd, BrainSlot, HookDecision, HookReply, WorkerCmd};
-use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators, MicState};
+use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators, MicState, MuteMark};
 use eileen_contracts::ids::{CallId, ConnectorId, SpeakId, ToolName, WorkerSessionId};
 use eileen_contracts::jobs::PlanUsage;
 use eileen_contracts::learn::LearnCmd;
@@ -17,7 +17,7 @@ use eileen_contracts::speech::SpeechCmd;
 use serde_json::Value;
 
 const fn usage() -> PlanUsage {
-    PlanUsage { five_hour_pct: Some(12), seven_day_pct: None, resets_at: None }
+    PlanUsage { five_hour_pct: Some(12), seven_day_pct: None, resets_at: None, on_credits: None }
 }
 
 pub(super) fn hud() -> HudState {
@@ -31,6 +31,7 @@ pub(super) fn hud() -> HudState {
             high_contrast: false,
         },
         mic: MicState::Listening,
+        mute: MuteMark::default(),
         conversation: None,
         heard: None,
         speaking: None,
@@ -41,6 +42,7 @@ pub(super) fn hud() -> HudState {
         lease: None,
         watch: None,
         panel: None,
+        hint: None,
         suggestions: Vec::new(),
         first_run: None,
         indicators: Indicators::default(),

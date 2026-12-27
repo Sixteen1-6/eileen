@@ -1,0 +1,4 @@
+mcp-server-time==2026.12.18
+error: Request failed after 3 retries in 9.3s
+  cause: Failed to fetch: https://pypi.org/simple/mcp-server-time/
+  cause: HTTP status server error (503 Service Unavailable) for url (https://pypi.org/simple/mcp-server-time/)

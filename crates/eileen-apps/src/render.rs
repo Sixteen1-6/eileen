@@ -3,67 +3,161 @@
 //! render runs, ask `render_status` every 2 s; turn the answers into `RenderStarted`,
 //! `RenderProgress` and `RenderDone` for the core.
 //!
-//! The watch is sans-IO: the sidecar asks [`RenderWatch::due`] what to send the bridge, passes
-//! the answers back with the time, and forwards the events. A render started through
-//! `render_start` is announced by that op's result, so the watch tracks it without a
-//! `RenderStarted`; one the user started in Resolve's own window is announced once, when the
-//! poll finds it.
+//! The watch is sans-IO: the sidecar sends the bridge what [`RenderWatch::ask`] gives, passes the
+//! outcome back with the time, and forwards the events. One question is on its way at a time, so
+//! each needs an outcome, if only [`Failure::NotSent`]. A render started through `render_start`
+//! is announced by that op's result, so the watch tracks it without a `RenderStarted`; one the
+//! user started in Resolve's own window is announced once, when an answer shows it.
+//!
+//! Every render that is tracked ends. It ends as done only when Resolve shows that. An error
+//! ends it at once. That it was stopped, or that its job is gone, has to show at two looks in a
+//! row: between two jobs, or while a project opens, a moment can look the same. One that shows no
+//! sign of life for 10 minutes ends too, and is announced again if Resolve is at it after all.
+//! None outlives its Resolve, whose end only the sidecar sees ([`RenderWatch::resolve_closed`]).
+
+use std::collections::VecDeque;
 
 use eileen_contracts::connectors::AppEvent;
 use eileen_contracts::ids::MonoTime;
+
+use crate::resolve::bridge::methods::render::{Render, RenderState, Rendering, is_job};
+use crate::resolve::bridge::{Code, Failure};
 
 /// How often to ask whether a render runs, while none is tracked.
 pub const IDLE_POLL_NS: u64 = 5_000_000_000;
 /// How often to ask a running render's progress.
 pub const RUNNING_POLL_NS: u64 = 2_000_000_000;
-/// The longest render job id kept; Resolve's are short.
-const MAX_JOB_LEN: usize = 64;
+/// How long a render is tracked without a sign of life: Resolve shows that it is at it, or
+/// another percent.
+pub const QUIET_NS: u64 = 600_000_000_000;
+/// The most that the time between two looks at a render counts as quiet. The clock can run on
+/// while the computer sleeps, and that is no sign of an end.
+const MAX_GAP_NS: u64 = 60_000_000_000;
+/// The most renders tracked. Resolve renders one at a time; the others are those whose end was
+/// not seen yet when the next one began.
+pub const MAX_TRACKED: usize = 4;
 
-/// What to ask the bridge next.
+/// What to ask the bridge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RenderQuery {
     /// `is_rendering`.
     IsRendering,
-    /// `render_status` of the tracked job.
+    /// `render_status` of a tracked job.
     Status {
         /// The job.
         render_job: String,
     },
 }
 
-/// A render job's state, as `render_status` reports it.
+/// An end that has to show at two looks in a row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RenderState {
-    /// Still rendering.
-    Running,
-    /// Finished and written.
-    Complete,
-    /// Stopped by an error.
-    Failed,
-    /// Stopped by the user.
-    Cancelled,
+enum Doubt {
+    /// It is not done, and Resolve is not at it.
+    Stopped,
+    /// Its job is not in the list, or no project is open.
+    Gone,
 }
 
-/// The tracked render.
+/// A render that is tracked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Tracked {
     render_job: String,
+    /// The percent announced last.
     pct: u8,
+    /// When it was looked at last, and for how long no look has shown a sign of life.
+    looked: MonoTime,
+    quiet_ns: u64,
+    /// The end that the last look showed.
+    doubt: Option<Doubt>,
+}
+
+impl Tracked {
+    fn new(now: MonoTime, render_job: &str) -> Self {
+        Self { render_job: render_job.to_owned(), pct: 0, looked: now, quiet_ns: 0, doubt: None }
+    }
+
+    /// Takes in a look at it. Gives the event of its progress, and once it has ended, whether it
+    /// was done.
+    fn look(
+        &mut self,
+        now: MonoTime,
+        outcome: Result<&Render, &Failure>,
+        shows_times: bool,
+    ) -> (Option<AppEvent>, Option<bool>) {
+        let gap = now.0.saturating_sub(self.looked.0).min(MAX_GAP_NS);
+        self.quiet_ns = self.quiet_ns.saturating_add(gap);
+        self.looked = now;
+        let (progress, over) = match outcome {
+            Ok(render) => {
+                let progress = self.progress(render);
+                let state = render.state(shows_times);
+                if progress.is_some() || state == RenderState::Running {
+                    self.quiet_ns = 0;
+                }
+                let over = match state {
+                    RenderState::Running | RenderState::Unclear => {
+                        self.doubt = None;
+                        None
+                    }
+                    RenderState::Complete => Some(true),
+                    RenderState::Failed => Some(false),
+                    RenderState::Idle => self.shows_again(Doubt::Stopped),
+                };
+                (progress, over)
+            }
+            // The user can clear the list, and it goes when its project is closed.
+            Err(Failure::Refused { code: Code::NoJob | Code::NoProject, .. }) => {
+                (None, self.shows_again(Doubt::Gone))
+            }
+            Err(_) => (None, None),
+        };
+        (progress, over.or_else(|| (self.quiet_ns >= QUIET_NS).then_some(false)))
+    }
+
+    /// The event of its progress, when Resolve shows another percent. One that is rendered again
+    /// starts over.
+    fn progress(&mut self, render: &Render) -> Option<AppEvent> {
+        let pct = render.percent();
+        (std::mem::replace(&mut self.pct, pct) != pct)
+            .then(|| AppEvent::RenderProgress { render_job: self.render_job.clone(), pct })
+    }
+
+    /// The end, once the look before this one showed the same.
+    fn shows_again(&mut self, end: Doubt) -> Option<bool> {
+        (self.doubt.replace(end) == Some(end)).then_some(false)
+    }
+
+    /// FIXME(#8): this cannot tell a render that failed from one that was stopped, or from one
+    /// whose end nobody saw and which may be done. The core will say of each that it failed.
+    fn done(self, ok: bool) -> AppEvent {
+        AppEvent::RenderDone { render_job: self.render_job, ok }
+    }
 }
 
 /// The render watch of one Resolve bridge.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RenderWatch {
     bridge_up: bool,
+    /// Whether this Resolve has shown the time of a render.
+    shows_times: bool,
+    /// The question on its way.
+    asked: Option<RenderQuery>,
     next_due: MonoTime,
-    tracked: Option<Tracked>,
+    /// The one to look at next comes first.
+    tracked: VecDeque<Tracked>,
 }
 
 impl RenderWatch {
     /// A watch with the bridge down and nothing tracked.
     #[must_use]
     pub const fn new() -> Self {
-        Self { bridge_up: false, next_due: MonoTime(0), tracked: None }
+        Self {
+            bridge_up: false,
+            shows_times: false,
+            asked: None,
+            next_due: MonoTime(0),
+            tracked: VecDeque::new(),
+        }
     }
 
     /// The bridge answered `hello`: ask at once. A render tracked before the bridge went down
@@ -73,227 +167,128 @@ impl RenderWatch {
         self.next_due = now;
     }
 
-    /// The bridge stopped: ask nothing until it is back.
+    /// The bridge stopped. Until it is back only a tracked render is asked about, which starts
+    /// the bridge again; to look for others is no reason to.
     pub const fn bridge_down(&mut self) {
         self.bridge_up = false;
     }
 
+    /// Resolve has closed, or another Resolve runs in its place: no render goes on, and an answer
+    /// still to come says nothing any more.
+    pub fn resolve_closed(&mut self) -> Vec<AppEvent> {
+        std::mem::take(self).tracked.into_iter().map(|tracked| tracked.done(false)).collect()
+    }
+
     /// A turn mentioned a render: ask at once, unless a render is already tracked.
-    pub const fn mentioned(&mut self, now: MonoTime) {
-        if self.tracked.is_none() {
+    pub fn mentioned(&mut self, now: MonoTime) {
+        if self.tracked.is_empty() {
             self.next_due = now;
         }
     }
 
     /// `render_start` returned `render_job`: track it without announcing it, since the op's
-    /// result opens its job. An id that is empty or too long is ignored.
-    pub fn started_by_eileen(&mut self, now: MonoTime, render_job: &str) {
-        if job_ok(render_job) {
-            self.tracked = Some(Tracked { render_job: render_job.to_owned(), pct: 0 });
-            self.next_due = after(now, RUNNING_POLL_NS);
+    /// result opens its job. What was tracked before stays, until its end is seen. Only when that
+    /// would be too many does the one not looked at for longest end here.
+    pub fn started_by_eileen(&mut self, now: MonoTime, render_job: &str) -> Option<AppEvent> {
+        if !self.is_new(render_job) {
+            return None;
         }
+        let full = self.tracked.len() >= MAX_TRACKED;
+        let oldest = if full { self.tracked.pop_front() } else { None };
+        self.tracked.push_back(Tracked::new(now, render_job));
+        self.wait(now);
+        oldest.map(|tracked| tracked.done(false))
     }
 
-    /// What to ask the bridge now, if anything.
+    /// When to ask next. `None` while a question is on its way, and while there is none.
     #[must_use]
-    pub fn due(&self, now: MonoTime) -> Option<RenderQuery> {
-        (self.bridge_up && now >= self.next_due).then(|| match &self.tracked {
-            Some(tracked) => RenderQuery::Status { render_job: tracked.render_job.clone() },
-            None => RenderQuery::IsRendering,
-        })
+    pub fn due(&self) -> Option<MonoTime> {
+        let any = self.bridge_up || !self.tracked.is_empty();
+        (any && self.asked.is_none()).then_some(self.next_due)
     }
 
-    /// `is_rendering` answered, with the running job if there is one. A render found while
-    /// none is tracked is announced once.
-    pub fn on_is_rendering(&mut self, now: MonoTime, running: Option<&str>) -> Option<AppEvent> {
-        let found = running.filter(|job| job_ok(job) && self.tracked.is_none())?;
-        self.tracked = Some(Tracked { render_job: found.to_owned(), pct: 0 });
-        self.next_due = after(now, RUNNING_POLL_NS);
-        Some(AppEvent::RenderStarted { render_job: found.to_owned() })
+    /// What to ask the bridge now, if anything. No other question comes before the outcome of
+    /// this one is in.
+    pub fn ask(&mut self, now: MonoTime) -> Option<RenderQuery> {
+        self.due().filter(|due| *due <= now)?;
+        let query = self.tracked.front().map_or(RenderQuery::IsRendering, |tracked| {
+            RenderQuery::Status { render_job: tracked.render_job.clone() }
+        });
+        self.asked = Some(query.clone());
+        Some(query)
     }
 
-    /// `is_rendering` answered that nothing runs, or the bridge failed to answer: ask again
-    /// after the idle or running interval.
-    pub const fn on_no_answer(&mut self, now: MonoTime) {
-        let interval = if self.tracked.is_some() { RUNNING_POLL_NS } else { IDLE_POLL_NS };
-        self.next_due = after(now, interval);
+    /// `is_rendering` ended, with what Resolve is at or with why nobody knows. A render that is
+    /// not tracked yet is announced. An answer that was not asked for is ignored.
+    pub fn on_is_rendering(
+        &mut self,
+        now: MonoTime,
+        outcome: Result<&Rendering, &Failure>,
+    ) -> Option<AppEvent> {
+        if !self.take_asked(&RenderQuery::IsRendering) {
+            return None;
+        }
+        self.shows_times |= outcome.is_ok_and(|at| at.render_job.is_some());
+        let found = outcome.ok().and_then(|at| self.found(now, at));
+        self.wait(now);
+        found
     }
 
-    /// `render_status` answered for `render_job`. Progress is announced when the percent rises
-    /// (never backwards, never past 100); the end is announced once, with `ok` only for a
-    /// complete render, after a last `RenderProgress` of 100. An answer for another job is
-    /// stale and ignored.
+    /// `render_status` of `render_job` ended, with how far the render is or with why nobody
+    /// knows. A new percent is announced, and the end once, with `ok` only for a render that
+    /// Resolve shows as done. When Resolve is at another render by now, that one is announced too.
+    /// An answer that was not asked for is ignored.
     pub fn on_status(
         &mut self,
         now: MonoTime,
         render_job: &str,
-        pct: u8,
-        state: RenderState,
+        outcome: Result<&Render, &Failure>,
     ) -> Vec<AppEvent> {
-        let Some(tracked) = self.tracked.as_mut().filter(|t| t.render_job == render_job) else {
+        if !self.take_asked(&RenderQuery::Status { render_job: render_job.to_owned() }) {
             return Vec::new();
-        };
-        let job = tracked.render_job.clone();
+        }
+        self.shows_times |= outcome.is_ok_and(Render::shows_times);
         let mut events = Vec::new();
-        let pct = match state {
-            RenderState::Complete => 100,
-            RenderState::Running | RenderState::Failed | RenderState::Cancelled => pct.min(100),
-        };
-        if pct > tracked.pct && !matches!(state, RenderState::Failed | RenderState::Cancelled) {
-            tracked.pct = pct;
-            events.push(AppEvent::RenderProgress { render_job: job.clone(), pct });
+        let place = self.tracked.iter().position(|tracked| tracked.render_job == render_job);
+        if let Some(mut tracked) = place.and_then(|place| self.tracked.remove(place)) {
+            let (progress, end) = tracked.look(now, outcome, self.shows_times);
+            events.extend(progress);
+            match end {
+                Some(ok) => events.push(tracked.done(ok)),
+                None => self.tracked.push_back(tracked),
+            }
         }
-        if state == RenderState::Running {
-            self.next_due = after(now, RUNNING_POLL_NS);
-        } else {
-            events
-                .push(AppEvent::RenderDone { render_job: job, ok: state == RenderState::Complete });
-            self.tracked = None;
-            self.next_due = after(now, IDLE_POLL_NS);
-        }
+        events.extend(outcome.ok().and_then(|render| self.found(now, &render.at)));
+        self.wait(now);
         events
     }
-}
 
-/// `now` plus an interval, saturating.
-const fn after(now: MonoTime, interval_ns: u64) -> MonoTime {
-    MonoTime(now.0.saturating_add(interval_ns))
-}
+    /// Whether this was the question on its way, which has its answer now.
+    fn take_asked(&mut self, query: &RenderQuery) -> bool {
+        self.asked.take_if(|asked| asked == query).is_some()
+    }
 
-/// A render job id worth tracking: 1 to 64 printable ASCII characters.
-fn job_ok(job: &str) -> bool {
-    !job.is_empty() && job.len() <= MAX_JOB_LEN && job.bytes().all(|b| b.is_ascii_graphic())
+    /// Tracks the render that Resolve is at, if that is a new one.
+    fn found(&mut self, now: MonoTime, at: &Rendering) -> Option<AppEvent> {
+        let job = at.job().filter(|job| self.is_new(job))?;
+        if self.tracked.len() >= MAX_TRACKED {
+            return None;
+        }
+        self.tracked.push_back(Tracked::new(now, job));
+        Some(AppEvent::RenderStarted { render_job: job.to_owned() })
+    }
+
+    /// Whether this is the id of a render that is not tracked.
+    fn is_new(&self, job: &str) -> bool {
+        is_job(job) && self.tracked.iter().all(|tracked| tracked.render_job != job)
+    }
+
+    /// Leaves the bridge alone until the next look.
+    fn wait(&mut self, now: MonoTime) {
+        let interval = if self.tracked.is_empty() { IDLE_POLL_NS } else { RUNNING_POLL_NS };
+        self.next_due = MonoTime(now.0.saturating_add(interval));
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use eileen_contracts::connectors::AppEvent;
-    use eileen_contracts::ids::MonoTime;
-
-    use super::{IDLE_POLL_NS, RUNNING_POLL_NS, RenderQuery, RenderState, RenderWatch};
-
-    const S: u64 = 1_000_000_000;
-
-    fn at(seconds: u64) -> MonoTime {
-        MonoTime(seconds * S)
-    }
-
-    fn progress(pct: u8) -> AppEvent {
-        AppEvent::RenderProgress { render_job: "job-1".to_owned(), pct }
-    }
-
-    #[test]
-    fn nothing_is_asked_while_the_bridge_is_down() {
-        let mut watch = RenderWatch::new();
-        assert_eq!(watch.due(at(100)), None);
-        watch.bridge_up(at(10));
-        assert_eq!(watch.due(at(10)), Some(RenderQuery::IsRendering), "at once");
-        watch.bridge_down();
-        assert_eq!(watch.due(at(11)), None);
-    }
-
-    #[test]
-    fn idle_polls_every_five_seconds_and_at_once_on_a_mention() {
-        let mut watch = RenderWatch::new();
-        watch.bridge_up(at(0));
-        watch.on_no_answer(at(0));
-        assert_eq!(watch.due(at(4)), None);
-        assert_eq!(watch.due(MonoTime(IDLE_POLL_NS)), Some(RenderQuery::IsRendering));
-        watch.on_no_answer(at(5));
-        watch.mentioned(at(6));
-        assert_eq!(watch.due(at(6)), Some(RenderQuery::IsRendering), "a turn said render");
-    }
-
-    #[test]
-    fn a_render_started_in_resolve_is_announced_once_and_followed_to_the_end() {
-        let mut watch = RenderWatch::new();
-        watch.bridge_up(at(0));
-        assert_eq!(
-            watch.on_is_rendering(at(0), Some("job-1")),
-            Some(AppEvent::RenderStarted { render_job: "job-1".to_owned() })
-        );
-        assert_eq!(watch.on_is_rendering(at(1), Some("job-1")), None, "never twice");
-        assert_eq!(watch.due(at(1)), None);
-        let status = Some(RenderQuery::Status { render_job: "job-1".to_owned() });
-        assert_eq!(watch.due(MonoTime(RUNNING_POLL_NS)), status);
-        assert_eq!(watch.on_status(at(2), "job-1", 30, RenderState::Running), [progress(30)]);
-        assert_eq!(watch.on_status(at(4), "job-1", 30, RenderState::Running), [], "no change");
-        assert_eq!(
-            watch.on_status(at(6), "job-1", 20, RenderState::Running),
-            [],
-            "never backwards"
-        );
-        assert_eq!(
-            watch.on_status(at(8), "job-1", 97, RenderState::Complete),
-            [progress(100), AppEvent::RenderDone { render_job: "job-1".to_owned(), ok: true }]
-        );
-        assert_eq!(watch.due(at(9)), None);
-        assert_eq!(watch.due(at(13)), Some(RenderQuery::IsRendering), "back to idle polling");
-    }
-
-    #[test]
-    fn a_render_started_by_eileen_is_tracked_without_an_announcement() {
-        let mut watch = RenderWatch::new();
-        watch.bridge_up(at(0));
-        watch.started_by_eileen(at(0), "job-1");
-        assert_eq!(
-            watch.on_is_rendering(at(0), Some("job-1")),
-            None,
-            "the op's result announced it"
-        );
-        watch.mentioned(at(1));
-        assert_eq!(watch.due(at(1)), None, "a mention does not hurry a tracked render");
-        assert_eq!(watch.due(at(2)), Some(RenderQuery::Status { render_job: "job-1".to_owned() }));
-        assert_eq!(
-            watch.on_status(at(2), "job-1", 140, RenderState::Running),
-            [progress(100)],
-            "capped"
-        );
-    }
-
-    #[test]
-    fn failures_and_cancels_end_without_ok_or_progress() {
-        for state in [RenderState::Failed, RenderState::Cancelled] {
-            let mut watch = RenderWatch::new();
-            watch.bridge_up(at(0));
-            watch.started_by_eileen(at(0), "job-1");
-            assert_eq!(
-                watch.on_status(at(2), "job-1", 80, state),
-                [AppEvent::RenderDone { render_job: "job-1".to_owned(), ok: false }]
-            );
-            assert_eq!(
-                watch.on_status(at(4), "job-1", 90, RenderState::Running),
-                [],
-                "{state:?}: ended once"
-            );
-        }
-    }
-
-    #[test]
-    fn stale_answers_and_bad_ids_are_ignored() {
-        let mut watch = RenderWatch::new();
-        watch.bridge_up(at(0));
-        assert_eq!(watch.on_is_rendering(at(0), Some("")), None);
-        assert_eq!(watch.on_is_rendering(at(0), Some(&"x".repeat(65))), None);
-        assert_eq!(watch.on_is_rendering(at(0), Some("job 1")), None, "no spaces");
-        watch.started_by_eileen(at(0), "job-1");
-        assert_eq!(
-            watch.on_status(at(2), "job-0", 50, RenderState::Complete),
-            [],
-            "another job's answer"
-        );
-        watch.bridge_down();
-        watch.bridge_up(at(30));
-        assert_eq!(
-            watch.due(at(30)),
-            Some(RenderQuery::Status { render_job: "job-1".to_owned() }),
-            "still tracked"
-        );
-        assert_eq!(
-            watch.due(MonoTime(u64::MAX)),
-            Some(RenderQuery::Status { render_job: "job-1".to_owned() })
-        );
-        watch.on_no_answer(MonoTime(u64::MAX));
-        assert_eq!(watch.due(MonoTime(u64::MAX - S)), None, "saturating, never wrapping");
-    }
-}
+mod tests;

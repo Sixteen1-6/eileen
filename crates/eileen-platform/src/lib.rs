@@ -8,18 +8,20 @@
 //!   [`Subscription`], ...). Among them [`PathProbe`], every OS read of the runtime's path
 //!   classification (decision D86), with the two rules about a path's form that every probe
 //!   applies before it reads anything, in Windows' and Linux's forms ([`PathForm`]); Windows'
-//!   are also [`path_fully_qualified`] and [`path_allow_listed`].
+//!   are also [`path_fully_qualified`] and [`path_allow_listed`]. And [`PersonCheck`], the
+//!   system's own check of the person, for one question at a time (decision D108).
 //! - The fakes beside each trait, under `cfg(any(test, feature = "fake"))`. The fake
 //!   [`MachineProbe`] has three fixtures, each with machine facts and a week of hourly memory
 //!   summaries in `memory-hours.jsonl` format (section 2.16).
 //! - [`machine`]: the OS id normalisation, the machine hash and [`machine::FileMachineIdentity`];
-//!   and [`chord`], the grammar of a key chord, for shells that register Eileen's hotkeys and
-//!   the desktop server that refuses to press them.
+//!   [`chord`], the grammar of a key chord, for shells that register Eileen's hotkeys and the
+//!   desktop server that refuses to press them; [`shell_component`], the shell component's rules
+//!   over any [`ShellHost`]; and [`hud`], the HUD's windows and the frame that they draw.
 //!
 //! # Does not own
 //!
-//! - Any implementation that touches the OS: those are the `-win` crates (`eileen-shell-win`,
-//!   `eileen-desktop-win`, `eileen-apps-win`, `eileen-audio-win`, `eileen-hud-win`).
+//! - Any implementation that touches the OS: those are the `-win`, `-linux` and `-mac` crates,
+//!   such as `eileen-desktop-win` and `eileen-desktop-mac`.
 //! - Types that cross a process: those are `eileen-contracts` (an owning package moves a type
 //!   there by amendment when it starts crossing one).
 //!
@@ -40,7 +42,7 @@
 //!
 //! # Boundaries
 //!
-//! - Called by the `-win` and `-linux` crates (implementations), `eileen-runtime`
+//! - Called by the `-win`, `-linux` and `-mac` crates (implementations), `eileen-runtime`
 //!   (`SystemMemory`, `MachineIdentity`, `MachineProbe`, `machine`, `PathProbe` and the two path
 //!   rules), `eileen-config` (`SecretStore`) and the sidecars' servers.
 //! - May depend on `eileen-contracts`, `serde_json`, `secrecy`, `blake3` and `thiserror`, and,
@@ -61,7 +63,7 @@
 //!
 //! - [`machine::machine_hash`] normalises its OS id itself: pass the raw value, and anything
 //!   unusable counts as no id at all.
-//! - [`HudSurface`] is the only trait that is not `Send + Sync`: it lives on the HUD's thread.
+//! - Only [`hud`]'s traits are not `Send + Sync`: they live on the thread that made them.
 //! - [`MachineProbe::facts`] leaves the audio endpoints and the execution providers empty (their
 //!   own components report them), and its caller stamps `read_at` and `probe_ms`.
 //! - [`path_allow_listed`] reads a path's form only, so it is applied to
@@ -87,14 +89,17 @@ mod error;
 #[cfg(any(test, feature = "fake"))]
 mod fake_util;
 mod handles;
-mod hud;
+pub mod hud;
 mod identity;
 pub mod machine;
 mod machine_probe;
 mod memory;
 mod paths;
+mod person_check;
 mod secrets;
 mod shell;
+pub mod shell_component;
+mod window_control;
 
 pub use apps::{
     AppEntry, AppHost, AppKind, AppOp, AppProcess, Apps, MediaSessions, RecentItem, RecentSources,
@@ -105,7 +110,7 @@ pub use audio::{AudioEndpoints, EndpointInfo, StreamCategory, SystemVolume, Volu
 #[cfg(any(test, feature = "fake"))]
 pub use audio::{FakeAudioEndpoints, FakeSystemVolume};
 pub use desktop::{
-    Automation, Capture, ElementCandidate, ElementHandle, ElementNode, ElementTree,
+    Automation, Capture, ElementCandidate, ElementHandle, ElementNode, ElementState, ElementTree,
     ForegroundGuard, ForegroundOutcome, Grounding, Input, InputEvent, InsertMethod, InsertOutcome,
     RestoreToken, SendOutcome, TextInsertion, TreeLimits,
 };
@@ -113,9 +118,6 @@ pub use desktop::{
 pub use desktop::{FakeAutomation, FakeCapture, FakeGrounding, FakeInput, FakeTextInsertion};
 pub use error::PlatformError;
 pub use handles::{Deadline, PowerRequest, RgbaImage, Subscription, ThreadTicket};
-#[cfg(any(test, feature = "fake"))]
-pub use hud::FakeHudSurface;
-pub use hud::{DrawItem, DrawList, HudSurface};
 #[cfg(any(test, feature = "fake"))]
 pub use identity::FakeMachineIdentity;
 pub use identity::MachineIdentity;
@@ -130,6 +132,11 @@ pub use paths::FakePathProbe;
 pub use paths::{
     FileHandler, FinalPath, PathForm, PathProbe, ShareKind, path_allow_listed, path_fully_qualified,
 };
+pub use person_check::{
+    CheckAnswer, CheckBy, CheckQuestion, CheckWords, LONGEST_CHECK, PersonCheck,
+};
+#[cfg(any(test, feature = "fake"))]
+pub use person_check::{FakePerson, FakePersonCheck};
 pub use secrecy::SecretString;
 #[cfg(any(test, feature = "fake"))]
 pub use secrets::FakeSecretStore;
@@ -137,3 +144,6 @@ pub use secrets::SecretStore;
 #[cfg(any(test, feature = "fake"))]
 pub use shell::FakeShellHost;
 pub use shell::{ShellHost, ShellInputEvent, TrayItem, TrayState, VirtualKey};
+#[cfg(any(test, feature = "fake"))]
+pub use window_control::{FakeWindow, FakeWindowControl};
+pub use window_control::{WindowControl, WindowPlacement};

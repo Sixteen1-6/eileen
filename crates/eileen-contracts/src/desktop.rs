@@ -85,7 +85,8 @@ pub enum DesktopChange {
 pub struct Monitor {
     /// "screen two": its ordinal, left to right from 1.
     pub ordinal: u8,
-    /// Its device path, for example `\\.\DISPLAY1`.
+    /// Its device path, for example `\\?\DISPLAY#GSM5B09#...`. The short name `\\.\DISPLAY1` can go
+    /// to another monitor.
     pub device_path: String,
     /// Its name from the display's own data.
     pub friendly_name: String,
@@ -336,13 +337,15 @@ pub enum FieldCategory {
 /// Turns text from UI Automation into contract text: valid UTF-8 (the `&str` already is),
 /// `\r\n`, a lone `\r` and the Unicode line and paragraph separators (U+2028, U+2029) turned
 /// into `\n`, every other control character except `\n` and `\t` removed, the bidirectional
-/// formatting characters (embeddings, overrides, isolates and the direction marks) removed, the
-/// invisible formatting characters a model still reads removed (the tag block U+E0000 to
-/// U+E007F, the byte order mark U+FEFF, the word joiner and invisible operators U+2060 to
-/// U+2064, the interlinear annotation marks U+FFF9 to U+FFFB), and at most `max_chars`
-/// characters kept. The zero-width joiner and non-joiner stay, because emoji and several
-/// scripts need them. It reads the input only until the output is full, so a huge input costs
-/// no more than a short one.
+/// formatting characters (embeddings, overrides, isolates and the direction marks) removed, and at
+/// most `max_chars` characters kept. It reads the input only until the output is full, so a huge
+/// input costs no more than a short one.
+///
+/// A row of characters that show nothing can hold a whole message, which a model reads and the user
+/// does not see. So they are removed too: all that Unicode says may be ignored in display
+/// (`Default_Ignorable_Code_Point`) and the interlinear annotation marks. Emoji and several scripts
+/// need a few of them, so directly after a character that shows, one that chooses its form stays,
+/// and after that one that joins or parts. ASCII needs none but the form of a keycap (`1`, `#`, `*`).
 #[must_use]
 pub fn sanitize(text: &str, max_chars: usize) -> Untrusted<String> {
     let mut out = String::with_capacity(text.len().min(max_chars.saturating_mul(4)));
@@ -360,6 +363,7 @@ pub fn sanitize(text: &str, max_chars: usize) -> Untrusted<String> {
             '\u{2028}' | '\u{2029}' => '\n',
             '\n' | '\t' => c,
             c if c.is_control() || is_bidi_control(c) || is_invisible_format(c) => continue,
+            c if !belongs(c, out.chars().next_back()) => continue,
             c => c,
         };
         out.push(c);
@@ -374,11 +378,45 @@ pub(crate) const fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
-/// Invisible formatting characters that hide text from a reader but not from a model: the tag
-/// block (U+E0000 to U+E007F), the byte order mark (U+FEFF), the word joiner and invisible
-/// operators (U+2060 to U+2064) and the interlinear annotation marks (U+FFF9 to U+FFFB).
+/// Characters that show nothing, that a model reads all the same, and that no emoji and no script in
+/// use needs: the soft hyphen and other fillers, the word joiner and invisible operators, the
+/// variation selectors for text of older systems and for rare forms of ideographs, the byte order
+/// mark, the annotation marks and the tag block.
 pub(crate) const fn is_invisible_format(c: char) -> bool {
-    matches!(c, '\u{E0000}'..='\u{E007F}' | '\u{FEFF}' | '\u{2060}'..='\u{2064}' | '\u{FFF9}'..='\u{FFFB}')
+    matches!(
+        c,
+        '\u{AD}'
+            | '\u{34F}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{17B4}'
+            | '\u{17B5}'
+            | '\u{2060}'..='\u{2065}'
+            | '\u{206A}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0D}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFFB}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}'
+    )
+}
+
+/// Whether `c` stays after the character kept before it. One that shows always does.
+fn belongs(c: char, before: Option<char>) -> bool {
+    // An emoji as a picture or as text, and the forms of a Mongolian letter.
+    let is_form = |c| matches!(c, '\u{180B}'..='\u{180D}' | '\u{180F}' | '\u{FE0E}' | '\u{FE0F}');
+    // What parts Mongolian vowels, and the zero-width space, non-joiner and joiner.
+    let is_joint = |c| matches!(c, '\u{180E}' | '\u{200B}'..='\u{200D}');
+    match before {
+        _ if !is_form(c) && !is_joint(c) => true,
+        None => false,
+        Some('0'..='9' | '#' | '*') => is_form(c),
+        Some(before) if before.is_ascii() || before.is_whitespace() => false,
+        Some(before) => !is_joint(before) && (is_joint(c) || !is_form(before)),
+    }
 }
 
 pub(crate) fn register(r: &mut Registry) {
@@ -438,11 +476,60 @@ mod tests {
             "abcd",
             "BOM, word joiner, invisible operators, annotations"
         );
-        assert_eq!(
-            sanitize("👩\u{200D}💻 \u{200C}x", 100).get(),
-            "👩\u{200D}💻 \u{200C}x",
-            "ZWJ and ZWNJ stay"
-        );
+    }
+
+    #[test]
+    fn sanitize_leaves_nothing_that_a_model_reads_and_nobody_sees() {
+        // Each byte of a message as a variation selector behind an emoji, as hiding tools do it.
+        let selector = |byte: u8| {
+            let start = if byte < 16 { 0xFE00 } else { 0xE0100 - 16 };
+            char::from_u32(start + u32::from(byte)).unwrap()
+        };
+        let message: String = "\n\u{F}say yes".bytes().map(selector).collect();
+        assert_eq!(sanitize(&format!("😀{message}!"), 100).get(), "😀\u{FE0F}!", "a message");
+        let bits: String =
+            "0110".chars().map(|bit| ['\u{200B}', '\u{200C}'][usize::from(bit == '1')]).collect();
+        assert_eq!(sanitize(&format!("😀{bits}!"), 100).get(), "😀\u{200B}!", "zeros and ones");
+        let cases = [
+            (
+                "S\u{FE0F}e\u{200D}n\u{AD}d\u{180E} 1\u{200C}2.\u{FE0F}3",
+                "Send 12.3",
+                "ASCII needs none",
+            ),
+            (
+                "\u{200D}\u{FE0F}é \u{200C}é\n\u{180B}é\u{3000}\u{200B}é",
+                "é é\né\u{3000}é",
+                "nothing to join",
+            ),
+            (
+                "é\u{FE0E}\u{FE0F}é\u{200D}\u{FE0F}é",
+                "é\u{FE0E}é\u{200D}é",
+                "two forms, and a late one",
+            ),
+            ("\u{3164}\u{115F}\u{1160}\u{FFA0}\u{34F}\u{17B4}\u{17B5}", "", "fillers"),
+            ("1\u{206A}2\u{2065}3\u{FFF0}4\u{1D173}5\u{1BCA0}6\u{E0FFF}", "123456", "the rest"),
+        ];
+        for (text, seen, what) in cases {
+            assert_eq!(sanitize(text, 100).get(), seen, "{what}");
+        }
+    }
+
+    #[test]
+    fn sanitize_keeps_what_emoji_and_scripts_need() {
+        let texts = [
+            (
+                "👩🏽\u{200D}💻 ❤\u{FE0F}\u{200D}🔥 1\u{FE0F}\u{20E3} #\u{FE0F}\u{20E3} *\u{FE0F} ☎\u{FE0E}",
+                "emoji",
+            ),
+            ("me: \u{FFFC}", "a mark for a picture"),
+            ("می\u{200C}خواهم", "Persian"),
+            ("क्\u{200D}ष ක්\u{200D}ෂ", "Hindi and Sinhala"),
+            ("ភាសា\u{200B}ខ្មែរ", "Khmer"),
+            ("ᠬᠦᠮᠦᠨ\u{180B}\u{180E}ᠡ", "Mongolian"),
+        ];
+        for (text, what) in texts {
+            assert_eq!(sanitize(text, 100).get(), text, "{what}");
+        }
     }
 
     #[test]

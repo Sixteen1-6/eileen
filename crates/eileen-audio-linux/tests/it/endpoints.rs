@@ -1,6 +1,7 @@
 //! `AudioEndpoints` on Linux: `LinuxAudioEndpoints` through a bridge on the private bus, against
 //! the fake rtkit of the client's tests. The test's thread registers as an audio thread does,
-//! blocking; the fake runs on a runtime of its own, whose workers serve it meanwhile.
+//! blocking; the fake runs on a runtime of its own, whose workers serve it meanwhile. Its default
+//! endpoints, against the fake audio server, are in `defaults`.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -14,7 +15,7 @@ use eileen_audio_linux::{
 };
 use eileen_dbus_linux::testing::{PrivateBus, serve};
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE};
-use eileen_platform::{AudioEndpoints, Deadline, PlatformError, StreamCategory};
+use eileen_platform::{AudioEndpoints, Deadline, PlatformError};
 use eileen_stdx::thread::spawn_named;
 use tokio::sync::Notify;
 use tokio::sync::mpsc;
@@ -27,9 +28,11 @@ use crate::rtkit::{
 };
 use crate::thread::read_once_unlisted;
 
+mod defaults;
+
 /// The deadline of a registration whose fake holds its answer: it passes whatever its length,
 /// and a short one keeps the test short.
-const SHORT: Deadline = Deadline::after(Duration::from_millis(100));
+pub(super) const SHORT: Deadline = Deadline::after(Duration::from_millis(100));
 
 /// How long a test waits for a call that comes after the test's thread let go of it: twice the
 /// 5 s method timeout of each such call, and short of nextest's slow-timeout, so only a call that
@@ -54,7 +57,7 @@ impl Fakes {
 
     /// The next call the fake reports, waited for at most [`WAIT`] on the fakes' runtime, so a
     /// call that never comes fails its assertion, with its message, rather than hanging the test.
-    fn next(&self, calls: &mut mpsc::Receiver<Call>) -> Result<Option<Call>, Elapsed> {
+    pub(super) fn next(&self, calls: &mut mpsc::Receiver<Call>) -> Result<Option<Call>, Elapsed> {
         // The timer starts inside the runtime, which drives it.
         self.runtime.block_on(async { tokio::time::timeout(WAIT, calls.recv()).await })
     }
@@ -132,7 +135,7 @@ impl Drop for OtherThread {
 }
 
 /// Registers the thread of kernel id `id`, as whoever was told an id does.
-fn register(
+pub(super) fn register(
     endpoints: &LinuxAudioEndpoints,
     id: u64,
 ) -> Result<eileen_platform::ThreadTicket, PlatformError> {
@@ -705,24 +708,6 @@ fn a_ticket_that_holds_the_bridges_last_handle_leaves_a_slow_revert_to_finish() 
         "and the read after it, which only a promoter that outlived the ticket's wait sends"
     );
     assert_eq!(fake.resume(), [], "so the thread is off real-time and forgotten");
-}
-
-#[test]
-fn the_endpoint_methods_answer_unavailable() {
-    let bus = PrivateBus::start();
-    let endpoints = endpoints_on(&bus, DEFAULT_DEADLINE);
-    for category in [StreamCategory::Speech, StreamCategory::Communications] {
-        assert_eq!(
-            endpoints.default_capture(category),
-            Err(PlatformError::Unavailable { what: "default capture endpoint" }),
-            "PipeWire's graph is not on D-Bus: {category:?}"
-        );
-    }
-    assert_eq!(
-        endpoints.default_render_loopback(),
-        Err(PlatformError::Unavailable { what: "default render loopback" }),
-        "nor is the default sink's monitor"
-    );
 }
 
 #[test]

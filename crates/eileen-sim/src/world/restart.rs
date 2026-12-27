@@ -46,9 +46,13 @@ impl World {
     /// the next input the core takes is its first. Invariant 9's call watch keeps whether the
     /// microphone is taken and forgets the turns the old core heard; its mute watch takes the
     /// snapshot's mute and the new device's capture, the watches of 2 and 3 forget the old
-    /// core's utterance, and invariant 11's forgets the old core's answers and turns.
+    /// core's utterance, invariant 11's forgets the old core's answers and turns, and invariant
+    /// 19's the question it waited for, which goes with its brain. Invariant 20's keeps which turns
+    /// the brain must never get.
     pub fn restart_core_from(&mut self, snapshot: CoreSnapshotV1) {
         let muted = snapshot.muted;
+        // The core's own counter (`eileen_core`'s `mute` module), absent from older snapshots.
+        let epoch = snapshot.counters.get("mute_epoch").copied().unwrap_or(0);
         self.core = Core::new(self.config.clone(), ports(self.resolver.clone()), Some(snapshot));
         // The core's stream from its start, as `build` takes it: the seed's, one jump on.
         let mut core_rng = CoreRng::from_seed(self.seed);
@@ -67,10 +71,14 @@ impl World {
         self.sessions.clear();
         self.hud = None;
         self.rows.restart();
+        self.core_restarts = self.core_restarts.saturating_add(1);
         self.core_events_from = self.published.len();
-        self.sound.core_restarted(self.now_ms, muted);
+        self.sound.core_restarted(self.now_ms, muted, epoch);
         self.calls.core_restarted();
         self.speeds.core_restarted(muted);
+        self.questions.core_restarted();
+        self.credits.core_restarted(self.wall());
+        self.unnamed.core_restarted(muted);
         if self.facts.other_audio {
             let playing = Input::Activity(ActivityEvent::OtherAudio { playing: true });
             self.due.schedule(self.now_ms, playing);

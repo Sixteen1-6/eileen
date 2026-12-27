@@ -107,7 +107,7 @@ impl Core {
         let deep = (kind == JobKind::DeepAnswer && depth == Depth::Deep).then_some(&routing.deep);
         let configured = policy.route.or_else(|| deep.map(|deep| deep.backend));
         let route = ask.route.or_else(|| configured.filter(|route| route.built_in_v0_1()));
-        let route = route.unwrap_or(Route::Claude);
+        let route = route.unwrap_or(Route::CLAUDE);
         let policy_model = policy.model.filter(|_| policy.route.is_none_or(|named| named == route));
         let (model, reason) = if let Some(model) = ask.model.clone() {
             let reason = format!("asked for the model {model}");

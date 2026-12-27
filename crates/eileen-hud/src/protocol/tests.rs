@@ -1,15 +1,16 @@
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
     Corner, FirstRunChoice, FirstRunView, HeardLine, HudApproval, HudInput, HudJob, HudLayout,
-    HudPanel, HudState, Indicators, MicState,
+    HudPanel, HudState, Indicators, MicState, MuteMark,
 };
 use eileen_contracts::ids::{Personal, Untrusted, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 use serde_json::json;
 
+use super::samples::every_input;
 use super::{
     JsonFault, LineError, MAX_JOBS, MAX_LINE_BYTES, MAX_SUGGESTIONS, decode_input, decode_state,
-    encode_input, encode_state,
+    decode_state_line, encode_input, encode_state, encode_took,
 };
 
 const JOB: &str = "job_01K8ZQ3V2X4Y5Z6A7B8C9D0E1F";
@@ -42,6 +43,7 @@ fn busy_state() -> HudState {
             high_contrast: false,
         },
         mic: MicState::Hearing { level_pct: 62 },
+        mute: MuteMark::default(),
         conversation: Some(8),
         heard: Some(HeardLine {
             text: Personal::new("move this to the left half\r\nplease".to_owned()),
@@ -64,9 +66,11 @@ fn busy_state() -> HudState {
         lease: None,
         watch: None,
         panel: Some(HudPanel::Error {
+            id: 3,
             sentence: "The speech models are missing.".to_owned(),
             fix_label: Some("Download them".to_owned()),
         }),
+        hint: Some("Also looked up the rivers.".to_owned()),
         suggestions: vec!["mute".to_owned(), "what am I looking at".to_owned()],
         first_run: Some(FirstRunView {
             choices: vec![FirstRunChoice::Tour, FirstRunChoice::Skip, FirstRunChoice::Surprise],
@@ -82,39 +86,9 @@ fn busy_state() -> HudState {
     }
 }
 
-/// One input of every kind a click or the strip's text box sends.
-fn every_input() -> Vec<HudInput> {
-    let job = JOB.parse().unwrap();
-    let approval = APPROVAL.parse().unwrap();
-    let skill = "rename-photos".parse().unwrap();
-    vec![
-        HudInput::ToggleMute,
-        HudInput::Approve(approval),
-        HudInput::Deny(approval),
-        HudInput::CancelJob(job),
-        HudInput::PauseDesktopJobs,
-        HudInput::ContinueDesktopJobs,
-        HudInput::SaveScenario,
-        HudInput::DismissPanel,
-        HudInput::ApproveSkillLine { skill: "rename-photos".parse().unwrap(), line: 3 },
-        HudInput::ApproveDraft { skill },
-        HudInput::Answer { id: 7, option: 1 },
-        HudInput::RunHeardLine { turn: TURN.parse().unwrap() },
-        HudInput::SetSetting {
-            key: "hud.corner".to_owned(),
-            value: Personal::new(json!("top_left")),
-        },
-        HudInput::FirstRun { choice: FirstRunChoice::Surprise, consent_own_voice: true },
-        HudInput::StartAnyway(job),
-        HudInput::Fix { error: 2 },
-        HudInput::Back,
-        HudInput::DropFile { path: Personal::new(r"C:\Users\me\clip.wav".to_owned()) },
-    ]
-}
-
 /// A valid input line padded with JSON whitespace to exactly `len` body bytes.
 fn padded_input(len: usize) -> Vec<u8> {
-    let mut line = br#"{"v":1,"input":"toggle_mute","physical":true"#.to_vec();
+    let mut line = br#"{"v":1,"input":"mute","physical":true"#.to_vec();
     line.resize(len - 1, b' ');
     line.push(b'}');
     line
@@ -131,6 +105,35 @@ fn a_state_round_trips_through_one_line() {
     let crlf = [line.strip_suffix(b"\n").unwrap(), b"\r\n"].concat();
     assert_eq!(decode_state(&crlf).unwrap(), state, "a Windows line ending");
     assert_eq!(decode_state(line.strip_suffix(b"\n").unwrap()).unwrap(), state, "no ending");
+}
+
+#[test]
+fn a_state_keeps_its_number_and_may_have_none() {
+    let state = busy_state();
+    let plain = encode_state(&state).unwrap();
+    let read = decode_state_line(&plain).unwrap();
+    assert_eq!((read.v, read.seq, &read.state), (1, None, &state));
+    let line = |seq: &str| {
+        let body = plain.strip_prefix(br#"{"v":1,"#).unwrap();
+        [format!(r#"{{"v":1,"seq":{seq},"#).as_bytes(), body].concat()
+    };
+    for (seq, number) in [("0", Some(0)), ("18446744073709551615", Some(u64::MAX)), ("null", None)]
+    {
+        let read = decode_state_line(&line(seq)).unwrap();
+        assert_eq!((read.seq, read.state), (number, state.clone()), "{seq}");
+    }
+    for seq in ["-1", "1.5", "\"7\"", "18446744073709551616"] {
+        let refused = decode_state_line(&line(seq)).unwrap_err();
+        assert!(matches!(refused, LineError::Json { fault: JsonFault::Shape, .. }), "{seq}");
+    }
+}
+
+#[test]
+fn an_answer_is_a_line_of_its_own_and_no_input() {
+    assert_eq!(encode_took(0).unwrap(), b"{\"v\":1,\"took\":0}\n");
+    let line = encode_took(u64::MAX).unwrap();
+    assert_eq!(line, b"{\"v\":1,\"took\":18446744073709551615}\n");
+    assert!(matches!(decode_input(&line), Err(LineError::Json { fault: JsonFault::Shape, .. })));
 }
 
 #[test]
@@ -162,7 +165,7 @@ fn the_limit_counts_the_body_without_its_line_ending() {
 
 #[test]
 fn a_line_break_inside_the_body_is_refused() {
-    let line = b"{\"v\":1,\n\"input\":\"toggle_mute\",\"physical\":true}\n";
+    let line = b"{\"v\":1,\n\"input\":\"mute\",\"physical\":true}\n";
     assert_eq!(decode_input(line), Err(LineError::NotOneLine { at: 7 }));
     let state = encode_state(&busy_state()).unwrap();
     let split = [&state[..10], b"\n", &state[10..]].concat();
@@ -186,7 +189,7 @@ fn a_refusal_never_quotes_the_line() {
     let cases: [(&[u8], JsonFault); 5] = [
         (br#"{"v":1,"input":"call_my_mother","physical":true}"#, JsonFault::Shape),
         (br#"{"v":1,"input":{"fix":{"error":1,"mother":2}},"physical":true}"#, JsonFault::Shape),
-        (br#"{"v":1,"input":"toggle_mute"}"#, JsonFault::Shape),
+        (br#"{"v":1,"input":"mute"}"#, JsonFault::Shape),
         (br#"{"v":1,"input":{"drop_file":{"path":"mother"#, JsonFault::Truncated),
         (b"{\"v\":1,\"input\":\"mother\xff\",\"physical\":true}", JsonFault::Syntax),
     ];
@@ -255,7 +258,7 @@ fn an_ignored_field_must_still_be_valid_json() {
     let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
     let fields: [&[u8]; 4] = [b"\"\xff\"", br#""\ud800""#, b"1e400", deep.as_bytes()];
     for field in fields {
-        let input = [br#"{"v":1,"input":"back","physical":true,"x":"#, field, b"}"].concat();
+        let input = [br#"{"v":1,"input":"mute","physical":true,"x":"#, field, b"}"].concat();
         let error = decode_input(&input).unwrap_err();
         assert!(matches!(error, LineError::Json { fault: JsonFault::Syntax, .. }), "{error:?}");
 

@@ -27,6 +27,13 @@
 //! writer writes, so an array within [`HELLO_BODY_MAX`] could hold a token too long to write
 //! back. Refusing it keeps every `Hello` the reader accepts writable within the limit.
 //!
+//! A command, event or PCM body is read only if the form the writer would write for it fits its
+//! kind's limit, a PCM body's header, newline and samples together. Checking the first byte is
+//! not enough there: serde reads a struct from an array at any depth, not only at the top, and
+//! an `f32` read from `0` or `1e12` is written as `0.0` or `1000000000000.0`, so an embedding's
+//! vector grows. The reader counts the written bytes without keeping them and refuses the frame
+//! with [`FrameError::BadLength`], so every frame the reader accepts is one the writer can write.
+//!
 //! [`Frame`] is a whole frame as a value and [`Frame::encode_into`] writes one;
 //! [`Frame::encode_audio_into`] writes an audio frame straight from a borrowed window of samples.
 //! [`FrameReader`] reads frames from bytes as they arrive and reserves a body only after its
@@ -198,6 +205,17 @@ pub const PCM_HEADER_MAX: usize = 256;
 /// The largest hello body.
 pub const HELLO_BODY_MAX: u32 = 256;
 
+/// The speech process's exit code when a listening model is not in the data folder, which
+/// `eileen-speech setup` fetches. This code and the next are the process's word on why it could
+/// not start, for the core that reads it; its other ends have the codes `eileen-speech`'s command
+/// line gives them (1, 2 and 3). A process that a signal ended has no code, and a kill on Windows
+/// gives 1.
+pub const EXIT_MODELS_MISSING: u8 = 4;
+
+/// The speech process's exit code when the ONNX Runtime library, which runs the models, is not
+/// beside its program.
+pub const EXIT_LIBRARY_MISSING: u8 = 5;
+
 /// The flags of an audio frame (decision D81), each one true of its frame. Only audio frames
 /// carry flags; [`FrameHeader::flags`] gives their bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -269,7 +287,9 @@ pub enum FrameError {
     BadLength {
         /// The kind.
         kind: FrameKind,
-        /// The length the header claims, or the body's length when writing.
+        /// The length the header claims; the body's length when writing; or, for a command,
+        /// event or PCM body that was read, the length the writer would give it (see the module
+        /// doc).
         len: u32,
     },
     /// Flags on a kind other than audio, or a bit no flag uses.
@@ -467,6 +487,10 @@ pub enum VoiceEvent {
         /// so the turn is addressed only by the name and never answers an approval, a question
         /// or a confirm step (BUILD.md section 2.8).
         replayed: bool,
+        /// The number of the Audio frame the turn's ID was minted at (its `seq`, decision D81),
+        /// however late the start is sent. The core judges a call by it (BUILD.md section 2.8,
+        /// decision D107).
+        frame: u64,
     },
     /// A partial transcript; it reaches only the HUD state while it is current.
     Partial {
@@ -501,6 +525,10 @@ pub enum VoiceEvent {
         /// The active speech level: the median RMS of the turn's VAD-speech frames,
         /// echo-cancelled, before Eileen's input gain, in dBFS.
         level_db: i16,
+        /// The number of the last Audio frame the turn heard, however late the end is sent. With
+        /// the start's frame it bounds the frames the turn was heard in (BUILD.md section 2.8,
+        /// decision D107).
+        frame: u64,
     },
     /// After the first-run clip is measured; `None` after "forget my voice".
     Calibration(Option<VoiceCalibration>),
@@ -555,6 +583,70 @@ pub enum VoiceEvent {
         /// Engine name to real-time factor.
         rtf_by_engine: BTreeMap<String, u16>,
     },
+    /// Sent by the audio component, not the speech process: the answer to
+    /// `AudioCmd::MicElsewhere`. From frame `frame` on, another app holds the microphone
+    /// (`held`) or no longer does. Every event caused by a frame at or after `frame` reaches the
+    /// core after this one (BUILD.md section 2.8, decision D107).
+    MicElsewhereAt {
+        /// Whether another app now holds the microphone.
+        held: bool,
+        /// The first frame captured after the change was stamped.
+        frame: u64,
+    },
+    /// Eileen has no voice for as long as this speech process lives, so replies are only shown:
+    /// sent once, at the start of the connection or when the voice stops working. Listening goes on.
+    VoiceLost {
+        /// Why.
+        why: VoiceLoss,
+    },
+    /// Whether what is said without the name can be judged (BUILD.md section 2.8, decision D113):
+    /// sent once the judge was to be loaded, and when that changes. Until it comes, nothing can.
+    Judge(JudgeState),
+    /// The answer to `SpeechCmd::Judge`.
+    Judged {
+        /// The turn that was asked about.
+        turn: TurnId,
+        /// Whether its words were meant for Eileen.
+        verdict: Judgement,
+    },
+}
+
+/// Whether the judge of unnamed speech can be asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum JudgeState {
+    /// It is loaded.
+    Ready,
+    /// Files of its model are missing.
+    FilesMissing,
+    /// Its files are here, and it did not load.
+    NotLoaded,
+}
+
+/// Whether words said without the name were meant for Eileen, by the thresholds that the judge's
+/// model was adopted with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Judgement {
+    /// They were not.
+    No,
+    /// Nobody could tell from the words.
+    Unsure,
+    /// They were.
+    Yes,
+}
+
+/// Why the speech process has no voice, as far as it matters to what the person can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceLoss {
+    /// Files of its model are not in the data folder; `eileen-speech setup` fetches them.
+    FilesMissing,
+    /// Its files are there, and it did not load, or not in time.
+    NotLoaded,
+    /// It loaded and then failed too often. The process ends for it once nothing is said, and the
+    /// next one loads the voice again.
+    Stopped,
 }
 
 /// Why a turn ended.
@@ -695,6 +787,16 @@ pub enum SpeechCmd {
         /// The check.
         check: SpeechCheckRequest,
     },
+    /// Judge whether a turn's words, said without the name, were meant for Eileen (BUILD.md
+    /// section 2.8, decision D113). `VoiceEvent::Judged` answers; no answer counts as not sure.
+    Judge {
+        /// The turn, which the answer names.
+        turn: TurnId,
+        /// Its last words, at most [`JUDGE_CHARS`] characters.
+        said: Personal<String>,
+        /// What was said in the minute before it, the oldest first, at most [`JUDGE_LINES`].
+        before: Vec<SaidBefore>,
+    },
     /// Load a model.
     LoadModel {
         /// The model's name in `models.toml`.
@@ -720,6 +822,35 @@ pub enum SpeechCmd {
         /// The voice.
         name: String,
     },
+}
+
+/// The most characters of a turn, or of a line before it, that the judge of unnamed speech reads.
+pub const JUDGE_CHARS: usize = 500;
+
+/// The most lines before a turn that the judge of unnamed speech reads.
+pub const JUDGE_LINES: usize = 4;
+
+/// A line said shortly before the words to judge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SaidBefore {
+    /// Who said it, and to whom.
+    pub by: SaidBy,
+    /// The words, at most the last [`JUDGE_CHARS`] characters of them.
+    pub text: Personal<String>,
+    /// How long before the words to judge it ended, milliseconds.
+    pub ms_ago: u32,
+}
+
+/// Who said a line, as far as the core knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SaidBy {
+    /// Eileen.
+    Eileen,
+    /// Somebody, to Eileen.
+    ToEileen,
+    /// Somebody, and not to Eileen as far as she knows.
+    Someone,
 }
 
 /// How the speech process listens.
@@ -753,6 +884,11 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<SpeechHelloFrame>();
     r.add::<LanguageSupport>();
     r.add::<VoiceEvent>();
+    r.add::<VoiceLoss>();
+    r.add::<JudgeState>();
+    r.add::<Judgement>();
+    r.add::<SaidBefore>();
+    r.add::<SaidBy>();
     r.add::<TurnEndReason>();
     r.add::<VoiceCalibration>();
     r.add::<SpeechCheckRequest>();

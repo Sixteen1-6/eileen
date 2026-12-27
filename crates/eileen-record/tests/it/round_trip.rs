@@ -119,6 +119,7 @@ fn an_image_is_written_as_a_stub_and_its_blob_reads_back() {
         paths: Vec::new(),
         urls: Vec::new(),
         traceparent: None,
+        tool_use_id: None,
     };
     let lines = vec![input(1, Input::ToolResult(call, result)), input(2, Input::ToolCall(request))];
     let text = write(&lines, &mut store, MAX_INLINE_BYTES);

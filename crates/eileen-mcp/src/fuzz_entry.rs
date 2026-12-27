@@ -77,6 +77,7 @@ fn check_session(lines: &[&str]) -> Result<(), &'static str> {
         session.bridge.client(now, line, &mut out);
         match second % 7 {
             1 => session.bridge.welcomed(now, Welcome { tools: Vec::new() }, &mut out),
+            4 => session.bridge.absent(now, &mut out),
             5 => session.bridge.lost(&mut out),
             _ => {}
         }

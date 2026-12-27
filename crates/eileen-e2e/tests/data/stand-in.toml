@@ -1,0 +1,177 @@
+# Made-up answers for `learning.toml`. No model gave them.
+
+[[answers]]
+skill = "play-at"
+case = "play-at/15-30"
+arm = "without"
+outcome = "passed"
+turns = 9
+seconds = 54
+
+[[answers]]
+skill = "play-at"
+case = "play-at/15-30"
+arm = "with"
+outcome = "passed"
+turns = 2
+seconds = 12
+
+[[answers]]
+skill = "play-at"
+case = "play-at/42-10"
+arm = "without"
+outcome = "passed"
+turns = 8
+seconds = 48
+
+[[answers]]
+skill = "play-at"
+case = "play-at/42-10"
+arm = "with"
+outcome = "passed"
+turns = 2
+seconds = 12
+
+[[answers]]
+skill = "play-at"
+case = "play-at/1-02-10"
+arm = "without"
+outcome = "passed"
+turns = 11
+seconds = 66
+
+[[answers]]
+skill = "play-at"
+case = "play-at/1-02-10"
+arm = "with"
+outcome = "passed"
+turns = 3
+seconds = 18
+
+[[answers]]
+skill = "play-at"
+case = "play-at/0-45"
+arm = "without"
+outcome = "passed"
+turns = 9
+seconds = 54
+
+[[answers]]
+skill = "play-at"
+case = "play-at/0-45"
+arm = "with"
+outcome = "passed"
+turns = 2
+seconds = 12
+
+[[answers]]
+skill = "play-at"
+case = "play-at/3-00"
+arm = "without"
+outcome = "passed"
+turns = 10
+seconds = 60
+
+[[answers]]
+skill = "play-at"
+case = "play-at/3-00"
+arm = "with"
+outcome = "passed"
+turns = 2
+seconds = 12
+
+[[answers]]
+skill = "play-at"
+case = "play-at/27-15"
+arm = "without"
+outcome = "passed"
+turns = 8
+seconds = 48
+
+[[answers]]
+skill = "play-at"
+case = "play-at/27-15"
+arm = "with"
+outcome = "passed"
+turns = 2
+seconds = 12
+
+[[answers]]
+skill = "play-at"
+case = "play-at/58-01"
+arm = "without"
+outcome = "passed"
+turns = 12
+seconds = 72
+
+[[answers]]
+skill = "play-at"
+case = "play-at/58-01"
+arm = "with"
+outcome = "passed"
+turns = 3
+seconds = 18
+
+[[answers]]
+skill = "tidy-downloads"
+case = "tidy/pictures"
+arm = "without"
+outcome = "passed"
+turns = 6
+seconds = 36
+
+[[answers]]
+skill = "tidy-downloads"
+case = "tidy/pictures"
+arm = "with"
+outcome = "passed"
+turns = 5
+seconds = 30
+
+[[answers]]
+skill = "tidy-downloads"
+case = "tidy/invoices"
+arm = "without"
+outcome = "passed"
+turns = 6
+seconds = 36
+
+[[answers]]
+skill = "tidy-downloads"
+case = "tidy/invoices"
+arm = "with"
+outcome = "infra_error"
+turns = 5
+seconds = 30
+
+[[answers]]
+skill = "tidy-downloads"
+case = "tidy/installers"
+arm = "without"
+outcome = "passed"
+turns = 6
+seconds = 36
+
+[[answers]]
+skill = "tidy-downloads"
+case = "tidy/installers"
+arm = "with"
+outcome = "passed"
+turns = 5
+seconds = 30
+
+[[answers]]
+skill = "play-at"
+case = "play-at/12-12"
+arm = "without"
+outcome = "passed"
+turns = 10
+seconds = 60
+
+[[answers]]
+skill = "play-at"
+case = "play-at/12-12"
+arm = "with"
+outcome = "passed"
+turns = 2
+seconds = 12

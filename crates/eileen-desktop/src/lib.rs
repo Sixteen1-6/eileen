@@ -1,20 +1,26 @@
 //! Eileen's desktop control (BUILD.md section 2.6): the neutral MCP server behind the 18
 //! `desktop_*` tools, with their per-op tiers, safety rules, grounding, element indexing,
 //! self-healing selectors, DPI mapping and the insertion ladder, run as the `eileen-desktop`
-//! sidecar. A lib and a binary. WP5 builds it a module at a time; until the server exists, the
-//! binary says it is not built yet.
+//! sidecar. A lib and a binary. WP5 builds it a module at a time, and [`specs`] lists the tools
+//! that are built. Until the server has its wire, the binary answers one call at a time ([`cli`]).
 //!
 //! # Owns
 //!
-//! - The tool handlers and their `ToolSpec`s, the target categories from
-//!   `app-categories.toml` ([`categories`]), the key chords `desktop_press_keys`
-//!   refuses, Eileen's own hotkeys among them ([`keys`]), typed-text redaction, the send-like
-//!   word list with its localized forms ([`send_like`]), per-app grants, and the per-call tier
-//!   those rules set ([`tiers`]).
-//! - Element indexing and selector identity, evidence-based re-finding, set-of-mark drawing,
-//!   the app-name scorer, the insertion ladder's decisions, the capture-to-screen mapping and its
-//!   line ([`mapping`]), and when `Show` may bring a window forward with the line Eileen says
-//!   ([`show`]).
+//! - The tool handlers ([`server`]) and their `ToolSpec`s ([`specs`]), the target categories from
+//!   `app-categories.toml` ([`categories`]), the key chords `desktop_press_keys` refuses, Eileen's
+//!   own hotkeys among them ([`keys`]), typed-text redaction, the send-like word list with its
+//!   localized forms ([`send_like`]), per-app grants, the per-call tier those rules set
+//!   ([`tiers`]), the checks right before each input event ([`guard`]), whether closing a window
+//!   could lose work ([`unsaved`]), and the host and address of a browser's page ([`address`]).
+//! - Selector identity and evidence-based re-finding ([`refind`]), the outline of a window that
+//!   gives its elements their indexes ([`tree`]), the reads those belong to ([`snapshots`]) and
+//!   what changed since ([`recheck`]), what `desktop_wait_for` waits for ([`wait`]), what the user
+//!   sees before input and the wait in which they can stop it ([`intent`]), how a job borrows the
+//!   screen and the user takes it back ([`lease`]), set-of-mark drawing, the app-name scorer, the
+//!   insertion ladder's decisions, the capture-to-screen mapping and its line ([`mapping`]),
+//!   monitor ordinals and where a window goes ([`placement`]), when `Show` may bring one forward
+//!   with the line Eileen says ([`show`]), the `DesktopState` cache ([`state`]), the selection
+//!   ([`selection`]), and when an app that hangs is asked again ([`hangs`]).
 //! - The sidecar's command line, `eileen-desktop doctor` included ([`cli`]).
 //!
 //! # Does not own
@@ -29,10 +35,11 @@
 //!   9; WP5 acceptance 1 on the desktop).
 //! - Eileen's own hotkeys are blocked combos; typed text is redacted before any log (WP5
 //!   acceptance 10 tests both). A blocked combo refuses every chord with its key and at least
-//!   its modifiers, so holding another modifier never lowers a chord's tier (`keys`'s tests and
-//!   the `key_chord` fuzz target check it).
-//! - Every UI Automation string enters through `eileen_contracts::desktop::sanitize` (check 26
-//!   keeps the strings `Untrusted`; WP5 adds the test).
+//!   its modifiers, so another modifier never lowers a tier (`keys`'s tests, `key_chord`).
+//! - Every text leaves the server through `eileen_contracts::desktop::sanitize`, and of a private
+//!   window only its app and its place do (`server`'s tests).
+//! - What could lose work, send or delete something waits for the user's yes. Nobody but them has
+//!   a window come forward while they type, or any changed in a call or a presentation (the same).
 //!
 //! # Boundaries
 //!
@@ -50,15 +57,15 @@
 //! - Fast command: `cargo xtask test -p eileen-desktop`.
 //! - Layers: neutral unit tests on Linux against the platform fakes, and desktop tests in the
 //!   `desktop` group under `desktop.lock`, on windows the test created.
-//! - Fuzzing: `key_chord` calls `fuzz_entry::key_chord`; `it::fuzz_corpus` replays its seeds
-//!   in `fuzz/corpus/key_chord/` on every OS.
+//! - Fuzzing: `key_chord` and `address_bar` call the `fuzz_entry` functions of their names;
+//!   `it::fuzz_corpus` replays their seeds in `fuzz/corpus/<target>/` on every OS.
 //! - A bug here starts as a click that landed somewhere it should not have.
 //!
 //! # Traps
 //!
-//! - A browser page's category comes from its address bar's host; its title counts only when
-//!   the host is unknown, because any page can put a site's name in its title.
-//! - Desktop tests touch only windows the test created (owned fixtures such as `testpad`).
+//! - A browser page's category comes from its address bar's host, and from its title only when
+//!   the host is on no listed site: any page can put a site's name in its title, which only
+//!   makes its input stricter, and an edit left in the bar must not hide the site.
 //! - A hotkey the chord grammar cannot read is not refused by chord
 //!   ([`keys::KeyPolicy::unreadable`] lists it). That is safe only while the settings check
 //!   reads hotkeys with the same grammar.
@@ -74,12 +81,29 @@
 
 #![forbid(unsafe_code)]
 
+pub mod address;
+mod backend;
 pub mod categories;
 pub mod cli;
 #[doc(hidden)]
 pub mod fuzz_entry;
+pub mod guard;
+pub mod hangs;
+pub mod intent;
 pub mod keys;
+pub mod lease;
 pub mod mapping;
+pub mod placement;
+pub mod recheck;
+pub mod refind;
+pub mod selection;
 pub mod send_like;
+pub mod server;
 pub mod show;
+pub mod snapshots;
+pub mod specs;
+pub mod state;
 pub mod tiers;
+pub mod tree;
+pub mod unsaved;
+pub mod wait;

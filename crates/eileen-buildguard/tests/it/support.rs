@@ -81,7 +81,16 @@ pub(crate) fn helper(mode: &str, root: &TempRoot, extra: &[(&str, String)]) -> C
 /// Starts a helper that says `ready ...` on its stdout, with the reader of that stdout, which
 /// the test keeps for as long as the helper runs.
 pub(crate) fn ready_helper(mode: &str, root: &TempRoot) -> (CargoChild, BufReader<ChildStdout>) {
-    let mut child = spawn_cargo(&helper_invocation(mode, root, &[]).piped_stdout()).unwrap();
+    ready_helper_with(mode, root, &[])
+}
+
+/// [`ready_helper`] with more variables.
+pub(crate) fn ready_helper_with(
+    mode: &str,
+    root: &TempRoot,
+    extra: &[(&str, String)],
+) -> (CargoChild, BufReader<ChildStdout>) {
+    let mut child = spawn_cargo(&helper_invocation(mode, root, extra).piped_stdout()).unwrap();
     let stdout = BufReader::new(child.take_stdout().unwrap());
     (child, stdout)
 }

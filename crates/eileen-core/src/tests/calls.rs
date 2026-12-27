@@ -19,7 +19,7 @@ use super::{
 use crate::CoreConfig;
 use crate::hud::LINE_MAX_BYTES;
 
-const fn microphone(taken: bool) -> Input {
+pub(super) const fn microphone(taken: bool) -> Input {
     Input::Activity(ActivityEvent::MicInUseElsewhere(taken))
 }
 
@@ -108,7 +108,8 @@ fn a_call_starting_while_a_stop_report_is_owed_answers_the_waiting_request_on_th
 fn a_go_on_during_a_call_stays_on_the_hud_when_the_stop_report_comes_after_release() {
     let mut h = Harness::new();
     let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
-    let (speak, _) = spoken(&h.step(delta(turn, "Rivers carry water to the sea. They "))).remove(0);
+    let (speak, _) = spoken(&h.step(delta(turn, "Rivers carry water to the sea. "))).remove(0);
+    h.step(done(turn));
     h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 1_000 }));
     h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 400 }));
     h.step(microphone(true));
@@ -120,7 +121,30 @@ fn a_go_on_during_a_call_stays_on_the_hud_when_the_stop_report_comes_after_relea
         h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }));
     assert_silent(&effects);
     assert_eq!(h.hud_line(), Some("water to the sea."), "asked during the call, so on screen");
+    let effects = h.say("Eileen, go on");
+    let rest = Some(vec!["water to the sea.".to_owned()]);
+    assert_eq!(spoken(&effects).first().map(|s| s.1.clone()), rest, "asked again, so said");
     assert_eq!(h.core.turns().rest(), None, "the rest was taken once");
+}
+
+/// Words said in a call are answered on the HUD, also when they reach the core after it. The answer
+/// that the call cut stands there whole, so "go on" has nothing to add to it.
+#[test]
+fn a_go_on_from_a_call_leaves_the_answer_that_the_call_cut_whole_on_the_hud() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+    let (speak, _) = spoken(&h.step(delta(turn, "Rivers carry water to the sea. They "))).remove(0);
+    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 1_000 }));
+    h.step(microphone(true));
+    h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }));
+    h.step(delta(turn, "shape valleys."));
+    h.step(done(turn));
+    let words = TurnId::from_parts(7, 7);
+    let started = VoiceEvent::SpeechStarted { turn: words, source: 0, replayed: false, frame: 0 };
+    h.step(Input::Voice(started));
+    h.step(microphone(false));
+    assert_silent(&h.step(Input::Voice(end_of_turn(words, "Eileen, go on"))));
+    assert_eq!(h.hud_line(), Some("water to the sea. They shape valleys."));
 }
 
 #[test]
@@ -143,7 +167,8 @@ fn a_call_request_waiting_for_a_stop_report_keeps_its_cue_across_release() {
     assert!(message.contains("[heard] Eileen, tell me about lakes"), "{message}");
     assert!(message.contains("they heard: \"Rivers carry wa\""), "{message}");
     assert_eq!(h.core.brain.live_words(), None, "the call's words are not kept once sent");
-    assert_eq!(h.hud_line(), Some("water to the sea."), "the unheard part of the old reply");
+    assert_eq!(h.hud_line(), Some("Thinking..."), "the old reply is no answer to this one");
+    assert_eq!(h.core.turns().rest(), Some("water to the sea."), "its rest waits for \"go on\"");
     assert_silent(&h.step(delta(sent, "Lakes hold still water. ")));
     assert_eq!(h.hud_line(), Some("Lakes hold still water."), "the new reply stays on screen");
 }
@@ -155,6 +180,7 @@ fn only_a_leading_name_passes_during_a_call_and_no_transcript_is_published() {
     h.step(microphone(true));
     for text in ["how long", "mute", "what time is it", "what time is it, Eileen?"] {
         assert!(h.say(text).is_empty(), "ignored even inside the window: {text}");
+        assert_eq!(h.greyed(), None, "nor shown greyed: what is said in a call is private");
     }
     let effects = h.say("Aileen, what time is it?");
     assert_silent(&effects);
@@ -169,14 +195,14 @@ fn a_call_ending_before_the_final_transcript_does_not_authorize_an_unnamed_comma
     let mut h = Harness::new();
     let turn = TurnId::from_parts(1, 1);
     h.step(microphone(true));
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     h.step(microphone(false));
     let effects = h.step(Input::Voice(end_of_turn(turn, "mute")));
     assert!(effects.is_empty(), "call speech still needs the name: {effects:?}");
     assert!(!h.core.turns().muted(), "the microphone stays on");
 
     let turn = TurnId::from_parts(2, 2);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     h.step(microphone(true));
     h.step(microphone(false));
     let effects = h.step(Input::Voice(end_of_turn(turn, "Eileen, what time is it?")));
@@ -189,7 +215,7 @@ fn muting_retires_the_open_call_turn_even_after_unmute() {
     let mut h = Harness::new();
     let turn = TurnId::from_parts(1, 1);
     h.step(microphone(true));
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     h.step(Input::User(UserInput::SetMute(true)));
     assert!(h.core.handled.contains(turn), "retired before any late event");
     h.step(microphone(false));
@@ -205,7 +231,8 @@ fn a_start_received_while_muted_cannot_reopen_after_release() {
     let turn = TurnId::from_parts(1, 1);
     h.step(Input::User(UserInput::SetMute(true)));
     h.step(microphone(true));
-    let start = Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false });
+    let start =
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 });
     h.step(start.clone());
     h.step(microphone(false));
     h.step(Input::User(UserInput::SetMute(false)));
@@ -239,7 +266,7 @@ fn an_unmatched_final_cannot_close_a_private_turn_or_change_capture() {
     let mut h = Harness::new();
     let turn = TurnId::from_parts(1, 1);
     h.step(microphone(true));
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     h.step(microphone(false));
     let stray = h.step(Input::Voice(end_of_turn(TurnId::from_parts(2, 2), "mute")));
     assert!(stray.is_empty(), "unmatched final: {stray:?}");
@@ -254,7 +281,12 @@ fn a_replay_after_a_call_keeps_the_new_turn_private() {
     let mut h = Harness::new();
     h.step(microphone(true));
     let old = TurnId::from_parts(1, 1);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn: old, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted {
+        turn: old,
+        source: 0,
+        replayed: false,
+        frame: 0,
+    }));
     let down = h.step(speech(SidecarEvent::Exited { code: Some(1) }));
     let (restart, _) = timer_set(&down).expect("restart scheduled");
     h.step(microphone(false));
@@ -263,14 +295,14 @@ fn a_replay_after_a_call_keeps_the_new_turn_private() {
     h.step(speech(ready()));
 
     let turn = TurnId::from_parts(2, 2);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: true }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: true, frame: 0 }));
     h.step(Input::Voice(VoiceEvent::Partial {
         turn,
         text: Personal::new("Eileen, use".to_owned()),
         stable: false,
     }));
     assert!(h.core.partial.is_none(), "replayed words stay private");
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     let effects = h.step(Input::Voice(end_of_turn(turn, "Eileen, use the fast model")));
     assert_eq!(brain_turn(&effects).unwrap().0, turn, "the named turn still works");
     assert!(!events(&effects).iter().any(|e| matches!(e, BusEvent::Heard { .. })));
@@ -286,12 +318,22 @@ fn a_replay_after_a_call_keeps_the_new_turn_private() {
     assert_eq!(h.hud_line(), Some("Checking now."));
 
     let next = TurnId::from_parts(3, 3);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn: next, source: 0, replayed: true }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted {
+        turn: next,
+        source: 0,
+        replayed: true,
+        frame: 0,
+    }));
     let replay = h.step(Input::Voice(end_of_turn(next, "mute")));
     assert!(replay.is_empty(), "the next replay still needs a leading name: {replay:?}");
     assert_eq!(spoken(&h.say("what time is it")).len(), 1, "live speech resumes");
     let later = TurnId::from_parts(4, 4);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn: later, source: 0, replayed: true }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted {
+        turn: later,
+        source: 0,
+        replayed: true,
+        frame: 0,
+    }));
     let fresh = h.step(Input::Voice(end_of_turn(later, "Eileen, what time is it?")));
     assert_eq!(spoken(&fresh).len(), 1, "later replays no longer include the call");
 }
@@ -301,7 +343,7 @@ fn a_delayed_call_mute_stops_capture_without_an_earcon() {
     let mut h = Harness::new();
     let turn = TurnId::from_parts(1, 1);
     h.step(microphone(true));
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     h.step(microphone(false));
     let effects = h.step(Input::Voice(end_of_turn(turn, "Eileen, mute")));
     assert!(effects.contains(&Effect::Audio(AudioCmd::SetCapture(false))));
@@ -342,7 +384,7 @@ fn a_call_request_routed_after_release_has_a_visual_cue() {
     let mut h = Harness::new();
     let turn = TurnId::from_parts(1, 1);
     h.step(microphone(true));
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     h.step(microphone(false));
     assert_silent(&h.step(Input::Voice(end_of_turn(turn, "Eileen, tell me about rivers"))));
     assert_eq!(h.hud_line(), Some("Thinking..."));
@@ -362,7 +404,11 @@ fn mute_and_unmute_during_a_call_change_capture_silently() {
         let mic = if muted { MicState::Muted } else { MicState::Listening };
         assert_eq!(h.mic(), Some(&mic), "the HUD confirms the change");
     }
-    assert!(h.step(microphone(false)).is_empty(), "no change to capture");
+    assert_eq!(
+        h.step(microphone(false)),
+        [Effect::Audio(AudioCmd::MicElsewhere(false))],
+        "no change to capture, only the release to stamp"
+    );
     assert!(h.core.turns().muted(), "ending a call never unmutes");
     assert!(h.say("Eileen, what time is it?").is_empty(), "still muted");
 }
@@ -425,23 +471,33 @@ fn a_job_notice_between_call_reply_clauses_keeps_the_whole_reply() {
     assert_eq!(summary[0].1.join(" "), "During the call, 1 job completed.");
 }
 
+/// With all that can stand beside them: greyed words, and as much news as waits for a speaker.
 #[test]
 fn a_full_line_and_a_call_notice_leave_the_answer_panel_room_in_one_hud_line() {
     // JSON escapes a control character to six bytes, the worst case for every field.
     let controls = |n: usize| "\u{1}".repeat(n);
     let mut h = Harness::new();
+    h.step(Input::Playback(PlaybackEvent::Stalled));
+    for _ in 0..5 {
+        let (_, session) = start(&mut h, "general", &controls(LINE_MAX_BYTES));
+        h.step(Input::Worker(session, worker_ready()));
+        h.step(Input::Worker(session, finished()));
+    }
+    // Long enough after the last request to be talk in the room.
+    h.wait(2_000);
+    h.say(&format!("so {}", controls(LINE_MAX_BYTES)));
     let (_, deep) = start(&mut h, "deep_answer", "lunch options");
     let (job, other) = start(&mut h, "general", &controls(2 * LINE_MAX_BYTES));
     h.step(Input::Worker(deep, worker_ready()));
     h.step(Input::Worker(other, worker_ready()));
     h.step(microphone(true));
-    let summary = Untrusted::new(controls(MAX_LINE_BYTES));
+    let summary = Untrusted::new(format!("a{}", controls(MAX_LINE_BYTES)));
     h.step(Input::Worker(
         deep,
         WorkerEvent::TurnDone { cost: Cost::default(), is_error: false, summary },
     ));
     let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
-    let sentence = format!("{}. ", controls(60));
+    let sentence = format!("a{}. ", controls(60));
     for _ in 0..=LINE_MAX_BYTES / sentence.len() {
         h.step(delta(turn, &sentence));
     }
@@ -449,10 +505,12 @@ fn a_full_line_and_a_call_notice_leave_the_answer_panel_room_in_one_hud_line() {
     let state = h.hud.clone().expect("a HUD state");
     assert!(state.speaking.as_deref().is_some_and(|line| line.ends_with(" ...")), "a full line");
     assert!(state.jobs.iter().any(|notice| notice.id == job), "the notice beside it");
+    assert_eq!(state.jobs.len(), 5, "and the news");
+    assert!(state.heard.as_ref().is_some_and(|h| h.text.get().ends_with(" ...")), "greyed words");
     assert!(
         matches!(&state.panel, Some(HudPanel::Markdown(text)) if text.get().ends_with(" ...")),
         "a full panel"
     );
-    let wire = serde_json::to_string(&HudStateLine { v: 1, state }).unwrap();
+    let wire = serde_json::to_string(&HudStateLine { v: 1, seq: Some(u64::MAX), state }).unwrap();
     assert!(wire.len() < MAX_LINE_BYTES, "{} bytes on the wire", wire.len());
 }

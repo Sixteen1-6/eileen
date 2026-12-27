@@ -1,11 +1,13 @@
 //! The fields of `/proc/<pid>/stat` that this crate reads (`proc_pid_stat(5)`): for the caller
-//! checks the process's session, field 6, and its start in clock ticks since boot, field 22; for
-//! the kill of what runs below a child (`crate::linux::tree`) its state, field 3, and its parent,
-//! field 4. A thread's own file (`/proc/<pid>/task/<tid>/stat`) has the same form. The second
-//! field is the process's name in parentheses, which the process sets itself and which can hold
-//! spaces and `)`, so the fields are counted after the last `)`. The parser takes any bytes and
-//! answers `None` for text it cannot read, never a panic. Its fuzz target is `linux_proc_stat`
-//! (`crate::fuzz_entry`).
+//! checks the process's parent, field 4, and its start in clock ticks since boot, field 22; for
+//! the kill of what runs below a child (`crate::linux::tree`) its state, field 3, and its parent.
+//! Its session, field 6, says whether the line is whole: the kernel writes a process reaped while
+//! its line is read with parent 0 and session -1, which is refused here, since a parent of 0 would
+//! say that nothing in this PID namespace started it. A thread's own file
+//! (`/proc/<pid>/task/<tid>/stat`) has the same form. The second field is the process's name in
+//! parentheses, which the process sets itself and which can hold spaces and `)`, so the fields are
+//! counted after the last `)`. The parser takes any bytes and answers `None` for text it cannot
+//! read, never a panic. Its fuzz target is `linux_proc_stat` (`crate::fuzz_entry`).
 
 /// What this crate reads of a process's `stat`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +96,7 @@ mod tests {
             "1 (name)".to_owned(),
             cut.to_owned(),
             line("eileen", "-1", "5"),
+            line_of("reaped as it was read", "X 0", "-1", "5"),
             line("eileen", "+7", "5"),
             line("eileen", "7", "99999999999999999999999"),
             line("eileen", "4294967296", "5"),

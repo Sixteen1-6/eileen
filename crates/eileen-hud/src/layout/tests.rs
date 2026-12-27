@@ -1,29 +1,95 @@
 use std::fmt::Write as _;
+use std::iter::successors;
 
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
     Corner, HeardLine, HudApproval, HudInput, HudJob, HudLayout, HudLease, HudPanel, HudState,
-    HudWatch, Indicators, MicState,
+    HudWatch, Indicators, MicState, MuteMark,
 };
-use eileen_contracts::ids::{Personal, TurnId, Untrusted, WallTime};
+use eileen_contracts::ids::{CallId, Personal, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 
-use super::{OPACITY_RANGE, SCALE_RANGE, Screen, layout};
+use super::{BUTTON, Ctx, NORMAL, OPACITY_RANGE, SCALE_RANGE, Scale, Screen, Standing, layout};
 use crate::draw::snapshot::render;
-use crate::draw::{Frame, Item, Rect, Text, Weight};
+use crate::draw::{Frame, Item, Keep, Rect, Text, Weight};
+use crate::pages::{Pages, Turn};
+use crate::text::{FixedWidth, TextMeasure};
 
+mod access;
+mod answers;
+mod bypass;
+mod first_run;
+mod intent;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod mac;
 mod machine;
+mod notices;
+mod pages;
 mod panels;
 mod parts;
 mod picks;
+mod questions;
+mod readable;
+mod room;
+mod routes;
+mod settings;
 mod speech;
+mod strip_buttons;
+mod time;
+mod whole;
+mod words;
 
 /// The HUD's clock in every test.
 const NOW: WallTime = WallTime(1_765_000_000_000_000);
 
-/// Lays out a frame at [`NOW`].
+/// Lays out a frame at [`NOW`], from the last state the core sent.
 fn lay(state: &HudState, screen: &Screen) -> Frame {
-    layout(state, screen, NOW)
+    layout(state, Standing::Latest, screen, NOW, &FixedWidth, Pages::default())
+}
+
+/// Every page of a question and then of the open panel, each turned to by the "Next" under the one
+/// before it, or the one frame of a strip on which everything shows whole.
+fn read(state: &HudState, screen: &Screen) -> Vec<Frame> {
+    turned(state, screen).collect()
+}
+
+/// The pages that [`read`] gives, one at a time, for a text that has too many to lay out all.
+fn turned(state: &HudState, screen: &Screen) -> impl Iterator<Item = Frame> {
+    let mut at = Pages::default();
+    successors(Some(lay(state, screen)), move |page| {
+        at.turn(turn(page, true)?);
+        Some(lay_at(state, screen, at))
+    })
+}
+
+/// Lays out the pages that `at` names.
+fn lay_at(state: &HudState, screen: &Screen, at: Pages) -> Frame {
+    layout(state, Standing::Latest, screen, NOW, &FixedWidth, at)
+}
+
+/// The pages after one turn from the first ones.
+fn after(turn: Turn) -> Pages {
+    let mut pages = Pages::default();
+    pages.turn(turn);
+    pages
+}
+
+/// What turns the page of the first long text on the strip that has a next one, or one before it.
+fn turn(frame: &Frame, next: bool) -> Option<Turn> {
+    frame.strip.turns().map(|(_, turn)| *turn).find(|turn| turn.next == next)
+}
+
+/// What the parts of a frame are built with, at 100 percent.
+fn ctx(text: &dyn TextMeasure) -> Ctx<'_> {
+    let scale = Scale::new(100, &DESKTOP, BUTTON);
+    let pages = Pages::default();
+    Ctx { scale, theme: &NORMAL, standing: Standing::Latest, now: NOW, pages, text }
+}
+
+/// Whether the box has room for every line of the text, by the engine that [`lay`] asks.
+fn shows_whole(text: &Text) -> bool {
+    let extent = FixedWidth.measure(&text.content, text.rect.w, text.size, text.weight).unwrap();
+    extent.lines <= text.max_lines
 }
 
 /// An approval answered by its action word, 12 s left to say it, declining 40 s from [`NOW`].
@@ -80,7 +146,8 @@ fn watched() -> HudWatch {
 
 /// Everything at once: eight jobs, two of them queued, four approvals (more than the strip
 /// shows), a greyed heard line, an open conversation window, a long reply, the user's takeover,
-/// the input lock, a watched window, three suggestions, the machine panel and the chip.
+/// the input lock, a watched window, a short note, three suggestions, the machine panel and the
+/// chip.
 fn crowded(corner: Corner) -> HudState {
     let mut state = state(corner);
     state.conversation = Some(30);
@@ -88,6 +155,7 @@ fn crowded(corner: Corner) -> HudState {
     state.speaking = Some("I started the render. ".repeat(8));
     state.input_lock = Some("a job".to_owned());
     state.watch = Some(watched());
+    state.hint = Some("Also looked up lunch prices.".to_owned());
     state.suggestions = ["pause", "go to 3:20", "what can you do here"].map(str::to_owned).into();
     state.approvals = (1..=4).map(|n| approval(n, "Send the email to Sam")).collect();
     state.jobs = (1..=8)
@@ -123,6 +191,7 @@ fn state(corner: Corner) -> HudState {
             high_contrast: false,
         },
         mic: MicState::Listening,
+        mute: MuteMark::default(),
         conversation: None,
         heard: None,
         speaking: None,
@@ -133,6 +202,7 @@ fn state(corner: Corner) -> HudState {
         lease: None,
         watch: None,
         panel: None,
+        hint: None,
         suggestions: Vec::new(),
         first_run: None,
         indicators: Indicators::default(),
@@ -149,6 +219,11 @@ fn all_on() -> Indicators {
         rendering_voice: true,
         desktop_jobs_paused: true,
         machine: None,
+        go_back: None,
+        save_test: None,
+        name_needed: None,
+        bypass: None,
+        turned: None,
     }
 }
 
@@ -197,10 +272,30 @@ fn every_mic_state_has_its_icon_label_and_colour() {
         .map(|mic| {
             let mut state = state(Corner::BottomRight);
             state.mic = mic.clone();
+            state.mute.epoch = 7;
             (format!("{mic:?}"), lay(&state, &DESKTOP))
         })
         .collect();
     insta::assert_snapshot!(frames(cases.iter().map(|(h, f)| (h.clone(), f))));
+}
+
+#[test]
+fn an_out_of_date_display_says_so_and_claims_nothing_about_the_mic() {
+    let mut frames = Vec::new();
+    for mic in mic_states() {
+        let state = HudState { mic, conversation: Some(20), ..state(Corner::BottomRight) };
+        frames.push(layout(
+            &state,
+            Standing::OutOfDate,
+            &DESKTOP,
+            NOW,
+            &FixedWidth,
+            Pages::default(),
+        ));
+        assert_ne!(frames.last(), Some(&lay(&state, &DESKTOP)), "{:?}", state.mic);
+    }
+    assert!(frames.iter().all(|frame| *frame == frames[0]), "the same whatever the mic was doing");
+    insta::assert_snapshot!(render(&frames[0]));
 }
 
 #[test]
@@ -245,26 +340,38 @@ fn everything_stays_on_its_window_and_the_screen() {
                     state.layout.scale_pct = scale_pct;
                     state.layout.high_contrast = high_contrast;
                     state.mic = mic;
-                    state.indicators =
-                        Indicators { machine: state.indicators.machine.take(), ..all_on() };
+                    state.indicators = Indicators {
+                        machine: state.indicators.machine.take(),
+                        go_back: busy.then(|| CallId::from_parts(8, 5)),
+                        save_test: busy.then(|| TurnId::from_parts(9, 4)),
+                        bypass: busy.then(bypass::for_a_task),
+                        ..all_on()
+                    };
                     let frame = lay(&state, &screen);
                     let case = format!("{corner:?} {scale_pct}% {high_contrast} on {screen:?}");
-                    for layer in [&frame.overlay, &frame.strip] {
-                        assert!(within(&layer.bounds, &screen.work_area), "{case}: {layer:?}");
-                        for item in &layer.items {
-                            assert!(within(item.rect(), &layer.bounds), "{case}: {item:?}");
-                        }
-                    }
-                    assert!(!overlaps(&frame.overlay.bounds, &frame.strip.bounds), "{case}");
-                    assert_eq!(frame.overlay.hits().count(), 0, "{case}: click-through");
-                    let hits: Vec<_> = frame.strip.hits().map(|(rect, _)| rect).collect();
-                    for (i, a) in hits.iter().enumerate() {
-                        for b in &hits[i + 1..] {
-                            assert!(!overlaps(a, b), "{case}: one click, two inputs");
-                        }
-                    }
+                    all_in_place(&frame, &screen, &case);
                 }
             }
+        }
+    }
+}
+
+/// Everything is on its window and the windows on the screen, side by side, and no point has two
+/// things to click.
+fn all_in_place(frame: &Frame, screen: &Screen, case: &str) {
+    for layer in [&frame.overlay, &frame.strip] {
+        assert!(within(&layer.bounds, &screen.work_area), "{case}: {layer:?}");
+        for item in &layer.items {
+            assert!(within(item.rect(), &layer.bounds), "{case}: {item:?}");
+        }
+    }
+    assert!(!overlaps(&frame.overlay.bounds, &frame.strip.bounds), "{case}");
+    assert_eq!(frame.overlay.hits().count(), 0, "{case}: click-through");
+    let (hits, turns) = (frame.strip.hits(), frame.strip.turns());
+    let clicks: Vec<_> = hits.map(|(rect, _)| rect).chain(turns.map(|(rect, _)| rect)).collect();
+    for (i, a) in clicks.iter().enumerate() {
+        for b in &clicks[i + 1..] {
+            assert!(!overlaps(a, b), "{case}: one click, two answers");
         }
     }
 }
@@ -274,13 +381,16 @@ fn with_nothing_to_answer_only_the_mic_button_takes_a_click() {
     for mic in mic_states() {
         let mut state = state(Corner::TopRight);
         state.mic = mic;
+        state.mute.epoch = 7;
         state.indicators = all_on();
         let frame = lay(&state, &DESKTOP);
         assert_eq!(frame.overlay.hits().count(), 0, "the overlay is click-through");
         let hits: Vec<_> = frame.strip.hits().collect();
         assert_eq!(hits.len(), 1);
         let (rect, input) = hits[0];
-        assert_eq!(input, &HudInput::ToggleMute);
+        let muted = state.mic == MicState::Muted;
+        let asks = if muted { HudInput::Unmute { epoch: 7 } } else { HudInput::Mute };
+        assert_eq!(input, &asks, "{:?}", state.mic);
         let button = frame.strip.items.iter().find_map(|item| match item {
             Item::Fill { rect, radius, .. } if *radius == rect.w / 2 => Some(*rect),
             Item::Fill { .. }
@@ -289,7 +399,8 @@ fn with_nothing_to_answer_only_the_mic_button_takes_a_click() {
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
             | Item::Image { .. }
-            | Item::Hit { .. } => None,
+            | Item::Hit { .. }
+            | Item::Turn { .. } => None,
         });
         assert_eq!(Some(*rect), button, "the hit covers the round button");
     }
@@ -331,6 +442,7 @@ fn text_debug_leaves_the_text_out() {
         weight: Weight::Regular,
         colour: crate::draw::Rgba([0, 0, 0, 255]),
         max_lines: 1,
+        keep: Keep::First,
         align: crate::draw::Align::Start,
     };
     let debug = format!("{text:?}");
@@ -371,8 +483,8 @@ fn a_narrow_work_area_gets_a_smaller_hud_with_everything_on_it() {
 
 #[test]
 fn dips_are_the_most_that_fit_in_the_pixels() {
-    for scale in [5_000, 10_000, 12_500, 15_000, 26_250, 150_000] {
-        let scale = super::Scale(scale);
+    for product in [5_000, 10_000, 12_500, 15_000, 26_250, 150_000] {
+        let scale = Scale { product, fitted: false };
         for px in 0..400 {
             let dips = scale.dips(px);
             assert!(scale.px(dips) <= px, "{scale:?} {px}");

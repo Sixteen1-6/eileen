@@ -2,7 +2,7 @@
 
 An open-source, voice-first AI layer for Windows 11 and macOS, with Linux following. The always-on core is Rust, models run through each vendor's own signed-in CLI on the plan you already have, and the license is MIT.
 
-> **Eileen does not hold a live conversation yet.** `eileen run` starts the core, and nothing listens or speaks through real devices so far. The rest of this page describes what v0.1 is designed to do; [Status](#status) says what exists and what will run first.
+> **Eileen does not hold a live conversation yet.** `eileen run` opens the microphone and speakers, but nobody has talked to it with the real speech models and a real Claude so far. The rest of this page describes what v0.1 is designed to do; [Status](#status) says what exists and what will run first.
 
 ## What v0.1 will do
 
@@ -33,7 +33,7 @@ These are the design's rules; most of the code that will enforce them is not wri
 3. **Intent, not commands.** A request goes through layers: exact and learned phrasings with no model, a local semantic matcher, the brain with live context, and a worker when no capability exists yet. An unclear request gets one short question, never an error.
 4. **Subscriptions, not API keys.** You sign in to each vendor's official CLI yourself; Eileen spawns it unmodified and never runs a login or reads, copies or proxies credential files. Claude is the only route in v0.1. Codex, Grok and DeepSeek are designed slots, built in v0.2, and DeepSeek's key is the one API key Eileen accepts, kept in the OS credential store. There is no Gemini route, local models are optional, and workers are named by route.
 5. **The app's own route first, screenshots last.** Its API, MCP server or scripting, then registered MCP connectors, UI Automation and the page structure, with screenshots and clicks last. Work happens in the background unless you should look.
-6. **Reversible things happen, consequential things ask.** Sending, deleting, pushing and spending confirm first, and only your own input approves: a physical click, the approval hotkey on a real keyboard, or the spoken action word. Screen text, tool results and model output never can. Credentials, payments and security settings are never Eileen's.
+6. **Reversible things happen, consequential things ask.** Sending, deleting, pushing and spending confirm first, and only your own input approves: a physical click, the approval hotkey on a real keyboard, the spoken action word, or your computer's own check of you, such as Touch ID. Screen text, tool results and model output never can. Credentials, payments and security settings are never Eileen's, unless you allow everything for a while: a planned mode that only your own finger or password turns on, that you always see and that ends after an hour unless you say otherwise (decision D109). This covers what Eileen and its own jobs do. Once Eileen can hand a task to another AI that drives the screen (not built yet), that task follows the other AI's safeguards instead; [docs/HANDOFF-CONTROLS.md](docs/HANDOFF-CONTROLS.md) says which of Eileen's controls still hold.
 7. **It learns on your PC, through the tools it uses.** A successful job becomes a skill in the vendor's own format (SKILL.md folders), and a well-proven skill replays with a check after every step, handing back to a worker the moment one fails. Your preferences, and what you tell it about yourself, live in the memory the vendors already ship: on the Claude route, the claude CLI's own notes, kept in Eileen's data directory, not in your own Claude folder. Names for things, dictation words and recent activity stay in Eileen's own store on your PC. Every request keeps a receipt, so "why did you do that?" has an answer. You can ask what it learned, correct it or make it forget, and a learned skill never skips a confirmation or raises a permission.
 8. **Built to be checked.** Every decision is made in one sans-IO state machine, `Core::step`; time and a seeded random number generator are passed in, so a simulator drives it in tests and a failure replays from its seed. Every type that crosses a process, pipe, file or socket lives in `eileen-contracts`. One request ID is traced end to end, with a flight recorder and replay. Pull requests lead with evidence, and a fix adds a regression test. Some of this is code already (the contracts, the supervisor, the platform traits); the rest waits for its work package.
 9. **Made for the AI to use, not to wrap.** AI is like water, and Eileen gives it the shape each task needs. Claude, or any model on a route, should understand Eileen fully and use it to its full advantage: Eileen's abilities reach the model as plain, self-describing tools and context (its MCP tools, the desktop state, the notes), and they add to what the model can do instead of wrapping it or standing in its way. The parts that do the work are plug-ins behind fixed interfaces (the brain and workers by route, each speech stage, voices, the intent matcher, app routes, connectors, job kinds and platform crates), every model is an alias in config, and new abilities arrive as skills and connectors rather than changes to the core. Eileen will not ship every use case; it is built so that any of them can be. What holds the shape stays fixed: one deterministic core, the contracts between processes, and the permission tiers and consent that no plug-in, skill or connector can loosen. [ARCHITECTURE.md](ARCHITECTURE.md) lists the extension points.
@@ -99,7 +99,7 @@ A survey dated 2026-10-11 found that the halves of Eileen already exist. A close
 
 ## Status
 
-**Eileen does not hold a live conversation yet.** `eileen run` starts the core, and the pieces of the first live conversation (slice S1: the real microphone and speakers, a mute key, one command that needs no model, one interruption, one brain answer and one Claude job) are being joined. No desktop or app work starts until it passes on the owner's PC.
+**Eileen does not hold a live conversation yet.** `eileen run` starts the core, and the pieces of the first live conversation (slice S1: the real microphone and speakers, a mute key, one command that needs no model, one interruption, one brain answer and one Claude job) are being joined. The parts of the desktop, the apps and the overlay that need no live run are built beside it, and so is Eileen's own, small control of real windows (decision D112). What moves the mouse, types or takes a picture of the screen waits until it passes on the owner's PC.
 
 [docs/CONTEXT.md](docs/CONTEXT.md) says what works today, what was decided lately and what comes next, and is kept current. Each work package records its details in [docs/wp/](docs/wp/), which is more current than the status column in [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -125,10 +125,12 @@ The product is Eileen, chosen by the owner on 2026-10-11, and the choice is fina
 
 ## Docs
 
+- [docs/HANDOFF.md](docs/HANDOFF.md): start here to pick the project up: how far it is, what comes next and how to take part
 - [docs/CONTEXT.md](docs/CONTEXT.md): where Eileen stands today, kept current
 - [ARCHITECTURE.md](ARCHITECTURE.md): the map, the processes, the invariants and the boundaries
 - [docs/BUILD.md](docs/BUILD.md): the v0.1 specification, contracts and work packages
 - [docs/wp/](docs/wp/): the living file of each work package, WP0 to WP10
+- [docs/HANDOFF-CONTROLS.md](docs/HANDOFF-CONTROLS.md): which of Eileen's controls hold once a task is handed to another AI, built and planned kept apart
 - [docs/ROADMAP.md](docs/ROADMAP.md): milestones for v0.1, v0.2 and v0.3, and the non-goals
 - [docs/DECISIONS.md](docs/DECISIONS.md) and [docs/OWNER-DIRECTION.md](docs/OWNER-DIRECTION.md): decision records, and what the owner asked for, by date
 - [docs/LINUX.md](docs/LINUX.md): the Linux plan, Ubuntu first

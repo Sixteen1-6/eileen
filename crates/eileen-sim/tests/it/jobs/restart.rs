@@ -73,7 +73,7 @@ fn a_restart_interrupts_every_running_job_and_the_next_job_gets_new_ids() {
 fn a_core_restarted_from_a_stale_snapshot_breaks_invariant_12() {
     let mut world = world();
     world.set_worker_ms(WORK_MS);
-    let stale = world.snapshot();
+    let mut stale = world.snapshot();
     world.script_brain(
         BrainReply::text(&["Starting it now. "]).dispatching("the report", "write the report"),
     );
@@ -81,7 +81,9 @@ fn a_core_restarted_from_a_stale_snapshot_breaks_invariant_12() {
     settle(&mut world, 3_000);
     let (report, _) = accepted_jobs(&events(&world))[0].clone();
 
-    // A checkpoint taken before the report was accepted: the new core never hears of it.
+    // A checkpoint taken before the report was accepted: the new core never hears of it. Its
+    // counters are today's, or the new core's first event would break invariant 6 as well.
+    stale.counters = world.snapshot().counters;
     world.restart_core_from(stale);
     let broken = world
         .settle(MEMORY_SAMPLE_MS)
@@ -97,8 +99,9 @@ fn a_core_restarted_from_a_stale_snapshot_breaks_invariant_12() {
 fn a_snapshot_without_its_counters_repeats_an_id_and_breaks_invariant_12() {
     let mut world = world();
     let mut snapshot = world.snapshot();
-    // A checkpoint that lost the counters the core keeps its IDs apart with.
-    snapshot.counters.clear();
+    // A checkpoint that lost the counters the core keeps its IDs apart with, but not the one of
+    // its events: the new core's first event would break invariant 6 as well.
+    snapshot.counters.retain(|name, _| name == "effect_seq");
     world.restart_core_from(snapshot);
     let broken = world
         .settle(MEMORY_SAMPLE_MS)

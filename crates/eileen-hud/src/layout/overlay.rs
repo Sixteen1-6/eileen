@@ -1,14 +1,15 @@
 //! The overlay's boxes, which take no clicks: the indicators row and the machine chip, who holds
-//! the input lock, what Eileen is saying, the live jobs and the suggestions.
+//! the input lock, Eileen's short note, what she is saying, the live jobs and the suggestions.
 
-use eileen_contracts::hud::{HudJob, Indicators, MachineChip};
+use eileen_contracts::hud::{HudJob, HudState, Indicators, MachineChip};
 use eileen_contracts::jobs::JobStatus;
 
+use super::words::{BODY, FINE, Words};
 use super::{
-    Ctx, GAP, INNER, LINE, PAD, SMALL, SMALL_LINE, Stack, TEXT, bold, lines_for, offset, panel,
+    Ctx, GAP, LINE, PAD, SMALL, SMALL_LINE, Stack, TEXT, bold, bold_centred, offset, panel,
     portion, right, signed, span, text,
 };
-use crate::draw::{Align, Icon, Item, Rect, Text, Weight};
+use crate::draw::{Icon, Item, Rect};
 use crate::protocol::{MAX_JOBS, MAX_SUGGESTIONS};
 
 // Sizes in device-independent pixels at 100 percent.
@@ -23,7 +24,9 @@ const JOB: u32 = 2 * JOB_PAD + LINE + SMALL_LINE;
 /// A job's progress bar.
 const PROGRESS: u32 = 2;
 /// The most lines of what Eileen is saying.
-const SPEAKING_LINES: u8 = 3;
+const SPEAKING_LINES: u32 = 3;
+/// The most lines of her short note: room for a lookup's long name and for why it failed.
+const HINT_LINES: u32 = 5;
 
 /// The height the indicators row and the machine chip take on the overlay with the gap before
 /// each, or zero when neither shows. The strip leaves this much of the column free, so
@@ -35,7 +38,19 @@ pub(super) fn indicators_room(indicators: &Indicators, ctx: Ctx<'_>) -> u32 {
     row.saturating_mul(rows)
 }
 
-/// Whether any indicator shows.
+/// The height that two notices take on the overlay with the gap before each: who holds the mouse and
+/// keyboard, and Eileen's short note. Nothing else tells of either, so the strip leaves this much of
+/// the column free as well, once the user can answer what waits for them there. A panel with a long
+/// text would else take all of it.
+pub(super) fn notices_room(state: &HudState, ctx: Ctx<'_>) -> u32 {
+    let lock = state.input_lock.as_ref().map(|_| lock_height(ctx));
+    let note = state.hint.as_ref().map(|note| box_height(&hint_words(note, ctx), ctx));
+    let rows = [lock, note].into_iter().flatten().map(|h| ctx.px(GAP).saturating_add(h));
+    rows.fold(0, u32::saturating_add)
+}
+
+/// Whether any indicator shows. `go_back`, `save_test` and `bypass` are left out: they show on the
+/// strip and have no icon here.
 const fn any_on(indicators: &Indicators) -> bool {
     indicators.recording
         || indicators.off_the_record
@@ -99,7 +114,7 @@ pub(super) fn indicators(
         let colour = if pct >= 90 { theme.warn } else { theme.dim };
         items.push(Item::Icon { rect: Rect { x, y, w: icon, h: icon }, icon: Icon::Gauge, colour });
         let figure = Rect { x: offset(x, icon + gap / 2), y, w: usage_width, h: icon };
-        items.push(text(figure, format!("{pct}%"), ctx.px(SMALL), theme.text, 1));
+        items.push(text(figure, format!("{pct}%"), ctx.px(SMALL), theme.text));
     }
 }
 
@@ -123,24 +138,45 @@ pub(super) fn machine_chip(
     let line_x = offset(x, icon + ctx.px(GAP));
     let end = right(&row).saturating_sub(signed(ctx.px(PAD)));
     let line = Rect { x: line_x, y, w: span(line_x, end), h: icon };
-    items.push(text(line, chip.line.get().clone(), ctx.px(SMALL), theme.text, 1));
+    items.push(text(line, chip.line.get().clone(), ctx.px(SMALL), theme.text));
 }
 
 /// What Eileen is saying, in up to three lines.
 pub(super) fn speaking(items: &mut Vec<Item>, stack: &mut Stack, words: &str, ctx: Ctx<'_>) {
-    let lines = lines_for(words, INNER, TEXT, SPEAKING_LINES);
-    let Some(rect) = stack.take(ctx.px(2 * PAD + LINE * u32::from(lines))) else { return };
+    let words = Words::new(words, ctx.inner(), BODY, SPEAKING_LINES, ctx);
+    let Some(rect) = stack.take(box_height(&words, ctx)) else { return };
     panel(items, rect, ctx);
-    let inner = inset(rect, ctx.px(PAD));
-    items.push(text(inner, words.to_owned(), ctx.px(TEXT), ctx.theme.text, lines));
+    items.push(words.draw(inset(rect, ctx.px(PAD)), ctx.theme.text));
+}
+
+/// The height of a box with these words.
+fn box_height(words: &Words, ctx: Ctx<'_>) -> u32 {
+    ctx.px(2 * PAD + words.height())
+}
+
+/// Eileen's short note: what came of a lookup that nobody asked for, or why a click did nothing.
+pub(super) fn hint(items: &mut Vec<Item>, stack: &mut Stack, note: &str, ctx: Ctx<'_>) {
+    let words = hint_words(note, ctx);
+    let Some(rect) = stack.take(box_height(&words, ctx)) else { return };
+    panel(items, rect, ctx);
+    items.push(words.draw(inset(rect, ctx.px(PAD)), ctx.theme.text));
+}
+
+fn hint_words(note: &str, ctx: Ctx<'_>) -> Words {
+    Words::new(note, ctx.inner(), FINE, HINT_LINES, ctx)
 }
 
 /// The job holding the mouse and keyboard.
 pub(super) fn input_lock(items: &mut Vec<Item>, stack: &mut Stack, holder: &str, ctx: Ctx<'_>) {
-    let Some(rect) = stack.take(ctx.px(2 * PAD + SMALL_LINE)) else { return };
+    let Some(rect) = stack.take(lock_height(ctx)) else { return };
     panel(items, rect, ctx);
     let line = format!("{holder} is using the mouse and keyboard");
-    items.push(text(inset(rect, ctx.px(PAD)), line, ctx.px(SMALL), ctx.theme.warn, 1));
+    items.push(text(inset(rect, ctx.px(PAD)), line, ctx.px(SMALL), ctx.theme.warn));
+}
+
+/// The height of its box.
+fn lock_height(ctx: Ctx<'_>) -> u32 {
+    ctx.px(2 * PAD + SMALL_LINE)
 }
 
 /// Up to three things the user could say here, under "Try saying".
@@ -166,7 +202,7 @@ pub(super) fn suggestions(
     for (content, colour) in lines {
         // The last line ends at the box's padding, so separately rounded lines never pass it.
         let h = line.min(span(y, bottom));
-        items.push(text(Rect { y, h, ..inner }, content, ctx.px(SMALL), colour, 1));
+        items.push(text(Rect { y, h, ..inner }, content, ctx.px(SMALL), colour));
         y = offset(y, h);
     }
 }
@@ -205,15 +241,7 @@ pub(super) fn jobs(items: &mut Vec<Item>, stack: &mut Stack, jobs: &[HudJob], ct
             Some(ordinal) => {
                 let badge = Rect { x: left, y: top, w: line, h: line };
                 items.push(Item::Fill { rect: badge, radius: line / 2, colour: theme.track });
-                items.push(Item::Text(Text {
-                    rect: badge,
-                    content: ordinal.to_string(),
-                    size: ctx.px(SMALL),
-                    weight: Weight::Bold,
-                    colour: theme.text,
-                    max_lines: 1,
-                    align: Align::Centre,
-                }));
+                items.push(bold_centred(badge, ordinal.to_string(), ctx.px(SMALL), theme.text));
                 offset(right(&badge), ctx.px(GAP))
             }
         };
@@ -234,7 +262,7 @@ pub(super) fn jobs(items: &mut Vec<Item>, stack: &mut Stack, jobs: &[HudJob], ct
         let second_end = bottom.saturating_sub(signed(ctx.px(JOB_PAD))).min(bar_y);
         let second =
             Rect { x: name_x, y: second_y, w: span(name_x, end), h: span(second_y, second_end) };
-        items.push(text(second, detail, ctx.px(SMALL), colour, 1));
+        items.push(text(second, detail, ctx.px(SMALL), colour));
 
         if let Some(pct) = job.pct {
             let track = Rect { x: left, y: bar_y, w: span(left, end), h: bar_h };

@@ -32,6 +32,7 @@ pub(crate) fn end(turn: TurnId, words: &str) -> Input {
         reason: TurnEndReason::SmartTurn,
         source: 1,
         level_db: -30,
+        frame: 0,
     })
 }
 

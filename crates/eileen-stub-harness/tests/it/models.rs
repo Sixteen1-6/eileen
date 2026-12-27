@@ -64,9 +64,7 @@ fn answers(model: &str) -> String {
 
 /// A config whose `claude` is the stub, playing `lines` from the probe's scratch folder.
 fn probe_cfg(dir: &Path, lines: &str) -> HarnessConfig {
-    let cwd = dir.join("data").join("run").join(PROBE_FOLDER).join("cwd");
-    fs::create_dir_all(&cwd).unwrap();
-    fs::write(cwd.join("stub.ndjson"), lines).unwrap();
+    play_to_probe(dir, lines);
     let leaked = dir.join("leaked.ndjson");
     fs::write(&leaked, answers("claude-leaked-1")).unwrap();
     let mut vars = vec![(SCRIPT_ENV.to_owned(), leaked.display().to_string())];
@@ -82,13 +80,22 @@ fn probe_cfg(dir: &Path, lines: &str) -> HarnessConfig {
     }
 }
 
-/// Leaves a script in the probe's scratch folder under `dir` that answers `initialize` with no
-/// model list and never writes an init, so a resolution waits until its deadline or its drop.
-pub(super) fn hanging_probe(dir: &Path) {
+/// Leaves `lines` in the probe's scratch folder under `dir`, as the script the stub plays to it.
+fn play_to_probe(dir: &Path, lines: &str) {
     let cwd = dir.join("data").join("run").join(PROBE_FOLDER).join("cwd");
     fs::create_dir_all(&cwd).unwrap();
-    let line = json!({ "kind": "delay", "ms": 600_000 });
-    fs::write(cwd.join("stub.ndjson"), format!("{line}\n")).unwrap();
+    fs::write(cwd.join("stub.ndjson"), lines).unwrap();
+}
+
+/// Has a probe under `dir` answer `initialize` with no model list and never write an init, so a
+/// resolution waits until its deadline or its drop.
+pub(super) fn hanging_probe(dir: &Path) {
+    play_to_probe(dir, &format!("{}\n", json!({ "kind": "delay", "ms": 600_000 })));
+}
+
+/// Has a probe under `dir` find that its alias names `model`.
+pub(super) fn answering_probe(dir: &Path, model: &str) {
+    play_to_probe(dir, &answers(model));
 }
 
 async fn probed(cfg: &HarnessConfig, alias: &str) -> Result<String, ModelError> {

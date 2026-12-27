@@ -10,9 +10,10 @@
 //! The shim and the dispatcher talk over the named pipe `\\.\pipe\eileen-dispatch-<session>`
 //! (`\\.\pipe\eileen-dispatch-owner` for the session role) in JSON lines of at most
 //! [`DISPATCH_MAX_LINE_BYTES`]: the shim writes [`ShimLine`]s and the dispatcher answers with
-//! [`DispatcherLine`]s.
+//! [`DispatcherLine`]s. A shim of the session role finds that pipe through a [`SessionFile`].
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,7 @@ pub mod brain;
 pub mod desktop;
 pub mod dev;
 pub mod learn;
+pub mod mesh;
 pub mod session;
 pub mod worker;
 
@@ -238,6 +240,81 @@ pub struct ShimHello {
     pub role: ShimRole,
 }
 
+/// The format of the [`SessionFile`] this build writes, and the only one it reads.
+pub const SESSION_FILE_FORMAT: u16 = 1;
+
+/// The longest [`SessionFile`] that is read, in bytes. One of format 1 holds under 300.
+pub const SESSION_FILE_MAX_BYTES: usize = 1024;
+
+/// Where a running Eileen is, for the sessions the user starts (section 3.3.9): one small JSON
+/// file, which that Eileen writes for this user alone and `eileen-shim --role session` reads
+/// again at each try to connect. Any program of the user can write one too, so it is read only
+/// through [`Self::read`] and nothing in it is believed: the shim sends the token to Eileen's
+/// own process alone, which it asks the OS about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionFile {
+    /// The file's format, [`SESSION_FILE_FORMAT`].
+    pub format: u16,
+    /// The bare name of the owner's pipe.
+    pub pipe: String,
+    /// The process id of the Eileen that serves it.
+    pub pid: u32,
+    /// The token that Eileen takes from the `session` role.
+    pub token: SessionToken,
+}
+
+impl SessionFile {
+    /// Reads a file's bytes, which are bounded by [`SESSION_FILE_MAX_BYTES`]. Its format is read
+    /// before anything else, so a file of another format is refused as one, whatever it holds. A
+    /// field this build does not know is passed over: a later build may add one within a format.
+    pub fn read(bytes: &[u8]) -> Result<Self, SessionFileError> {
+        /// The part every format has.
+        #[derive(Deserialize)]
+        struct Header {
+            format: u64,
+        }
+        if bytes.len() > SESSION_FILE_MAX_BYTES {
+            return Err(SessionFileError::TooLong);
+        }
+        // serde_json's own words could quote the file, and with it the token.
+        let Header { format } =
+            serde_json::from_slice(bytes).map_err(|_| SessionFileError::Damaged)?;
+        if format != u64::from(SESSION_FILE_FORMAT) {
+            return Err(SessionFileError::Format(format));
+        }
+        serde_json::from_slice(bytes).map_err(|_| SessionFileError::Damaged)
+    }
+}
+
+/// Why [`SessionFile::read`] refused a file. The words never quote it, since it holds a token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionFileError {
+    /// It is longer than [`SESSION_FILE_MAX_BYTES`].
+    TooLong,
+    /// It is of this format, which this build does not know.
+    Format(u64),
+    /// It is no session file, or a part of it is missing or wrong.
+    Damaged,
+}
+
+impl fmt::Display for SessionFileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLong => {
+                write!(f, "the session file is longer than {SESSION_FILE_MAX_BYTES} bytes")
+            }
+            Self::Format(format) => write!(
+                f,
+                "the session file is of format {format}, and this build of Eileen reads only \
+                 format {SESSION_FILE_FORMAT}"
+            ),
+            Self::Damaged => f.write_str("the session file is damaged"),
+        }
+    }
+}
+
+impl std::error::Error for SessionFileError {}
+
 /// The tools the dispatcher serves to one role.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Welcome {
@@ -263,9 +340,12 @@ pub struct CallLine {
 pub struct CallMeta {
     /// The caller's W3C `traceparent`, when it sent one.
     pub traceparent: Option<String>,
-    /// The CLI's own id for the tool use, from `_meta["claudecode/toolUseId"]`, when it sent
-    /// one: the id of a `tool_use` block on its output. The shim passes it on unchecked, so it
-    /// can only take an origin from a call, never give one.
+    /// The vendor's own id for the tool use, when its program sent one: from the claude CLI
+    /// `_meta["claudecode/toolUseId"]`, the id of a `tool_use` block on its output; from Codex
+    /// `_meta.callId`, which it puts on every call a model makes and on none its hook makes. The
+    /// shim passes it on unchecked, so it can only take an origin from a call, never give one,
+    /// and a call of [`GUARD`] that has one is refused. A call without one need not be a hook's:
+    /// any program that has the session's token can leave it out.
     pub tool_use_id: Option<String>,
 }
 
@@ -299,17 +379,19 @@ pub fn input_schemas() -> BTreeMap<&'static str, ToolInput> {
     apps::inputs(&mut out);
     learn::inputs(&mut out);
     session::inputs(&mut out);
+    mesh::inputs(&mut out);
     dev::inputs(&mut out);
     out
 }
 
-/// The result schema of each op of the brain and desktop tools that has a result struct, by tool
-/// and op; the empty tag for a tool without ops, as in [`OpSpec::op`]. `apps` joins when its
+/// The result schema of each op of the brain, desktop and mesh tools that has a result struct, by
+/// tool and op; the empty tag for a tool without ops, as in [`OpSpec::op`]. `apps` joins when its
 /// module gives its table, before any of its tools is served.
 #[must_use]
 pub fn output_schemas() -> BTreeMap<&'static str, BTreeMap<&'static str, Value>> {
     let mut out = brain::output_schemas();
     out.extend(desktop::output_schemas());
+    out.extend(mesh::output_schemas());
     out
 }
 
@@ -327,10 +409,11 @@ fn tool_schema<T: JsonSchema>() -> Value {
     crate::schema::settings().into_generator().into_root_schema_for::<T>().to_value()
 }
 
-/// The tools of a toolset (the table of section 3.3.9). `approve`, in the worker toolset, is the
-/// permission-prompt tool WP3's contract test picked, which the CLI keeps out of the model's tool
-/// list; `session_skills` is in the session toolset only with `claude_plugin.share_skills` on,
-/// a condition the dispatcher applies.
+/// The tools of a toolset (the table of section 3.3.9). Two of the worker toolset are for the
+/// vendor's program and never for a model: `approve`, the permission-prompt tool WP3's contract
+/// test picked, which the claude CLI keeps out of the model's tool list, and [`GUARD`], which
+/// Codex's hook calls and no list shows. `session_skills` is in the session toolset only with
+/// `claude_plugin.share_skills` on. The dispatcher applies both conditions.
 #[must_use]
 pub const fn toolset_members(toolset: Toolset) -> &'static [&'static str] {
     match toolset {
@@ -341,6 +424,7 @@ pub const fn toolset_members(toolset: Toolset) -> &'static [&'static str] {
         Toolset::Apps => APPS_TOOLS,
         Toolset::Learn => LEARN_TOOLS,
         Toolset::Session => SESSION_TOOLS,
+        Toolset::Mesh => MESH_TOOLS,
         Toolset::Dev => DEV_TOOLS,
     }
 }
@@ -379,8 +463,14 @@ const ACT_TOOLS: &[&str] = &[
     "apps_resolve",
 ];
 
+/// `guard`, the tool with which Codex asks before it runs a call (decision D110). Codex's own
+/// hook calls it, never a model: no list shows it, and the dispatcher refuses a model's own call
+/// of it. Its arguments are [`worker::Guard`].
+pub const GUARD: &str = "guard";
+
 /// The `worker` toolset.
-const WORKER_TOOLS: &[&str] = &["ask_user", "report", "routes_lookup", "routes_propose", "approve"];
+const WORKER_TOOLS: &[&str] =
+    &["ask_user", "report", "routes_lookup", "routes_propose", "approve", GUARD];
 
 /// The `desktop` toolset.
 const DESKTOP_TOOLS: &[&str] = &[
@@ -439,6 +529,19 @@ const SESSION_TOOLS: &[&str] = &[
     "session_skills",
 ];
 
+/// The `mesh` toolset.
+const MESH_TOOLS: &[&str] = &[
+    "mesh_list",
+    "mesh_start",
+    "mesh_tell",
+    "mesh_answer",
+    "mesh_wait",
+    "mesh_recap",
+    "mesh_read",
+    "mesh_interrupt",
+    "mesh_stop",
+];
+
 /// The `dev` toolset.
 const DEV_TOOLS: &[&str] = &[
     "dev_codemap",
@@ -466,6 +569,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<ShimLine>();
     r.add::<DispatcherLine>();
     r.add::<ShimHello>();
+    r.add::<SessionFile>();
     r.add::<Welcome>();
     r.add::<CallLine>();
     r.add::<CallMeta>();

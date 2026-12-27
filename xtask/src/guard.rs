@@ -1,7 +1,8 @@
 //! The build guard as xtask uses it (BUILD.md section 6.1 rule 1): one build slot from
 //! `eileen-buildguard` for a whole command, the re-check before each cargo invocation, the
 //! reason and holders printed every 30 s while a slot is refused, exit code 75 after
-//! `--wait-max`, and the guard's log.
+//! `--wait-max`, and the guard's log. A command's cargo invocations run one after another, or
+//! side by side when each keeps one processor busy, as fuzz runs and simulator seeds do.
 //!
 //! The log is one JSON object per line in `<machine root>/buildguard-log.jsonl`: one line per
 //! admission (with how long the command waited), per report while it waits (every 30 s, with the
@@ -9,6 +10,8 @@
 //! count, the reason, and the last 30 s of shared samples (the paging average, the lowest
 //! headroom and the newest available memory). Acceptance 4's owner's-PC half is read from it:
 //! the admissions within two minutes, and the waits during a minute of high paging.
+
+mod side_by_side;
 
 use std::fmt::Write as _;
 use std::fs::OpenOptions;
@@ -20,9 +23,11 @@ use eileen_buildguard::clock::{Clock, RealClock};
 use eileen_buildguard::guard::RECHECK_EVERY;
 use eileen_buildguard::slots::Holder;
 use eileen_buildguard::{
-    CargoInvocation, Env, Reason, Refusal, Request, SLOT_HELD_ENV, Slots, Store, SystemMemory,
-    Ticket, acquire, acquire_desktop, admission, disk, spawn_cargo,
+    CargoChild, CargoInvocation, Env, Reason, Refusal, Request, SLOT_HELD_ENV, Slots, Store,
+    SystemMemory, Ticket, acquire, acquire_desktop, admission, disk, spawn_cargo,
 };
+
+pub(crate) use side_by_side::Source;
 
 use crate::cli::GuardOptions;
 
@@ -36,7 +41,7 @@ pub(crate) struct Step {
     pub(crate) label: String,
     /// The invocation, before the ticket's variables are added.
     pub(crate) invocation: CargoInvocation,
-    /// Whether it runs the `desktop` test group, which takes `desktop.lock` on Windows.
+    /// Whether it runs tests on this computer's desktop, and so under `desktop.lock`.
     pub(crate) desktop: bool,
 }
 
@@ -54,29 +59,76 @@ impl Step {
 /// How a guarded command ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ran {
-    /// No slot: exit 75.
+    /// No slot, or nothing had run when `desktop.lock` could not be taken: exit 75.
     NoSlot,
     /// The steps that ran, in order, each with whether it passed.
     Steps(Vec<(String, bool)>),
+    /// The steps that ran, in order, before `desktop.lock` could not be taken for the next, or
+    /// memory ran out for the rest of those that [`run_side_by_side`] had: exit 75, or 1 when one
+    /// of these failed.
+    CutShort(Vec<(String, bool)>),
 }
 
 impl Ran {
-    /// Whether every step that ran passed (a refused slot is not a pass).
+    /// Whether every step passed (a refused slot is not a pass).
     pub(crate) fn passed(&self) -> bool {
         match self {
-            Self::NoSlot => false,
+            Self::NoSlot | Self::CutShort(_) => false,
             Self::Steps(steps) => steps.iter().all(|(_, passed)| *passed),
         }
     }
 }
 
-/// Runs `steps` under one slot of this machine: its samples, its memory and its clock. With
-/// `keep_going`, every step runs and a failed one does not stop the rest.
+#[cfg(all(test, unix))]
+pub(crate) use side_by_side::tests::{NONE, RoomForTwo, run_from};
+
+/// How a command's steps run.
+enum Order<'a> {
+    /// One after another, until one fails.
+    UntilOneFails,
+    /// One after another, all of them.
+    All,
+    /// One after another until one fails, and if none does, then those of the source: side by
+    /// side, as many at once as the ticket has compile jobs, each for at most this long.
+    ThenSideBySide(&'a mut dyn Source, Duration),
+}
+
+/// Runs `steps` one after another under one slot of this machine: its samples, its memory and
+/// its clock. With `keep_going`, every step runs and a failed one does not stop the rest.
 pub(crate) fn run(
     command: &str,
     options: GuardOptions,
     steps: Vec<Step>,
     keep_going: bool,
+    out: &mut dyn Write,
+) -> io::Result<Ran> {
+    let order = if keep_going { Order::All } else { Order::UntilOneFails };
+    run_here(command, options, steps, order, out)
+}
+
+/// Runs the steps of `source` side by side under one slot of this machine, as many at once as
+/// the memory it was admitted with gives compile jobs, and all of them whatever fails. One that
+/// still runs after `limit` is stopped and has failed. For steps that keep one processor busy
+/// each and write to a log of their own ([`CargoInvocation::logged_to`]), such as fuzz runs.
+/// `first` runs before them under the same slot, one after another, and if one of those fails
+/// nothing else runs.
+pub(crate) fn run_side_by_side(
+    command: &str,
+    options: GuardOptions,
+    first: Vec<Step>,
+    source: &mut dyn Source,
+    limit: Duration,
+    out: &mut dyn Write,
+) -> io::Result<Ran> {
+    run_here(command, options, first, Order::ThenSideBySide(source, limit), out)
+}
+
+/// Runs `steps` in `order` under one slot of this machine.
+fn run_here(
+    command: &str,
+    options: GuardOptions,
+    steps: Vec<Step>,
+    order: Order<'_>,
     out: &mut dyn Write,
 ) -> io::Result<Ran> {
     let store = Store::machine()?;
@@ -95,7 +147,7 @@ pub(crate) fn run(
         pid: std::process::id(),
         report: &mut report,
     };
-    run_in(&request(command, &worktree, options), &mut env, steps, keep_going, out)
+    run_in(&request(command, &worktree, options), &mut env, steps, order, out)
 }
 
 /// The request for `command` with the guard's options.
@@ -106,12 +158,12 @@ fn request(command: &str, worktree: &Path, options: GuardOptions) -> Request {
     if options.exclusive { request.exclusive() } else { request }
 }
 
-/// Runs `steps` under one slot of `env`.
+/// Runs `steps` in `order` under one slot of `env`.
 fn run_in(
     request: &Request,
     env: &mut Env<'_>,
     steps: Vec<Step>,
-    keep_going: bool,
+    order: Order<'_>,
     out: &mut dyn Write,
 ) -> io::Result<Ran> {
     let started_ms = env.clock.now_ms();
@@ -162,36 +214,57 @@ fn run_in(
     writeln!(out, "xtask: {} with {} compile jobs", slots_text(ticket.slots()), ticket.jobs())?;
     let mut ran = Vec::new();
     for step in steps {
-        if let Err(refusal) = ticket.recheck(env) {
-            let entry = Entry {
-                event: "recheck_refused",
-                ticket: Some((ticket.slots(), ticket.jobs())),
-                reason: Some(&refusal.reason),
-                ..Entry::new(&request.command)
-            };
-            log_to(env.store, env.clock, &entry);
-            writeln!(out, "xtask: {}", refusal_text(&refusal))?;
+        if !still_admitted(request, &mut ticket, env, out)? {
             return Ok(Ran::NoSlot);
         }
-        let passed = run_step(&step, &mut ticket, env, request.wait_max, out)?;
+        let Some(passed) = run_step(&step, &mut ticket, env, request.wait_max, out)? else {
+            return Ok(if ran.is_empty() { Ran::NoSlot } else { Ran::CutShort(ran) });
+        };
         ran.push((step.label, passed));
-        if !passed && !keep_going {
-            break;
+        if !passed && !matches!(order, Order::All) {
+            return Ok(Ran::Steps(ran));
         }
     }
-    Ok(Ran::Steps(ran))
+    match order {
+        Order::ThenSideBySide(source, limit) => {
+            side_by_side::run(request, source, limit, &mut ticket, env, out)
+        }
+        Order::UntilOneFails | Order::All => Ok(Ran::Steps(ran)),
+    }
 }
 
-/// Runs one step and says whether it passed. A desktop step that cannot take `desktop.lock`
-/// within `wait_max` fails.
+/// The re-check before a cargo invocation: waits while memory is too tight, then says whether
+/// the command goes on. A refusal is logged and printed.
+fn still_admitted(
+    request: &Request,
+    ticket: &mut Ticket,
+    env: &mut Env<'_>,
+    out: &mut dyn Write,
+) -> io::Result<bool> {
+    let Err(refusal) = ticket.recheck(env) else {
+        return Ok(true);
+    };
+    let entry = Entry {
+        event: "recheck_refused",
+        ticket: Some((ticket.slots(), ticket.jobs())),
+        reason: Some(&refusal.reason),
+        ..Entry::new(&request.command)
+    };
+    log_to(env.store, env.clock, &entry);
+    writeln!(out, "xtask: {}", refusal_text(&refusal))?;
+    Ok(false)
+}
+
+/// Runs one step and says whether it passed, or nothing for a desktop step that did not run,
+/// because `desktop.lock` could not be taken within `wait_max`.
 fn run_step(
     step: &Step,
     ticket: &mut Ticket,
     env: &mut Env<'_>,
     wait_max: Duration,
     out: &mut dyn Write,
-) -> io::Result<bool> {
-    let _desktop = if step.desktop && cfg!(windows) {
+) -> io::Result<Option<bool>> {
+    let _desktop = if step.desktop {
         let holder = Holder {
             pid: env.pid,
             worktree: crate::repo_root().display().to_string(),
@@ -203,23 +276,32 @@ fn run_step(
             Ok(held) => Some(held),
             Err(refusal) => {
                 writeln!(out, "xtask: {}", refusal_text(&refusal))?;
-                return Ok(false);
+                return Ok(None);
             }
         }
     } else {
         None
     };
-    let invocation =
-        step.invocation.clone().with_env(ticket.env()).with_env(crate::machine::native_env());
-    writeln!(out, "xtask: {}: {}", step.label, command_text(&invocation))?;
-    out.flush()?;
-    let mut child = spawn_cargo(&invocation)?;
+    let mut child = start(step, ticket, out)?;
     let clock = env.clock;
     let status = child.wait_ticking(RECHECK_EVERY, clock, &mut || ticket.sample(env))?;
     if !status.success() {
         writeln!(out, "xtask: {} failed ({status})", step.label)?;
     }
-    Ok(status.success())
+    Ok(Some(status.success()))
+}
+
+/// Starts one step with the ticket's variables, saying what it runs and where its output goes.
+fn start(step: &Step, ticket: &Ticket, out: &mut dyn Write) -> io::Result<CargoChild> {
+    let invocation =
+        step.invocation.clone().with_env(ticket.env()).with_env(crate::machine::native_env());
+    write!(out, "xtask: {}: {}", step.label, command_text(&invocation))?;
+    if let Some(log) = &invocation.log {
+        write!(out, " > {}", log.display())?;
+    }
+    writeln!(out)?;
+    out.flush()?;
+    spawn_cargo(&invocation)
 }
 
 /// What a waiting command says every 30 s: the reason and who holds the slots.
@@ -248,23 +330,22 @@ fn push_holders(text: &mut String, holders: &[Holder]) {
     }
 }
 
-/// "slot 0", "slots 0 and 1" or "the outer command's slot".
-const fn slots_text(slots: Slots) -> &'static str {
+/// "slot 0", "every slot" or "the outer command's slot".
+fn slots_text(slots: Slots) -> String {
     match slots {
-        Slots::Zero => "slot 0",
-        Slots::One => "slot 1",
-        Slots::Both => "slots 0 and 1",
-        Slots::Nested => "the outer command's slot",
+        Slots::Single(slot) => format!("slot {}", slot.index()),
+        Slots::Exclusive => "every slot".to_owned(),
+        Slots::Nested => "the outer command's slot".to_owned(),
     }
 }
 
-/// The slots field of a log line.
-const fn slots_field(slots: Slots) -> &'static str {
+/// The slots field of a log line. Exclusive work is `0+1` however many slots it holds, so
+/// older lines and newer ones read the same.
+fn slots_field(slots: Slots) -> String {
     match slots {
-        Slots::Zero => "0",
-        Slots::One => "1",
-        Slots::Both => "0+1",
-        Slots::Nested => "nested",
+        Slots::Single(slot) => slot.index().to_string(),
+        Slots::Exclusive => "0+1".to_owned(),
+        Slots::Nested => "nested".to_owned(),
     }
 }
 
@@ -359,8 +440,8 @@ fn log_to(store: &Store, clock: &dyn Clock, entry: &Entry<'_>) {
 #[cfg(test)]
 mod tests {
     use eileen_buildguard::clock::ManualClock;
-    use eileen_buildguard::slots;
-    use eileen_buildguard::{FakeMemory, MemorySample};
+    use eileen_buildguard::slots::{self, Slot};
+    use eileen_buildguard::{FakeMemory, MemorySample, MemorySource};
 
     use super::*;
     use crate::repo::mem::ScratchGit;
@@ -368,20 +449,36 @@ mod tests {
     const fn quiet(_reason: &Reason, _holders: &[Holder]) {}
 
     /// Runs `steps` against a scratch machine root with `memory`.
-    fn run_scratch(
+    pub(super) fn run_scratch(
         label: &str,
-        memory: &mut FakeMemory,
+        memory: &mut dyn MemorySource,
         request: &Request,
         steps: Vec<Step>,
-        keep_going: bool,
+        order: Order<'_>,
     ) -> (Ran, String, String) {
         let scratch = ScratchGit::new(label);
+        run_at(&machine(&scratch), memory, request, steps, order)
+    }
+
+    /// A scratch machine root.
+    fn machine(scratch: &ScratchGit) -> Store {
         let store = Store::at(scratch.path().join("machine"));
         std::fs::create_dir_all(store.root()).unwrap();
+        store
+    }
+
+    /// Runs `steps` against `store`'s machine root with `memory`.
+    fn run_at(
+        store: &Store,
+        memory: &mut dyn MemorySource,
+        request: &Request,
+        steps: Vec<Step>,
+        order: Order<'_>,
+    ) -> (Ran, String, String) {
         let clock = ManualClock::new(1_000_000);
         let mut report = quiet;
         let mut env = Env {
-            store: &store,
+            store,
             memory,
             clock: &clock,
             free_disk_gb: Some(100),
@@ -391,7 +488,7 @@ mod tests {
             report: &mut report,
         };
         let mut out = Vec::new();
-        let ran = run_in(request, &mut env, steps, keep_going, &mut out).unwrap();
+        let ran = run_in(request, &mut env, steps, order, &mut out).unwrap();
         let log = std::fs::read_to_string(store.root().join(LOG_FILE)).unwrap_or_default();
         assert!(!slots::any_slot_held(store.root()), "every slot is released afterwards");
         (ran, String::from_utf8(out).unwrap(), log)
@@ -405,7 +502,7 @@ mod tests {
             avail_mb: Some(1_300),
         };
         let entry = Entry {
-            ticket: Some((Slots::Zero, 2)),
+            ticket: Some((Slots::Single(Slot::Zero), 2)),
             waited_ms: Some(1_500),
             ..Entry::new("cargo xtask test")
         };
@@ -427,7 +524,8 @@ mod tests {
         let mut memory = FakeMemory::steady(8_000, 16_000, 100);
         let request = Request::new("cargo xtask check", "worktree");
         let steps = vec![Step::cargo("version", ["--version"])];
-        let (ran, out, log) = run_scratch("guard-admit", &mut memory, &request, steps, false);
+        let order = Order::UntilOneFails;
+        let (ran, out, log) = run_scratch("guard-admit", &mut memory, &request, steps, order);
         assert_eq!(ran, Ran::Steps(vec![("version".to_owned(), true)]), "cargo --version passed");
         assert!(ran.passed(), "every step passed");
         assert!(out.contains("compile jobs"), "it says what it was admitted with: {out}");
@@ -447,12 +545,52 @@ mod tests {
         let request =
             Request::new("cargo xtask check", "worktree").wait_max(Duration::from_secs(60));
         let steps = vec![Step::cargo("never", ["--version"])];
-        let (ran, out, log) = run_scratch("guard-refuse", &mut memory, &request, steps, false);
+        let order = Order::UntilOneFails;
+        let (ran, out, log) = run_scratch("guard-refuse", &mut memory, &request, steps, order);
         assert_eq!(ran, Ran::NoSlot, "no slot within a minute");
         assert!(!ran.passed(), "a refusal is not a pass");
         assert!(out.contains("exit code 75"), "it says why it stops: {out}");
         assert!(log.contains("\"event\":\"refused\""), "the refusal is logged: {log}");
         assert!(log.contains("\"event\":\"waiting\""), "and the waits before it: {log}");
+    }
+
+    #[test]
+    fn a_desktop_step_runs_only_while_nobody_else_holds_the_desktop() {
+        let scratch = ScratchGit::new("guard-desktop");
+        let store = machine(&scratch);
+        let holder = Holder {
+            pid: std::process::id(),
+            worktree: "worktree".to_owned(),
+            command: "cargo xtask desktop-lock --hold".to_owned(),
+            started_ms: 0,
+        };
+        let run = |labels: &[&str]| {
+            let mut memory = FakeMemory::steady(8_000, 16_000, 100);
+            let request =
+                Request::new("cargo xtask test", "worktree").wait_max(Duration::from_secs(60));
+            let step = |label: &&str| Step {
+                desktop: *label == "desktop",
+                ..Step::cargo(label, ["--version"])
+            };
+            let steps = labels.iter().map(step).collect();
+            let (ran, out, _) = run_at(&store, &mut memory, &request, steps, Order::UntilOneFails);
+            (ran, out)
+        };
+        let passed = |label: &str| (label.to_owned(), true);
+        let held = slots::try_take(store.root(), slots::DESKTOP, &holder).unwrap().unwrap();
+        for (labels, expected) in [
+            (&["desktop"][..], Ran::NoSlot),
+            (&["rest", "desktop", "after"], Ran::CutShort(vec![passed("rest")])),
+        ] {
+            let (ran, out) = run(labels);
+            assert_eq!(ran, expected, "{out}");
+            assert!(out.contains("running `cargo xtask desktop-lock --hold`"), "{out}");
+            assert!(out.contains("exit code 75"), "it says why it stops: {out}");
+        }
+        drop(held);
+        let (ran, out) = run(&["rest", "desktop"]);
+        assert_eq!(ran, Ran::Steps(vec![passed("rest"), passed("desktop")]), "{out}");
+        assert!(!slots::is_held(store.root(), slots::DESKTOP).unwrap(), "it is free again");
     }
 
     #[test]
@@ -463,15 +601,18 @@ mod tests {
                 Step::cargo("good", ["--version"]),
             ]
         };
-        for (keep_going, expected) in [
-            (false, vec![("bad".to_owned(), false)]),
-            (true, vec![("bad".to_owned(), false), ("good".to_owned(), true)]),
+        let mut beside = vec![Step::cargo("beside", ["--version"])].into_iter();
+        let bad = ("bad".to_owned(), false);
+        for (name, order, expected) in [
+            ("one fails", Order::UntilOneFails, vec![bad.clone()]),
+            ("all", Order::All, vec![bad.clone(), ("good".to_owned(), true)]),
+            ("side by side", Order::ThenSideBySide(&mut beside, Duration::MAX), vec![bad]),
         ] {
             let mut memory = FakeMemory::steady(8_000, 16_000, 100);
             let request = Request::new("cargo xtask ci", "worktree");
-            let (ran, _, _) =
-                run_scratch("guard-steps", &mut memory, &request, steps(), keep_going);
-            assert_eq!(ran, Ran::Steps(expected), "keep going: {keep_going}");
+            let (ran, _, _) = run_scratch("guard-steps", &mut memory, &request, steps(), order);
+            assert_eq!(ran, Ran::Steps(expected), "{name}");
         }
+        assert_eq!(beside.len(), 1, "what runs side by side waits for the steps before it");
     }
 }

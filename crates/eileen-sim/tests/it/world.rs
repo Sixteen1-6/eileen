@@ -4,18 +4,21 @@
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::connectors::{SidecarEvent, SidecarId};
-use eileen_contracts::core_io::{ActivityEvent, Effect, Input, UserInput};
+use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, UserInput};
 use eileen_contracts::harness::{
-    BrainCmd, BrainSlot, HookDecision, HookReply, WorkerCmd, WorkerEvent, WorkerRefusal,
+    BrainCmd, BrainSlot, HookDecision, HookReply, ServiceProblem, WorkerCmd, WorkerEvent,
+    WorkerRefusal,
 };
-use eileen_contracts::ids::{Personal, TurnId};
+use eileen_contracts::hud::HudPanel;
+use eileen_contracts::ids::{Personal, TurnId, Untrusted};
 use eileen_contracts::jobs::MemoryPressure;
 use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
 use eileen_sim::faults::{
-    self, BRAIN_CRASH, BRAIN_FAIL, BUS_STALL, Faults, SPEECH_CRASH, SPEECH_SLOW_LOAD, WORKER_CRASH,
+    self, BRAIN_CRASH, BRAIN_EMPTY, BRAIN_FAIL, BRAIN_NO_START, BRAIN_PAID, BUS_STALL, Faults,
+    SPEECH_CRASH, SPEECH_SLOW_LOAD, WORKER_CRASH,
 };
 use eileen_sim::invariants::ChildEvent;
-use eileen_sim::parts::{LOAD_MS, Process, SLOW_LOAD_MS};
+use eileen_sim::parts::{Came, LOAD_MS, Outage, Process, SLOW_LOAD_MS, Then};
 use eileen_sim::world::StepOutcome;
 use eileen_sim::{BrainReply, Profile, World};
 
@@ -55,7 +58,10 @@ fn settle(world: &mut World, ms: u64) {
 /// The user speaks `text` as turn `n`: speech starts, 400 ms later the turn ends.
 fn say(world: &mut World, n: u64, text: &str) {
     let turn = TurnId::from_parts(world.now_ms(), u128::from(n));
-    step(world, Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    step(
+        world,
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }),
+    );
     settle(world, 400);
     step(
         world,
@@ -68,6 +74,7 @@ fn say(world: &mut World, n: u64, text: &str) {
             reason: TurnEndReason::SmartTurn,
             source: 0,
             level_db: -28,
+            frame: 0,
         }),
     );
 }
@@ -213,6 +220,249 @@ fn a_failed_brain_turn_is_answered_with_an_apology() {
     );
     let spoken = spoken(&world);
     assert!(spoken.iter().any(|clause| clause.starts_with("Sorry")), "{spoken:?}");
+}
+
+/// A model may end its turn with nothing at all, most of all after a tool's result.
+#[test]
+fn an_empty_answer_is_answered_with_an_apology_or_what_the_brain_did() {
+    for (text, said) in [
+        ("Eileen, tell me about rivers", "Sorry, I could not get an answer to that."),
+        ("Eileen, create a file called hello dot txt", "Started the hello file."),
+    ] {
+        let mut world = world_with("default", Faults::every(&[BRAIN_EMPTY]).unwrap());
+        settle(&mut world, LOAD_MS);
+        say(&mut world, 1, text);
+        settle(&mut world, 1_500);
+        assert_eq!(spoken(&world), [said], "{text}");
+    }
+}
+
+/// The generator asks for it, so the random runs check every invariant over an answer that only the
+/// screen has, and over one that it has already.
+#[test]
+fn a_run_has_answers_for_the_screen_alone() {
+    let mut world = ready("default");
+    for (n, told) in [(1, vec![]), (2, vec!["The answer is still on the HUD."])] {
+        let before = spoken(&world).len();
+        say(&mut world, n, "Eileen, show me the rivers");
+        settle(&mut world, 5_000);
+        assert_eq!(spoken(&world)[before..], told, "asked {n} times");
+        let panel = world.hud().and_then(|hud| hud.panel.as_ref());
+        let table = "| River | Length |\n| Nile | 6,650 km |".to_owned();
+        assert_eq!(panel, Some(&HudPanel::Markdown(Untrusted::new(table))));
+    }
+}
+
+/// The only headset is gone in the middle of an answer. Nothing says where she stopped, so the core
+/// goes by what it heard last. Each later answer is tried aloud, for as long as it takes.
+#[test]
+fn an_answer_that_no_speaker_takes_is_shown_and_the_next_one_is_tried_aloud() {
+    let mut world = ready("default");
+    let line = |world: &World| world.hud().and_then(|hud| hud.speaking.clone());
+    let ask = |world: &mut World, n: u64, answer: &str| {
+        world.script_brain(BrainReply::text(&[answer]));
+        say(world, n, "Eileen, tell me about rivers");
+    };
+    ask(&mut world, 1, "Rivers carry water to the sea. They shape the valleys.");
+    settle(&mut world, 2_000);
+    assert_eq!((world.speaking().len(), line(&world)), (1, None), "she is on it");
+    step(&mut world, Input::Playback(PlaybackEvent::Stalled));
+    settle(&mut world, 100);
+    let shown = line(&world).unwrap_or_default();
+    assert!(shown.ends_with(" They shape the valleys."), "{shown:?}");
+    assert!(!shown.starts_with("Rivers"), "the start of it was heard: {shown:?}");
+
+    for (n, answer) in [(2, "Lakes hold it."), (3, "Clouds bring it back.")] {
+        ask(&mut world, n, answer);
+        assert_eq!(line(&world).as_deref(), Some("Thinking..."), "it was taken");
+        settle(&mut world, 3_000);
+        assert_eq!(line(&world).as_deref(), Some(answer), "it was tried aloud");
+    }
+
+    step(&mut world, Input::Playback(PlaybackEvent::DeviceChanged));
+    ask(&mut world, 4, "The sea is salt.");
+    settle(&mut world, 5_000);
+    assert_eq!((world.speaking().len(), line(&world)), (0, None), "it was heard");
+}
+
+/// As the audio component does: the sound of a clause comes first, and then the word that it is
+/// ready. So the core stops her before it hears of any clause, and none of it was played.
+#[test]
+fn a_lost_speaker_says_so_before_a_clause_is_ready() {
+    let mut world = ready("default");
+    step(&mut world, Input::Playback(PlaybackEvent::Stalled));
+    for (n, answer) in [(1, "Lakes hold it. They are deep."), (2, "Clouds bring it back.")] {
+        let before = world.inputs().len();
+        world.script_brain(BrainReply::text(&[answer]));
+        say(&mut world, n, "Eileen, tell me about rivers");
+        settle(&mut world, 3_000);
+        let mut reports = Vec::new();
+        for record in &world.inputs()[before..] {
+            let ready = matches!(record.input, Input::Voice(VoiceEvent::ClauseReady { .. }));
+            assert!(!ready, "she goes on: {record:?}");
+            if let Input::Playback(report) = &record.input {
+                reports.push(report);
+            }
+        }
+        let once = matches!(
+            reports[..],
+            [PlaybackEvent::Stalled, PlaybackEvent::Stopped { clause: 0, samples_played: 0, .. },]
+        );
+        assert!(once, "answer {n}: {reports:?}");
+    }
+}
+
+/// The CLI goes on for minutes, and nobody waits that long. It is not at fault, so it stays, and
+/// the question after the outage is answered without a new start.
+#[test]
+fn a_question_ends_soon_while_claude_cannot_be_reached_and_the_brain_stays() {
+    let mut world = ready("default");
+    let then = Then::Lasts;
+    let offline = Outage { problem: ServiceProblem::Unreachable, then, came: Came::Nothing };
+    let line = |world: &World| world.hud().and_then(|hud| hud.speaking.clone());
+    let why = "I can't reach Claude, so I can't answer: check your internet connection, \
+               then ask me again.";
+    // The CLI's fifth try is its last that comes in ten seconds, and its third that does in two.
+    for (n, last_try_ms) in [(1, 7_500), (2, 1_500)] {
+        let before = spoken(&world).len();
+        world.script_brain(BrainReply::text(&["Nobody hears this."]).failing(offline));
+        say(&mut world, n, "Eileen, tell me about rivers");
+        settle(&mut world, last_try_ms - 1);
+        assert_eq!(line(&world).as_deref(), Some("Can't reach Claude, trying again"));
+        assert_eq!(spoken(&world).len(), before, "question {n} still waits");
+        settle(&mut world, 1);
+        assert_eq!(spoken(&world)[before..].join(" "), why, "question {n}");
+        assert_eq!(line(&world), None, "it is over");
+        settle(&mut world, 10_000);
+    }
+    let before = spoken(&world).len();
+    world.script_brain(BrainReply::text(&["Rivers carry water."]));
+    say(&mut world, 3, "Eileen, tell me about rivers");
+    settle(&mut world, 1_000);
+    assert_eq!(spoken(&world)[before..], ["Rivers carry water."]);
+    let sent = |what: fn(&BrainCmd) -> bool| {
+        let cmds = world.effects().iter();
+        cmds.filter(|effect| matches!(&effect.body, Effect::Brain(cmd) if what(cmd))).count()
+    };
+    assert_eq!(sent(|cmd| matches!(cmd, BrainCmd::Interrupt { .. })), 2);
+    assert_eq!(sent(|cmd| matches!(cmd, BrainCmd::Start { .. } | BrainCmd::Stop { .. })), 0);
+}
+
+/// Whoever keeps asking hears why there is no answer as soon as whoever waits.
+#[test]
+fn asking_again_does_not_put_off_the_reason_for_no_answer() {
+    let mut world = ready("default");
+    let offline =
+        Outage { problem: ServiceProblem::Unreachable, then: Then::Lasts, came: Came::Nothing };
+    let before = spoken(&world).len();
+    for n in 1..=3 {
+        assert_eq!(spoken(&world).len(), before, "nobody waited for ten seconds yet");
+        world.script_brain(BrainReply::text(&["Nobody hears this."]).failing(offline));
+        say(&mut world, n, "Eileen, tell me about rivers");
+        settle(&mut world, 3_000);
+    }
+    let words = spoken(&world)[before..].join(" ");
+    assert!(words.starts_with("I can't reach Claude, so I can't answer"), "{words}");
+}
+
+/// The connection drops in the middle of an answer, and the model gives another one.
+#[test]
+fn an_answer_that_came_anew_has_nothing_of_the_first_one_in_it() {
+    let cut_off =
+        |came| Outage { problem: ServiceProblem::Unreachable, then: Then::Passes(1), came };
+    let answer = ["Rivers carry water.", "\n---hud---\n| Nile |\n"];
+    for (came, first) in [(Came::Broken, "That depends."), (Came::BrokenOnScreen, "That depends.")]
+    {
+        let mut world = ready("default");
+        let before = spoken(&world).len();
+        world.script_brain(BrainReply::text(&answer).failing(cut_off(came)));
+        say(&mut world, 1, "Eileen, tell me about rivers");
+        settle(&mut world, 5_000);
+        let said = &spoken(&world)[before..];
+        assert_eq!(said, [first, "Let me start again.", "Rivers carry water."], "{came:?}");
+        let panel = world.hud().and_then(|hud| hud.panel.clone());
+        let table = HudPanel::Markdown(Untrusted::new("| Nile |".to_owned()));
+        assert_eq!(panel, Some(table), "{came:?}");
+    }
+
+    // What came before a tool call was another message, so it stands.
+    let mut world = ready("default");
+    let before = spoken(&world).len();
+    let reply = BrainReply::text(&["Let me look.\n\n", "Rivers carry water."]);
+    let reply = reply.dispatching("river notes", "write about rivers");
+    world.script_brain(reply.failing(cut_off(Came::BrokenAfterCalls)));
+    say(&mut world, 1, "Eileen, tell me about rivers");
+    settle(&mut world, 5_000);
+    let said = &spoken(&world)[before..];
+    let expected = ["Let me look.", "That depends.", "Let me start again.", "Rivers carry water."];
+    assert_eq!(said.get(..4), Some(&expected.map(str::to_owned)[..]));
+}
+
+/// Every answer is paid for by credits, so only the first one comes before the user's yes.
+#[test]
+fn questions_wait_for_a_yes_once_paid_credits_go_on() {
+    let mut world = world_with("default", Faults::every(&[BRAIN_PAID]).unwrap());
+    settle(&mut world, LOAD_MS);
+    let asked = |world: &World| {
+        let sent = |cmd: &Effect| matches!(cmd, Effect::Brain(BrainCmd::Turn { .. }));
+        world.effects().iter().filter(|effect| sent(&effect.body)).count()
+    };
+    say(&mut world, 1, "Eileen, tell me about rivers");
+    settle(&mut world, 10_000);
+    let words = spoken(&world).join(" ");
+    assert!(words.ends_with("that answer cost usage credits. Shall I go on with them?"), "{words}");
+    assert_eq!(asked(&world), 1);
+    let before = spoken(&world).len();
+    say(&mut world, 2, "Eileen, tell me about lakes");
+    settle(&mut world, 10_000);
+    assert!(spoken(&world)[before..].join(" ").contains("Shall I go on with them?"));
+    assert_eq!(asked(&world), 1, "it waits");
+    say(&mut world, 3, "Yes, please.");
+    settle(&mut world, 10_000);
+    assert_eq!(asked(&world), 2, "sent with the yes");
+}
+
+/// The yes of a video is not the user's, who hears that it has to be quiet for an answer aloud.
+#[test]
+fn a_video_does_not_say_yes_to_paid_credits() {
+    let mut world = world_with("default", Faults::every(&[BRAIN_PAID]).unwrap());
+    settle(&mut world, LOAD_MS);
+    let asked = |world: &World| {
+        let sent = |cmd: &Effect| matches!(cmd, Effect::Brain(BrainCmd::Turn { .. }));
+        world.effects().iter().filter(|effect| sent(&effect.body)).count()
+    };
+    step(&mut world, Input::Activity(ActivityEvent::OtherAudio { playing: true }));
+    say(&mut world, 1, "Eileen, tell me about rivers");
+    settle(&mut world, 10_000);
+    say(&mut world, 2, "Eileen, tell me about lakes");
+    settle(&mut world, 10_000);
+    assert!(spoken(&world).join(" ").ends_with("aloud while something else plays."));
+    for (n, yes) in [(3, "Yes, please."), (4, "Eileen, yes, please.")] {
+        say(&mut world, n, yes);
+        settle(&mut world, 10_000);
+        assert_eq!(asked(&world), 1, "{yes}: it still waits");
+    }
+    step(&mut world, Input::Activity(ActivityEvent::OtherAudio { playing: false }));
+    say(&mut world, 5, "Yes, please.");
+    settle(&mut world, 10_000);
+    assert_eq!(asked(&world), 2, "sent with the yes");
+}
+
+/// Each question starts the process again, and is told why it did not start this time.
+#[test]
+fn a_question_that_waits_for_a_brain_that_cannot_start_is_told_why() {
+    let mut world = world_with("default", Faults::every(&[BRAIN_NO_START]).unwrap());
+    settle(&mut world, LOAD_MS);
+    say(&mut world, 1, "Eileen, tell me about rivers");
+    settle(&mut world, 1_500);
+    let before = spoken(&world).len();
+    for (n, why) in [(2, "stopped"), (3, "can't find"), (4, "too old"), (5, "not signed in")] {
+        say(&mut world, n, "Eileen, tell me about lakes");
+        settle(&mut world, 2_100);
+        let spoken = spoken(&world);
+        assert_eq!(spoken.len(), before + usize::try_from(n).unwrap() - 1, "{spoken:?}");
+        assert!(spoken.last().unwrap().contains(why), "{why}: {spoken:?}");
+    }
 }
 
 #[test]

@@ -24,7 +24,8 @@
 //! **The end.** [`Transducer::flush`] decodes a turn to its end over silence. At a pause that is
 //! done on a copy, so the turn can go on as if nothing had happened. A word can come out some
 //! frames after its sound, so a flush ends when a run of silence alone gave nothing, after two
-//! runs at most. How late the real model's words come is not measured yet.
+//! runs at most. The real model writes some words later still: `nemotron` measured how late,
+//! and its flush decodes the runs of silence they need before this one.
 //!
 //! **Trust.** A model file is checked before a turn runs on it: [`Shape::read`] and
 //! [`Tokens::read`] refuse what does not fit, and [`Transducer::new`] runs all three networks
@@ -37,8 +38,6 @@
 //! ([its NeMo greedy search](https://github.com/k2-fsa/sherpa-onnx/blob/bf08db5e635a17e2b16fb44fddc115a0c7b87dff/sherpa-onnx/csrc/online-transducer-greedy-search-nemo-decoder.cc)),
 //! whose export made the graphs. The silent start, the end on a copy and the confidence differ
 //! from sherpa-onnx's; docs/wp/WP4-voice.md says how and why, with the rest of what was read.
-
-#![cfg_attr(not(test), expect(dead_code, reason = "the recognizer's networks run in it next"))]
 
 use crate::listen::Heard;
 
@@ -63,9 +62,10 @@ pub(crate) const FRAMES: usize = SHIFT / SUBSAMPLING;
 /// The most tokens one encoder frame gives, the model's own setting (`max_symbols_per_step`).
 const MAX_SYMBOLS: usize = 10;
 
-/// The most tokens of a turn: at two a word, 500 words a minute for 120 s, the longest turn that
-/// `listen` has to allow. More is a model that has lost its way. So many of the longest tokens still fit the event that
-/// ends a turn, at most 256 KiB of JSON, where a quote takes two bytes.
+/// The most tokens of a turn: at two a word, 500 words a minute for 120 s, the longest a turn gets
+/// ([`LONGEST_MS`](crate::turn::LONGEST_MS)). More is a model that has lost its way. So many of the
+/// longest tokens still fit the event that ends a turn, at most 256 KiB of JSON, where a quote
+/// takes two bytes.
 const MAX_TOKENS: usize = 2_000;
 
 /// The longest token in bytes: `SentencePiece` makes pieces of at most 16 characters unless told

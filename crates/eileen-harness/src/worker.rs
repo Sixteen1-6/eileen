@@ -12,9 +12,11 @@ use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::speech::LanguageSupport;
 use eileen_trace::Redactor;
+use tokio::time::Instant;
 
 use self::claude::{ClaudeSession, Output};
 use crate::session::endpoints::StartError;
+use crate::stream::service::News;
 use crate::stream::{self, Line};
 use crate::{DriverError, HarnessConfig};
 
@@ -33,7 +35,9 @@ pub trait WorkerDriver: Send {
     fn bind(&mut self, binding: JobBinding)
     -> impl Future<Output = Result<(), DriverError>> + Send;
     /// Sends a command to the session. For Claude, sending `Start` reports the start result
-    /// through `next_event`. Calling `start` directly returns the result instead.
+    /// through `next_event`. Calling `start` directly returns the result instead. What came of a
+    /// `SetBypass` comes through `next_event` too, once the CLI has answered; for a session that
+    /// was not started under the bypass mode at once, and nothing is written.
     fn send(&mut self, cmd: WorkerCmd) -> impl Future<Output = Result<(), DriverError>> + Send;
     /// The next event; `None` once the session has ended and every event was delivered.
     /// Cancel-safe: a call dropped before it answers (in a `select!`, say) loses no event and
@@ -57,10 +61,12 @@ pub struct ClaudeWorker {
     cfg: HarnessConfig,
     redactor: Arc<Redactor>,
     cli: ClaudeSession,
-    bound: bool,
+    /// When the session was given its job.
+    bound: Option<Instant>,
+    /// The job has begun: its first init was passed on.
     gave_init: bool,
     /// One start result (at most two events) or one stdout line's blocks, drained before
-    /// the next line is read.
+    /// the next line is read, and at most one answer to a `SetBypass` that wrote nothing.
     pending: VecDeque<WorkerEvent>,
 }
 
@@ -73,7 +79,7 @@ impl ClaudeWorker {
             cfg,
             redactor,
             cli: ClaudeSession::new(),
-            bound: false,
+            bound: None,
             gave_init: false,
             pending: VecDeque::new(),
         }
@@ -82,7 +88,7 @@ impl ClaudeWorker {
 
 impl WorkerDriver for ClaudeWorker {
     fn route(&self) -> Route {
-        Route::Claude
+        Route::CLAUDE
     }
 
     fn languages(&self) -> LanguageSupport {
@@ -97,7 +103,7 @@ impl WorkerDriver for ClaudeWorker {
             self.pending.clear();
         }
         let pid = self.cli.start(&spec, &self.cfg, &self.redactor).await?;
-        self.bound = false;
+        self.bound = None;
         self.gave_init = false;
         Ok(WorkerSession { session: spec.session, pid })
     }
@@ -106,11 +112,11 @@ impl WorkerDriver for ClaudeWorker {
         if !self.cli.running() {
             return Err(DriverError::NoSession);
         }
-        if self.bound {
+        if self.bound.is_some() {
             return Err(DriverError::AlreadyBound);
         }
         self.cli.prompt(&first_turn(&binding)?).await?;
-        self.bound = true;
+        self.bound = Some(Instant::now());
         Ok(())
     }
 
@@ -130,12 +136,23 @@ impl WorkerDriver for ClaudeWorker {
                 if !self.cli.running() {
                     return Err(DriverError::NoSession);
                 }
-                if !self.bound {
+                if self.bound.is_none() {
                     return Err(DriverError::NotBound);
                 }
                 self.cli.prompt(&text).await
             }
             WorkerCmd::Interrupt => self.cli.interrupt().await,
+            WorkerCmd::SetBypass { on } => {
+                if self.cli.may_bypass()? {
+                    return self.cli.set_bypass(on).await;
+                }
+                let stays = WorkerEvent::Bypass { on: false };
+                // Once, however often it is asked before the caller listens.
+                if self.pending.back() != Some(&stays) {
+                    self.pending.push_back(stays);
+                }
+                if on { Err(DriverError::BypassNotAllowed) } else { Ok(()) }
+            }
             WorkerCmd::Cancel => {
                 self.cli.kill().await;
                 Ok(())
@@ -155,20 +172,58 @@ impl WorkerDriver for ClaudeWorker {
             if let Some(event) = self.pending.pop_front() {
                 return Some(event);
             }
-            match self.cli.next(&self.redactor, None).await? {
-                Output::Exited { code } => return Some(WorkerEvent::Exited { code }),
+            // Only a job that has not begun has a deadline. A session may wait for its job, and a job
+            // be silent while its tools work, for as long as the core lets them.
+            let begin_by = self
+                .bound
+                .filter(|_| !self.gave_init)
+                .and_then(|given| given.checked_add(self.cfg.init_deadline));
+            match self.cli.next(&self.redactor, begin_by).await? {
+                Output::Exited { code, .. } => return Some(WorkerEvent::Exited { code }),
                 Output::Refused(reason) => return Some(WorkerEvent::Refused { reason }),
+                Output::Bypass(on) => return Some(WorkerEvent::Bypass { on }),
+                Output::Service(News(failed)) => return Some(WorkerEvent::Service { failed }),
+                Output::Plan(usage) => return Some(WorkerEvent::RateLimit(usage)),
                 Output::Line(line) => {
                     if matches!(line, Line::Init(_)) {
                         if self.gave_init {
                             continue;
                         }
                         self.gave_init = true;
+                    } else if !self.gave_init && needs_init(&line) {
+                        self.cli.refuse(DriverError::MissingInit).await;
+                        continue;
                     }
                     self.pending.extend(stream::worker_events(line));
                 }
             }
         }
+    }
+}
+
+/// Whether a session that gave no init it could be checked by ends at `line`: anything of a turn,
+/// or a line that may have been that init. A failed `result` passes, since it ends the job and
+/// can say why, such as a missing sign-in.
+fn needs_init(line: &Line) -> bool {
+    match line {
+        Line::Assistant(_)
+        | Line::ToolResults(_)
+        | Line::TextDelta(_)
+        | Line::MessageStart
+        | Line::Partial
+        | Line::PartialEnd
+        | Line::Malformed { .. } => true,
+        Line::Result(result) => !result.is_error,
+        Line::Init(_)
+        | Line::CallFailed(_)
+        | Line::RateLimit(_)
+        | Line::HookStarted(_)
+        | Line::HookResponse(..)
+        | Line::PermissionDenied(_)
+        | Line::ApiRetry(_)
+        | Line::Compacted(_)
+        | Line::Control(_)
+        | Line::Unknown { .. } => false,
     }
 }
 
@@ -206,6 +261,11 @@ const fn refusal_error(refusal: WorkerRefusal) -> DriverError {
     match refusal {
         WorkerRefusal::EileenNotConnected => DriverError::EileenNotConnected,
         WorkerRefusal::MemoryPathReported => DriverError::MemoryPathReported,
+        WorkerRefusal::CliNotFound => DriverError::NoExecutable,
+        WorkerRefusal::CliTooOld => DriverError::CliTooOld,
+        WorkerRefusal::Account(problem) => DriverError::Account(problem),
+        WorkerRefusal::TimedOut => DriverError::TurnDeadline,
+        WorkerRefusal::PermissionMode => DriverError::PermissionMode,
     }
 }
 
@@ -257,17 +317,17 @@ macro_rules! stub_worker {
 stub_worker!(
     /// The Codex app-server worker, a designed slot.
     CodexWorker,
-    Route::Codex,
+    Route::CODEX,
     LanguageSupport::Listed(Vec::new()),
-    DriverError::RouteUnavailable { route: Route::Codex }
+    DriverError::RouteUnavailable { route: Route::CODEX }
 );
 
 stub_worker!(
     /// The ACP worker, for Grok and other ACP agents, a designed slot.
     AcpWorker,
-    Route::Grok,
+    Route::GROK,
     LanguageSupport::Listed(Vec::new()),
-    DriverError::RouteUnavailable { route: Route::Grok }
+    DriverError::RouteUnavailable { route: Route::GROK }
 );
 
 /// Every worker driver, dispatched by variant.
@@ -332,18 +392,16 @@ impl WorkerDriver for AnyWorker {
 }
 
 /// The worker driver for `route`; `RouteUnavailable` unless v0.1 builds it, which is Claude
-/// alone. Claude's runs `cfg.claude_exe` and redacts with `redactor`, the process's own.
+/// alone, so a name no build knows is refused the same way. Claude's runs `cfg.claude_exe` and redacts with `redactor`, the process's own.
 pub fn worker_for(
     route: Route,
     cfg: &HarnessConfig,
     redactor: &Arc<Redactor>,
 ) -> Result<AnyWorker, DriverError> {
     match route {
-        Route::Claude => {
+        Route::CLAUDE => {
             Ok(AnyWorker::Claude(Box::new(ClaudeWorker::new(cfg.clone(), Arc::clone(redactor)))))
         }
-        Route::Codex | Route::Grok | Route::DeepSeek | Route::Local => {
-            Err(DriverError::RouteUnavailable { route })
-        }
+        _ => Err(DriverError::RouteUnavailable { route }),
     }
 }

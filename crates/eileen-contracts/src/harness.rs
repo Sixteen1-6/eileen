@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::core_io::{GitFact, PathFact, UrlFact};
-use crate::ids::{ApprovalId, JobId, Personal, TraceCtx, TurnId, Untrusted, WorkerSessionId};
+use crate::ids::{
+    ApprovalId, JobId, Personal, TraceCtx, TurnId, Untrusted, WallTime, WorkerSessionId,
+};
 use crate::jobs::{Cost, JobKind, PlanUsage, PoolClass, Route, Toolset, TurnAuthority};
 use crate::learn::{SkillRef, SnapshotManifest};
 use crate::schema::Registry;
@@ -73,6 +75,17 @@ pub enum BrainEvent {
         /// Whether the vendor reported an error.
         is_error: bool,
     },
+    /// Whether the turn's calls to the model get answers. The first comes with a call that got
+    /// none for a [`ServiceProblem`], so a turn without this event had no such trouble.
+    Service {
+        /// The instance that answers the turn.
+        instance: u32,
+        /// The turn.
+        turn: TurnId,
+        /// The call that got no answer, or `None` once one gets through, which can be long before
+        /// the first text.
+        failed: Option<FailedCall>,
+    },
     /// The vendor's rate-limit event.
     RateLimit(PlanUsage),
     /// A brain process exited.
@@ -83,14 +96,91 @@ pub enum BrainEvent {
         instance: u32,
         /// Its exit code.
         code: Option<i32>,
+        /// Why it ended. A message from before reasons were sent gives [`BrainExit::Other`].
+        #[serde(default)]
+        reason: BrainExit,
     },
+}
+
+/// Why a brain process ended or could not start, without any vendor text or paths. A cause has a
+/// variant of its own only where the user is told, or can do, something else about it; the
+/// harness logs the rest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BrainExit {
+    /// The core ended it, with a stop, a recycle or a promotion. Nothing is wrong.
+    Ordered,
+    /// The route's CLI is not on this computer, or not where Eileen looks for it.
+    CliNotFound,
+    /// The CLI is older than the oldest Eileen can use safely, or gave no version that can be
+    /// read.
+    CliTooOld,
+    /// Nobody is signed in to the CLI, or its sign-in does not work.
+    SignedOut,
+    /// Somebody is signed in, and the vendor does not serve that account.
+    Account(AccountProblem),
+    /// It was not ready within the init deadline, or fell silent during a turn.
+    TimedOut,
+    /// The settings name a route this version does not run, or a model name that stands for no
+    /// full id.
+    BadSetting,
+    /// None of the others: a crash, or a cause that only the log explains.
+    #[default]
+    Other,
+}
+
+/// Why the vendor does not serve the account that a CLI is signed in to, without any vendor text.
+/// Signing in to the same account again changes nothing, so none of these is a missing sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountProblem {
+    /// Its billing is not in order: the credit it pays with is used up, or a payment failed.
+    Unpaid,
+    /// The vendor suspended it.
+    OnHold,
+    /// The vendor wants its owner, or its organization, verified first.
+    Unverified,
+    /// Its organization has turned off subscription access for the CLI.
+    SubscriptionOff,
+}
+
+/// A call to the model that got no answer. A turn that ends with an error after one that is not
+/// tried again failed for its problem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FailedCall {
+    /// Why it got none.
+    pub problem: ServiceProblem,
+    /// How long the CLI waits before it tries again, or `None` when it gave up.
+    pub retry_in_ms: Option<u32>,
+    /// Whether the text since the turn's last tool call counts for nothing: all of it comes anew.
+    pub starts_over: bool,
+}
+
+/// Why a call to the model got no answer though the CLI runs and the vendor serves its account,
+/// without any vendor text. A cause has a variant of its own only where the user is told, or can
+/// do, something else about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceProblem {
+    /// The plan's limit is used up.
+    LimitReached {
+        /// Whether it holds for this model only, so that another one still answers.
+        model_only: bool,
+        /// When a call can pass again, if the vendor said.
+        resets_at: Option<WallTime>,
+    },
+    /// No response came: this computer is offline, or something on the way fails.
+    Unreachable,
+    /// The vendor is overloaded or fails, or it turns away a burst of calls.
+    Busy,
 }
 
 /// To the brain driver; every command names a slot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BrainCmd {
-    /// Send a turn.
+    /// Send a turn. A slot answers only the newest, so this one takes the place of any it still
+    /// has. One that was not asked yet then gets no `TurnDone`.
     Turn {
         /// The slot.
         slot: BrainSlot,
@@ -101,7 +191,8 @@ pub enum BrainCmd {
         /// Whether the turn was addressed.
         authority: TurnAuthority,
     },
-    /// Interrupt the turn in progress.
+    /// Interrupt the turn in progress. One that was not asked yet is taken back instead, and gets
+    /// no `TurnDone`.
     Interrupt {
         /// The slot.
         slot: BrainSlot,
@@ -201,6 +292,11 @@ pub enum WorkerEvent {
         /// The final message.
         summary: Untrusted<String>,
     },
+    /// Whether the turn's calls to the model get answers, as in [`BrainEvent::Service`].
+    Service {
+        /// The call that got no answer, or `None` once one gets through.
+        failed: Option<FailedCall>,
+    },
     /// The vendor's rate-limit event.
     RateLimit(PlanUsage),
     /// Sign-in failed; parsed from the result event, not the exit code.
@@ -223,14 +319,23 @@ pub enum WorkerEvent {
         /// The process id.
         pid: u32,
     },
-    /// A policy check failed. The session's exit follows.
+    /// The session cannot go on: a check of the harness failed, the vendor does not serve the
+    /// account, or it took too long to start. Its exit follows.
     Refused {
         /// Why the driver killed the session.
         reason: WorkerRefusal,
     },
+    /// What came of a [`WorkerCmd::SetBypass`]: whether the session is in the CLI's own bypass
+    /// now, as the CLI confirmed it. `on: false` after a command to enter it says that the
+    /// session could not, and stays as it was. A command that another one follows before the CLI
+    /// has answered gives no event of its own.
+    Bypass {
+        /// Whether it is in it.
+        on: bool,
+    },
 }
 
-/// Why the harness refused a worker, without any vendor text or paths.
+/// Why the harness killed a worker's session that cannot go on, without any vendor text or paths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkerRefusal {
@@ -238,6 +343,18 @@ pub enum WorkerRefusal {
     EileenNotConnected,
     /// The CLI reported a notes folder outside the session's memory policy.
     MemoryPathReported,
+    /// The CLI is not on this computer, or not where Eileen looks for it.
+    CliNotFound,
+    /// The CLI is older than the oldest whose guard hook blocks when it fails, or gave no
+    /// version that can be read.
+    CliTooOld,
+    /// The vendor does not serve the account that the CLI is signed in to, as a turn showed.
+    Account(AccountProblem),
+    /// It was not ready within the init deadline, or did not begin its job within it.
+    TimedOut,
+    /// The CLI is not in the permission mode the session was to be in, or did not say in time
+    /// which one it is in. It may still be in its bypass, so the session is not left running.
+    PermissionMode,
 }
 
 /// To a worker session.
@@ -255,6 +372,16 @@ pub enum WorkerCmd {
     },
     /// Interrupt the turn in progress.
     Interrupt,
+    /// Put the session into the CLI's own bypass or take it out of it, as the user's bypass mode
+    /// begins or ends for it (section 2.20). [`WorkerEvent::Bypass`] says what came of it, or
+    /// [`WorkerEvent::Refused`] ends the session when that is not known. Neither comes when
+    /// [`Self::Recycle`] ends the process first: [`WorkerEvent::Ready`] then says that the fresh one
+    /// is in the bypass if the old one could enter it and the last of these commands was `on`, and
+    /// out of it otherwise.
+    SetBypass {
+        /// Whether the session is to be in it.
+        on: bool,
+    },
     /// Kill the session's Job Object.
     Cancel,
     /// End the session and start a fresh one in its place.
@@ -356,22 +483,39 @@ pub enum HookReply {
 }
 
 /// The tier guard's answer before a tool runs. Never `Allow`.
+///
+/// It can bring the model something to know, which the CLI puts beside the result of the call: the
+/// `words` of [`Self::Tell`] and [`Self::Ask`], and the reason of [`Self::Deny`]. The `words` are
+/// Eileen's own, and the model takes them for that, so nothing that an agent, a page or a tool
+/// wrote stands in them. A reason can name a part of the call that it is about. Nothing is allowed
+/// by any of them. Words of more than [`MAX_HOOK_WORDS`] are left out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HookDecision {
     /// No decision: the CLI's own rules apply.
     None,
+    /// No decision either, and words for the model.
+    Tell {
+        /// The words.
+        words: String,
+    },
     /// Ask the user.
     Ask {
-        /// Why.
+        /// Why, for the user. The model reads it only when nobody can be asked.
         reason: String,
+        /// Words for the model.
+        words: Option<String>,
     },
     /// Refuse.
     Deny {
-        /// Why.
+        /// Why, for the model.
         reason: String,
     },
 }
+
+/// The most characters of the words that go with a [`HookDecision`]. The CLI takes 10,000, and puts
+/// a longer text into a file that the model does not read by itself.
+pub const MAX_HOOK_WORDS: usize = 1_000;
 
 /// The answer to a permission request. `Allow` only from a `UserInput` approval.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -418,7 +562,8 @@ pub struct SessionSpec {
     pub allowed_tools: Vec<String>,
     /// Approved third-party MCP servers.
     pub extra_mcp_servers: Vec<ApprovedMcpServer>,
-    /// `--tools`: the kind's built-in tools; nothing else exists in the session.
+    /// `--tools`: the kind's built-in tools; nothing else exists in the session, but for one that
+    /// starts under the bypass mode ([`Self::bypass`]).
     pub builtin_tools: Vec<String>,
     /// `--disallowedTools`: the subagent tools from the harness's flag constant.
     pub disallowed_tools: Vec<String>,
@@ -430,6 +575,12 @@ pub struct SessionSpec {
     pub resume_session: Option<String>,
     /// Whether Claude in Chrome is on for it.
     pub chrome: bool,
+    /// Whether it starts under the user's bypass mode (section 2.20): then with every built-in
+    /// tool but those that no session gets, and in the CLI's own bypass when it says
+    /// [`WorkerEvent::Ready`]. A session that starts without it cannot enter that bypass later.
+    /// The brain and the librarian start without it, whatever this says.
+    #[serde(default)]
+    pub bypass: bool,
     /// How its environment is built (section 2.12).
     pub env: EnvPolicy,
     /// Held for build-heavy coding jobs; carries the memory-scaled cargo job count.
@@ -598,6 +749,10 @@ pub struct ResolvedModels {
 pub(crate) fn register(r: &mut Registry) {
     r.add::<BrainSlot>();
     r.add::<BrainEvent>();
+    r.add::<BrainExit>();
+    r.add::<AccountProblem>();
+    r.add::<FailedCall>();
+    r.add::<ServiceProblem>();
     r.add::<BrainCmd>();
     r.add::<WorkerEvent>();
     r.add::<WorkerRefusal>();
@@ -620,43 +775,4 @@ pub(crate) fn register(r: &mut Registry) {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use serde_json::json;
-
-    use super::{ResolvedModels, SessionToken};
-
-    #[test]
-    fn a_token_compares_by_its_whole_text_and_never_shows_it() {
-        let token = SessionToken::new("c0ffee-01".to_owned());
-        assert_eq!(token, SessionToken::new("c0ffee-01".to_owned()), "the same text");
-        assert_ne!(token, SessionToken::new("c0ffee-02".to_owned()), "one byte differs");
-        assert_ne!(token, SessionToken::new("c0ffee-0".to_owned()), "a prefix");
-        assert_ne!(token, SessionToken::new("c0ffee-011".to_owned()), "a longer token");
-        assert_eq!(token.expose(), "c0ffee-01", "the deliberate accessor");
-        assert_eq!(format!("{token:?}"), "SessionToken([hidden])", "Debug hides it");
-        assert_eq!(serde_json::to_value(&token).unwrap(), "c0ffee-01", "the wire form");
-    }
-
-    #[test]
-    fn resolved_models_have_the_file_s_form_and_refuse_unknown_fields() {
-        let resolved = ResolvedModels {
-            cli_version: "2.1.316".to_owned(),
-            models: BTreeMap::from([
-                ("haiku".to_owned(), "claude-haiku-5-5".to_owned()),
-                ("sonnet".to_owned(), "claude-sonnet-5-5".to_owned()),
-            ]),
-        };
-        let text = json!({
-            "cli_version": "2.1.316",
-            "models": { "haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5" },
-        });
-        assert_eq!(serde_json::to_value(&resolved).unwrap(), text, "the file's form");
-        assert_eq!(serde_json::from_value::<ResolvedModels>(text).unwrap(), resolved, "read back");
-        let extra = json!({ "cli_version": "2.1.316", "models": {}, "route": "claude" });
-        assert!(serde_json::from_value::<ResolvedModels>(extra).is_err(), "an unknown field");
-        let missing = json!({ "models": {} });
-        assert!(serde_json::from_value::<ResolvedModels>(missing).is_err(), "no CLI version");
-    }
-}
+mod tests;

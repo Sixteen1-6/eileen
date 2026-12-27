@@ -112,6 +112,38 @@ pub(crate) fn check(tree: &dyn Tree, findings: &mut Vec<Finding>) -> Result<(), 
     Ok(())
 }
 
+/// What a fuzz target runs, for `cargo xtask fuzz`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Entry {
+    /// The folder, from the repository root, of the crate whose `fuzz_entry` it calls.
+    pub(crate) folder: String,
+    /// Whether that function reads its input. A stub does not, so fuzzing it proves nothing.
+    pub(crate) reads: bool,
+}
+
+/// Each fuzz target with its entry; `None` when the call, the crate or the function is missing,
+/// which [`check`] reports.
+pub(crate) fn entries(tree: &dyn Tree) -> Result<BTreeMap<String, Option<Entry>>, TreeError> {
+    let crates = manifest(tree, &mut Vec::new())?.map(|manifest| manifest.crates);
+    let mut entries = BTreeMap::new();
+    for path in tree.files() {
+        let target = path.strip_prefix(TARGETS).and_then(|name| name.strip_suffix(".rs"));
+        let Some(target) = target.filter(|name| !name.contains('/')) else {
+            continue;
+        };
+        let source = lex(&tree.read(path)?.unwrap_or_default()).code;
+        let krate = caller(&source, target);
+        let folder = krate.and_then(|krate| crates.as_ref()?.get(krate));
+        let param = folder.map_or(Ok(None), |folder| defined(tree, folder, target))?;
+        let entry = folder.zip(param).map(|(folder, param)| Entry {
+            folder: folder.clone(),
+            reads: !param.starts_with('_'),
+        });
+        entries.insert(target.to_owned(), entry);
+    }
+    Ok(entries)
+}
+
 /// A finding of this check, on a whole file or folder.
 fn finding(path: &str, problem: String, fix: &str) -> Finding {
     Finding::new(Check::Fuzz, path, None, problem, fix)
@@ -333,8 +365,8 @@ fn caps(
     findings: &mut Vec<Finding>,
 ) -> Result<(), TreeError> {
     let prefix = format!("{CORPUS}{target}/");
-    let fix = "minimise it (`cargo fuzz tmin` for a seed, `cmin` for the set); the corpus fuzzing \
-         grows stays an artifact, and a local `cargo fuzz run` writes its new inputs here";
+    let fix = "minimise it (`cargo fuzz tmin` for a seed, `cmin` for the set); what fuzzing finds \
+         stays out of here, in `fuzz/target/fuzz-corpus/`";
     let mut total = 0_u64;
     for seed in files.iter().copied().filter(|path| path.starts_with(&prefix)) {
         let size = size(tree, seed)?;
@@ -438,6 +470,18 @@ mod tests {
     const ENTRIES: &str = "crates/demo/src/fuzz_entry.rs";
 
     const REPLAY: &str = "crates/demo/tests/it/fuzz_corpus.rs";
+
+    #[test]
+    fn each_target_has_the_crate_of_its_entry_and_whether_it_reads() {
+        let mut tree = MemTree::clean();
+        tree.set("fuzz/fuzz_targets/lost.rs", "fn main() {}\n");
+        let entries = super::entries(&tree).unwrap();
+        let entry = |reads| Some(super::Entry { folder: "crates/demo".to_owned(), reads });
+        assert_eq!(entries.get("demo_real"), Some(&entry(true)));
+        assert_eq!(entries.get("demo_stub"), Some(&entry(false)), "a stub reads nothing");
+        assert_eq!(entries.get("lost"), Some(&None), "a target that calls no entry");
+        assert_eq!(entries.len(), 3);
+    }
 
     fn findings(tree: &MemTree) -> Vec<Finding> {
         run(tree).unwrap().into_iter().filter(|f| f.check == Check::Fuzz).collect()

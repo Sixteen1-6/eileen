@@ -1,7 +1,10 @@
 //! The minimal core through `Core::step`, with a scripted resolver: the gate, the fast path,
 //! one brain turn and mute. Barge-in is in `barge_in`, one job in `jobs`, many jobs in
 //! `steering`, `fan_out`, `router`, `apps` and `refusals`, who a cancel is recorded as in
-//! `cancels`, turns that may not be for Eileen in `ignored`, and the speech process in `life`.
+//! `cancels`, turns that may not be for Eileen in `ignored`, turns the brain ends with nothing said
+//! in `no_answer`, a model that gives none in `service`, or none to a job in `job_service`, a
+//! speaker that is gone in `no_speaker`, answers that cost extra in `credits`, the speech process in
+//! `life`, a mute press that names what it saw in `mute`, and speech without the name in `unnamed`.
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::connectors::{ConnectorManifest, Platform, RunsIn, SidecarEvent, SidecarId};
@@ -31,6 +34,8 @@ struct Harness {
     rng: CoreRng,
     seq: u64,
     now_ms: u64,
+    /// How long the computer slept, which the wall clock alone has counted.
+    asleep_ms: u64,
     turns: u64,
     hud: Option<HudState>,
     /// How many HUD states the core has sent.
@@ -66,17 +71,23 @@ impl Harness {
             rng: CoreRng::from_seed(3),
             seq: 0,
             now_ms: 1_000,
+            asleep_ms: 0,
             turns: 0,
             hud: None,
             hud_sent: 0,
         }
     }
 
+    /// The time by both clocks.
+    fn now(&self) -> (MonoTime, WallTime) {
+        let wall_ms = i64::try_from(self.now_ms + self.asleep_ms).unwrap();
+        (MonoTime(self.now_ms * 1_000_000), WallTime(AFTERNOON_US + wall_ms * 1_000))
+    }
+
     /// One step; the HUD state it sends, if any, goes to `hud`.
     fn step(&mut self, body: Input) -> Vec<Effect> {
         self.seq += 1;
-        let mono = MonoTime(self.now_ms * 1_000_000);
-        let at = WallTime(AFTERNOON_US + i64::try_from(self.now_ms).unwrap() * 1_000);
+        let (mono, at) = self.now();
         let input = Envelope { seq: self.seq, at, mono, ctx: TraceCtx::default(), body };
         let mut effects = Vec::new();
         self.core.step(mono, &mut self.rng, input, &mut effects);
@@ -92,9 +103,29 @@ impl Harness {
         rest
     }
 
+    /// Plays what a step began to speak to its end; returns its clauses.
+    fn hear(&mut self, effects: &[Effect]) -> Vec<String> {
+        let mut heard = Vec::new();
+        for (speak, clauses) in spoken(effects) {
+            for clause in 0..u16::try_from(clauses.len()).unwrap() {
+                let ready = VoiceEvent::ClauseReady { speak, clause, chars: 10, samples: 100 };
+                self.step(Input::Voice(ready));
+            }
+            self.step(Input::Playback(PlaybackEvent::Drained { speak }));
+            heard.extend(clauses);
+        }
+        heard
+    }
+
     /// What the HUD shows instead of Eileen saying it.
     fn hud_line(&self) -> Option<&str> {
         self.hud.as_ref().and_then(|state| state.speaking.as_deref())
+    }
+
+    /// The turn and words the HUD shows greyed.
+    fn greyed(&self) -> Option<(TurnId, &str)> {
+        let line = self.hud.as_ref()?.heard.as_ref()?;
+        (line.addressed == Some(false)).then(|| (line.turn, line.text.get().as_str()))
     }
 
     /// The microphone as the HUD shows it.
@@ -109,9 +140,8 @@ impl Harness {
     /// A turn of `text` from `source`, for the sources no input makes yet (a scenario, a job
     /// event, the owner's Claude session): taken as `Core::step` takes typed text, without the
     /// HUD's refresh.
-    fn turn_from(&mut self, source: TurnSource, text: &str) -> Vec<Effect> {
-        let now = MonoTime(self.now_ms * 1_000_000);
-        let at = WallTime(AFTERNOON_US + i64::try_from(self.now_ms).unwrap() * 1_000);
+    fn turn_from(&mut self, source: &TurnSource, text: &str) -> Vec<Effect> {
+        let (now, at) = self.now();
         let mut effects = Vec::new();
         let core = &mut self.core;
         let (seq, minted_ms) = (core.seq, core.minted_ms);
@@ -126,7 +156,12 @@ impl Harness {
     fn say(&mut self, text: &str) -> Vec<Effect> {
         self.turns += 1;
         let turn = TurnId::from_parts(self.turns, u128::from(self.turns) + 77);
-        self.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+        self.step(Input::Voice(VoiceEvent::SpeechStarted {
+            turn,
+            source: 0,
+            replayed: false,
+            frame: 0,
+        }));
         self.wait(400);
         self.step(Input::Voice(end_of_turn(turn, text)))
     }
@@ -164,6 +199,7 @@ fn end_of_turn(turn: TurnId, text: &str) -> VoiceEvent {
         reason: TurnEndReason::SmartTurn,
         source: 0,
         level_db: -30,
+        frame: 0,
     }
 }
 
@@ -298,7 +334,14 @@ fn what_time_is_answered_by_the_core_with_no_brain_turn() {
 fn room_talk_outside_the_window_is_greyed_and_never_a_bus_event() {
     let mut h = Harness::new();
     let effects = h.say("want coffee?");
-    assert!(effects.is_empty(), "nothing at all: {effects:?}");
+    let turn = TurnId::from_parts(h.turns, u128::from(h.turns) + 77);
+    let Some((timer, at)) = timer_set(&effects) else { panic!("greyed for a while: {effects:?}") };
+    assert_eq!(effects.len(), 1, "and nothing else: {effects:?}");
+    assert_eq!(at.0, (h.now_ms + 30_000) * 1_000_000, "for 30 s");
+    assert_eq!(h.greyed(), Some((turn, "want coffee?")), "whole, on the HUD only");
+    h.wait(30_000);
+    assert_eq!(h.step(Input::Timer(timer)), Vec::<Effect>::new());
+    assert_eq!(h.greyed(), None, "gone again");
 }
 
 #[test]
@@ -329,7 +372,8 @@ fn a_follow_up_inside_the_window_is_addressed_and_room_talk_is_not() {
         "the window opens when Eileen stops: {effects:?}"
     );
     h.wait(1_000);
-    assert!(h.say("want coffee?").is_empty(), "inside the window, room talk stays greyed");
+    assert!(events(&h.say("want coffee?")).is_empty(), "inside the window, room talk stays greyed");
+    assert_eq!(h.greyed().map(|(_, words)| words), Some("want coffee?"));
     let effects = h.say("and how long will it take?");
     assert!(brain_turn(&effects).is_some(), "a follow-up that resolves passes to the brain");
 }
@@ -350,7 +394,8 @@ fn the_window_closes_on_its_timer() {
             .any(|e| matches!(e, BusEvent::ConversationWindow { open: false, .. })),
         "closed: {effects:?}"
     );
-    assert!(h.say("and the other one").is_empty(), "outside the window again");
+    assert!(events(&h.say("and the other one")).is_empty(), "outside the window again");
+    assert_eq!(h.greyed().map(|(_, words)| words), Some("and the other one"));
 }
 
 #[test]
@@ -412,7 +457,7 @@ fn text_from_another_instance_or_turn_is_dropped() {
     h.step(Input::Brain(BrainEvent::Ready {
         which: BrainSlot::Primary,
         instance: 2,
-        route: eileen_contracts::jobs::Route::Claude,
+        route: eileen_contracts::jobs::Route::CLAUDE,
         model: "fast-model".to_owned(),
     }));
     let turn = ask_brain(&mut h, "Eileen, tell me something");
@@ -465,7 +510,7 @@ fn a_core_restarted_muted_turns_capture_off_on_its_first_step() {
     h.step(Input::User(UserInput::SetMute(true)));
     let snapshot = h.core.snapshot();
     assert!(snapshot.muted, "the snapshot holds the mute");
-    // A new process, whose audio component captures until the core turns capture off.
+    // A new process, whose audio component is told on the core's first step to keep capture off.
     let mut h = Harness::booting(CoreConfig::default(), Vec::new());
     h.core = Core::new(CoreConfig::default(), ports(Vec::new()), Some(snapshot));
     let first = h.step(Input::Playback(PlaybackEvent::DeviceChanged));
@@ -548,7 +593,7 @@ fn eileen_say_cannot_unmute() {
 fn a_repeated_end_of_turn_is_routed_once() {
     let mut h = Harness::new();
     let turn = TurnId::from_parts(40, 40);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }));
     h.wait(400);
     let first = h.step(Input::Voice(end_of_turn(turn, "what time is it")));
     let again = h.step(Input::Voice(end_of_turn(turn, "what time is it")));
@@ -630,15 +675,47 @@ fn safety_commands_not_built_yet_are_answered_and_never_reach_the_brain() {
 
 mod apps;
 mod barge_in;
+mod beside;
 mod brain_life;
+mod by_frame;
 mod calls;
 mod cancels;
+mod credits;
 mod fan_out;
+mod folders;
+mod hud_life;
 mod ignored;
+mod job_credits;
+mod job_service;
 mod jobs;
 mod life;
+mod mute;
+mod no_answer;
+mod no_speaker;
+mod pauses;
 mod refusals;
 mod router;
 mod screen;
 mod scripted;
+mod service;
+mod starts_over;
 mod steering;
+mod talk_over;
+mod unnamed;
+
+#[test]
+fn every_change_of_the_mute_is_numbered_and_kept_in_the_snapshot() {
+    let mut h = Harness::new();
+    let start = h.core.mute_epoch;
+    h.step(Input::User(UserInput::SetMute(true)));
+    h.step(Input::User(UserInput::SetMute(true)));
+    assert_eq!(h.core.mute_epoch, start.next(), "a mute that changes nothing keeps its number");
+    h.step(Input::User(UserInput::ToggleMute));
+    assert!(!h.core.turns().muted(), "a toggle still undoes the mute the core holds");
+    let two = start.next().next();
+    assert_eq!(h.core.mute_epoch, two, "the unmute is a change too");
+    let snapshot = h.core.snapshot();
+    assert_eq!(snapshot.counters.get("mute_epoch"), Some(&two.0), "kept in the snapshot");
+    let (h, _) = Harness::resumed(snapshot);
+    assert_eq!(h.core.mute_epoch, two, "a core resumed from it goes on from that number");
+}

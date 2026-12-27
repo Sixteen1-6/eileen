@@ -1,0 +1,37 @@
+profile = "default"
+seed = "7310008"
+found_at_commit = "451d536"
+inputs = [
+    '{"seq":15,"mono":2000000000,"at":1767225602000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"ready":{"manifest":{"id":"pc.speech","version":"0.1.0","runs":{"sidecar":{"binary":"eileen-speech"}},"platforms":["windows","linux"],"tools":[],"events":[],"checks":[],"senses_room":false,"requires_opt_in":false}}}]}}',
+    '{"seq":24,"mono":3618000000,"at":1767225603618000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"Eileen, show me the rivers"}}}}',
+    '{"seq":65,"mono":9679000000,"at":1767225609679000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"yeah"}}}}',
+    '{"seq":71,"mono":10479000000,"at":1767225610479000,"ctx":{"turn":null,"job":null,"call":null},"input":{"brain":{"text_delta":{"instance":1,"turn":"turn_01KDVDNKEF22QCPHH1PX6CN54G","text":"Here is a short answer, "}}}}',
+    '{"seq":75,"mono":10557000000,"at":1767225610557000,"ctx":{"turn":"turn_0000000A9XB46SMX1SGYD5M1PT","job":null,"call":null},"input":{"voice":{"speech_started":{"turn":"turn_0000000A9XB46SMX1SGYD5M1PT","source":0,"replayed":false,"frame":0}}}}',
+    '{"seq":76,"mono":10575000000,"at":1767225610575000,"ctx":{"turn":"turn_0000000A9XB46SMX1SGYD5M1PT","job":null,"call":null},"input":{"voice":{"end_of_turn":{"turn":"turn_0000000A9XB46SMX1SGYD5M1PT","text":"Eileen, what time is it?","smart_turn_pct":21,"silence_ms":1438,"asr_confidence_pct":60,"reason":"muted","source":0,"level_db":-34,"frame":0}}}}',
+    '{"seq":102,"mono":11457000000,"at":1767225611457000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"yeah"}}}}',
+    '{"seq":108,"mono":11738000000,"at":1767225611738000,"ctx":{"turn":"turn_0000000ANR7492MNWNY29PGHSP","job":null,"call":null},"input":{"voice":{"speech_started":{"turn":"turn_0000000ANR7492MNWNY29PGHSP","source":0,"replayed":false,"frame":0}}}}',
+    '{"seq":112,"mono":11964000000,"at":1767225611964000,"ctx":{"turn":null,"job":null,"call":null},"input":{"brain":{"turn_done":{"instance":1,"turn":"turn_01KDVDNN61FF9HJ4PW70TVVA09","cost":{"duration_ms":0,"api_ms":0,"model_turns":0,"tokens_in":0,"tokens_out":0,"tokens_cache_read":0},"context_tokens":1000,"is_error":false}}}}',
+    '{"seq":115,"mono":12058000000,"at":1767225612058000,"ctx":{"turn":"turn_0000000ANR7492MNWNY29PGHSP","job":null,"call":null},"input":{"voice":{"end_of_turn":{"turn":"turn_0000000ANR7492MNWNY29PGHSP","text":"mute","smart_turn_pct":2,"silence_ms":1732,"asr_confidence_pct":41,"reason":"max_length","source":0,"level_db":-58,"frame":0}}}}',
+    '{"seq":116,"mono":12164000000,"at":1767225612164000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":"toggle_mute"}}',
+    '{"seq":117,"mono":12211000000,"at":1767225612211000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"never mind"}}}}',
+    '{"seq":147,"mono":14309000000,"at":1767225614309000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"cli":{"text":"go on"}}}}',
+    '{"seq":153,"mono":14999000000,"at":1767225614999000,"ctx":{"turn":null,"job":null,"call":null},"input":{"activity":{"mic_in_use_elsewhere":true}}}',
+    '{"seq":168,"mono":18558000000,"at":1767225618558000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"stop"}}}}',
+    '{"seq":178,"mono":20024000000,"at":1767225620024000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"yeah"}}}}',
+    '{"seq":206,"mono":21473000000,"at":1767225621473000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"want coffee?"}}}}',
+    '{"seq":213,"mono":21809000000,"at":1767225621809000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"cli":{"text":"Eileen, show me the rivers"}}}}',
+    '{"seq":275,"mono":28647000000,"at":1767225628647000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"cli":{"text":"cancel"}}}}',
+    '{"seq":281,"mono":29475000000,"at":1767225629475000,"ctx":{"turn":"turn_0000000WGBZQY2BV7TBPKDQK27","job":null,"call":null},"input":{"voice":{"speech_ended":{"turn":"turn_0000000WGBZQY2BV7TBPKDQK27"}}}}',
+    '{"seq":282,"mono":29640000000,"at":1767225629640000,"ctx":{"turn":"turn_0000000WGBZQY2BV7TBPKDQK27","job":null,"call":null},"input":{"voice":{"end_of_turn":{"turn":"turn_0000000WGBZQY2BV7TBPKDQK27","text":"Eileen, create a file called hello dot txt","smart_turn_pct":29,"silence_ms":1720,"asr_confidence_pct":33,"reason":"max_length","source":0,"level_db":-18,"frame":0}}}}',
+    '{"seq":293,"mono":30460000000,"at":1767225630460000,"ctx":{"turn":null,"job":null,"call":null},"input":{"tool_call":{"caller":{"shim":{"connection":1,"role":"brain"}},"origin":{"brain":{"turn":"turn_0000000WGBZQY2BV7TBPKDQK27","authority":"addressed"}},"tool":"jobs_dispatch","args":{"kind":"general","task":"create hello.txt containing hi","title_hint":"the hello file"},"paths":[],"urls":[],"traceparent":null,"tool_use_id":null}}}',
+    '{"seq":310,"mono":32180000000,"at":1767225632180000,"ctx":{"turn":null,"job":null,"call":null},"input":{"worker":["ws_01KDVDP7QYDC4ZR41CQRB6RKMS",{"exited":{"code":null}}]}}',
+    '{"seq":339,"mono":35038000000,"at":1767225635038000,"ctx":{"turn":null,"job":null,"call":null},"input":{"activity":{"mic_in_use_elsewhere":false}}}',
+    '{"seq":470,"mono":43083000000,"at":1767225643083000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"mute"}}}}',
+    '{"seq":473,"mono":43304000000,"at":1767225643304000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":"toggle_mute"}}',
+    '{"seq":538,"mono":51533000000,"at":1767225651533000,"ctx":{"turn":null,"job":null,"call":null},"input":{"activity":"physical_input"}}',
+    '{"seq":540,"mono":51633000000,"at":1767225651633000,"ctx":{"turn":null,"job":null,"call":null},"input":{"activity":{"mic_in_use_elsewhere":true}}}',
+    '{"seq":622,"mono":57764000000,"at":1767225657764000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"yeah"}}}}',
+    '{"seq":624,"mono":57817000000,"at":1767225657817000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"go on"}}}}',
+]
+faults = []
+invariant = "questions_to_the_brain_end"

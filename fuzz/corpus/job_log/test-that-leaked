@@ -1,0 +1,23 @@
+ Nextest run ID d2d4eda4 with nextest profile: ci
+    Starting 2 tests across 1 binary
+   LEAK-FAIL [   0.404s] (1/2) demo leaves_a_child
+  stdout ───
+
+    running 1 test
+    test leaves_a_child ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out
+
+  stderr ───
+
+    thread 'worker' (42) panicked at crates/demo/src/lib.rs:10:5:
+    a panic that the test expects
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+    (test failed: exited with code 0, but leaked handles)
+
+        PASS [   0.004s] (2/2) demo passes
+────
+     Summary [   0.418s] 2 tests run: 1 passed, 1 failed (1 due to being leaky), 0 skipped
+   LEAK-FAIL [   0.404s] (1/2) demo leaves_a_child
+error: test run failed

@@ -1,0 +1,8 @@
+mcp-server-time==2026.12.18
+warning: pip-compile's `--no-config` has no effect (uv does not use a configuration file)
+  × No solution found when resolving dependencies:
+  ╰─▶ Because docopt==0.6.2 has no usable wheels and you require
+      docopt==0.6.2, we can conclude that your requirements are unsatisfiable.
+
+      hint: Wheels are required for `docopt` because building from source is
+      disabled for all packages (i.e., with `--no-build`)

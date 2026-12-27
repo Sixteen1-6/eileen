@@ -38,3 +38,8 @@ fn replay(target: &str, entry: fn(&[u8]) -> Result<(), &'static str>) {
 fn key_chord_corpus_replays() {
     replay("key_chord", fuzz_entry::key_chord);
 }
+
+#[test]
+fn address_bar_corpus_replays() {
+    replay("address_bar", fuzz_entry::address_bar);
+}

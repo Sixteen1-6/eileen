@@ -41,7 +41,7 @@ pub struct JobsDispatch {
     /// A repository name or absolute path.
     #[schemars(extend("x-eileen-path" = true))]
     pub repo: Option<String>,
-    /// The route; leave it out to let policy decide.
+    /// The route; leave it out to let policy decide. v0.1 runs claude only.
     pub route: Option<Route>,
     /// A model name from `routing.models`, or a full id.
     pub model: Option<String>,
@@ -124,7 +124,7 @@ pub enum JobAction {
     },
     /// Move it to another route, model or depth.
     Reroute {
-        /// The route.
+        /// The route. v0.1 runs claude only.
         route: Option<Route>,
         /// The model.
         model: Option<String>,

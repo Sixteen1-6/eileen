@@ -106,6 +106,10 @@ const SESSION_WHAT: &str = "GlobalShortcuts session";
 const BIND_WHAT: &str = "GlobalShortcuts binding";
 const SIGNALS_WHAT: &str = "GlobalShortcuts signals";
 const RESPONSE_WHAT: &str = "portal response";
+/// The desktop's dialog for a bind the portal took, which a [`DbusError::DeadlineExceeded`] of
+/// [`ShortcutsSession::bind`] names when no answer to it came, so that a caller can tell it from
+/// a portal that left a call unanswered.
+pub(crate) const DIALOG: &str = "GlobalShortcuts dialog";
 
 /// A shortcut to bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,9 +137,10 @@ pub struct BoundShortcut {
 /// neither edge is a key's state, as each says and the module's Traps explain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShortcutEvent {
-    /// The shortcut with this ID was pressed (`Activated`). GNOME sends it again on each
-    /// auto-repeat while the key is held, so one press can bring many.
-    Activated(String),
+    /// The shortcut with this ID was pressed (`Activated`), at this time in milliseconds, from a
+    /// base the portal does not say. GNOME sends it again on each auto-repeat while the key is
+    /// held, with the repeat's own time, so one press can bring many.
+    Activated(String, u64),
     /// It was let go (`Deactivated`). GNOME sends it only when the key is let go while the
     /// chord's modifiers are still held: when a modifier is let go first, none comes.
     Deactivated(String),
@@ -232,7 +237,7 @@ impl ShortcutsSession {
     /// Binds `shortcuts`, the session's whole set, waiting at most `deadline` for the answer,
     /// which typically comes once the user has seen the desktop's dialog: the shortcuts the
     /// desktop bound, which may be fewer. Past the deadline the request is closed and the answer
-    /// is [`DbusError::DeadlineExceeded`]. GNOME leaves its dialog up all the same: an accept
+    /// is [`DbusError::DeadlineExceeded`] of the "`GlobalShortcuts` dialog". GNOME leaves its dialog up all the same: an accept
     /// that comes later is stored but binds nothing, and the next bind of those shortcuts gets
     /// them without a dialog.
     pub async fn bind(
@@ -252,7 +257,11 @@ impl ShortcutsSession {
                 .map_err(failed(BIND_WHAT))?
         };
         let portal = request.follow(&reply).await?;
-        let mut response = request.answer(&portal, deadline).await?;
+        let answer = request.answer(&portal, deadline).await;
+        if let Err(DbusError::DeadlineExceeded { .. }) = answer {
+            return Err(DbusError::DeadlineExceeded { call: DIALOG });
+        }
+        let mut response = answer?;
         confirmed(BIND_WHAT, response.code)?;
         let list = response.results.remove("shortcuts").map(Vec::<Described>::try_from);
         let list = list.transpose().map_err(|_malformed| DbusError::Invalid {
@@ -345,17 +354,17 @@ fn event_of(
     if interface.as_str() != SHORTCUTS || path.as_str() != PORTAL_PATH {
         return None;
     }
-    let edge: fn(String) -> ShortcutEvent = match member.as_str() {
+    let edge: fn(String, u64) -> ShortcutEvent = match member.as_str() {
         "Activated" => ShortcutEvent::Activated,
-        "Deactivated" => ShortcutEvent::Deactivated,
+        "Deactivated" => |id, _time| ShortcutEvent::Deactivated(id),
         "ShortcutsChanged" => {
             let (handle, list) = signal.body().deserialize::<Changed>().ok()?;
             return (handle == *session).then(|| ShortcutEvent::Changed(bound(list)));
         }
         _ => return None,
     };
-    let (handle, id, _time, _options) = signal.body().deserialize::<Edge>().ok()?;
-    (handle == *session).then(|| edge(id))
+    let (handle, id, time, _options) = signal.body().deserialize::<Edge>().ok()?;
+    (handle == *session).then(|| edge(id, time))
 }
 
 /// An `Activated` or `Deactivated` signal's arguments: the session's handle, the shortcut's ID,

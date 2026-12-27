@@ -172,6 +172,7 @@ impl AudioStream for DeviceStream {
         StreamHealth {
             stalled: self.device.lost.load(Ordering::Relaxed),
             devices: self.device.devices.load(Ordering::Relaxed),
+            ..StreamHealth::default()
         }
     }
 }

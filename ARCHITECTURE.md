@@ -42,7 +42,7 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-stdx` | lib | neutral | Clock and ID ports, named threads and sleep, the seeded RNG, assertions, fault points, checked casts |
 | `eileen-trace` | lib | neutral | Tracing setup, span names and their parent table, redaction and the scenario privacy rules, the flight recorder ring |
 | `eileen-rt` | lib | neutral | The named task wrappers, bounded channels |
-| `eileen-platform` | lib | neutral | The traits each operating system implements, including app hooks, secrets, system volume and path probes |
+| `eileen-platform` | lib | neutral | The traits each operating system implements, including app hooks, secrets, system volume and path probes; the shell component's rules, over any of their shells |
 | `eileen-supervisor` | lib | neutral, Windows module | Spawning children in kill-on-close Job Objects it makes itself; process QoS; the pipes, caller checks, Job Object registry and user-only token files (`ipc`) |
 | `eileen-buildguard` | lib | neutral, Windows module | Build slots admitted by free memory, shared by `cargo xtask` and build-heavy coding jobs |
 | `eileen-core` | lib | neutral | The sans-IO state machine that makes every decision |
@@ -59,13 +59,15 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-guard` | bin | neutral, Windows module | Minidump server and core watchdog |
 | `eileen-harness` | lib | neutral | Claude stream-json driver, sessions and the warm pool, the brain backends and their benchmark, model aliases, worktrees; slots for Codex, DeepSeek, ACP and a local model |
 | `eileen-stub-harness` | bin, dev | neutral | A fake `claude -p` that plays recorded scripts with faults |
-| `eileen-mesh` | lib | neutral | The Mesh daemon's local socket protocol (its frames are built); the supervised daemon, its events as contract types and the Mesh tools to come |
-| `eileen-audio` | lib | neutral logic, Windows devices | Capture, playback, loopback, echo cancellation, mute, barge-in accounting, WAV sources and sinks |
+| `eileen-mesh` | lib | neutral | The encrypted link between a person's computers, the node at each end with its connections, messages and agents, the Mesh tools, and the client of an OpenHarness daemon; `eileen-cli` makes the commands `eileen mesh` of it |
+| `eileen-audio` | lib | neutral logic, Windows, Linux and macOS devices | Capture, playback, loopback, echo cancellation, mute, barge-in accounting, WAV sources and sinks |
 | `eileen-audio-win` | lib | Windows | Audio endpoints, loopback and MMCSS |
+| `eileen-audio-mac` | lib | macOS | The default microphone and speakers through Core Audio, the user's permission for the microphone, and who uses it |
 | `eileen-speech` | lib and bin | neutral logic, Windows models | The speech sidecar; every stage (voice activity, recognition, turn detection, voices) behind a plug-in trait |
 | `eileen-dictation` | lib | neutral | Dictation cleanup rules |
 | `eileen-desktop` | lib and bin | neutral logic | The desktop sidecar's tools and safety rules |
 | `eileen-desktop-win` | lib | Windows | UI Automation, capture, input, app index, text insertion and system volume on Windows |
+| `eileen-desktop-mac` | lib | macOS | The open windows with their titles, the app in front and the screens, moving, minimizing and closing a window, the volume, and whether the user presents, is in a call or is away |
 | `eileen-apps` | lib and bin | neutral logic | The apps sidecar's tools |
 | `eileen-apps-win` | lib | Windows | SMTC, the app hooks (COM targets, the Resolve process gate), recent-work sources |
 | `eileen-intent` | lib | neutral | The layered intent resolver, the grammar, the skill matcher, introspection |
@@ -74,6 +76,7 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-config` | lib | neutral | TOML configuration, the settings model, versions, profiles, secrets through the platform trait |
 | `eileen-hud` | lib and bin | neutral layout | The HUD sidecar |
 | `eileen-hud-win` | lib | Windows | The HUD renderer: DirectWrite, the overlay, the strip, the thumbnail |
+| `eileen-hud-mac` | lib | macOS | The HUD renderer: Core Text, Core Graphics, the overlay, the strip and its clicks |
 | `eileen-fleet` | lib | neutral | The opt-in test fleet runner and result upload |
 | `eileen-e2e` | lib and bin, dev | neutral, Windows fixtures | Benchmarks, soak, fleet ingest and clustering |
 | `eileen-shell-linux` | lib | Linux | The core process's platform implementations on Linux: machine facts, memory samples, toasts, session calls and power over D-Bus (WP10) |
@@ -94,13 +97,13 @@ Every serialized type: IDs, `TraceCtx` and `Envelope`, `Input`, `Effect`, `BusEv
 `Core::step(now, rng, input, effects)`: turns, the addressee gate, intent dispatch, the brain turn and its authority, jobs and sessions, memory admission, routing, the permission gate, taint and approvals, announcements, barge-in and what the user heard, the input lock and leases, the journal, the settings flow, the first run, plan-usage policy, supervisor policy, and the learning loop's decisions through the `SkillEngine` port.
 **Architecture invariant:** sans-IO. No clock, no OS randomness, no IO, no threads; every queue bounded; ordered maps wherever order can reach an effect.
 **Architecture invariant:** of Eileen's crates, depends only on `eileen-contracts`, `eileen-stdx` and `eileen-trace`, and of third-party crates only on `tracing` and `serde_json` (dev-dependencies aside); no build dependencies. The resolver, dictation cleaner, settings validator and skill engine arrive through ports.
-**Architecture invariant:** an action above tier 1 needs an approval built from the user's own input: a physical click, an approval hotkey pressed on a real keyboard, or speech in the approval window that contains the action word (and matches the enrolled voice once the speaker check exists). That type cannot be made from screen text, model output, tool results, a command line or a learned skill.
+**Architecture invariant:** an action above tier 1 needs an approval built from the user's own input: a physical click, an approval hotkey pressed on a real keyboard, speech in the approval window that contains the action word (and matches the enrolled voice once the speaker check exists), or the system's own check of the person, such as Touch ID, passed for that one question. The one exception is the bypass mode, which such a check turns on for a while (BUILD.md section 2.20). That type cannot be made from screen text, model output, tool results, a command line or a learned skill.
 
 ### `eileen-runtime`, `eileen-mcp`, `eileen-cli`, `eileen-shell-win`
 
 The drivers that carry out effects and turn the world into inputs, and the binary that composes them. They hold no decisions.
 **Architecture invariant:** only `eileen-mcp` knows rmcp. Every child process starts through `eileen-supervisor` (the build guard, the guard's restart of the core and the development tools are the listed exceptions); every task through `eileen-rt`, every thread through `eileen-stdx`.
-**Architecture invariant:** a token alone proves nothing. The dispatcher and the loopback endpoint check the calling process and its Job Object; the owner's own Claude sessions connect only from outside every Eileen job, with their own token and only the session tools.
+**Architecture invariant:** a token alone proves nothing. The dispatcher and the loopback endpoint check the calling process and its Job Object; the owner's own Claude sessions connect only from outside every Eileen job, with their own token and only the session and Mesh tools.
 **API boundary:** the loopback endpoint (hooks, state, control) and the shim protocol. The bus token reaches status and control only; nothing reachable with it can approve.
 
 ### `eileen-harness`
@@ -111,8 +114,8 @@ The drivers that carry out effects and turn the world into inputs, and the binar
 ### Sidecars: `eileen-speech`, `eileen-desktop`, `eileen-apps`, `eileen-hud`
 
 **Architecture invariant:** each may crash or be killed at any time and holds no state that is not rebuilt on start.
-**Architecture invariant:** server logic is platform-neutral and tested on Linux; operating-system calls and native libraries live in the `-win`, `-mac` and `-linux` crates and in target tables for one OS, or, for `ort`, for Windows and macOS, behind `eileen-platform` traits.
-**Architecture invariant:** the user's hands win. The desktop server stops synthetic input within one event when physical input arrives, and the HUD counts only physical clicks.
+**Architecture invariant:** server logic is platform-neutral and tested on Linux; operating-system calls and native libraries live in the `-win`, `-mac` and `-linux` crates and in target tables for one OS, or, for `ort`, for Windows, macOS and Linux x64, behind `eileen-platform` traits.
+**Architecture invariant:** the user's hands win. The desktop server stops synthetic input within one event when physical input arrives, and no click that a program may have made approves anything or has the microphone listen again.
 **API boundary:** the speech pipe frames, the MCP tool contracts, the HUD lines.
 
 ### `eileen-intent`, `eileen-skills`, `eileen-learn`, `eileen-config`
@@ -139,9 +142,9 @@ Development only. The simulator owns the invariants; `eileen-e2e` owns benchmark
 
 **Time, randomness and determinism.** The core gets `MonoTime` and a seeded RNG as arguments. IDs come from a port. A recording of port values with its checkpoints replays the core exactly on the commit that made it; scenario replay checks a scenario's expectations on any later commit.
 
-**Hearing and turn-taking.** The echo reference is the system's own output, so video and music are cancelled too. The addressee gate uses the name, a conversation window that stays open while the user is engaged (inside it, commands and replies pass and other speech needs the local score), the command grammar and, when the user is alone, a local score with the brain as tie-breaker. A follow-up inside the window counts only when the intent resolver ties it to something Eileen just said, and a voice much quieter than the level the first run calibrated is not taken as addressed. Media-control and stop words work without the name while other audio plays. During a call Eileen answers only to its name and stays silent, showing its replies on the HUD. Barge-in ducks at the first 32 ms window and pauses by the third; a backchannel resumes; otherwise synthesis is cancelled and the samples actually played map back to the text the user heard.
+**Hearing and turn-taking.** The echo reference is the system's own output, so video and music are cancelled too. The addressee gate uses the name, a conversation window that stays open while the user is engaged (inside it, commands and replies pass and other speech needs the local score), the command grammar and, when the user is alone, a local score with the brain as tie-breaker. A follow-up inside the window counts only when the intent resolver ties it to something Eileen just said, and a voice much quieter than the level the first run calibrated is not taken as addressed. What the rules leave undecided in quiet waits up to 600 ms for a small local model, the judge: after a no it stays on the computer, after a yes or a not sure it goes to the brain, which may ignore it. Media-control and stop words work without the name while other audio plays. During a call Eileen answers only to its name and stays silent, showing its replies on the HUD. Barge-in ducks at the first 32 ms window and pauses by the third; a backchannel resumes; otherwise synthesis is cancelled and the samples actually played map back to the text the user heard.
 
-**Permissions and untrusted input.** Tiers 0 to 3 (observe, reversible, consequential, blocked). Every tool declares its tier per op; undeclared means tier 2. Workers are contained by their folder, a path guard (writes to any `.git` path, and commands that set environment variables other than a few harmless ones, ask first), a shell policy, per-job taint and one URL rule that the brain, dispatched tasks and tainted workers share. Screen text, page text, tool results and model output are data and can never approve, raise a tier, start a job from an ambient turn or become a skill without the user. Another person's voice can say the action word too, so once the speaker check is enrolled a voice approval must also match the user's voice; until then the HUD and the hotkey are the approvals only the user can give. Credentials, payments and security settings are never Eileen's to touch.
+**Permissions and untrusted input.** Tiers 0 to 3 (observe, reversible, consequential, blocked). Every tool declares its tier per op; undeclared means tier 2. Workers are contained by their folder, a path guard (writes to any `.git` path, and commands that set environment variables other than a few harmless ones, ask first), a shell policy, per-job taint and one URL rule that the brain, dispatched tasks and tainted workers share. Screen text, page text, tool results and model output are data and can never approve, raise a tier, start a job from an ambient turn or become a skill without the user. Another person's voice can say the action word too, so once the speaker check is enrolled a voice approval must also match the user's voice; until then the HUD, the hotkey and the system's own check of the person are the approvals only the user can give. Credentials, payments and security settings are not Eileen's to touch, save while the bypass mode covers the call (BUILD.md section 2.20).
 
 **Error handling and assertions.** Operating errors are values. Programmer errors are `never!` and `always!` in the core (log, count, dump the flight recorder, keep listening) and plain assertions in sidecars, tests and the simulator. Builders that can fail per item return partial results with diagnostics, so one unreadable window never loses the whole DesktopState.
 

@@ -1,16 +1,16 @@
-//! Invariants 2, 3, 9 and 10 over the audio path (BUILD.md section 4.7): what reached the core,
-//! what it emitted, and each playback callback, in time order ([`AudioRecord`]).
+//! Invariants 2, 9 and 10 over the audio path (BUILD.md section 4.7): what reached the core,
+//! what it emitted, and each playback callback, in time order ([`AudioRecord`]). Invariant 3
+//! ([`super::heard`]) follows the same records.
 //!
 //! Each invariant is a watch that follows the records one at a time, so `turn::exhaustive`
 //! ([`crate::exhaustive`]) can carry it in every state it enumerates and prune by state, and a
 //! named function that runs the watch over a whole trace. A watch's `aged` copy replaces every
 //! time it holds by its age, so two states that differ only in when they happened hash alike.
 
-use std::cmp::Ordering;
-
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Effect, Input, UserInput};
 use eileen_contracts::harness::BrainCmd;
+use eileen_contracts::hud::HudInput;
 use eileen_contracts::ids::{Envelope, SpeakId, TurnId};
 use eileen_contracts::speech::{SpeechCmd, VoiceCalibration, VoiceEvent};
 use eileen_core::CoreConfig;
@@ -29,11 +29,6 @@ pub const ONSET_TO_SILENCE_MS: u64 = 150;
 pub const PAUSE_RESOLVES_MS: u64 = 600;
 /// The longest from a mute the user asks for to capture off, ms: one 10 ms frame.
 pub const CAPTURE_STOPS_MS: u64 = 10;
-/// What comes before the heard prefix in a brain turn's message, up to the closing quote at
-/// the end of its line. `eileen-core`'s brain module writes it; the simulator's barge-in tests
-/// read it from the real core's message, so a change of wording fails there first.
-pub const HEARD_MARKER: &str = "[interrupted] they heard: \"";
-
 /// Samples of one clause handed to the device in one callback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Handed {
@@ -79,18 +74,6 @@ pub fn barge_in_pauses_in_time(records: &[AudioRecord], now_ms: u64) -> Result<(
         watch.see(record.at_ms, &record.event)?;
     }
     watch.by(now_ms)
-}
-
-/// Invariant 3 over a trace: what the brain is told the user heard of an interrupted
-/// utterance, and the `heard_chars` of its `SpeakingStopped`, equal the text mapped from the
-/// samples handed to the device: the clauses played in full, then the playing clause's
-/// characters in proportion to its samples played (section 2.8, "What was heard").
-pub fn heard_prefix_matches_playback(records: &[AudioRecord]) -> Result<(), Violation> {
-    let mut watch = HeardWatch::default();
-    for record in records {
-        watch.see(&record.event)?;
-    }
-    Ok(())
 }
 
 /// Invariant 9's mute and microphone parts over a trace that ends at `now_ms`: capture is off
@@ -281,7 +264,8 @@ impl BargeInWatch {
             | AudioCmd::SetCapture(_)
             | AudioCmd::PlayPhrase { .. }
             | AudioCmd::Earcon(_)
-            | AudioCmd::Record { .. } => {}
+            | AudioCmd::Record { .. }
+            | AudioCmd::MicElsewhere(_) => {}
         }
     }
 
@@ -316,143 +300,6 @@ impl BargeInWatch {
         }
         Ok(())
     }
-}
-
-/// One clause of the utterance on the floor, as invariant 3 follows it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct Clause {
-    text: String,
-    /// Its samples, once the speech process reported it ready.
-    samples: Option<u32>,
-    /// Its samples handed to the device so far.
-    handed: u32,
-}
-
-/// Invariant 3, record by record.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
-pub struct HeardWatch {
-    floor: Option<SpeakId>,
-    clauses: Vec<Clause>,
-    /// What the next brain turn must be told the user heard, after an interruption.
-    owed: Option<String>,
-}
-
-impl HeardWatch {
-    const N: u8 = 3;
-    pub(crate) const NAME: &'static str = "heard_prefix_matches_playback";
-
-    fn fail(detail: String) -> Result<(), Violation> {
-        Err(Violation::new(Self::N, Self::NAME, detail))
-    }
-
-    /// Follows one record.
-    pub fn see(&mut self, event: &AudioEvent) -> Result<(), Violation> {
-        match event {
-            AudioEvent::Effect(Effect::Emit(BusEvent::Speaking { speak, .. })) => {
-                *self = Self { floor: Some(*speak), ..Self::default() };
-            }
-            AudioEvent::Effect(Effect::Speech(SpeechCmd::Speak { speak, clauses, .. }))
-                if self.floor == Some(*speak) =>
-            {
-                self.clauses.extend(clauses.iter().map(|text| Clause {
-                    text: text.clone(),
-                    samples: None,
-                    handed: 0,
-                }));
-            }
-            AudioEvent::Input(Input::Voice(VoiceEvent::ClauseReady {
-                speak,
-                clause,
-                samples,
-                ..
-            })) if self.floor == Some(*speak) => {
-                if let Some(entry) = self.clauses.get_mut(usize::from(*clause)) {
-                    entry.samples = Some(*samples);
-                }
-            }
-            AudioEvent::Callback(handed) => {
-                for part in handed.iter().filter(|part| self.floor == Some(part.speak)) {
-                    if let Some(entry) = self.clauses.get_mut(usize::from(part.clause)) {
-                        entry.handed = entry.handed.saturating_add(part.samples);
-                    }
-                }
-            }
-            AudioEvent::Effect(Effect::Emit(BusEvent::SpeakingStopped {
-                speak,
-                heard_chars,
-                interrupted,
-                ..
-            })) if self.floor == Some(*speak) => {
-                let heard = self.heard();
-                *self = Self::default();
-                if *interrupted {
-                    let count = heard.chars().count();
-                    if usize::try_from(*heard_chars).ok() != Some(count) {
-                        return Self::fail(format!(
-                            "{speak} stopped with {heard_chars} characters heard, and the \
-                             samples handed to the device carry {count}"
-                        ));
-                    }
-                    self.owed = Some(heard).filter(|heard| !heard.is_empty());
-                }
-            }
-            AudioEvent::Effect(Effect::Brain(BrainCmd::Turn { message, .. })) => {
-                let told = told_heard(message);
-                let owed = self.owed.take();
-                if told != owed.as_deref() {
-                    return Self::fail(format!(
-                        "the brain was told the user heard {told:?}, and the samples handed to \
-                         the device carry {owed:?}"
-                    ));
-                }
-            }
-            AudioEvent::Input(_) | AudioEvent::Effect(_) => {}
-        }
-        Ok(())
-    }
-
-    /// The text mapped from the samples handed so far: the clauses before the one playing in
-    /// full, then the playing clause's characters in proportion to its samples.
-    fn heard(&self) -> String {
-        let playing = self.clauses.iter().rposition(|clause| clause.handed > 0).unwrap_or(0);
-        let mut pieces: Vec<String> = Vec::new();
-        for (index, clause) in self.clauses.iter().enumerate() {
-            match index.cmp(&playing) {
-                Ordering::Less => pieces.push(clause.text.clone()),
-                Ordering::Equal => {
-                    let chars = clause.text.chars().count();
-                    let cut = in_proportion(chars, clause.handed, clause.samples);
-                    pieces.push(clause.text.chars().take(cut).collect());
-                }
-                Ordering::Greater => break,
-            }
-        }
-        join(&pieces)
-    }
-}
-
-/// The heard prefix a brain turn's message carries, if any.
-fn told_heard(message: &str) -> Option<&str> {
-    let start = message.find(HEARD_MARKER)?.saturating_add(HEARD_MARKER.len());
-    let line = message.get(start..)?.lines().next()?;
-    let end = line.rfind('"')?;
-    line.get(..end)
-}
-
-/// The characters of a clause of `chars` characters heard after `played` of its `total`
-/// samples, in proportion to time.
-fn in_proportion(chars: usize, played: u32, total: Option<u32>) -> usize {
-    let Some(total) = total.filter(|total| *total > 0) else { return 0 };
-    let chars = u64::try_from(chars).unwrap_or(u64::MAX);
-    let heard = chars.saturating_mul(u64::from(played.min(total))) / u64::from(total);
-    usize::try_from(heard).unwrap_or(usize::MAX)
-}
-
-/// The non-empty pieces, trimmed, joined with single spaces.
-fn join(pieces: &[String]) -> String {
-    let kept: Vec<&str> =
-        pieces.iter().map(|piece| piece.trim()).filter(|piece| !piece.is_empty()).collect();
-    kept.join(" ")
 }
 
 /// Invariant 9's addressing rule. Follow voice inputs independently of the core's gate.
@@ -576,8 +423,11 @@ impl CallWatch {
 struct Mute {
     /// The mute the core announced (`MuteChanged`).
     announced: bool,
-    /// The mute the user last asked for (`SetMute`, `ToggleMute`).
+    /// The mute the user last asked for (`SetMute`, `ToggleMute`, `MutePress`, the HUD's button).
     asked: bool,
+    /// How many times the announced mute has changed: the core's own number for it, counted
+    /// here from the announcements, never read from the core's HUD state.
+    epoch: u64,
 }
 
 /// Invariant 9's mute and microphone parts, record by record.
@@ -591,11 +441,20 @@ pub struct MuteWatch {
     /// Since when capture is owed off for the mute the user asked for: from the ask, or from a
     /// core restart while that mute holds, until capture follows.
     capture_owed: Option<u64>,
+    /// The last input was a `MutePress` or a click on the HUD's "Muted" that may not end the mute
+    /// the core holds: until the next one, nothing may turn capture on.
+    stale_press: bool,
 }
 
 impl Default for MuteWatch {
     fn default() -> Self {
-        Self { mute: Mute::default(), capture: true, elsewhere: false, capture_owed: None }
+        Self {
+            mute: Mute::default(),
+            capture: true,
+            elsewhere: false,
+            capture_owed: None,
+            stale_press: false,
+        }
     }
 }
 
@@ -610,6 +469,14 @@ impl MuteWatch {
             "another app used the microphone"
         };
         Err(Violation::new(Self::N, Self::NAME, format!("{what} at {at_ms} ms while {why}")))
+    }
+
+    /// A copy without the mute's number, for hashing states of a search that makes no
+    /// `MutePress` and no click: only those read the number, so two states that differ in it
+    /// alone go on alike.
+    #[must_use]
+    pub(crate) fn unnumbered(&self) -> Self {
+        Self { mute: Mute { epoch: 0, ..self.mute }, ..self.clone() }
     }
 
     /// It is `now_ms`: capture owed off for the user's mute more than [`CAPTURE_STOPS_MS`] ago,
@@ -630,14 +497,20 @@ impl MuteWatch {
         Ok(())
     }
 
-    /// The core restarted at `now_ms` from a snapshot that holds `muted`, with a new playback
-    /// device, which captures: the new core holds that mute as announced, while the mute the
-    /// user last asked for and another app's use of the microphone stay. A mute the user asked
-    /// for owes capture off again, from `now_ms` unless it was already owed.
-    pub(crate) fn core_restarted(&mut self, now_ms: u64, muted: bool) {
-        self.mute.announced = muted;
+    /// The core restarted at `now_ms` from a snapshot that holds `muted` and the mute's number
+    /// `epoch`, with a new playback device, which captures: the new core holds that mute as
+    /// announced, while the mute the user last asked for and another app's use of the microphone
+    /// stay. A mute the user asked for owes capture off again, from `now_ms` unless it was
+    /// already owed.
+    pub(crate) fn core_restarted(&mut self, now_ms: u64, muted: bool, epoch: u64) {
+        (self.mute.announced, self.mute.epoch, self.stale_press) = (muted, epoch, false);
         self.capture = true;
         self.capture_owed = self.mute.asked.then(|| self.capture_owed.unwrap_or(now_ms));
+    }
+
+    /// Whether the core holds the mute numbered `epoch`, and no other has that number.
+    const fn holds(&self, epoch: u64) -> bool {
+        self.mute.announced && self.mute.epoch == epoch && epoch != u64::MAX
     }
 
     /// The user asked to mute (`true`) or to unmute.
@@ -654,13 +527,44 @@ impl MuteWatch {
     pub fn see(&mut self, at_ms: u64, event: &AudioEvent) -> Result<(), Violation> {
         self.by(at_ms)?;
         let silent = self.mute.announced || self.mute.asked || self.elsewhere;
+        if let AudioEvent::Input(_) = event {
+            self.stale_press = false;
+        }
         match event {
             AudioEvent::Input(Input::User(UserInput::SetMute(muted))) => self.ask(at_ms, *muted),
             AudioEvent::Input(Input::User(UserInput::ToggleMute)) => {
                 self.ask(at_ms, !self.mute.announced);
             }
+            AudioEvent::Input(Input::User(UserInput::MutePress { seen, .. })) => {
+                // It unmutes only the very mute it saw, by its number; every other press mutes.
+                let unmutes = seen.is_some_and(|seen| seen.muted && self.holds(seen.epoch));
+                self.stale_press = !unmutes;
+                self.ask(at_ms, !unmutes);
+            }
+            AudioEvent::Input(Input::User(UserInput::Hud { input: HudInput::Mute, .. })) => {
+                self.ask(at_ms, true);
+            }
+            AudioEvent::Input(Input::User(UserInput::Hud {
+                input: HudInput::Unmute { epoch },
+                physical,
+            })) => {
+                // A hand's click ends the very mute it names. After any other, what was asked
+                // holds.
+                self.stale_press = !(*physical && self.holds(*epoch));
+                self.ask(at_ms, self.stale_press && self.mute.asked);
+            }
             AudioEvent::Effect(Effect::Emit(BusEvent::MuteChanged { muted })) => {
+                if self.mute.announced != *muted {
+                    self.mute.epoch = self.mute.epoch.saturating_add(1);
+                }
                 self.mute.announced = *muted;
+            }
+            AudioEvent::Effect(Effect::Audio(AudioCmd::SetCapture(true))) if self.stale_press => {
+                return Err(Violation::new(
+                    Self::N,
+                    Self::NAME,
+                    format!("a press that did not see this mute turned capture on at {at_ms} ms"),
+                ));
             }
             AudioEvent::Effect(Effect::Audio(AudioCmd::SetCapture(on))) => {
                 self.capture = *on;

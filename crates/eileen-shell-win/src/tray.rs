@@ -7,6 +7,13 @@
 //!
 //! The menu shows only what the core last said. A click never moves a check mark by itself:
 //! it becomes an input, and the mark changes when the core answers with a new `TrayState`.
+//!
+//! **An icon the taskbar lost.** The tray crate adds the icon again on Explorer's
+//! `TaskbarCreated`, but says nothing when Windows refuses the add, then or at first. So each
+//! `set_tray` writes the tooltip even when it is unchanged: `NIM_MODIFY` fails for an icon that
+//! is not there. After a refusal the shell offers the state again by itself every
+//! [`REFUSED_MS`], and the next `set_tray` makes the icon anew, since after a refused add no
+//! second `TaskbarCreated` comes.
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
@@ -19,6 +26,7 @@ use std::time::Duration;
 
 use eileen_contracts::core_io::UserInput;
 use eileen_platform::chord::Chord;
+use eileen_platform::shell_component::GONE;
 use eileen_platform::{PlatformError, TrayItem, TrayState};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -165,7 +173,8 @@ impl ShellThread {
     }
 
     /// Queues a command for the shell thread and waits for its answer. An error of the wait or
-    /// of the wake does not take the command back: the thread may still do it later.
+    /// of the wake does not take the command back: the thread may still do it later. [`GONE`]
+    /// says that the thread has ended, and its queue with it.
     fn ask(
         &self,
         call: &'static str,
@@ -176,16 +185,12 @@ impl ShellThread {
             TrySendError::Full(_) => {
                 PlatformError::Refused { what: call, reason: "the shell thread is busy" }
             }
-            TrySendError::Disconnected(_) => {
-                PlatformError::Unavailable { what: "the shell thread" }
-            }
+            TrySendError::Disconnected(_) => GONE,
         })?;
         window::post(self.window, Note::Wake)?;
         answered.recv_timeout(ANSWER_WITHIN).map_err(|e| match e {
             RecvTimeoutError::Timeout => PlatformError::DeadlineExceeded { call },
-            RecvTimeoutError::Disconnected => {
-                PlatformError::Unavailable { what: "the shell thread" }
-            }
+            RecvTimeoutError::Disconnected => GONE,
         })?
     }
 }
@@ -432,7 +437,7 @@ impl Shell {
             match command {
                 Command::SetTray(state, answer) => {
                     // The caller may have passed its deadline; then nobody reads this.
-                    let _told = answer.try_send(self.set_tray(state));
+                    let _told = answer.try_send(self.set_tray(state, true));
                 }
                 Command::RegisterHotkey { chord, id, answer } => {
                     let _told = answer.try_send(self.register_hotkey(&chord, id));
@@ -466,7 +471,10 @@ impl Shell {
         Ok(())
     }
 
-    fn set_tray(&mut self, state: TrayState) -> Result<(), PlatformError> {
+    /// Draws `state`. With `anew`, an icon that is not there is made again; without it the
+    /// drawing only waits for the taskbar's return, because the tray crate prints a line for each
+    /// icon it removes that is not there, and the timer comes every second.
+    fn set_tray(&mut self, state: TrayState, anew: bool) -> Result<(), PlatformError> {
         let menu_open = window::menu_open();
         if menu_open
             && let Some(drawn) = &self.drawn
@@ -479,10 +487,11 @@ impl Shell {
             window::start_retry(self.window, MENU_LOOK_MS);
             return Ok(());
         }
-        let shown = match &mut self.drawn {
-            Some(drawn) => drawn.update(&state),
-            None => Drawn::new(&state).map(|drawn| self.drawn = Some(drawn)),
-        };
+        let mut shown = self.drawn.as_mut().map_or(Ok(()), |drawn| drawn.update(&state));
+        // Never while the menu is open: it belongs to the icon that would go.
+        if self.drawn.is_none() || (shown.is_err() && anew && !menu_open) {
+            shown = Drawn::new(&state).and_then(|drawn| self.drawn.insert(drawn).update(&state));
+        }
         // A refused state is offered again until the taskbar takes it. Without that, an icon
         // that comes back with a restarted Explorer could show muted while the microphone is
         // on, until the next change.
@@ -502,7 +511,7 @@ impl Shell {
         self.clicks.menu_closed();
         if let Some(state) = self.pending.take() {
             // Its caller has had its answer. A refusal starts the timer again.
-            let _drawn = self.set_tray(state);
+            let _drawn = self.set_tray(state, false);
         }
     }
 
@@ -514,6 +523,8 @@ impl Shell {
 }
 
 impl Drawn {
+    /// Makes the icon with its menu. The tray crate does not say whether the taskbar took it;
+    /// [`Self::update`] does.
     fn new(state: &TrayState) -> Result<Self, PlatformError> {
         let (menu, rows) = build_menu(&state.menu)?;
         let icon = TrayIconBuilder::new()
@@ -527,7 +538,7 @@ impl Drawn {
 
     /// Draws `state`. The menu always follows; the icon and the tooltip are recorded as
     /// drawn only once the taskbar took them, so after a refusal (no taskbar yet, say) the
-    /// next call tries them again.
+    /// next call tries them again. `Ok` means that the taskbar has the icon.
     fn update(&mut self, state: &TrayState) -> Result<(), PlatformError> {
         if !same_shape(&self.state.menu, &state.menu) {
             let (menu, rows) = build_menu(&state.menu)?;
@@ -540,10 +551,9 @@ impl Drawn {
             self.icon.set_icon(Some(icon(state.muted)?)).map_err(|e| tray_error(&e))?;
             self.state.muted = state.muted;
         }
-        if self.state.tooltip != state.tooltip {
-            self.icon.set_tooltip(Some(&state.tooltip)).map_err(|e| tray_error(&e))?;
-            self.state.tooltip.clone_from(&state.tooltip);
-        }
+        // Written even when unchanged: this is what tells whether the icon is still there.
+        self.icon.set_tooltip(Some(&state.tooltip)).map_err(|e| tray_error(&e))?;
+        self.state.tooltip.clone_from(&state.tooltip);
         Ok(())
     }
 

@@ -10,6 +10,7 @@ use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_harness::models::PROBE_FOLDER;
 use eileen_harness::{Doing, EndpointError, SessionEndpoints as _, SessionGrounds};
+use eileen_runtime::cli::NoProbe;
 use eileen_runtime::paths::wide::RunWide;
 use eileen_runtime::sessions::{OsRandom, Sessions};
 use eileen_supervisor::ipc::Jobs;
@@ -18,7 +19,7 @@ use eileen_trace::test_support::capture;
 
 use super::super::tests::{Folder, SCRIPT};
 use super::{HARNESS, SCRIPT_VAR, Scripted, Stub};
-use crate::wiring::endpoints::Endpoints;
+use crate::wiring::endpoints::{Endpoints, Registry};
 use crate::wiring::harness;
 
 fn stub(folder: &Folder) -> Stub {
@@ -46,7 +47,8 @@ fn a_session_opened_gets_the_script_of_the_start_in_its_own_scratch_folder_only(
     let folder = Folder::new("session");
     let sessions = Sessions::new(0, "eileen-dispatch-test".to_owned(), Arc::new(OsRandom));
     let data = folder.data().to_string_lossy().into_owned();
-    let endpoints = Endpoints::new(sessions.clone(), data, RunWide::default());
+    let registry = Registry { sessions: sessions.clone(), probe: Arc::new(NoProbe) };
+    let endpoints = Endpoints::new(registry, data, RunWide::default());
     let scripted = Scripted { endpoints, stub: stub(&folder) };
     fs::write(folder.file("script.ndjson"), "changed since").unwrap();
 
@@ -74,7 +76,8 @@ fn a_session_whose_script_cannot_be_written_still_opens_and_the_log_says_so() {
     let folder = Folder::new("unwritten");
     let sessions = Sessions::new(0, "eileen-dispatch-test".to_owned(), Arc::new(OsRandom));
     let data = folder.data().to_string_lossy().into_owned();
-    let endpoints = Endpoints::new(sessions, data, RunWide::default());
+    let registry = Registry { sessions, probe: Arc::new(NoProbe) };
+    let endpoints = Endpoints::new(registry, data, RunWide::default());
     let scripted = Scripted { endpoints, stub: stub(&folder) };
     let session = WorkerSessionId::from_parts(1_790_000_000_000, 1);
     fs::create_dir_all(folder.data()).unwrap();
@@ -101,9 +104,12 @@ fn the_harness_starts_the_stub_in_place_of_claude_only_when_the_run_has_one() {
     };
     let scripted = config(Some(&stub));
     assert_eq!(scripted.claude_exe, folder.stub());
+    assert_eq!(scripted.search, None, "no search finds the installed CLI in its place");
     assert_eq!(scripted.claude_version, None, "so no model id of the stub's is kept");
     let last = scripted.host.vars.iter().rfind(|(name, _)| name == SCRIPT_VAR);
     let copy = probe_copy(&folder).display().to_string();
     assert_eq!(last.map(|(_, value)| value), Some(&copy), "the last one a worker is given");
-    assert!(config(None).claude_exe.as_os_str().is_empty(), "no claude on an empty PATH");
+    let real = config(None);
+    assert!(real.claude_exe.as_os_str().is_empty(), "no claude on an empty PATH");
+    assert!(real.search.is_some(), "one installed later is found");
 }

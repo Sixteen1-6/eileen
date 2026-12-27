@@ -6,19 +6,24 @@
 
 pub(crate) mod incident;
 mod machine;
-mod run;
+mod process;
+pub(crate) mod run;
 
+pub use process::{Process, Root};
 pub use run::servers::{
     NoOrigins, NoProbe, OWNER_PIPE, ServerParts, Servers, ShimUnnamed, servers, sessions_pipe,
     shim_path,
 };
 pub use run::speech::speech;
-pub use run::{Root, Wired, run};
+pub use run::{Wired, run};
 
 use std::fmt;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
+use eileen_supervisor::{ChildSpec, run_in_place};
+
+use crate::speech::BINARY;
 
 /// Why a command of this crate failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -35,6 +40,9 @@ pub enum CliError {
         /// The command as the user typed it, without its arguments.
         command: &'static str,
     },
+    /// A command this crate forwards to `eileen-speech` failed there, which said why.
+    #[error("eileen-speech did not do it")]
+    Speech,
     /// No user data directory can be located.
     #[error("Cannot find Eileen's data directory. Set EILEEN_DATA_DIR.")]
     NoDataDir,
@@ -73,6 +81,10 @@ pub enum CliError {
     /// The OS's random generator failed, so no session id was minted.
     #[error("Eileen could not start: the OS's random generator failed.")]
     Random,
+    /// Another Eileen has the pipe that the owner's own sessions reach it by. On Windows a computer
+    /// has one of these, elsewhere each of its users does.
+    #[error("Eileen runs on this computer already.")]
+    AlreadyRuns,
     /// A part the run needs could not be made, found before any component started: a server's
     /// pipe, the core's own tools, or two components that claim one family.
     #[error("Eileen could not start: {0}.")]
@@ -89,10 +101,12 @@ pub struct RunArgs {
     /// Use this data directory instead of the default.
     #[arg(long, value_name = "D")]
     pub data_dir: Option<PathBuf>,
-    /// Read the microphone from a WAV file instead, as `wav:<file>`.
+    /// For tests: hear a WAV file instead of the microphone, as `wav:<file>`. The answers play
+    /// through the speakers unless `--audio-sink` is given too.
     #[arg(long, value_name = "wav:F")]
     pub audio_source: Option<String>,
-    /// Write what Eileen says to a new WAV file instead of the speakers, as `capture:<file>`.
+    /// For tests: write what Eileen says to a new WAV file instead of the speakers, as
+    /// `capture:<file>`. Nothing is heard unless `--audio-source` is given too.
     #[arg(long, value_name = "capture:F")]
     pub audio_sink: Option<String>,
     /// For tests: hear a line of this file for each turn of the recording, with a tone for a
@@ -116,6 +130,10 @@ pub struct RunArgs {
     /// Print what is heard, what Eileen says and the jobs, one line each.
     #[arg(long)]
     pub console: bool,
+    /// With `--console`: also print the words that were not for Eileen, to see how she wrote her
+    /// name. Only in a terminal, never into a file or a pipe.
+    #[arg(long, requires = "console")]
+    pub show_unnamed: bool,
     /// Enable the scenario runner's tool endpoint (never in normal runs).
     #[arg(long)]
     pub test_harness: bool,
@@ -215,6 +233,16 @@ pub enum DebugCommand {
     Dump,
 }
 
+/// Eileen's data folder on this computer (section 2.15): the one `EILEEN_DATA_DIR` names, else the
+/// user's usual one. It may not be there yet.
+///
+/// # Errors
+///
+/// [`CliError::NoDataDir`] when no variable that says where it is has a value.
+pub fn data_dir() -> Result<PathBuf, CliError> {
+    incident::data_dir(std::env::var_os)
+}
+
 const fn not_built(command: &'static str) -> Result<(), CliError> {
     Err(CliError::NotBuilt { command })
 }
@@ -253,8 +281,21 @@ pub fn doctor(check: Option<DoctorCheck>) -> Result<(), CliError> {
 }
 
 /// Runs `eileen voice ...`, which passes its arguments to `eileen-speech.exe voice`.
-pub fn voice(_args: Vec<String>) -> Result<(), CliError> {
-    Err(CliError::NotBuiltInSpeech { command: "eileen voice" })
+/// `eileen-speech` stands beside this process's image, takes this process's place where the OS can
+/// do that, and says itself what went wrong.
+///
+/// # Errors
+///
+/// [`CliError::Wiring`] when it cannot be started, and [`CliError::Speech`] when it failed and
+/// this process is still there to say so.
+pub fn voice(args: Vec<String>) -> Result<(), CliError> {
+    let speech = run::servers::beside_eileen(BINARY).map_err(CliError::Wiring)?;
+    let spec = ChildSpec::new(BINARY, speech).args(["voice"]).args(args);
+    match run_in_place(&spec) {
+        Ok(status) if status.success() => Ok(()),
+        Ok(_) => Err(CliError::Speech),
+        Err(why) => Err(CliError::Wiring(why.to_string())),
+    }
 }
 
 /// Runs `eileen trace`.

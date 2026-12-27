@@ -7,13 +7,20 @@ use std::sync::Arc;
 use eileen_platform::FakePathProbe;
 
 use super::{NoOrigins, ServerParts};
+use crate::dispatch::catalogue::core_tools;
+
+#[cfg(target_os = "macos")]
+mod callers;
+mod session_file;
 
 /// The parts of a run, with an owner's pipe of the test's own.
 fn parts(owner_pipe: &str) -> ServerParts {
     ServerParts {
         probe: Arc::new(FakePathProbe::default()),
         origins: Arc::new(NoOrigins),
+        tools: core_tools().unwrap(),
         owner_pipe: owner_pipe.to_owned(),
+        session_file: None,
     }
 }
 
@@ -24,7 +31,7 @@ fn the_shim_is_the_executable_beside_eileen() {
     assert_eq!(super::beside(&exe.to_string_lossy(), super::SHIM), shim.to_string_lossy());
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 #[tokio::test]
 async fn an_os_with_no_pipes_serves_the_hooks_and_no_dispatcher() {
     use eileen_contracts::ids::SessionId;
@@ -39,10 +46,11 @@ async fn an_os_with_no_pipes_serves_the_hooks_and_no_dispatcher() {
     assert_eq!(names, ["loopback"], "a session's shim cannot connect, so no dispatcher");
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod os {
     //! On the OS's own pipes. This test binary starts itself as the run that makes the servers,
-    //! in an environment of its own, where Linux's sockets go in a folder of the test's own.
+    //! in an environment of its own, where Linux's sockets go in a folder of the test's own. On
+    //! macOS they go in the user's cache folder, under names that carry the test's process id.
 
     use std::env::{current_exe, temp_dir, var_os};
     use std::ffi::OsString;
@@ -55,7 +63,7 @@ mod os {
     use tokio::io::AsyncReadExt as _;
     use tokio::time::timeout;
 
-    use super::parts;
+    use super::{ServerParts, parts};
     use crate::cli::CliError;
     use crate::cli::run::servers::{make, sessions_pipe};
     use crate::cli::run::speech::speech;
@@ -98,8 +106,13 @@ mod os {
         }
         let session = SessionId::from_parts(1_790_000_000_000, u128::from(id()));
         let owner = format!("eileen-test-owner-{}", id());
-        let made = with_root(session, |root| make(root, parts(&owner))).unwrap();
+        // One of the core's two tools, as a run brings that serves its own.
+        let tools = parts(&owner).tools.split_off(1);
+        let its_own = ServerParts { tools, ..parts(&owner) };
+        let made = with_root(session, |root| make(root, its_own)).unwrap();
         let dispatcher = made.dispatcher.as_ref().expect("this OS has pipes");
+        let served = format!("{dispatcher:?}");
+        assert!(served.contains("tools: 1,"), "the tools the run brought, no others: {served}");
 
         let worker = WorkerSessionId::from_parts(1_790_000_000_001, 9);
         let (hook, shim) =
@@ -115,8 +128,7 @@ mod os {
 
         let other = SessionId::from_parts(1_790_000_000_002, u128::from(id()));
         let again = with_root(other, |root| make(root, parts(&owner)));
-        let Err(CliError::Wiring(why)) = again else { panic!("a second owner pipe is refused") };
-        assert!(why.starts_with("the owner's dispatcher pipe"), "{why}");
+        assert_eq!(again.unwrap_err(), CliError::AlreadyRuns, "a second owner pipe is refused");
 
         let speech_of_the_run = || with_root(session, |root| speech(root, None));
         let _held = speech_of_the_run().unwrap().expect("this OS has pipes");

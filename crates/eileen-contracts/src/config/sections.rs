@@ -145,34 +145,6 @@ impl Default for HudConfig {
     }
 }
 
-/// The conversation window and the addressee score.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
-pub struct ConversationConfig {
-    /// How long the window stays open after Eileen's last turn, seconds.
-    pub window_s: u16,
-    /// How long an unnamed follow-up counts, seconds.
-    pub follow_up_s: u16,
-    /// Score unnamed speech when the user is alone.
-    pub alone_scoring: bool,
-    /// The points an unnamed utterance needs to be addressed.
-    pub addressee_min_points: u8,
-    /// How far under the reference level a turn may be, dB.
-    pub level_margin_db: u8,
-}
-
-impl Default for ConversationConfig {
-    fn default() -> Self {
-        Self {
-            window_s: 45,
-            follow_up_s: 8,
-            alone_scoring: true,
-            addressee_min_points: 2,
-            level_margin_db: 6,
-        }
-    }
-}
-
 /// How each event kind is announced.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
@@ -241,7 +213,7 @@ pub struct RoutingConfig {
 
 impl Default for RoutingConfig {
     fn default() -> Self {
-        let model = |name: &str| BackendChoice { backend: Route::Claude, model: name.to_owned() };
+        let model = |name: &str| BackendChoice { backend: Route::CLAUDE, model: name.to_owned() };
         Self {
             models: [("fast", "haiku"), ("mid", "sonnet"), ("strong", "opus")]
                 .into_iter()
@@ -399,7 +371,7 @@ pub struct ConfigGrant {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct DesktopConfig {
-    /// A lease ends after this much idle time, seconds.
+    /// Seconds without mouse or keyboard input before a job may take the screen without asking.
     pub lease_idle_s: u16,
     /// How long the next click's target shows first, ms.
     pub visible_intent_ms: u16,
@@ -520,7 +492,7 @@ pub struct McpConfig {
     pub servers: BTreeMap<String, McpServerConfig>,
 }
 
-/// One approved server, installed once at its exact version in
+/// One approved server, installed once at its exact version, in a folder of its own below
 /// `%LOCALAPPDATA%\eileen\mcp\<app>\`. The tool names it lists go to `cache\mcp-tools.json`,
 /// not here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -531,12 +503,12 @@ pub struct McpServerConfig {
     pub package_type: PackageType,
     /// The exact version.
     pub version: String,
-    /// The command.
+    /// The command: a program in that folder or in the app's own, or `node` for a server on npm.
     pub command: String,
     /// Its arguments.
     #[serde(default)]
     pub args: Vec<String>,
-    /// The install's lockfile or file digest.
+    /// The digest of the lockfile, of the list of packages from `PyPI`, or of the app's executable.
     pub digest: String,
     /// The job kinds that get it.
     pub job_kinds: Vec<JobKind>,
@@ -761,7 +733,7 @@ pub(super) fn register(r: &mut Registry) {
     r.add::<VoiceConfig>();
     r.add::<VoiceEngine>();
     r.add::<HudConfig>();
-    r.add::<ConversationConfig>();
+    super::conversation::register(r);
     r.add::<AnnouncementsConfig>();
     r.add::<AnnounceMode>();
     r.add::<ApprovalsConfig>();

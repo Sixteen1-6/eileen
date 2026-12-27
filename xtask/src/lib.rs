@@ -4,14 +4,15 @@
 //!
 //! # Owns
 //!
-//! - The command line, its exit codes (0 pass, 1 findings, 2 usage or IO, 75 no build slot) and
-//!   the guard's use: one slot per command, the re-check, the waiting report and the guard's
-//!   log (`guard`, over `eileen-buildguard`).
+//! - The command line, its exit codes (0 pass, 1 findings, 2 usage or IO, 75 no build slot or no
+//!   desktop) and the guard's use: one slot per command, the re-check, the waiting report and the
+//!   guard's log (`guard`, over `eileen-buildguard`).
 //! - `lint-repo` (checks 1, 2, 4, 6, 10, 12, 14, 16, 17, 20, 21 and 29 with
-//!   `xtask/tidy/*.toml`, and `mesh-hosts` with `xtask/data/mesh-denied-hosts.txt`) and
-//!   `pr-meta` (checks 7, 8, 30 and the fix half of 19), with the path classes of section 4.6.
+//!   `xtask/tidy/*.toml`) and `pr-meta` (checks 7, 8, 30, 31 and the fix half of 19), with the
+//!   path classes of section 4.6; `fuzz`, which runs cargo-fuzz and says how to replay what it
+//!   finds; `nightly-report` (by the logs that `failures` reads), `weekly-plan`, `weekly-report`.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
-//!   `desktop-lock`, `fetch-native` (the native table), `lock`, `deps-age` and `tidy denylist-add`.
+//!   `desktop-lock`, `fetch-native` (`native`), `lock`, `deps-age` and `tidy denylist-add`.
 //!
 //! # Does not own
 //!
@@ -20,29 +21,26 @@
 //!
 //! # Invariants
 //!
-//! - Every command that runs cargo takes a slot first and exits 75 without one (tests
-//!   `guard::tests::a_refused_command_exits_75_and_logs_the_refusal` and
-//!   `guard::tests::an_admitted_command_runs_its_steps_and_logs_the_admission`).
+//! - Every command that runs cargo takes a slot first and exits 75 without one (`guard::tests`).
 //! - `pr-meta` reads only commits, never the working tree, and only `tests:` and `scenarios:`
 //!   lines as ids (test `hyphenated_prose_is_not_an_id`); its path classes equal the `plan`
 //!   job's filters (test `ci_filters_match_the_classifier`).
-//! - The desktop group's filter equals `.config/nextest.toml`'s (test
-//!   `cargo_run::tests::the_desktop_filter_is_nextests`).
+//! - The desktop group's filter is nextest's (`cargo_run::tests::the_desktop_filter_is_nextests`).
 //! - `ci.yml`'s cache-saving jobs keep only the pinned toolchain and date their artifacts before
 //!   `main` saves, and only `main` prunes superseded caches (tests in `workflows::tests`).
-//! - Every `ci.yml` job that runs Rust tests sets `INSTA_UPDATE=new` and `INSTA_PENDING_DIR` for all
-//!   its steps and, after its tests, keeps the pending snapshots a failure leaves under `target/`;
-//!   nextest's `ci` profile runs on after a failure; `hygiene` rejects a pending file committed
-//!   to the tree (tests in `workflows::tests::pending`, each rule also shown failing on a fixture).
-//! - Mesh runs its package, license and host checks once imported. At the PR file limit,
-//!   CI runs both Mesh and Rust (tests in `workflows::tests::mesh` and
-//!   `pr_meta::classes::tests::ci_routes_mesh_and_rust_on_both_events`).
-//! - `logic-linux` and `windows-clippy` run clippy over every target and then over libraries and
-//!   binaries alone, which lints the configuration that ships, without the features only
-//!   dev-dependencies turn on (test
-//!   `workflows::tests::clippy_lints_the_shipped_configuration_as_well_as_every_target`).
+//! - Every `ci.yml` job that runs Rust tests runs on after a failure and keeps the pending
+//!   snapshots it leaves in its artifact, never in the tree; `hygiene` rejects a committed one
+//!   (tests in `workflows::tests::pending`, each rule also shown failing on a fixture).
+//! - At the PR file limit, CI runs the Rust lanes whatever paths it was given, and `all-green`
+//!   rejects a failed or cancelled job (tests in `workflows::tests::lanes` and
+//!   `pr_meta::classes::tests`).
+//! - `logic-linux` and `windows-clippy` lint every target, then libraries and binaries as they ship
+//!   (`workflows::tests::clippy_lints_the_shipped_configuration_as_well_as_every_target`).
 //! - Check 11 stays on: every member inherits `missing_docs`, and CI's doc step denies warnings
 //!   (tests in `workflows::tests::public_docs`, each rule also shown failing on a fixture).
+//! - A fuzz run refuses a stub, whose clean run would prove nothing (test
+//!   `fuzz::tests::a_run_names_only_known_targets_that_read_their_input`).
+//! - A failed run of CI on `main` is told of once (test `a_failure_on_main_is_told_of_once`).
 //! - Every failure names its check or step, where it is, the fix and the command to rerun.
 //!
 //! # Boundaries
@@ -54,13 +52,12 @@
 //!
 //! # Testing
 //!
-//! - Fast command: `cargo xtask test -p xtask` (the guard admits the build of the tests; xtask
-//!   itself compiles before the guard can run).
+//! - Fast command: `cargo xtask test -p xtask` (xtask itself compiles before the guard can run).
 //! - Layers: unit tests over in-memory trees and repositories for every check, the guard with
 //!   fake memory and a manual clock, and scratch git repositories (they need `git` on `PATH`).
-//!   On Unix, the Mesh workflow fixtures run the shell steps with `timeout`, Bash and `jq`.
-//! - `it::fuzz_corpus` replays the Mesh host parser's seeds through `fuzz_entry::mesh_hosts`.
-//! - `it::public_docs` runs rustdoc over a scratch crate with the workspace's lints (check 11).
+//!   On Unix, the workflow fixtures run the shell steps with Bash and `jq`.
+//! - `it::public_docs` runs rustdoc over a scratch crate (check 11), `it::fuzz_corpus` replays the
+//!   seeds of the fuzz target `job_log`, and on Unix `it::reports` runs a report with a fake `gh`.
 //! - A bug here starts as a fixture test: a tree, description or memory reading misjudged.
 //!
 //! # Traps
@@ -70,7 +67,7 @@
 //!   command xtask starts removes them.
 //! - A `## ` line inside a fenced code block is not a heading, and HTML comments outside code
 //!   are removed before anything is read.
-//! - Under `fetch-native --print-env`, standard output carries only the variables.
+//! - Under `fetch-native --print-env`, standard output carries only the variable.
 //!
 //! # Logs and tracing
 //!
@@ -87,23 +84,23 @@
 mod cargo_run;
 mod cli;
 mod deps_age;
+mod failures;
+mod fuzz;
+#[doc(hidden)]
+pub mod fuzz_entry;
+mod github;
 mod guard;
 mod lint_repo;
 mod machine;
+mod nightly;
 mod pr_meta;
 mod repo;
+mod report;
 mod sha256;
+mod sim;
 mod tidy;
+mod weekly;
 mod workflows;
-
-/// Entry points shared by the Linux fuzz targets and corpus replay on every OS.
-#[doc(hidden)]
-pub mod fuzz_entry {
-    /// Check the Mesh host scanner's handling of arbitrary bytes and literal authorities.
-    pub fn mesh_hosts(data: &[u8]) -> Result<(), &'static str> {
-        crate::lint_repo::mesh_hosts::fuzz(data)
-    }
-}
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -123,6 +120,12 @@ pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
 fn repo_root() -> std::path::PathBuf {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     manifest_dir.parent().unwrap_or(manifest_dir).to_path_buf()
+}
+
+/// `cargo xtask lint-repo` over the tree at `root`, for the integration tests' scratch trees.
+#[doc(hidden)]
+pub fn lint_repo(root: &std::path::Path, out: &mut dyn Write) -> io::Result<ExitCode> {
+    lint_repo::main(root, out)
 }
 
 /// Runs one `cargo xtask` command with the arguments after the program name and returns the
@@ -156,16 +159,28 @@ where
             Ok(ExitCode::SUCCESS)
         }
         Ok(cli::Command::PrMeta(options)) => pr_meta::main(&options, out),
-        Ok(cli::Command::LintRepo(check)) => lint_repo::main(&repo_root(), check.as_deref(), out),
+        Ok(cli::Command::LintRepo) => lint_repo::main(&repo_root(), out),
         Ok(cli::Command::Cargo(command)) => cargo_run::cargo(&command, out),
         Ok(cli::Command::Ci(guard)) => cargo_run::ci(guard, out),
         Ok(cli::Command::PrePush(options)) => cargo_run::pre_push(&options, out),
         Ok(cli::Command::Sim(options)) => cargo_run::sim(&options, out),
+        Ok(cli::Command::Seeds(options)) => sim::main(&repo_root(), &options, out),
+        Ok(cli::Command::Eval(options)) => cargo_run::eval(&options, out),
         Ok(cli::Command::Setup) => machine::setup(out),
         Ok(cli::Command::Slots(command)) => machine::slots(command, out),
         Ok(cli::Command::DesktopLock(options)) => machine::desktop_lock(options, out),
         Ok(cli::Command::FetchNative(options)) => machine::fetch_native(options, out),
         Ok(cli::Command::Lock) => machine::lock(out),
+        Ok(cli::Command::Fuzz(command)) => fuzz::main(&repo_root(), &command, out),
+        Ok(cli::Command::Failures { log }) => failures::main(&log, out),
+        Ok(cli::Command::NightlyReport(options)) => github::main(&options, nightly::report, out),
+        Ok(cli::Command::WeeklyPlan) => {
+            weekly::plan::main(&repo_root(), &mut io::stdin().lock(), out)
+        }
+        Ok(cli::Command::WeeklyReport(options)) => {
+            let mutants = options.mutants.as_deref();
+            github::main(&options, |github, run| weekly::report(github, run, mutants), out)
+        }
         Ok(cli::Command::DepsAge { base }) => deps_age::main(&repo_root(), &base, out),
         Ok(cli::Command::TidyDenylistAdd) => {
             tidy::denylist_add(&repo_root(), &mut io::stdin().lock(), tidy::interactive(), out)

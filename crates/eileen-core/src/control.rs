@@ -24,10 +24,11 @@ use eileen_contracts::ids::{JobId, MonoTime, TurnId, WorkerSessionId};
 use eileen_contracts::jobs::{JobKind, JobSpec, TurnSource};
 use eileen_contracts::tools::brain::{JobAction, JobRef, JobsControl};
 
-use crate::job::{FULL, NewWorker, STEER_CHARS, TASK_CHARS, cut, refusal, text_result};
+use crate::job::{FULL, NewWorker, STEER_CHARS, Stage, TASK_CHARS, cut};
 use crate::lifecycle::{KEPT, Pick};
 use crate::router::{Ask, Routed};
 use crate::speech::Owner;
+use crate::tool_answer::{Did, Done, WAITS, refusal, text_result};
 use crate::{Core, Cx, job_ctx};
 
 /// What Eileen says when the words name no unfinished job.
@@ -81,7 +82,7 @@ fn added(old: &str, new: &str) -> String {
 }
 
 /// Names as said aloud: "a", "a and b", "a, b and c".
-fn spoken_list(names: &[String]) -> String {
+pub(crate) fn spoken_list(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
@@ -97,7 +98,7 @@ impl Core {
         &mut self,
         cx: &mut Cx<'_>,
         request: &ToolCallRequest,
-    ) -> Result<ToolResult, ToolResult> {
+    ) -> Result<Done, ToolResult> {
         let turn = self.acting_turn(request, "Only something the user asked can change a job.")?;
         let args: JobsControl = serde_json::from_value(request.args.get().clone())
             .map_err(|_| refusal("That job request was not valid."))?;
@@ -117,12 +118,12 @@ impl Core {
                 self.brain_acts(cx);
                 let said = self.cancel_named(cx, id, by);
                 let said = said.map_or_else(|| format!("Cancelled {name}."), str::to_owned);
-                Ok(text_result(said, false, None))
+                Ok(Done::changed(said))
             }
             JobAction::Focus => {
                 self.brain_acts(cx);
                 self.focus(cx, id);
-                Ok(text_result(format!("Following {name} now."), false, None))
+                Ok(Done::changed(format!("Following {name} now.")))
             }
             JobAction::Steer { text } => self.steer(cx, id, &text),
             JobAction::Reroute { route, model, depth } => {
@@ -154,7 +155,7 @@ impl Core {
     /// words recorded on each worker told. A worker that already owes `STEERS_OWED` turns is
     /// told nothing: the brain hears why when no worker was told, and which workers are still
     /// catching up when only some were. The job takes the focus.
-    fn steer(&mut self, cx: &mut Cx<'_>, id: JobId, text: &str) -> Result<ToolResult, ToolResult> {
+    fn steer(&mut self, cx: &mut Cx<'_>, id: JobId, text: &str) -> Result<Done, ToolResult> {
         let text = cut(text.trim(), TASK_CHARS);
         if text.is_empty() {
             return Err(refusal(SAY_WHAT));
@@ -172,17 +173,22 @@ impl Core {
         let mut sent: Vec<(JobId, WorkerSessionId, bool)> = Vec::new();
         let mut told_any = false;
         let mut behind: Vec<JobId> = Vec::new();
-        for worker in workers {
+        let mut waiting: Vec<JobId> = Vec::new();
+        for &worker in &workers {
             let Some(live) = self.jobs.live.get_mut(&worker) else { continue };
-            if live.bound && live.owed >= STEERS_OWED {
+            let told_now = live.stage >= Stage::Bound && !live.held;
+            if told_now && live.owed >= STEERS_OWED {
                 behind.push(worker);
                 continue;
             }
-            if live.bound {
+            if told_now {
                 live.owed = live.owed.saturating_add(1);
-                sent.push((worker, live.session, live.initialized));
+                sent.push((worker, live.session, live.stage == Stage::Checked));
             } else {
                 live.steer = Some(added(live.steer.as_deref().unwrap_or_default(), &text));
+                if live.held {
+                    waiting.push(worker);
+                }
             }
             live.told = added(&live.told, &text);
             told_any = true;
@@ -192,25 +198,40 @@ impl Core {
             return Err(text_result(sentence, true, None));
         }
         self.brain_acts(cx);
-        for (worker, session, initialized) in sent {
-            if initialized {
+        for (worker, session, checked) in sent {
+            if checked {
                 cx.push(job_ctx(worker), Effect::Worker(session, WorkerCmd::Interrupt));
             }
             let prompt = WorkerCmd::Prompt { text: text.clone() };
             cx.push(job_ctx(worker), Effect::Worker(session, prompt));
         }
         self.focus(cx, id);
-        let behind: Vec<String> = behind
-            .iter()
-            .filter_map(|worker| self.jobs.registry.get(*worker))
-            .map(|job| job.name.clone())
-            .collect();
-        let said = match behind.as_slice() {
-            [] => format!("Told {name}."),
-            [one] => format!("Told {name}; {one} is still catching up."),
-            many => format!("Told {name}; {} are still catching up.", spoken_list(many)),
+        let said = if waiting.len() == workers.len() {
+            format!("Told {name}, which waits.")
+        } else {
+            let waiting = self.clause(&waiting, "waits", "wait");
+            let behind = self.clause(&behind, "is still catching up", "are still catching up");
+            format!("Told {name}{waiting}{behind}.")
         };
-        Ok(text_result(said, false, None))
+        if waiting.is_empty() {
+            return Ok(Done::changed(said));
+        }
+        for worker in waiting {
+            self.ask_again(cx, worker);
+        }
+        let result = text_result(format!("{said} {WAITS}"), false, None);
+        Ok(Done { result, did: Some(Did::Changed(said)) })
+    }
+
+    /// What `jobs` do, after a sentence that is about more than them; nothing when there are none.
+    fn clause(&self, jobs: &[JobId], one: &str, many: &str) -> String {
+        let jobs = jobs.iter().filter_map(|id| self.jobs.registry.get(*id));
+        let names: Vec<String> = jobs.map(|job| job.name.clone()).collect();
+        match names.as_slice() {
+            [] => String::new(),
+            [name] => format!("; {name} {one}"),
+            names => format!("; {} {many}", spoken_list(names)),
+        }
     }
 
     /// Reroutes the job `id`: the old worker's session ends, then a new job starts with its
@@ -232,7 +253,7 @@ impl Core {
         by: CancelSource,
         id: JobId,
         ask: Ask,
-    ) -> Result<ToolResult, ToolResult> {
+    ) -> Result<Done, ToolResult> {
         let (Some(old), Some(live)) =
             (self.jobs.registry.get(id).cloned(), self.jobs.live.get(&id).cloned())
         else {
@@ -254,7 +275,9 @@ impl Core {
         let reason = format!("rerouted from {}: {}", old.slug, routed.reason);
         let routed = Routed { reason, ..routed };
         self.jobs.live.remove(&id);
-        cx.push(job_ctx(id), Effect::Worker(live.session, WorkerCmd::Cancel));
+        if live.stage > Stage::Unstarted {
+            cx.push(job_ctx(id), Effect::Worker(live.session, WorkerCmd::Cancel));
+        }
         let told = (!live.told.is_empty()).then_some(live.told);
         let worker = NewWorker {
             spec,
@@ -271,8 +294,7 @@ impl Core {
         let job = started.ok_or_else(|| {
             text_result(format!("I couldn't move {}, so it has stopped.", old.name), true, None)
         })?;
-        let text = format!("Moved {} to the {} model.", job.name, job.model);
-        Ok(text_result(text, false, None))
+        Ok(Done::changed(format!("Moved {} to the {} model.", job.name, job.model)))
     }
 
     /// A "cancel" on the fast path, with the words naming the job or none, recorded as `by`,

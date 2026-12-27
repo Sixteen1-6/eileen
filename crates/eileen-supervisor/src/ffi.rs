@@ -1,16 +1,20 @@
 //! The supervisor's only unsafe code: the Win32 calls for quality of service, for the `ipc`
-//! module's pipes ([`pipe`]) and caller checks ([`peer`]) and, for the tests, process liveness. Every function here is safe
-//! to call; each unsafe block holds one operation and says why its preconditions hold.
+//! module's pipes ([`pipe`]) and caller checks ([`peer`]) and, for the tests, process liveness.
+//! Every function here is safe to call; each unsafe block holds one operation and says why its
+//! preconditions hold.
 
 pub(crate) mod job;
 pub(crate) mod peer;
 pub(crate) mod pipe;
 
+use std::os::windows::io::{AsRawHandle as _, BorrowedHandle};
+
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Threading::{
     AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, GetCurrentProcess,
-    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-    PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation,
+    GetProcessInformation, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+    ProcessPowerThrottling, SetProcessInformation,
 };
 use windows::core::HSTRING;
 
@@ -20,23 +24,67 @@ fn qos_error(call: &'static str, error: &windows::core::Error) -> QosError {
     QosError { call, detail: error.message() }
 }
 
+/// The size of what both calls of the `ProcessPowerThrottling` class pass on.
+fn throttling_size() -> u32 {
+    u32::try_from(size_of::<PROCESS_POWER_THROTTLING_STATE>()).unwrap_or(u32::MAX)
+}
+
 /// Opts this process out of `EcoQoS` execution-speed throttling.
 pub(crate) fn opt_out_of_ecoqos() -> Result<(), QosError> {
+    // SAFETY: GetCurrentProcess returns a pseudo-handle for this process; it takes nothing
+    // and cannot fail.
+    let this = unsafe { GetCurrentProcess() };
+    // SAFETY: that handle is never closed, and a `BorrowedHandle` may have its value, -1.
+    opt_out(unsafe { BorrowedHandle::borrow_raw(this.0) })
+}
+
+/// Opts `process` out of `EcoQoS` execution-speed throttling.
+pub(crate) fn opt_out(process: BorrowedHandle<'_>) -> Result<(), QosError> {
     let state = PROCESS_POWER_THROTTLING_STATE {
         Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
         ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
         StateMask: 0,
     };
-    let size = u32::try_from(size_of::<PROCESS_POWER_THROTTLING_STATE>()).unwrap_or(u32::MAX);
-    // SAFETY: GetCurrentProcess returns a pseudo-handle for this process; it takes nothing
-    // and cannot fail.
-    let process = unsafe { GetCurrentProcess() };
-    // SAFETY: `state` is a PROCESS_POWER_THROTTLING_STATE that lives across the call, as the
-    // ProcessPowerThrottling class requires, and `size` is its size.
+    let size = throttling_size();
+    // SAFETY: the borrow keeps `process` open across the call, and `state` is a
+    // PROCESS_POWER_THROTTLING_STATE that lives as long, as the ProcessPowerThrottling class
+    // requires, with `size` its size.
     unsafe {
-        SetProcessInformation(process, ProcessPowerThrottling, (&raw const state).cast(), size)
+        SetProcessInformation(
+            HANDLE(process.as_raw_handle()),
+            ProcessPowerThrottling,
+            (&raw const state).cast(),
+            size,
+        )
     }
     .map_err(|e| qos_error("SetProcessInformation", &e))
+}
+
+/// Whether the process `pid` opted out of `EcoQoS` execution-speed throttling: it is not left to
+/// Windows (the control mask), and it is off (the state mask).
+pub(crate) fn is_opted_out(pid: u32) -> Result<bool, QosError> {
+    let process = peer::open_process(pid)
+        .map_err(|fault| QosError { call: fault.call, detail: fault.source.to_string() })?;
+    let mut state = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: 0,
+        StateMask: 0,
+    };
+    let size = throttling_size();
+    // SAFETY: `process` is open with query access for the whole call, and `state` is a writable
+    // PROCESS_POWER_THROTTLING_STATE whose version is set, as the ProcessPowerThrottling class
+    // requires, with `size` its size.
+    unsafe {
+        GetProcessInformation(
+            HANDLE(process.as_raw_handle()),
+            ProcessPowerThrottling,
+            (&raw mut state).cast(),
+            size,
+        )
+    }
+    .map_err(|e| qos_error("GetProcessInformation", &e))?;
+    let speed = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    Ok(state.ControlMask & speed != 0 && state.StateMask & speed == 0)
 }
 
 /// A thread's MMCSS registration, reverted on drop.

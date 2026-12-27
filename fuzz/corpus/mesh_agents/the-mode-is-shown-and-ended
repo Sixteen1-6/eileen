@@ -1,0 +1,34 @@
+up 1
+ok 0 {"bypass":[]}
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"wants":null,"home":null,"last":2}]}
+agent.start {"agent":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
+ok 0 {}
+shows
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000001","covers":{"kind":"all"},"ends":{"kind":"after","seconds":600}},{"id":"bypass_00000000010000000000000003","covers":{"kind":"one","agent":"agent_00000000010000000000000002"},"ends":{"kind":"after","seconds":9}}]}
+reads 0
+ok 0 {"bypass":[{"id":"bypass_00000000010000000000000001","covers":{"kind":"all"},"ends":{"kind":"after","seconds":600}}]}
+entry {"agent":"agent_00000000010000000000000002","entry":{"seq":1,"at":0,"event":{"kind":"told","input":null,"text":"fix it"}}}
+ok 0 {"bypass":[{"id":"bypass_00000000010000000000000001","covers":{"kind":"all"},"ends":{"kind":"after","seconds":600}},{"id":"bypass_00000000010000000000000003","covers":{"kind":"one","agent":"agent_00000000010000000000000002"},"ends":{"kind":"after","seconds":9}}]}
+did {"agent":"agent_00000000010000000000000001","event":{"kind":"wants","tool":"Bash","folder":"/home/dana/site","shows":[{"what":"command","text":"echo \"né\"\n\t\\ \u0001 "}],"needs":["yes"],"covers":"this_call","why":[],"waits_s":1800}}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":3,"at":0,"event":{"kind":"wants","tool":"Bash","folder":"/home/dana/site","shows":[{"what":"command","text":"echo \"né\"\n\t\\ \u0001 "}],"needs":["yes"],"covers":"this_call","why":[],"waits_s":1800}}}
+waits 100
+agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"bypass","words":null}
+ok 0 {}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":4,"at":0,"event":{"kind":"permitted","request":3,"how":"allowed"}}}
+did {"agent":"agent_00000000010000000000000001","event":{"kind":"wants","tool":"Bash","folder":"/home/dana/site","shows":[{"what":"command","text":"echo \"né\"\n\t\\ \u0001 "}],"needs":["yes"],"covers":"this_call","why":[],"waits_s":1800}}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":5,"at":0,"event":{"kind":"wants","tool":"Bash","folder":"/home/dana/site","shows":[{"what":"command","text":"echo \"né\"\n\t\\ \u0001 "}],"needs":["yes"],"covers":"this_call","why":[],"waits_s":1800}}}
+off 0
+agent.permit {"agent":"agent_00000000010000000000000001","request":5,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"bypass","words":null}
+no 0 no_mode
+hears
+over {"bypass":"bypass_00000000010000000000000001"}
+agent.permit {"agent":"agent_00000000010000000000000001","request":5,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"bypass","words":null}
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000001","covers":{"kind":"all"},"ends":{"kind":"after","seconds":400}},{"id":"bypass_00000000010000000000000002","covers":{"kind":"one","agent":"agent_00000000010000000000000001"},"ends":{"kind":"turned_off"}}]}
+reads 0
+ok 0 {"bypass":[{"id":"bypass_00000000010000000000000002","covers":{"kind":"one","agent":"agent_00000000010000000000000001"},"ends":{"kind":"turned_off"}}]}
+agent.permit {"agent":"agent_00000000010000000000000001","request":5,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"bypass","words":null}
+ok 0 {}
+agent.mode {"bypass":[]}
+ok 0 {"bypass":[]}
+agent.permit {"agent":"agent_00000000010000000000000001","request":5,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"deny","by":"bypass","words":null}
+no 0 not_open

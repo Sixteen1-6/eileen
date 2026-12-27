@@ -70,19 +70,16 @@ impl Registry {
                     self.jobs.iter().rev().filter(top).filter(|j| j.spec.kind == kind).collect();
                 return choose(&found, focus);
             }
-            if let Some(route) = route_named(&words) {
-                let runs = |j: &&Job| !matches!(j.spec.kind, JobKind::AppTask | JobKind::Act);
-                let found: Vec<&Job> = self
-                    .jobs
-                    .iter()
-                    .rev()
-                    .filter(top)
-                    .filter(runs)
-                    .filter(|j| j.route == route)
-                    .collect();
-                return choose(&found, focus);
-            }
-            return Pick::Nothing;
+            let runs = |j: &&Job| !matches!(j.spec.kind, JobKind::AppTask | JobKind::Act);
+            let found: Vec<&Job> = self
+                .jobs
+                .iter()
+                .rev()
+                .filter(top)
+                .filter(runs)
+                .filter(|j| names_route(&words, j.route))
+                .collect();
+            return choose(&found, focus);
         }
         let announced = announced.filter(|id| self.get(*id).is_some_and(|job| open(&job)));
         let newest = || self.jobs.iter().rev().find(top).map(|job| job.id);
@@ -143,8 +140,9 @@ pub(super) fn kind_named(words: &[String]) -> Option<JobKind> {
     }
 }
 
-/// The route `words` name, when they are its spoken name.
-pub(super) fn route_named(words: &[String]) -> Option<Route> {
-    let said = words.join(" ");
-    Route::ALL.into_iter().find(|route| route.display_name().to_lowercase() == said)
+/// Whether `words` name `route`: its spoken name ("the local model"), or its own name with the
+/// hyphens said as spaces ("the github copilot job"), so a route this build has no proper name
+/// for can still be named.
+pub(super) fn names_route(words: &[String], route: Route) -> bool {
+    *words == plain_words(route.display_name()) || *words == plain_words(route.as_str())
 }

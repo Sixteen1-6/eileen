@@ -5,12 +5,15 @@
 //! Times are a counter of records, not the clock, so a run's records are the same run after
 //! run and a child's close is ordered against its parent's exactly as the subscriber closed
 //! them. The check runs again only after a step that produced a record.
+//!
+//! The `brain.turn` spans still open say which question the core waits for, which invariant 19
+//! compares with the one it asked ([`Collector::waiting`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use eileen_trace::{EventRecord, SpanRecord};
+use eileen_trace::{EventRecord, SpanRecord, names};
 use serde_json::Value;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -28,6 +31,8 @@ const PROCESS: &str = "eileen";
 struct Records {
     spans: Vec<SpanRecord>,
     events: Vec<EventRecord>,
+    /// The `brain.turn` spans still open.
+    brain_turns: BTreeSet<u64>,
     clock: i64,
     /// A record arrived since the last check.
     changed: bool,
@@ -43,9 +48,23 @@ impl Records {
     }
 
     fn span_mut(&mut self, uid: u64) -> Option<&mut SpanRecord> {
-        let index = usize::try_from(uid.checked_sub(1)?).ok()?;
-        self.spans.get_mut(index)
+        self.spans.get_mut(index(uid)?)
     }
+
+    fn span(&self, uid: u64) -> Option<&SpanRecord> {
+        self.spans.get(index(uid)?)
+    }
+
+    /// The id of the turn that the `brain.turn` span `uid` belongs to.
+    fn asked_in(&self, uid: u64) -> Option<&str> {
+        let turn = self.span(self.span(uid)?.parent?)?;
+        turn.fields.get("turn_id")?.as_str()
+    }
+}
+
+/// Where the span `uid` stands, as the first one is 1.
+fn index(uid: u64) -> Option<usize> {
+    usize::try_from(uid.checked_sub(1)?).ok()
 }
 
 /// The record id a span carries in the registry's extensions.
@@ -112,6 +131,14 @@ impl Collector {
     pub fn spans(&self) -> usize {
         self.lock().spans.len()
     }
+
+    /// The ids of the turns whose `brain.turn` span is open: the questions the core waits for.
+    #[must_use]
+    pub fn waiting(&self) -> Vec<String> {
+        let records = self.lock();
+        let turn = |uid: &u64| records.asked_in(*uid).unwrap_or_default().to_owned();
+        records.brain_turns.iter().map(turn).collect()
+    }
 }
 
 /// Writes spans and events into a [`Collector`].
@@ -137,6 +164,9 @@ where
         let parent = span.parent().and_then(|p| p.extensions().get::<Uid>().map(|uid| uid.0));
         let mut records = self.lock();
         let uid = u64::try_from(records.spans.len()).unwrap_or(u64::MAX).saturating_add(1);
+        if span.name() == names::BRAIN_TURN {
+            records.brain_turns.insert(uid);
+        }
         let start_us = records.tick();
         records.spans.push(SpanRecord {
             id: uid,
@@ -188,6 +218,7 @@ where
             return;
         };
         let mut records = self.lock();
+        records.brain_turns.remove(&uid);
         let end_us = records.tick();
         if let Some(span) = records.span_mut(uid) {
             span.end_us = Some(end_us);

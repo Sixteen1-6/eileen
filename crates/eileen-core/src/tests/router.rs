@@ -54,7 +54,7 @@ fn the_router_takes_an_override_then_the_policy_then_the_depths_model() {
     let research = KindRouting { model: Some("strong".to_owned()), ..KindRouting::default() };
     config.config.routing.kinds.insert(JobKind::Research, research);
     let codex = KindRouting {
-        route: Some(Route::Codex),
+        route: Some(Route::CODEX),
         model: Some("gpt-5-codex".to_owned()),
         ..KindRouting::default()
     };

@@ -21,7 +21,7 @@ One sentence: talk to it with no wake word, it knows what is on the Windows desk
 | M5: Phone channels | channels | moved to v0.2 as the first outward connector | | deferred |
 | M6: Integration demo and the test fleet | integration | WP9 (fleet, benchmarks, demo); scenario sharing already ships with slice S1 (WP2) | M1 to M4 | not started |
 
-The build order is not the milestone order. The thin slice comes first and is live: as soon as its four named pull requests (the runtime's live wiring, the Claude brain and worker, and the audio and speech slice) have merged, which the plan schedules inside the first feature wave, with the real microphone and speakers, a mute key and a console view, one fast-path command, one interruption, one brain answer and one Claude job. No desktop or app work starts until it passes on the owner's PC. BUILD.md section 6.1 has the waves and the rules that keep parallel builds from overloading the owner's PC.
+The build order is not the milestone order. The thin slice comes first and is live: as soon as its four named pull requests (the runtime's live wiring, the Claude brain and worker, and the audio and speech slice) have merged, which the plan schedules inside the first feature wave, with the real microphone and speakers, a mute key and a console view, one fast-path command, one interruption, one brain answer and one Claude job. Desktop and app work that needs the owner's PC, the mouse, the keyboard or a picture of the screen starts once it passes there; the rest is built beside it (decision D112). BUILD.md section 6.1 has the waves and the rules that keep parallel builds from overloading the owner's PC.
 
 ### What changed in October, and why
 
@@ -31,7 +31,8 @@ The build order is not the milestone order. The thin slice comes first and is li
 | Conversational model | Haiku through LiteLLM with an API key | A warm `claude -p` session on the owner's plan with a hot spare, plus a deterministic fast path; it may run deterministic actions itself | Subscriptions, not API keys; DeepSeek is the only key ever allowed (D18, D20, D41) |
 | Workers | ACP adapters for Claude and Codex | Native Claude driver with a small warm pool; Codex, Grok and DeepSeek as slots behind the same trait | Claude is the only v0.1 route; Codex is not installed (D19, D41) |
 | Action layer | Cua Driver | Eileen's own Rust desktop server, which stops the moment the user's own hands move | Measured faster grounding, smaller tool list, safety rules in the server (D21) |
-| Approvals | any "yes" | Only the user's own input: a physical click, the approval hotkey on a real keyboard, or the action word in the voice window (also matched to the user's voice once the speaker check is enrolled); the route for Claude workers proven against the real CLI | Safety review and its verification round (D43, D51) |
+| Approvals | any "yes" | Only the user's own input: a physical click, the approval hotkey on a real keyboard, the action word in the voice window (also matched to the user's voice once the speaker check is enrolled), or the system's own check of the person, such as Touch ID; the route for Claude workers proven against the real CLI | Safety review and its verification round (D43, D51); owner answer of 2026-12-24 (D108) |
+| Everything allowed for a while | not planned | v0.1: a mode that the system's check of the person turns on, for one task, one computer or a paired one, with an end, always seen and on record; Mesh's home has it first | Owner direction 2026-12-24 (D109) |
 | HUD with mute | v0.2 | v0.1: the mute key and tray with slice S1, the overlay in M3 | Mute one click away and a visual layer are part of the feel |
 | Resolve hook | v0.2 | v0.1, M2, with a Fusion-first edit, undo that follows the edit route, and Resolve's own MCP server first once the owner is on 21.1 | The owner's first benchmark is a Resolve request (D48, D59) |
 | Learning loop | not planned | v0.1, M4 | The owner's main point (D27, D44) |
@@ -50,6 +51,7 @@ The build order is not the milestone order. The thin slice comes first and is li
 | macOS | non-goal for v0.1 and v0.2 | A v0.1 platform beside Windows 11, built as `-mac` crates behind the same platform traits (WP13) | Owner direction 2026-12-12; the owner's main computer is now a Mac (D90) |
 | Agents on other computers | not planned | Mesh, first from 2026-12-12: from 2026-12-13 (D96) Eileen's own Rust node and Noise link, with OpenHarness as a pluggable backend, linking the owner's machines through Eileen's own relay, so Claude on one machine drives Claude Code, Codex and DeepSeek on another (WP12) | Owner direction 2026-12-12 (D91, D92) |
 | Screen-driving models | Eileen's own desktop server only | A task can also go to any installed model that drives the screen, Skydive first, with a stop that always works and a receipt (WP15) | Owner direction 2026-12-20 (D97) |
+| Outside agents using Eileen's tools | Closed: the owner's own Claude sessions got only status and handoff tools | Any agent the user connects can use the desktop and app tools, the ones that need no screenshot first, under the same tiers, stop and journal as Eileen's workers (WP16) | Owner direction 2026-12-24 (D105) |
 
 ### M0: Foundation
 
@@ -81,13 +83,13 @@ The build order is not the milestone order. The thin slice comes first and is li
 
 **Scope.** The 18 desktop tools with safety rules in the server, the input lock, leases that are announced, stop on physical input and hand the screen back, and visible intent; app launch by AUMID with a margin rule; text insertion; volume and window close; SMTC and the media history; YouTube by URL; the Resolve Lua bridge with project and timeline loading, timecode math, stills, face finding, tracking and sharpness, undo that follows the edit route, the Fusion-first edit and render progress, and Resolve's own MCP server as the primary route once the owner is on 21.1 or later; route discovery through the MCP registry and per-app route statistics; Word, Excel and Explorer over COM; the recent-work index; Photoshop designed and tested against a fake.
 
-**Acceptance.** Background UIA actions verified on owned fixtures with the user's cursor and foreground unchanged; password fields and blocked combos refused, including for coordinate clicks; "go to 15:30" lands on the computed timecode for four frame rates; an edit is undone on its own route (Eileen's composition deleted and the previous one loaded, or the previous color version); a YouTube URL plays at the requested second and a seek through SMTC is confirmed. Demos E2, E3 and the deterministic steps of E7.
+**Acceptance.** Background UIA actions verified on owned fixtures with the user's cursor and foreground unchanged; password fields and blocked combos refused, including for coordinate clicks; "go to 15:30" lands on the computed timecode for five frame rates; an edit is undone on its own route (Eileen's composition deleted and the previous one loaded, or the previous color version); a YouTube URL plays at the requested second and a seek through SMTC is confirmed. Demos E2, E3 and the deterministic steps of E7.
 
 ### M3: Voice loop and the HUD
 
 **Goal.** An always-on local voice loop that hears you, knows when you are talking to it, answers fast, stops the moment you interrupt, and shows what it is doing.
 
-**Scope.** WASAPI audio with sonora echo cancellation against the system's own output and a mute that stops capture; Silero VAD, Nemotron streaming ASR, Smart Turn fused with transcript cues, Kokoro TTS with clause chunking and a phrase cache; barge-in that pauses, resumes after a backchannel and records what was heard; the local addressee gate with a conversation window, a follow-up rule that needs a real reference to Eileen's last turn and a speech-level check against the first run's calibration, and silence during calls, when only the name is heard and replies go to the HUD; the mute key, tray and console view (slice S1); dictation with the insertion ladder and cleanup; voice cloning with consent enrollment and an engine per voice (Pocket TTS, Chatterbox); the HUD overlay and strip with the live thumbnail, confirm panels and settings; the first-run surprise path.
+**Scope.** WASAPI audio with sonora echo cancellation against the system's own output and a mute that stops capture; Silero VAD, Nemotron streaming ASR, Smart Turn fused with transcript cues, Phonon TTS (through its maker's `ptts` crate, decision D101) with clause chunking and a phrase cache; barge-in that pauses, resumes after a backchannel and records what was heard; the local addressee gate with a conversation window, a follow-up rule that needs a real reference to Eileen's last turn, a speech-level check against the first run's calibration and a small local model that tells whether what is said without the name is for Eileen, and silence during calls, when only the name is heard and replies go to the HUD; the mute key, tray and console view (slice S1); dictation with the insertion ladder and cleanup; voice cloning with consent enrollment and an engine per voice (Pocket TTS, Chatterbox); the HUD overlay and strip with the live thumbnail, confirm panels and settings; the first-run surprise path.
 
 **Acceptance.** Slice S1 passes live on the owner's PC; barge-in at most 150 ms at p95 with speakers; zero self-transcription over 20 announcements and zero leaked words from a video playing beside Eileen; room talk ignored in at least 9 of 10 scripted trials and unnamed requests in a conversation acted on in at least 8 of 10; idle listening a few percent of one core; mute stops capture within one buffer; the HUD never takes focus, never appears in Eileen's screenshots, and ignores synthetic clicks; the Chatterbox and Pocket TTS head-to-head recorded. Demos E1, E12, E13, E16, E17 and E18.
 
@@ -97,13 +99,13 @@ The build order is not the milestone order. The thin slice comes first and is li
 
 **Scope.** The warm brain with a hot spare, connectors off and its deterministic `act` tools; the Claude worker driver with sessions, a warm pool, per-session hooks and the tier guard, the path guard, the shell policy and taint; jobs, announcements, narration, approvals, reroute, steer and cancel; fan-out with git worktrees and memory admission; plan-limit awareness; the layered intent resolver; settings by voice with checks, versions, undo and profiles; the learning loop (capture, the librarian, per-session skill snapshots, recipes, the promotion ladder, replay with step checks and handoff, correct and forget); the opt-in `eileen` Claude plugin.
 
-**Acceptance.** The approval route for Claude workers proven against the real CLI; three parallel workers in worktrees with the HUD showing each; an approval only from the user's own input (a physical click, the hotkey from a real keyboard, or the action word in the voice window, with a speaker match once enrolled); the learning loop's CI acceptance tests; "call you Nova" checked, applied on the next turn and undone; the second run of a learned request uses fewer model turns, measured as an A/B. Demos E5, E6, E9, E10, E11 and E14.
+**Acceptance.** The approval route for Claude workers proven against the real CLI; three parallel workers in worktrees with the HUD showing each; an approval only from the user's own input (a physical click, the hotkey from a real keyboard, the action word in the voice window, with a speaker match once enrolled, or the system's own check of the person); the learning loop's CI acceptance tests; "call you Nova" checked, applied on the next turn and undone; the second run of a learned request uses fewer model turns, measured as an A/B. Demos E5, E6, E9, E10, E11 and E14.
 
 ### M6: Integration demo and the test fleet
 
 **Goal.** One continuous session exercises M1 to M4 end to end, the owner's benchmarks are timed scenarios, and friends' PCs are a test fleet.
 
-**Scope.** The opt-in fleet runner (recorded mode with no model by default, live mode on the contributor's own plan), anonymised results, ingest and failure clustering, benchmarks B1 to B10 (B10 is the brain benchmark) and the learning curve with A/B timing, soak tests, `docs/FLEET.md`; the real-desktop runner and scenario sharing already exist from slice S1.
+**Scope.** The opt-in fleet runner (recorded mode with no model by default, live mode on the contributor's own plan), anonymised results, ingest and failure clustering, benchmarks B1 to B10 (B10 is the brain benchmark) and the learning curve with A/B timing, soak tests, `docs/FLEET.md`; the real-desktop runner and scenario sharing already exist from slice S1. The evaluation framework (BUILD.md section 4.9) reaches its full matrix here, with the external benchmarks and the release gate; its runner and recorded tier exist from W2 and its live tiers from slice S1.
 
 **Acceptance.**
 
@@ -134,6 +136,14 @@ The build order is not the milestone order. The thin slice comes first and is li
 **Scope.** WP15 (BUILD.md sections 2.18 and 6.16): driver manifests, the stop with its process check, receipts, the stop from the phone, and skills drafted from handoffs. It follows slice S1; only its pure state machine may land earlier.
 
 **Acceptance.** BUILD.md section 6.16's list: a stop that ends a live Skydive task or says plainly that it could not, a second driver added with a manifest alone, and a receipt for every run.
+
+### M8: Any agent can use Eileen's tools
+
+**Goal.** Codex, Claude Code or any other agent that speaks MCP opens apps, arranges windows and controls media through Eileen, after one yes from the user.
+
+**Scope.** WP16 (BUILD.md sections 2.19 and 6.17): connecting an agent, the level Actions, then See and control, a stop that also tells the agent itself, and a documented set of tools. It follows slice S1; only its pure rules may land earlier.
+
+**Acceptance.** BUILD.md section 6.17's list: three different agents connected with the entry Eileen shows and no code for any of them, a stop that holds, and no risky step without the user's yes.
 
 ## v0.2
 
@@ -172,7 +182,7 @@ The build order is not the milestone order. The thin slice comes first and is li
 
 ## After v0.1 ships: staying at the frontier
 
-The owner's direction of 2026-10-20 makes keeping Eileen current a built-in loop, after the main product ships: a weekly scout of new models, CLIs, speech and voice models, MCP servers and research, with a digest and an issue per worthwhile upgrade; bold ideas tried as small measured experiments; every candidate adopted only if it wins the same benchmarks; failing scenarios triaged and drafted into fix pull requests that the owner approves. v0.1 keeps this possible with what it needs anyway: plug-in interfaces for the brain, workers, every speech stage, voices, the intent matcher and the app routes; model names as aliases in config; the benchmark suite, including the brain benchmark, with its public results table (`RESULTS.md` on the repository's `devhub` branch) and results page; and nightly runs against the latest Claude CLI, both the credential-free flag check and the owner's behavioural contract test.
+The owner's direction of 2026-10-20 makes keeping Eileen current a built-in loop, after the main product ships: a weekly scout of new models, CLIs, speech and voice models, MCP servers, trending repositories and research (owner direction 2026-11-07), with a digest and an issue per worthwhile upgrade; bold ideas tried as small measured experiments; every candidate adopted only if it wins the evaluation framework's suites (BUILD.md section 4.9); failing scenarios triaged and drafted into fix pull requests that the owner approves. v0.1 keeps this possible with what it needs anyway: plug-in interfaces for the brain, workers, every speech stage, voices, the intent matcher and the app routes; model names as aliases in config; the benchmark suite, including the brain benchmark, with its public results table (`RESULTS.md` on the repository's `devhub` branch) and results page; and nightly runs against the latest Claude CLI, both the credential-free flag check and the owner's behavioural contract test.
 
 Two parts start sooner, as soon as slice S1 passes, because they keep the build itself current (owner direction of 2026-12-20):
 

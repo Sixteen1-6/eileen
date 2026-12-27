@@ -1,0 +1,7 @@
+git commit -m "$(cat <<'EOF'
+Fix the reader
+
+It took #7 & more; see a|b.
+
+EOF
+)" && git log -1

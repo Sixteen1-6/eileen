@@ -2,6 +2,8 @@
 //! [`eileen_core::Core`], feeds it every input and carries its effects to the components that
 //! claim them.
 //!
+//! - **The first step.** The core takes it as the run starts, before any component does and with
+//!   nothing sent (the `start` submodule).
 //! - **Inputs.** Components send through one bounded [`eileen_rt::channel`]; a full queue answers
 //!   [`Backpressure`] at once and never grows. A component sends an envelope's `seq` and times as
 //!   zero (a non-zero `seq` fails a soft assertion) and fills its `TraceCtx`. The input queue's
@@ -38,23 +40,22 @@
 //!   input queue, and gives the components [`Limits::stop_within`] to end; it aborts the rest.
 //!   A run that ends any other way, by a panic in the core's step or by its caller dropping it,
 //!   still triggers the shutdown and aborts every component's task.
+//!
+//! [`ComponentCtx`]: eileen_contracts::ports::ComponentCtx
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::future::{Future, pending, poll_fn};
+use std::future::{Future, pending};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::pin::{Pin, pin};
 use std::sync::Arc;
-use std::task::Poll;
 use std::time::Duration;
 
 use eileen_contracts::core_io::{Effect, EffectFamily, Input, TimerId};
 use eileen_contracts::ids::{Envelope, MonoTime, Personal, SessionId, TraceCtx};
-use eileen_contracts::ports::{
-    Backpressure, Component, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
-};
+use eileen_contracts::ports::{Backpressure, Component, EffectSource, InputSink, ShutdownSignal};
 use eileen_contracts::record::CoreSnapshotV1;
 use eileen_core::{Core, CoreConfig, CorePorts};
 use eileen_rt::channel::{self, Receiver, Sender};
@@ -62,13 +63,16 @@ use eileen_stdx::clock::Clock;
 use eileen_stdx::rng::CoreRng;
 use eileen_trace::names;
 use tokio::sync::watch;
-use tokio::task::{JoinError, JoinHandle};
 use tokio::time::Instant;
 use tracing::field::Empty;
 
+mod answer;
+mod ends;
 mod recorder;
+mod start;
 mod timing;
 
+use ends::{Ended, Task, after_end, first_ended, stop_task};
 use recorder::Recorder;
 pub use recorder::{InputLane, InputWindow};
 use timing::{HudPace, Timers};
@@ -79,9 +83,6 @@ pub const DRIVER: &str = "driver";
 /// The name of the core's input queue, as `channel.full` reports it.
 const INPUT_QUEUE: &str = "core.inputs";
 
-/// How long an aborted component's task has to go once aborted.
-const ABORT_WAIT: Duration = Duration::from_secs(1);
-
 /// The least time between two `Hud` snapshots: 10 a second (section 3.3.3).
 pub const HUD_EVERY: Duration = Duration::from_millis(100);
 
@@ -90,7 +91,9 @@ pub const HUD_EVERY: Duration = Duration::from_millis(100);
 pub struct Limits {
     /// The core's input queue: inputs past it are refused with [`Backpressure`].
     pub inputs: NonZeroUsize,
-    /// Each component's effect queue: when one is full, the driver waits for room, in order.
+    /// Each component's effect queue, for the whole run: it holds at least this many, and as
+    /// many as the core's first step asks for when that is more. When one is full, the driver
+    /// waits for room, in order.
     pub effects: NonZeroUsize,
     /// How long the components have to end after shutdown before their tasks are aborted.
     pub stop_within: Duration,
@@ -172,6 +175,8 @@ pub enum RunError {
 
 /// Asks a run to stop, and tells every component it is stopping: each [`ComponentCtx`] holds a
 /// clone as its [`ShutdownSignal`].
+///
+/// [`ComponentCtx`]: eileen_contracts::ports::ComponentCtx
 #[derive(Debug, Clone)]
 pub struct Shutdown(Arc<watch::Sender<bool>>);
 
@@ -271,34 +276,18 @@ impl Driver {
         let Self { machine, recorder, data_dir, session, clock, limits } = self;
         let routes = Routes::claim(&components)?;
         let (sink, inputs) = channel::bounded(INPUT_QUEUE, limits.inputs);
-        let mut outlets = Vec::with_capacity(components.len());
-        let mut tasks = Vec::with_capacity(components.len());
-        for component in components {
-            let name = component.name();
-            let (outlet, effects) = channel::bounded(name, limits.effects);
-            let ctx = ComponentCtx {
-                inputs: Box::new(Inputs(sink.clone())),
-                effects: Box::new(Effects(effects)),
-                data_dir: data_dir.clone(),
-                session,
-                shutdown: Box::new(shutdown.clone()),
-            };
-            let handle = eileen_rt::task::spawn(name, component.start(ctx));
-            tasks.push(Some(Task { name, handle }));
-            outlets.push(Some(outlet));
-        }
-        drop(sink);
         let origin = (Instant::now(), clock.mono());
         let mut run = Run {
             machine,
             recorder,
             clock,
             inputs: Some(inputs),
-            outlets,
-            tasks,
+            outlets: Vec::with_capacity(components.len()),
+            tasks: Vec::with_capacity(components.len()),
             routes,
             timers: Timers::default(),
             hud: HudPace::default(),
+            answers: answer::Answers::default(),
             origin,
             seq: 0,
             last: MonoTime(0),
@@ -309,7 +298,10 @@ impl Driver {
         };
         // A panic in the core's step, or the caller dropping this future, skips `finish`:
         // dropping `run` then triggers the shutdown and aborts every component's task.
-        let outcome = run.drive().await;
+        let outcome = match run.start(components, sink, &data_dir, session, limits.effects).await {
+            Ok(Flow::Continue) => run.drive().await,
+            ended => ended.map(|_| ()),
+        };
         run.finish(limits.stop_within).await;
         outcome
     }
@@ -385,19 +377,6 @@ impl EffectSource for Effects {
     }
 }
 
-/// A running component's task.
-struct Task {
-    name: &'static str,
-    handle: JoinHandle<Result<(), ComponentError>>,
-}
-
-/// How a component's task ended.
-struct Ended {
-    index: usize,
-    name: &'static str,
-    result: Result<Result<(), ComponentError>, JoinError>,
-}
-
 /// What woke the loop. An input waits beside it, in `Run::drive`.
 enum Wake {
     Stop,
@@ -428,6 +407,7 @@ struct Run {
     routes: Routes,
     timers: Timers,
     hud: HudPace,
+    answers: answer::Answers,
     /// Tokio's clock and the monotonic clock at the start, to turn a timer's `at` into a
     /// deadline.
     origin: (Instant, MonoTime),
@@ -464,10 +444,7 @@ impl Run {
             };
             let flow = match wake {
                 Wake::Stop => Flow::Stop,
-                Wake::Ended(ended) => {
-                    self.ended(ended)?;
-                    Flow::Continue
-                }
+                Wake::Ended(ended) => self.ended(ended)?,
                 Wake::Timer => match due {
                     Some((id, at)) => {
                         let mono = self.stamp(at);
@@ -523,8 +500,14 @@ impl Run {
         self.step(input.ctx, input.body, stamp).await
     }
 
-    /// Gives an input its place, steps the core with it at `mono` and routes the effects.
+    /// Steps the core with an input at `mono` and routes the effects.
     async fn step(&mut self, ctx: TraceCtx, body: Input, mono: MonoTime) -> Result<Flow, RunError> {
+        let effects = self.advance(ctx, body, mono);
+        self.carry(effects).await
+    }
+
+    /// Gives an input its place and steps the core with it at `mono`, which gives the effects.
+    fn advance(&mut self, ctx: TraceCtx, body: Input, mono: MonoTime) -> Vec<Envelope<Effect>> {
         self.seq = self.seq.saturating_add(1);
         self.last = mono;
         let at = self.clock.wall();
@@ -539,9 +522,15 @@ impl Run {
         let mut effects = std::mem::take(&mut self.effects);
         let input = Envelope { seq, at, mono, ctx, body };
         self.recorder.capture(&input);
+        self.answers.heard(&input);
         span.in_scope(|| self.machine.step(mono, input, &mut effects));
         span.record("effects", effects.len());
-        drop(span);
+        self.answers.asked(&effects);
+        effects
+    }
+
+    /// Routes a step's effects, in order.
+    async fn carry(&mut self, mut effects: Vec<Envelope<Effect>>) -> Result<Flow, RunError> {
         let mut flow = Ok(Flow::Continue);
         for effect in effects.drain(..) {
             flow = self.route(effect).await;
@@ -617,7 +606,9 @@ impl Run {
             };
             // When the component that ended is this one, its queue has closed too, and the
             // send ends with the effect unserved on the next turn.
-            self.ended(ended)?;
+            if self.ended(ended)? == Flow::Stop {
+                return Ok(Flow::Stop);
+            }
         }
     }
 
@@ -633,32 +624,13 @@ impl Run {
         }
     }
 
-    /// A component's task ended before shutdown: an error or a panic ends the run, and a
-    /// component that returned early leaves its families unserved.
-    fn ended(&mut self, ended: Ended) -> Result<(), RunError> {
-        let Ended { index, name, result } = ended;
-        if let Some(outlet) = self.outlets.get_mut(index) {
+    /// A component's task ended while the loop runs.
+    fn ended(&mut self, ended: Ended) -> Result<Flow, RunError> {
+        if let Some(outlet) = self.outlets.get_mut(ended.index) {
             *outlet = None;
         }
-        match result {
-            Ok(Ok(())) => {
-                tracing::warn!(
-                    name: names::COMPONENT_ENDED,
-                    component = name,
-                    outcome = "returned",
-                    "a component returned before shutdown; its effects are now dropped",
-                );
-                Ok(())
-            }
-            Ok(Err(error)) => {
-                log_error(name, &error);
-                Err(RunError::Component { component: name, message: Personal::new(error.message) })
-            }
-            Err(join) => {
-                log_join(name, &join);
-                Err(RunError::Panicked { component: name })
-            }
-        }
+        let told = *self.stop.borrow();
+        after_end(ended.name, ended.result, told)
     }
 
     /// Stops every component: the shutdown they wait on, their effect queues and the input
@@ -688,64 +660,6 @@ impl Drop for Run {
             task.handle.abort();
         }
     }
-}
-
-/// Waits for one component's task until `deadline`, then aborts it.
-async fn stop_task(task: &mut Task, deadline: Instant) {
-    let name = task.name;
-    match tokio::time::timeout_at(deadline, &mut task.handle).await {
-        Ok(Ok(Ok(()))) => {}
-        Ok(Ok(Err(error))) => log_error(name, &error),
-        Ok(Err(join)) => log_join(name, &join),
-        Err(_) => {
-            task.handle.abort();
-            tracing::warn!(
-                name: names::COMPONENT_ENDED,
-                component = name,
-                outcome = "aborted",
-                "a component did not stop in time and was aborted",
-            );
-            if tokio::time::timeout(ABORT_WAIT, &mut task.handle).await.is_err() {
-                tracing::warn!(
-                    name: names::COMPONENT_ENDED,
-                    component = name,
-                    outcome = "still_running",
-                    "an aborted component's task has not ended",
-                );
-            }
-        }
-    }
-}
-
-fn log_error(name: &'static str, error: &ComponentError) {
-    tracing::error!(
-        name: names::COMPONENT_ENDED,
-        component = name,
-        outcome = "error",
-        "pii.message" = %error.message,
-    );
-}
-
-fn log_join(name: &'static str, join: &JoinError) {
-    let outcome = if join.is_panic() { "panicked" } else { "cancelled" };
-    tracing::error!(name: names::COMPONENT_ENDED, component = name, outcome);
-}
-
-/// The first component task to end, taken out of `tasks`.
-fn first_ended(tasks: &mut [Option<Task>]) -> impl Future<Output = Ended> + '_ {
-    poll_fn(move |cx| {
-        for (index, slot) in tasks.iter_mut().enumerate() {
-            let ready = match slot {
-                Some(task) => Pin::new(&mut task.handle).poll(cx).map(|result| (task.name, result)),
-                None => Poll::Pending,
-            };
-            if let Poll::Ready((name, result)) = ready {
-                *slot = None;
-                return Poll::Ready(Ended { index, name, result });
-            }
-        }
-        Poll::Pending
-    })
 }
 
 /// Sleeps until `deadline`, or for ever without one.

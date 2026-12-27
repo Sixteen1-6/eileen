@@ -50,15 +50,30 @@ pub(in crate::tests) fn helper_entry(mode: &str, dir: &Path) {
         }
         // A job's child with two grandchildren, one still in its session and one that left it.
         "peer-parent" => {
-            let stays = grandchild("block", dir, false).id();
-            let left = grandchild("peer-own-session", dir, true).id();
-            say_ready(&format!("{stays} {left}"));
+            let (stays, _) = grandchild("block", dir, false);
+            let (left, _) = grandchild("peer-own-session", dir, true);
+            say_ready(&format!("{} {}", stays.id(), left.id()));
+            lock_file(dir).lock().unwrap();
+        }
+        // A job's child below which a process runs whose own parent has exited.
+        "peer-orphans" => {
+            let (mut between, orphan) = grandchild("peer-parent-exits", dir, true);
+            between.wait().unwrap();
+            say_ready(&orphan);
+            lock_file(dir).lock().unwrap();
+        }
+        // A job's child that stops being dumpable once it has started a grandchild.
+        "peer-parent-undumpable" => {
+            let (below, _) = grandchild("block", dir, false);
+            rustix::process::set_dumpable_behavior(DumpableBehavior::NotDumpable).unwrap();
+            say_ready(&below.id().to_string());
             lock_file(dir).lock().unwrap();
         }
         // A job's child whose grandchild leaves its group, not its session, and which exits
-        // once a line comes on stdin, leaving the grandchild behind.
+        // once a line comes on stdin or it ends, leaving the grandchild behind.
         "peer-parent-exits" => {
-            say_ready(&grandchild("peer-own-group", dir, true).id().to_string());
+            let (left, _) = grandchild("peer-own-group", dir, true);
+            say_ready(&left.id().to_string());
             let mut line = String::new();
             std::io::stdin().read_line(&mut line).unwrap();
         }
@@ -68,24 +83,20 @@ pub(in crate::tests) fn helper_entry(mode: &str, dir: &Path) {
 }
 
 /// Starts this binary as helper `mode` with a plain spawn, so it stays in this process's group
-/// and session until it leaves them itself; with `ready`, waits for its `ready` line. Nothing
-/// waits for it: it ends with its group, or when the test's guard kills it.
-fn grandchild(mode: &str, dir: &Path, ready: bool) -> std::process::Child {
+/// and session until it leaves them itself; with `ready`, waits for its `ready` line and answers
+/// what that said. Nothing waits for it: it ends with its group, once the test lets go of
+/// `block.lock`, or when the test's guard kills it.
+fn grandchild(mode: &str, dir: &Path, ready: bool) -> (std::process::Child, String) {
     let mut child = crate::child::base_command(&helper(mode, dir))
         .stdin(Stdio::null())
         .stdout(if ready { Stdio::piped() } else { Stdio::null() })
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    if let Some(out) = child.stdout.as_mut() {
-        let mut lines = BufReader::new(out);
-        let mut line = String::new();
-        while !line.starts_with("ready") {
-            line.clear();
-            assert_ne!(lines.read_line(&mut line).unwrap(), 0, "the grandchild said ready");
-        }
-    }
-    child
+    let Some(out) = child.stdout.as_mut() else { return (child, String::new()) };
+    let mut lines = BufReader::new(out).lines().map(Result::unwrap);
+    let said = lines.find_map(|line| line.strip_prefix("ready ").map(ToOwned::to_owned));
+    (child, said.expect("the grandchild ended without ready"))
 }
 
 /// Connects to the loopback port its environment names, says its own end and the descriptor
@@ -191,10 +202,11 @@ fn a_peer_that_ends_is_gone_from_its_descriptor() {
     let dir = TempDir::new("peer-ends");
     current_thread().block_on(async {
         let _hold = hold_block(&dir.0);
-        let mut child = spawn(&helper("block", &dir.0)).unwrap();
+        let jobs = crate::ipc::Jobs::new();
+        let spec = crate::ChildSpec { jobs: Some(jobs.clone()), ..helper("block", &dir.0) };
+        let mut child = spawn(&spec).unwrap();
         let pid = child.id().unwrap();
         let peer = Peer::open(pid, Moment::now()).unwrap();
-        let jobs = crate::ipc::Jobs::new();
         assert!(peer.facts(&jobs).unwrap().image.is_some(), "the facts of a running process");
         let watched = Watched::open(pid);
         child.start_kill().unwrap();
@@ -205,6 +217,7 @@ fn a_peer_that_ends_is_gone_from_its_descriptor() {
         assert!(waitid(WaitId::Pid(zombie), options).unwrap().is_some(), "it is a zombie");
         let facts = peer.facts(&jobs).unwrap();
         assert_eq!(facts.image, None, "a zombie has no executable to name, but is still there");
+        assert!(facts.in_any_job, "and leads its job until it is reaped");
         assert!(
             matches!(Peer::open(pid, Moment::now()), Err(IpcError::PeerGone { pid: p, .. }) if p == pid),
             "a zombie cannot be opened afresh: the kernel gives its files to root"

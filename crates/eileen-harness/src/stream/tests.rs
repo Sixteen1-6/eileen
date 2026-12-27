@@ -5,16 +5,16 @@
 use std::sync::Arc;
 
 use eileen_contracts::harness::{BrainEvent, BrainSlot, WorkerEvent};
-use eileen_contracts::ids::{TurnId, Untrusted, WallTime};
-use eileen_contracts::jobs::{Cost, PlanUsage};
+use eileen_contracts::ids::{TurnId, Untrusted};
+use eileen_contracts::jobs::Cost;
 use eileen_trace::Redactor;
 use serde_json::{Value, json};
 
 use super::control::{self, CanUseTool, Message};
 use super::{
     ApiRetry, Block, BrainAt, Denial, DenialKind, HookOutcome, Line, MAX_KIND_BYTES,
-    MAX_LINE_BYTES, MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, PlanWindow, PlanWindows, RateLimit,
-    RetryCause, ToolResult, brain_events, parse, worker_events,
+    MAX_LINE_BYTES, MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, RetryCause, ToolResult,
+    brain_events, parse, worker_events,
 };
 
 const EVENTS: &str = include_str!("../../tests/fixtures/wp3-approval/stream-events.json");
@@ -69,9 +69,12 @@ fn kind(line: &Line) -> &'static str {
     match line {
         Line::Init(_) => "init",
         Line::Assistant(_) => "assistant",
+        Line::CallFailed(_) => "call failed",
         Line::ToolResults(_) => "tool results",
         Line::TextDelta(_) => "text delta",
+        Line::MessageStart => "message start",
         Line::Partial => "partial",
+        Line::PartialEnd => "partial end",
         Line::RateLimit(_) => "rate limit",
         Line::HookStarted(hook) => {
             if hook.event == "PreToolUse" {
@@ -89,6 +92,7 @@ fn kind(line: &Line) -> &'static str {
         }
         Line::PermissionDenied(_) => "permission denied",
         Line::ApiRetry(_) => "api retry",
+        Line::Compacted(_) => "compacted",
         Line::Result(_) => "result",
         Line::Control(_) => "control",
         Line::Unknown { .. } => "unknown",
@@ -362,23 +366,24 @@ fn a_skill_call_becomes_skill_invoked() {
 fn narration_lines_are_split_from_text() {
     let text =
         "Starting.\n> Opening Resolve\nThe timeline is open.\r\n> \n>not narration\r\n>  Done  ";
-    let line = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": text }] } });
-    let Line::Assistant(blocks) = parse_value(&line) else { panic!("an assistant line") };
-    let expected = [
-        Block::Text(untrusted("Starting.")),
-        Block::Narration(untrusted("Opening Resolve")),
-        Block::Text(untrusted("The timeline is open.\n>not narration")),
-        Block::Narration(untrusted("Done")),
-    ];
+    let line = |text: &str| {
+        parse_value(&json!({ "type": "assistant", "message": { "content": [
+            { "type": "text", "text": text },
+        ] } }))
+    };
+    let whole = line(text);
+    assert_eq!(whole, Line::Assistant(vec![Block::Text(untrusted(text))]), "as it was written");
     assert_eq!(
-        blocks, expected,
+        worker_events(whole),
+        [
+            WorkerEvent::Text { delta: untrusted("Starting.") },
+            WorkerEvent::Narration { line: untrusted("Opening Resolve") },
+            WorkerEvent::Text { delta: untrusted("The timeline is open.\n>not narration") },
+            WorkerEvent::Narration { line: untrusted("Done") },
+        ],
         "text and narration, in order; an empty narration line is dropped"
     );
-    let events = worker_events(Line::Assistant(blocks));
-    assert!(
-        matches!(events[1], WorkerEvent::Narration { .. }),
-        "narration reaches the worker events"
-    );
+    assert_eq!(worker_events(line(" \n")), [], "nor is white space a text");
 }
 
 #[test]
@@ -527,77 +532,22 @@ fn an_auth_failure_in_the_result_becomes_auth_failed() {
         };
         assert_eq!(message.get(), text, "the vendor's message");
     }
-    let answer = json!({ "type": "result", "subtype": "success", "is_error": false, "num_turns": 1,
-                         "result": "Failed to authenticate with the registry, so I stopped." });
-    let events = worker_events(parse_value(&answer));
-    assert!(
-        matches!(&events[..], [WorkerEvent::TurnDone { .. }]),
-        "an answer is no failure: {events:?}"
-    );
-}
-
-#[test]
-fn rate_limit_events_become_one_window_each() {
-    let event = |info: Value| json!({ "type": "rate_limit_event", "rate_limit_info": info, "uuid": "u", "session_id": "s" });
-    let five_hour = event(json!({ "status": "allowed_warning", "resetsAt": 1_761_055_200,
-                                  "rateLimitType": "five_hour", "utilization": 0.83 }));
-    let five = RateLimit {
-        window: PlanWindow::FiveHour,
-        pct: Some(83),
-        resets_at: Some(WallTime(1_761_055_200_000_000)),
-    };
-    assert_eq!(parse_value(&five_hour), Line::RateLimit(five), "the five-hour window");
-    let seven_day = event(json!({ "status": "allowed", "resetsAt": 1_761_400_000,
-                                  "rateLimitType": "seven_day", "utilization": 0.4 }));
-    let seven = RateLimit {
-        window: PlanWindow::SevenDay,
-        pct: Some(40),
-        resets_at: Some(WallTime(1_761_400_000_000_000)),
-    };
-    assert_eq!(parse_value(&seven_day), Line::RateLimit(seven), "the seven-day window");
-    let rejected = event(json!({ "status": "rejected", "rateLimitType": "seven_day" }));
-    let Line::RateLimit(full) = parse_value(&rejected) else { panic!("a rate-limit line") };
-    assert_eq!(full.pct, Some(100), "a rejected window is full");
-    for window in ["seven_day_opus", "seven_day_sonnet", "overage", ""] {
-        let other = event(json!({ "status": "allowed_warning", "resetsAt": 1_761_055_200,
-                                  "rateLimitType": window, "utilization": 0.95 }));
-        let kind = format!("rate_limit_event/{window}");
-        assert_eq!(parse_value(&other), Line::Unknown { kind }, "{window:?} is no plan window");
+    // The errors of a turn that failed otherwise can quote another program, which wants a sign-in
+    // of its own.
+    let answer = "Failed to authenticate with the registry, so I stopped.";
+    let quoted = "gh: You are not logged in to any host. Failed to authenticate.";
+    for (line, what) in [
+        (json!({ "is_error": false, "result": answer }), "an answer is no failure"),
+        (json!({ "is_error": true, "errors": [quoted] }), "a tool's words are not the CLI's"),
+    ] {
+        let mut line = line;
+        line["type"] = json!("result");
+        let events = worker_events(parse_value(&line));
+        let [WorkerEvent::TurnDone { summary, .. }] = &events[..] else {
+            panic!("{what}: {events:?}")
+        };
+        assert!([answer, quoted].contains(&summary.get().as_str()), "kept as the turn's end");
     }
-    let long = event(json!({ "status": "allowed", "rateLimitType": "w".repeat(500) }));
-    let Line::Unknown { kind } = parse_value(&long) else { panic!("an unknown window") };
-    assert_eq!(kind.len(), "rate_limit_event/".len() + MAX_KIND_BYTES, "its name is cut");
-    assert!(worker_events(Line::RateLimit(five)).is_empty(), "the worker mapping waits");
-    let at = BrainAt { which: BrainSlot::Primary, instance: 3, turn: None };
-    assert!(brain_events(Line::RateLimit(five), at).is_empty(), "and so does the brain's");
-}
-
-#[test]
-fn plan_windows_keep_both_windows_and_the_nearer_reset() {
-    let at = |seconds: i64| WallTime(seconds * 1_000_000);
-    let five =
-        RateLimit { window: PlanWindow::FiveHour, pct: Some(83), resets_at: Some(at(5_000)) };
-    let seven =
-        RateLimit { window: PlanWindow::SevenDay, pct: Some(40), resets_at: Some(at(9_000)) };
-    let mut plan = PlanWindows::default();
-    let usage = |five_hour_pct, seven_day_pct, resets_at| PlanUsage {
-        five_hour_pct,
-        seven_day_pct,
-        resets_at: Some(at(resets_at)),
-    };
-    assert_eq!(plan.update(five, at(1_000)), usage(Some(83), None, 5_000), "one window");
-    assert_eq!(
-        plan.update(seven, at(1_000)),
-        usage(Some(83), Some(40), 5_000),
-        "a seven-day event keeps the five-hour figure and the nearer reset"
-    );
-    let soon = RateLimit { resets_at: Some(at(2_000)), ..seven };
-    assert_eq!(plan.update(soon, at(1_000)), usage(Some(83), Some(40), 2_000), "the nearer one");
-    assert_eq!(
-        plan.update(seven, at(5_000)),
-        usage(None, Some(40), 9_000),
-        "a window past its reset has started again"
-    );
 }
 
 #[test]
@@ -612,8 +562,17 @@ fn partial_text_reaches_the_brain_and_not_the_worker() {
     let spoken = BrainEvent::TextDelta { instance: 9, turn, text: untrusted("Sure") };
     assert_eq!(brain_events(line.clone(), at), [spoken], "the brain speaks it");
     assert!(brain_events(line, BrainAt { turn: None, ..at }).is_empty(), "not without a turn");
-    let start = json!({ "type": "stream_event", "event": { "type": "message_start" } });
-    assert_eq!(parse_value(&start), Line::Partial, "other partial messages");
+    for (kind, line) in [
+        ("message_start", Line::MessageStart),
+        ("content_block_start", Line::Partial),
+        ("content_block_stop", Line::PartialEnd),
+        ("message_delta", Line::PartialEnd),
+        ("message_stop", Line::PartialEnd),
+    ] {
+        let partial = json!({ "type": "stream_event", "event": { "type": kind } });
+        assert_eq!(parse_value(&partial), line, "{kind}");
+        assert_eq!((worker_events(line.clone()), brain_events(line, at)), (vec![], vec![]));
+    }
     let events = run(PT_ALLOW);
     let init = parse_value(&events[0]);
     assert!(matches!(init, Line::Init(_)), "the recorded turn starts with init");
@@ -658,7 +617,7 @@ fn the_stdio_run_carries_a_can_use_tool_request() {
 fn the_subagent_constant_names_both_spellings() {
     // system/init lists the tool as Task, and the model calls it Agent (section 2.5 of the
     // approval contract report), so both are disallowed by name.
-    assert_eq!(crate::SUBAGENT_TOOLS[..2], ["Task", "Agent"], "both spellings");
+    assert_eq!(crate::tools::denied_tools(false)[..2], ["Task", "Agent"], "both spellings");
 }
 
 /// The documented shape (headless documentation, "Handle API retries", read 2026-12-13), until
@@ -672,10 +631,11 @@ fn an_api_retry_line_is_typed_and_gives_no_event_of_its_own() {
         max_retries: 10,
         retry_delay_ms: 4000,
         error_status: Some(529),
+        no_response: false,
         cause: RetryCause::Overloaded,
     };
     assert_eq!(parsed, Line::ApiRetry(expected), "every field read");
-    assert!(worker_events(parsed.clone()).is_empty(), "no worker event until WP3 proposes one");
+    assert!(worker_events(parsed.clone()).is_empty(), "the driver tells of it (`service`)");
     let at =
         BrainAt { which: BrainSlot::Primary, instance: 1, turn: Some(TurnId::from_parts(1, 1)) };
     assert!(brain_events(parsed, at).is_empty(), "nor a brain event");
@@ -688,6 +648,7 @@ fn every_documented_retry_cause_is_named_and_others_are_kept_short() {
         ("oauth_org_not_allowed", RetryCause::OauthOrgNotAllowed),
         ("account_on_hold", RetryCause::AccountOnHold),
         ("billing_error", RetryCause::BillingError),
+        ("verification_required", RetryCause::VerificationRequired),
         ("rate_limit", RetryCause::RateLimit),
         ("overloaded", RetryCause::Overloaded),
         ("invalid_request", RetryCause::InvalidRequest),

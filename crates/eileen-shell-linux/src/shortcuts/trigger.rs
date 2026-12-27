@@ -238,7 +238,7 @@ mod tests {
             ("ctrl+lwin", MODIFIER_KEY),
             ("ctrl+rwin", MODIFIER_KEY),
             ("shift+ControlLeft", MODIFIER_KEY),
-            ("win+lwin", MODIFIER_KEY),
+            ("win+rwin", MODIFIER_KEY),
         ];
         for (chord, reason) in cases {
             assert_eq!(trigger_of_chord(chord), refused(reason), "{chord:?}");
@@ -266,6 +266,7 @@ mod tests {
         let cases = [
             ("ctrl+m+k", ChordError::SecondKey),
             ("ctrl+ctrl+m", ChordError::RepeatedModifier),
+            ("win+lwin", ChordError::RepeatedModifier),
             ("m+ctrl", ChordError::ModifierAfterKey),
             ("hyper+m", ChordError::UnknownKey),
             ("ctrl+f25", ChordError::UnknownKey),
@@ -490,8 +491,8 @@ mod tests {
         }
 
         /// Text the grammar does not read is refused with the grammar's reason. A chord it reads
-        /// gives a canonical trigger or one of the named refusals, and its canonical spelling,
-        /// where the grammar reads that back as the chord, gives the same answer as the text.
+        /// gives a canonical trigger or one of the named refusals, and its canonical spelling
+        /// gives the same answer as the text.
         #[test]
         fn every_chord_the_grammar_reads_gives_a_trigger_or_a_named_refusal(
             text in prop_oneof![grammar_text(), chord_text()]
@@ -508,13 +509,9 @@ mod tests {
                         Err(_) => named.contains(&answer),
                     };
                     prop_assert!(fits, "{:?} gave {:?}", text, answer);
-                    // The Windows key held with itself (`win+lwin`) is written `win+win`, which
-                    // the grammar refuses (Findings for other packages in WP10's record).
                     let written = chord.to_string();
-                    if Chord::parse(&written) == Ok(chord) {
-                        let again = trigger_of_chord(&written);
-                        prop_assert_eq!(again, answer, "{:?} as {:?}", text, written);
-                    }
+                    let again = trigger_of_chord(&written);
+                    prop_assert_eq!(again, answer, "{:?} as {:?}", text, written);
                 }
             }
         }

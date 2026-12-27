@@ -21,6 +21,8 @@ doc = false
 [dependencies]
 clap.workspace = true
 eileen-audio.workspace = true
+# Says where the machine-wide files are, `person-check.lock` among them.
+eileen-buildguard.workspace = true
 eileen-config.workspace = true
 eileen-contracts.workspace = true
 eileen-core.workspace = true
@@ -28,11 +30,21 @@ eileen-dictation.workspace = true
 eileen-fleet.workspace = true
 eileen-harness.workspace = true
 eileen-learn.workspace = true
+# Declares the tool an agent here asks its home with.
+eileen-mcp.workspace = true
+# What tells an agent here what its home says, and the numbers its questions go under.
+eileen-mesh.workspace = true
+# The system's check of the person, whichever system it is.
+eileen-platform.workspace = true
 eileen-record.workspace = true
 eileen-replay.workspace = true
+# The tasks and the queues of a Mesh node.
+eileen-rt.workspace = true
 eileen-runtime.workspace = true
 eileen-scenarios.workspace = true
 eileen-skills.workspace = true
+# The clock a device's first buffer is waited for on.
+eileen-stdx.workspace = true
 eileen-supervisor.workspace = true
 eileen-trace.workspace = true
 # Checks that each line of a stub's script is one, at the start of a run.
@@ -42,29 +54,36 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# rustix's termios feature gives how wide a terminal is, when it has shown a question, and the end
+# of what was typed before that. Its process feature gives the group that a shell runs a program in,
+# which tells whether that may read the terminal, and its event feature whether the terminal has
+# hung up.
+rustix = { workspace = true, features = ["event", "process", "termios"] }
+
 [target.'cfg(windows)'.dependencies]
 eileen-shell-win.workspace = true
-eileen-stdx.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 eileen-shell-linux.workspace = true
-eileen-stdx.workspace = true
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+# macOS' question for the microphone, asked when a person starts a run at a terminal, not muted.
+eileen-audio-mac.workspace = true
 eileen-shell-mac.workspace = true
-eileen-stdx.workspace = true
 
 [dev-dependencies]
-eileen-rt.workspace = true
-eileen-stdx.workspace = true
+eileen-platform = { workspace = true, features = ["fake"] }
 eileen-trace = { workspace = true, features = ["testing"] }
+# Draws what an agent's session and its home do, in any order.
+proptest.workspace = true
 # The speech transport's deadlines run on a paused clock in its unit tests.
 tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 # rustix's process feature gives kill, which stops a run as Ctrl+C does, and with which the
-# process test sends `eileen run` SIGTERM.
-rustix = { workspace = true, features = ["process"] }
+# process test sends `eileen run` SIGTERM. Its pty feature gives a test a terminal of its own.
+rustix = { workspace = true, features = ["process", "pty"] }
 
 [lints]
 workspace = true

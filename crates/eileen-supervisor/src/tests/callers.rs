@@ -1,11 +1,13 @@
-//! Tests of the `ipc` module's caller checks. On Windows, and on Linux in `linux`, they open
-//! real processes: this one, and this test binary run again as a helper, which is the client of
-//! a loopback connection. Every wait has a bound, and nothing sleeps.
+//! Tests of the `ipc` module's caller checks. On Windows, on Linux in `linux` and on macOS in
+//! `macos`, they open real processes: this one, and this test binary run again as a helper, which
+//! is the client of a loopback connection. Every wait has a bound, and nothing sleeps.
 
 #[cfg(target_os = "linux")]
 pub(super) mod linux;
+#[cfg(target_os = "macos")]
+pub(super) mod macos;
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 #[test]
 fn every_caller_check_answers_unsupported_off_windows_and_linux() {
     use std::net::{Ipv4Addr, SocketAddrV4};

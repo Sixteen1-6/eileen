@@ -18,8 +18,13 @@ It also brings up slice S1, the gate for wave W3. `wp2/s1-live` adds
 `eileen_runtime::bootstrap::SliceResolver`, a minimal pure resolver that WP7 phase A replaces,
 and runs the slice live on the owner's PC once `wp3/worker-brain`, `wp4/s1-audio` and
 `wp4/s1-speech` have merged: one fast-path command, one barge-in, one brain answer and one Claude
-job, with the mute hotkey and tray mute, and latencies recorded. The same flow runs in CI with a
-WAV source, the transcript stub and the stub harness.
+job, with the mute hotkey and tray mute, and latencies recorded. The job is a general job that
+writes `hello.txt` into its own folder in the jobs folder, `~/.eileen/jobs` by default and the
+`jobs.folder` setting otherwise; that folder alone is its `JobFolder`, so the write is tier 1 and
+other jobs' folders there are `Elsewhere` (BUILD.md section 2.15, the owner's answer of
+2026-12-23). The same flow runs in CI with a WAV source, the transcript stub and the stub
+harness, with `jobs.folder` set to a folder in the scenario's temporary tree, where it checks
+`hello.txt`.
 
 ## Branch, dependencies and files
 
@@ -924,11 +929,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   a second signal quitting at once. Eileen keeps the phases and the two signals; the deadline
   and the crash watch were already the driver's, so this part only joins the pieces, and the
   composition root gets what the runtime made instead of building beside it. Tests:
-  `cli::run::tests::the_first_ctrl_c_asks_the_run_to_stop_and_waits_for_it_to_end`,
+  `cli::process::tests::the_first_ctrl_c_asks_the_run_to_stop_and_waits_for_it_to_end`,
   `a_second_ctrl_c_drops_a_run_that_will_not_end`,
-  `a_component_that_fails_ends_the_run_with_its_name_and_no_press`,
-  `a_flag_whose_part_is_not_built_is_refused_not_ignored` and
-  `the_session_id_carries_the_wall_clock_and_the_random_bits`; in `eileen-cli`,
+  `a_component_that_fails_ends_the_run_with_its_name_and_no_press` and
+  `the_session_id_carries_the_wall_clock_and_the_random_bits`, and
+  `cli::run::tests::a_flag_whose_part_is_not_built_is_refused_not_ignored`; in `eileen-cli`,
   `it::commands::eileen_run_wires_the_core_and_the_same_components` (now
   `eileen_run_wires_the_core_and_brings_the_servers_their_parts`) and
   `it::process::eileen_run_says_why_it_cannot_start`. Not here, in the next
@@ -1118,6 +1123,126 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `cli::run::speech::speech` itself: `speech::tests::os` proves the same path with a `Setup` of
     its own, so a launch given another `Jobs` or pipe name here would pass today's tests. The
     machine link's channels (section 6.6).
+- `wp2/shell-win-component` (feature, a part of W1 order item 13, after `wp2/shell-hotkey`):
+  `eileen run` on Windows starts the tray and the mute hotkey, so a spoken mute can be undone by
+  hand. `eileen_shell_win::component` is the real component, with the same `ShellConfig` and no
+  change in `eileen-cli`.
+  - **Where the rules live.** In `eileen_platform::shell_component`, over any `ShellHost`, so every
+    OS compiles and tests them; `eileen-shell-win` brings the host (`WinShell`), the thread and the
+    log. `eileen-platform` may use `eileen-stdx` only for its fakes and knows neither tracing nor
+    tokio (section 3.1), so the caller hands it `spawn_named` and the function that logs, and it
+    waits with a condition variable. It is a new module in a WP0 crate, as `chord` was.
+  - **What it does.** One thread (`eileen-shell-run`) opens the shell, makes its blocking calls and
+    drops it. Presses and clicks go from the shell's own thread straight to the core's input queue,
+    `ToggleMute` when a device made them and `SetMute(true)` when nothing vouches for them. A
+    device's press toggles only when the core last said it was muted, and before that, or at "not
+    muted", it is `SetMute(true)`: another mute, a spoken one say, can reach the core first, and the
+    driver holds the snapshot that tells of it for up to 100 ms, so a toggle meant to mute could
+    open the microphone. A quick second press, made before the core answers the first, mutes too:
+    once the core takes a toggle, no press toggles until a snapshot changes the mute, or a keep
+    (30 s) passes without one, and a drawing after that has shown the mute for 1 s, since a mute
+    from elsewhere (a program, the HUD, the CLI) can come between, held and merged with the
+    answer, and a second toggle would undo it unseen. A snapshot that leaves the mute as it was
+    answers nothing: a toggle always changes the core's mute, so it is one made before the core
+    read the press (the core sends one for every change of jobs, speech or hints) or one merged
+    with another mute. The keep draws the tray anyway, so the host vouches for what it shows; it
+    rests on the core reading its queue well within 30 s. The lasting fix is an answer that names
+    the press it answers, a contract amendment. One the
+    full queue refuses is offered again every 20 ms, and judged again when it is: if
+    the mute changed while it waited it goes on as `SetMute(true)`. Several that wait become one
+    mute. The component claims `Notify` and `Hud`: the tray draws the mute of each snapshot that
+    changes it, also of a core that starts again, and until the first one says "Eileen is starting".
+    The tooltip names the chord only while it is registered.
+  - **A press just after another mute.** A press goes on as a toggle only at a mute the tray has
+    shown for 1 s (`REACTION`); before that, and while the tray cannot show it, every press only
+    mutes, as `doubt.rs` already had it after a mute nothing vouched for. The user may say "Eileen,
+    mute" and reach for the hotkey as well, and their press, arriving just after the muted
+    snapshot, would open the microphone. Each change of the mute is numbered, a drawing carries
+    the number of the mute it was made for, and the second starts only when the shell answers that
+    it drew that very mute. A drawing that was refused, that passed its 5 s deadline because
+    Explorer hung, or that answers after the core unmuted, or unmuted and muted again, starts none,
+    though the icon was red throughout; a press that waited in Windows' queue while the shell
+    thread drew is still in time, however long the drawing took, and the next drawing that works
+    starts it, at the latest at the next keep (below). A press tells nothing of what the user saw,
+    not even a press of their own: the earlier rounds let one count, and each time another order
+    of snapshots, drawings and presses turned a press meant to mute into an unmute, the last with
+    a press made just before a spoken mute the tray never showed. So the rule is now one fact,
+    and `tests::orders` plays every order of up to 6 steps, from nothing and from a mute the user
+    knows, with a queue that fills up and empties, a mute from elsewhere whose snapshot is held
+    and a snapshot made before the core read a press among them (about 2.2 million scripts, no
+    clock), against it, judging a press that waited when
+    the core takes it. Beside the desk it plays the core's own mute: a toggle the core takes while
+    it is muted must undo the very mute the user saw. The fifth round's check found
+    that hole: a press held by a full queue while the core unmuted and muted again went on as a
+    toggle. A `SetMute(true)` from the shell, a posted message nothing vouched for, is no
+    press either; `doubt.rs` judges the same by the press's own message time, and both stay.
+    **What it costs:** someone who says "mute" and within that second presses on purpose to unmute
+    stays muted. They hear nothing, the icon stays red, and a press a moment later unmutes. While
+    the icon cannot be drawn, the hotkey only mutes: a refused drawing, or a shell found gone,
+    forgets the mute the tray showed, even one the user knew, so a drawing that works and 1 s more
+    come first, and the tray is asked for again every 30 s; the log then reports the hotkey as `Way::MutesOnly` ("it mutes, and unmutes once
+    the tray shows the mute"), not as ready. One press more is the smaller mistake: the other is a microphone that is on while
+    they believe it is off.
+  - **Kept alive.** A hotkey or a tray that is refused stops neither the other nor the run. Every
+    30 s a refused hotkey is asked for again, so a chord another app gives back returns by itself,
+    and the tray is drawn again. News does not put this off: the stamp of the core's effects says
+    when 30 s have passed since the first of them after the last keep, so a core that sends a toast
+    every 20 s still gets one within 90 s. The component reads no clock of its own. A chord that is
+    registered is not asked for again, not even after sleep or a restart of Explorer: Microsoft's
+    page names no end to a registration but `UnregisterHotKey`, and neither PowerToys nor EarTrumpet
+    does it. Not checked on a PC that slept.
+  - **A shell that ends during the run.** Any program of the same user can post the note that ends
+    the shell thread's loop, and the hotkey and the icon go with it. `WinShell` then answers `GONE`,
+    since its command queue went too, at the latest when the tray is drawn again at the next keep.
+    The component logs both ways as missing, drops the shell and starts another at once, so both
+    are back within one keep: 30 s with nothing else going on, about 90 s at most when the core
+    keeps sending news. A shell opened at the last keep or since that answers `GONE` is not started
+    again until the next keep, whether it ended at its first drawing or after it, so one that keeps
+    ending costs one start every 30 s and no more, however often the mute changes.
+  - **An icon that was lost.** tray-icon 0.26.1 ignores a refused `NIM_ADD`, at first and on
+    `TaskbarCreated`, so `set_tray` used to answer `Ok` with no icon on the taskbar, and after a
+    refused add every later change failed. `set_tray` now writes the tooltip each time, which fails
+    without an icon, and then makes the icon again. The timer of every second only waits for the
+    taskbar, because tray-icon prints a line for each missing icon it removes.
+  - **When it cannot start** (no window, no Raw Input, more than 5 s on a PC still busy with the
+    sign-in), the log has one `shell.unserved` for each new reason, and again for an old one after a
+    start that worked, the run goes on, and the shell
+    is tried again every 30 s. Only a component thread that does not start is not tried again.
+    `shell.mutes` says at start, and after each change, which of the hotkey and the tray work.
+  - **At shutdown** the shell is dropped and the thread joined before the component ends. The thread
+    begins no other call once told to stop. With a hung Explorer the call already under way waits up
+    to 5 s and then the drop up to 5 s more, while the driver gives a component 5 s: it logs the
+    component as aborted, and the icon can stay until Explorer notices that its process is gone.
+  - **Missing contracts**, for amendments:
+    - Quit. Section 2.9's menu has it, but `UserInput` has no such variant, `ComponentCtx` lets a
+      component wait for the shutdown and not ask for it, and `Root` does not hand its `Shutdown` to
+      the wiring. Until one does, the menu has no Quit item. Proposed: `UserInput::Quit`, answered
+      by an effect the driver carries out as Ctrl+C.
+    - Which mutes exist. No `Input` says it, so the core cannot refuse, or warn about, a spoken
+      mute that nothing here could undo; only the log knows. Proposed: an `Input` with `Mutes`'
+      two facts, sent where the component logs `shell.mutes`.
+    - The mute beside a HUD. A family has one claimant, so once WP8's client claims `Hud` the tray
+      needs another way to the mute, as WP10's record (point 34) also asks. That point's last
+      sentence, "Until then Windows' tray says nothing of the mute", is no longer so: the tray
+      follows the mute while nothing else claims `Hud`. The record is WP10's merged file, so the
+      sentence changes there, by amendment.
+  - **Repeated on Linux.** `eileen-shell-linux`'s component has the same rules in its own words: the
+    claim, the tray's state, the refused press. It can move onto `shell_component` once that takes a
+    shell whose item only mutes and whose refused hotkey is not asked for again, since GNOME would
+    show its dialog each time; it is WP10's merged file, so it stays as it is here.
+  - **Tests.** `shell_component::tests` in `eileen-platform` (36), and
+    `driver::tests::real_core::shell` in `eileen-runtime`, where, through the driver and the real
+    core, a mute from elsewhere shows in the tray, a physical press turns the microphone on once
+    the tray has shown the mute, and a program's press never does. On Windows' desktop, in
+    CI, `component::tests::the_component_runs_the_shell_and_leaves_nothing_of_it` and
+    `tray::tests::a_shell_whose_thread_ended_says_so_and_another_can_start`.
+  - **Not verified.** CI's Windows lane compiles and lints the crate and runs its desktop tests.
+    What no run has shown: a real click and key press, Explorer restarting or hanging, and sleep and
+    wake. No test in the repository shows that an icon Explorer refused comes back (`tray.rs`; it
+    did over stand-ins for tray-icon and the `ffi` module, which are not in the repository), nor
+    reads what the component logs. The manual check of
+    `wp2/shell-tray` and `wp2/shell-hotkey` stands: with a real mouse and keyboard, mute by voice,
+    then unmute from the tray and with Ctrl+Alt+M; end Explorer and start it again.
 - `wp2/run-flags` (feature, a part of W1 order item 13, after `wp2/run-origins` and
   `wp2/run-speech`): `eileen run` takes the flags a conversation with no sound card, no models and
   no account needs, which it refused before. `eileen-cli`'s `wiring::routes` reads them all before
@@ -1204,13 +1329,785 @@ Every pull request also meets the rules section 6.1 sets for every package.
     run is refused: the test then says that.
   - **Not here.** A clean stop on Windows: Ctrl+C goes to a whole console there, so the test kills
     the run and does not read its capture. A way for another process to end a run (the tray's
-    Quit, or a command) closes that. The shim and the hooks: the stub harness plays neither yet
-    (WP3's list), so acceptance 1's tool calls and approvals wait for it. A worker's job and an
-    interruption: the same flags carry them, each with a recording and a script of its own. The
-    room's echo: `RoomMixer` has no flag. Two lines of other packages, each for a pull request
-    there: `CaptureSink`'s `Drop` in `eileen-audio` throws away the error of a capture that
-    failed part way, where a warning would say so (WP4); and the doc of `eileen-shell-linux`'s
-    `component.rs` still says that `eileen run` refuses `--muted` (WP10).
+    Quit, or a command) closes that. The shim, and what follows a guard's `ask` or `deny`: the
+    stub harness plays neither yet (WP3's list), so acceptance 1's tool calls and approvals wait
+    for it. A worker's job and an interruption: the same flags carry them, each with a recording
+    and a script of its own. The room's echo: `RoomMixer` has no flag. Two lines of other packages,
+    each for a pull request there: `CaptureSink`'s `Drop` in `eileen-audio` throws away the error of
+    a capture that failed part way, where a warning would say so (WP4); and the doc of
+    `eileen-shell-linux`'s `component.rs` still says that `eileen run` refuses `--muted` (WP10).
+- `wp2/console-says` (feature, slice S1's first live talk): the console says what Eileen is doing
+  and why not, since until the HUD is built it is the only screen she has. A person who says
+  something and gets nothing can now tell the cases apart: she is starting, speech loads, she
+  listens, she is muted, the words did not name her, the brain is still starting, or a part
+  stopped, with the reason. An answer is printed on as many rows as it needs, each part once.
+  - **Two sources, no contract change.** The bus as before, and beside it what the core sends
+    anyway: its state for the HUD (`Effect::Hud`), the only place that says whether she loads,
+    listens or is muted, that holds the words that were not for her, and that carries an answer
+    she shows instead of saying; and the speech commands, since `Speaking` holds only an answer's
+    first clauses. The driver gives a family to one component, and the Windows and Linux shells
+    are to take the HUD's state for the tray, so the view does not claim it beside them: `cli::run::view::tee`
+    wraps the part that does, copies what it is told and passes every effect on. Only where no
+    part takes the HUD's state does the view take it. The copy goes over a `watch`, whose sender
+    never waits for a terminal. The bus and its lag notice are as they were.
+  - **Words that did not name her** stay off the bus (invariant 6). The console says how many
+    there were and that her name was missing, never the words: the HUD forgets them after 30 s,
+    but a terminal keeps what it is sent and can be a file (section 2.12). In a call the core
+    sends nothing, so the console says nothing. The core did not grey such words yet, only those
+    the brain ignored: it does now, and it puts `BrainReady` and a `UserError` for a brain that
+    stopped on the bus (`docs/wp/WP1-core.md`).
+  - **Each part once.** The console prints a clause as `says` when the speech process is sent it,
+    not when it plays, since only the core knows that. A clause that makes no sound goes to the
+    HUD instead (speech down or silent, `speak_done`, `speech_lost`, a mute's unheard rest put in
+    front of the line by `Hud::lead`). The console then prints no `shows` for words it already
+    printed as said, only how many of the words above were not said aloud; and a line that grew
+    in front by such words gives only its new start. Until `SpeakingStopped` comes such words
+    are the end of the last utterance from a word on (`speak_done`, `speech_lost`). After it
+    they are whole words of it in their order (a mute's rest, or clauses in the middle that
+    came back with no sound, `split_silent`), and no more of them than it says were not heard,
+    counted from the start of the word a mute cut, as `split_heard` does. Any other line is
+    printed whole, so a later answer shown while muted is never taken for words she said
+    because they occur in her last reply (tests
+    `a_later_screen_answer_made_of_words_she_said_is_told_whole`,
+    `a_word_cut_by_a_mute_and_a_silent_clause_are_not_told_twice` and
+    `a_new_answer_that_ends_with_the_last_is_told_whole`). Left: outside a call the core does not
+    clear the line between turns, so a new answer that starts with the words of the line before
+    it still prints only its new end; telling the two apart needs the line's owner in the HUD's
+    state, a contract change.
+  - **The brain.** A question for the brain gets one line when it is not ready: still starting at
+    the run's start, or starting again after the core said it stopped (`BrainStopped`, since
+    `wp3/brain-exit-reasons`; before, the one error whose fix is `eileen doctor claude`), until
+    `BrainReady`. The second promises the answer or why there is none, since a start that fails
+    again ends the question with the reason.
+  - **Not her name, or not for her.** Greyed words of a turn the bus had routed (an unsure turn
+    sent to the brain) are told as words she took as not meant for her, not as words without her
+    name. Words the HUD cut are counted as `N+`.
+  - **Rows.** An answer and an error are wrapped at 80 columns. A later row starts with a gutter
+    that only the view writes, so the rule that no text can start a row like one of the view's
+    lines still holds; `heard` and the jobs stay one line, cut.
+  - **Prior art**, read in its source (the console's module doc says what came from where): Codex
+    CLI at `e22a98b1`, Aider at `5dc9490b`, the Wyoming satellite at `7a3ba2bc` and Pipecat at
+    `f5ebf3e3`. Taken: a line for each event with a repeated one left out, only the new part of a
+    growing answer, and a line each time she listens again. Better here: speech with no wake word,
+    which Pipecat and the satellite drop in silence, is told; and what Codex strips from a text,
+    or lets through (reordering characters, a warning's text), is shown as an escape.
+  - **Tests.** `console::tests::screen` (fifteen) and
+    `cli::run::view::tests::a_part_that_shows_and_says_keeps_its_effects_and_the_console_tells_them_too`
+    in `eileen-runtime`; `it::run::e2e` in `eileen-cli` reads the new lines around the talk.
+  - **Amendments it asked for**, both in `amend/console` (#979). Section 3.5's row now says that
+    `--console` prints what she is doing or why she does not answer, and an answer and an error
+    whole. And `BrainEvent::Exited` carries a `reason`, since with an exit code alone the core
+    could not say why the brain stopped (no `claude`, signed out, not ready in time):
+    `wp3/brain-exit-reasons` fills it, and the error the console prints names it.
+  - **Not here.** A microphone that gives no sound (no device, no permission) is in no state the
+    core has, so "listening" is as much as the console knows. A run on an OS with no speech process
+    says that speech loads, and after two minutes that it starts again. The console does not say
+    when a reply was cut short. A screen answer is printed as far as the HUD's state holds it:
+    its line is cut at 4 KiB and marked (`hud.rs`), a panel at 500 rows of the console; the rest
+    would need a source that is not cut, which the core does not send.
+- `wp2/first-step`: the core takes its first step as soon as a run starts. The driver waited for
+  an input before it stepped the core, while the core starts the speech process, and turns capture
+  off for `--muted`, on its first step, whatever the input. So the models, which take 10 to 20 s to
+  load, began loading only when the brain reported `Ready` or something else sent an input, and a
+  muted run could capture until then. The new `driver::start` closes that.
+  - **The input.** `Timer(TimerId(0))`, which stands for the run's start until an amendment names
+    it (see the decision below). The contracts have no input for "the run has started" and
+    `Core::step` is the core's one way in (section 3.3.3). The core numbers its own timers from 1
+    and does nothing for one it does not know, and timers are the one family the driver makes
+    itself. An empty `Store` `Loaded`, a reading or a key press would each say something untrue. It
+    is `seq` 1 and recorded, so a strict replay takes the same first step (section 3.3.16).
+  - **The order.** The core steps before any component starts, and what it asks for is in their
+    queues before the first of them runs, so the audio component's queue starts with a resumed
+    mute (the core interrupts unfinished jobs first, whose effects go to other queues). Nothing
+    empties a queue yet, so each has room for all of the first step's effects, and never less
+    than `Limits::effects`, for the whole run.
+  - **Once.** A driver is used up by its run. A speech process that exits is told to restart by a
+    core that has taken its first step; a new core has a new driver. A run asked to stop before it
+    starts takes no step and starts nothing.
+  - **The microphone** (`eileen-audio`, WP4's file). The audio component opened it before it looked
+    at its first effect, so it now takes a mute that already waits first: a run that starts muted
+    does not open it until the user unmutes. This closes the gap WP1's file names under invariant
+    9 (a resumed core's microphone captured until an input came).
+  - **The simulator** is unchanged but for three comments. It steps the core itself, with the first
+    input a test or a seed gives, and the first step is the same whatever that input is; another
+    one ahead of it would move every seed for nothing.
+  - **Read** (ideas only; no code was copied): iced (commit 1778a675d3: `winit/src/lib.rs`), Bevy
+    (commit addd6a4822: `crates/bevy_app/src/main_schedule.rs`), Home Assistant (commit
+    c26a7bc568: `homeassistant/core.py`) and controller-runtime (commit 2d47743cb3:
+    `pkg/internal/controller/controller.go`).
+  - **Taken.** iced runs what its program's boot asks for before it takes the first event; Bevy
+    runs its startup schedules once, ahead of the first update; controller-runtime makes its queue
+    before what fills it, and starts once.
+  - **Better here.** Those first steps are code beside the loop, which no recording holds: here it
+    is an input like any other. What it asks for waits for the parts before they start, where Home
+    Assistant announces its start once its parts are up.
+  - **Tests.** `driver::tests::starting` (eight) in `eileen-runtime`,
+    `it::run::a_run_started_muted_first_tells_the_microphone_to_stop` in `eileen-cli`, whose
+    stand-in no longer wakes the core, and
+    `it::speech_pipe::a_mute_waiting_at_the_start_keeps_the_microphone_closed_until_it_is_lifted`
+    in `eileen-audio`. Tests that count steps count one more.
+  - **Not here.** An input that says "the run has started", which needs an amendment (decision
+    below). A scenario replayer synthesizes its timers and never takes them from a recording, so it
+    has to give its fresh core this first step itself.
+
+- `wp2/real-sound` (feature, a part of W1 order item 13, ahead of `wp2/s1-live`): a normal
+  `eileen run` hears the default microphone and speaks through the default speakers.
+  `eileen-cli`'s `wiring::sound` gives the audio component its ends after the routes' files are
+  made, so a run refused for a flag, a port or a pipe has none.
+  - **Each OS in one function.** `sound::devices` gives Windows' `eileen_audio::microphone()` and
+    `speakers()`, Linux's speakers alone (#853's choice: its microphone is one line more once WP10
+    wants it), and nothing on macOS, where the Mac's devices join in that OS's function and its
+    `MADE` beside it (what the test expects) once `eileen_audio::device` has them and the crate's
+    root exports them on macOS too. #853's statement in `Routes::make` moved there, unchanged
+    in effect.
+  - **What a flag means.** Any flag for tests keeps the real microphone closed: a test never
+    listens to the room, and the log says it hears nothing (`test.route` with `silent`). Only
+    `--audio-sink` takes the real speakers away, as on Linux since #853: `--audio-source` alone
+    is a recording answered aloud, and a stub run with neither flag speaks aloud and hears
+    nothing. Listening is what a test must never do by accident; being heard is what WP10's lane
+    for a heard run needs.
+  - **No test opens a device by accident.** Every command line `eileen-cli`'s integration tests
+    start or run goes through `it::support::no_real_device`, which fails a run with no flag for
+    tests or without `--audio-sink`; the runs that are refused at their start give a capture
+    that is never made. Found and checked: `it::process` (the refusals, `wired_run` of the two
+    Linux signal tests, the data-folder test), `it::commands` (`--test-harness` and
+    `--replay-models`), `it::run::e2e` (all pass both ends, and the new capture-alone run), and
+    `it::run`'s two muted runs, which build their own components. Outside the crate:
+    `eileen-speech`'s `it::process::setup_and_eileen_run_take_the_same_data_folder` (Linux),
+    which now passes a capture as well. `eileen-shell-linux`'s runs
+    have their own wiring with no audio component or pass both flags. The e2e runs also fail if
+    the log names any `device`.
+  - **Mute.** A run started with `--muted` wraps the real microphone so the audio component's
+    first start, the one the core's first step takes back, opens nothing; only an unmute opens it.
+  - **What a person is told.** A missing, refused, lost or returned device is a `sound.device`
+    warning in plain words, once per change, read from the stream's health the audio component
+    already asks for; no device name, since one can hold a person's. What was told last is kept
+    across a mute, so an unmute with the microphone still missing says nothing again, whether it
+    was missing from the start or lost before the mute; its return is then told as "again". A stream
+    counts as stalled after 2 s, but the device thread gives a first buffer 5 s (a Bluetooth
+    headset changes profile), so a device with no buffer yet is told as missing only after those
+    5 s, on the run's clock; the 5 s is a copy of `eileen-audio`'s private constant, which that
+    crate could export. A device that never worked and then does is told it works now, not again. A run lacking an end says so
+    once (`sound.unserved`: `no_devices`, `no_microphone`, `no_speakers` or `no_speech`).
+    Missing and refused look the same to the audio component, and nothing carries either to
+    the HUD: a later part needs a contract event for a device's state (and for missing versus
+    refused, an `AudioError` kind from `eileen-audio`).
+  - **Headphones.** The first line of a run with both real devices asks for headphones: the
+    loopback and the echo canceller are not wired yet, so on open speakers Eileen would hear her
+    own answer as the user's, or be stopped by it.
+  - **The data folder.** The speech process is given `EILEEN_DATA_DIR`, the run's folder as a
+    full path, with `--data-dir` or without it. `eileen-speech setup` run by hand now finds the
+    folder a run without `--data-dir` uses on macOS too (it read `LOCALAPPDATA` there).
+  - **Read.** Handy (`src-tauri/src/managers/audio.rs`, commit da0efb5e43), Zed
+    (`crates/audio/src/audio_pipeline.rs`, commit 424843ec7f), LiveKit's Rust SDK
+    (`livekit/tests/platform_audio_test.rs`, commit 3e9c6ef265) and OBS Studio
+    (`plugins/win-wasapi/win-wasapi.cpp`, commit 8057a2e642). Ideas only; no code was copied.
+  - **Taken.** The OS's default device, followed when it changes and retried when it goes (OBS's
+    default-device tracking, which `eileen-audio`'s device thread already does); a missing device
+    is a state the person is shown, not only a log line (Handy's unavailable microphone).
+  - **Better here.** Zed falls back to the default with a warning for the log, and Handy names the
+    device to the UI; here the words say what to do and name no device. LiveKit keeps its device
+    tests behind a cargo feature, which an all-features build turns on; here no feature or
+    variable can open a device in a test, and a test's command line that could is a failing test.
+  - **Tests.** `wiring::sound::tests` (ten), `it::support::only_a_run_with_a_capture_may_start_here`,
+    `it::run::a_run_started_muted_opens_the_real_microphone_only_once_it_is_unmuted`,
+    `it::run::e2e::a_capture_alone_hears_nobody`,
+    `it::process::setup_by_hand_and_a_run_find_the_same_data_folder`; in `eileen-runtime`,
+    `speech::tests::starting::the_speech_process_is_given_the_data_folder_of_its_run` and
+    `cli::run::speech::tests::the_speech_process_is_told_the_run_s_data_folder_by_its_full_path`;
+    in `eileen-speech`, `setup::tests::the_data_folder_follows_section_2_15_on_each_os`.
+  - **Not verified.** The Windows lines (`sound::devices` under `cfg(windows)`) were read, not
+    compiled, and no run here has heard a real microphone. A normal run on Windows lights the
+    microphone indicator while `eileen-speech` without `--stub` is not built yet.
+  - **Amendment wanted.** BUILD.md section 3.5's row for `eileen run` could say what one sound
+    flag alone means, as above.
+
+- `wp2/mac-run-sound` (feature, the Mac's half of `wp2/real-sound`): a normal `eileen run` on a
+  Mac with Apple silicon hears the default microphone and speaks through the default speakers,
+  through `eileen-audio`'s Core Audio devices (#885). `sound::devices` gives them on
+  `cfg(all(target_os = "macos", target_arch = "aarch64"))`, as on Windows and Linux, with `MADE`
+  `(true, true)` beside it; an Intel Mac falls to "any other system" and has none. The flags,
+  mute, headphones line and missing, lost and returned words are `wp2/real-sound`'s, unchanged.
+  - **A refused microphone is told, not waited on.** `wiring::sound`'s stream now reads
+    `StreamHealth::refused` before anything else and tells it at the first look, a `sound.device`
+    warning with `state` `refused`, instead of five seconds later as a missing microphone. The
+    words say why (not asked yet, refused, or a rule the person cannot change, such as an
+    employer's) and where to allow it, and, where the person can allow it, that she starts within
+    seconds, with no restart (the device thread reads the state before each open); under a rule,
+    only if whoever set it allows it. A second look at the same refusal, a mute and an unmute with
+    it still refused, say nothing again; when it is allowed, "Eileen hears now". On a Mac the
+    person is sent to System Settings > Privacy & Security > Microphone, under the app the run was
+    started from, such as its terminal, since macOS holds that app responsible, not Eileen. A
+    microphone allowed after a long refusal gets the 5 s for its first buffer from the moment it
+    is allowed, so it is not told as missing while the device thread opens it.
+  - **Asked once, by a person at a terminal.** `docs/MACOS.md` section 3 asks when the user
+    turns listening on, and a person who types `eileen run` at a terminal, not muted, does. So
+    `sound::of`, before the audio component opens anything, asks macOS
+    (`eileen_audio_mac::ask_for_microphone`, through the new `Devices::asking` seam, a `sound::Asks`
+    on a Mac and none elsewhere) when the pure rule `sound::asks(foreground, muted, access)` says
+    so: the run's stdin and stdout are a terminal (`sound::foreground`), it is not `--muted`, and
+    macOS never asked (`Refusal::NotAsked`). One `sound.device` line with `state` `asking` says
+    what is asked and why first. A yes opens the microphone within seconds with no restart (the
+    device thread reads the state before each open); a no is told as refused, as before. While
+    the question is up, the refused words say to answer it. A background start, a muted run, a
+    test run and a microphone already allowed or refused never ask; macOS lists an app under the
+    Microphone switch only once that app has asked, so such a run's words say how to be asked:
+    start it in a terminal, without `--muted`, and answer the question. `eileen doctor` and
+    workers do not reach this code.
+  - **Stopping and muting a Mac run.** Ctrl+C ends it (the runtime's stop signals; a second one
+    quits at once), and `--muted` starts it with the microphone closed. While it runs, "Eileen,
+    mute" (the core's fast path) mutes once the speech process hears; nothing on a Mac unmutes
+    yet, so an unmute is a new run. The console prints only: section 3.5 and this file plan no
+    console key, so none is added; the mute key and the menu-bar item are WP13's (acceptance 3).
+  - **Read** (ideas only; no code was copied): Handy (`src/components/onboarding/usePermissions.ts`
+    and `src-tauri/src/notices.rs`, commit cbde284ecd) and screenpipe
+    (`crates/screenpipe-core/src/permissions.rs`, commit 35d8627cb8); how the devices open is in
+    `eileen-audio`'s `device/coreaudio.rs`.
+  - **Taken.** Handy keeps "permission denied", "no microphone" and "silent" as three notices;
+    screenpipe's command line tells the person to allow the terminal it runs in, under that pane.
+  - **Better here.** screenpipe treats a microphone never asked like a refused one, and asks the
+    person to grant what macOS does not yet list; the words here tell the two apart. Handy asks
+    again by opening the settings, which a run here must not do by itself.
+  - **Tests.** In `wiring::sound::tests`:
+    `a_refused_microphone_is_told_at_once_with_why_and_where_to_allow_it_and_never_as_missing`,
+    `a_person_on_a_mac_is_sent_to_the_microphone_switch_of_the_app_that_started_the_run` (macOS),
+    `a_microphone_allowed_after_a_long_refusal_is_not_told_as_missing_while_it_opens`,
+    `this_system_s_devices_are_made_and_none_opened` (now `(true, true)` on a Mac, with a way to
+    ask there alone),
+    `the_microphone_is_asked_for_only_in_the_foreground_unmuted_and_never_asked_before` (every
+    case of the rule),
+    `a_run_started_at_a_terminal_asks_once_before_the_microphone_opens_and_says_why`,
+    `a_microphone_refused_at_the_question_is_told_as_refused`,
+    `a_background_or_muted_run_or_a_microphone_already_decided_is_never_asked`,
+    `a_microphone_never_asked_for_in_a_run_that_did_not_ask_says_how_to_be_asked`, all over a fake
+    that asks nothing real, and
+    `owner_pc::a_normal_run_on_a_mac_opens_its_default_devices_or_says_why_not`, skipped by
+    default: silence on the speakers, the microphone's samples only counted.
+  - **Not verified.** The owner test was not run here, and no run here has heard the Mac's
+    microphone. Whether "Eileen, mute" reaches the core on a Mac depends on its speech process.
+  - **Left.** A `UserError` for a refused or missing microphone, which needs a contract kind
+    (an amendment: a `UserErrorKind` for the microphone, with an `OpenUri` fix to the pane) and an
+    event from the audio component to the core, after which the HUD's Fix button (#1077) can
+    open the pane; asking at the first unmute of a run started muted, which needs an unmute on a
+    Mac first; the menu-bar item, which is WP13's. Not verified: the real question has not been
+    brought up here, as no test may.
+
+- `wp2/saved-formats` (feature, decision D102, toward acceptance 7): every row of `eileen.db`
+  says its format. Migration 2 adds a `format` column to the six tables, where a row from before
+  it is format 1, and a `meta` table whose `compatible` says the oldest schema version whose
+  Eileen may still open the file. `store::db::formats` holds one `Format` per table: the steps
+  between formats, each up and down, and the format this build writes. An older row goes up to
+  today's shape when read; a release that adds a format saves its rows a step down, so the release
+  before still reads them. A job row this build cannot read stays in the file and is counted in
+  the log; no upsert replaces a row of a newer format (`StoreError::NewerRow`), except the one
+  `plan_usage` row; a purge and the 30-day limit still remove it. A file from a newer Eileen opens when its `compatible`
+  allows it, and is refused with nothing written when it does not or does not say. Read first:
+  Chromium's `sql/meta_table.h` (a version and the oldest compatible one, taken), Codex's
+  `state/src/migrations.rs` (an older program opens any newer file) and Kubernetes' deprecation
+  policy (read a format one release before writing it, taken). Better here: a file says itself
+  whether an older Eileen may open it, and a sample of every format stays in
+  `store/db/samples/` and is read by each build. Tests:
+  `store::db::formats::tests::{every_format_has_a_sample_and_this_build_reads_it,
+  a_row_keeps_every_field_of_its_format_so_an_older_eileen_still_reads_it,
+  an_older_row_takes_each_step_it_lacks_in_order,
+  a_row_is_saved_in_the_format_before_so_that_release_reads_it,
+  a_row_that_cannot_be_read_says_whether_a_newer_eileen_wrote_it}` and
+  `store::db::tests::{a_file_from_before_formats_keeps_its_jobs,
+  a_newer_eileens_file_opens_when_it_says_this_one_may_use_it,
+  a_newer_eileens_file_that_needs_a_newer_eileen_is_refused,
+  a_newer_eileens_row_is_never_written_over,
+  each_migration_says_which_eileen_may_still_open_the_file, every_row_says_its_format}`. Still
+  open: the user is not told of the jobs passed over, since the core does not take
+  `StoreEvent::Loaded` yet (WP1); only `jobs` rows are read back today, so the other five
+  tables' formats are read by the tests alone; the other files of section 2.15 get their number
+  when they are first written.
+- `wp2/press-answer` (feature, after `wp2/shell-win-component` and the contracts amendment
+  `amend/press-answer`, #965): the core's mute answer names the press, and the Windows shell
+  trusts it, the lasting fix that entry asks for. `eileen-core` numbers every change of its mute
+  (`mute::MuteEpoch`, unique within one life of the core and kept in the snapshot's counters as
+  `mute_epoch`; a number stuck at its top never unmutes) and takes `UserInput::MutePress { press,
+  seen }` as a compare and set (`mute::press_leaves`): a press unmutes only the mute whose number
+  it names, and every other press mutes. Every HUD state carries `MuteMark { epoch, answers }`,
+  `answers` being the last press taken whether or not it changed the mute, so a press that moved
+  nothing still gets a snapshot. `eileen_platform::shell_component` turns a device's press (the
+  host's `ToggleMute`) into a `MutePress` numbered above the last `answers` it read, carrying the
+  mute and number the tray has shown for `REACTION`, or nothing. Gone from the shell: its own mute
+  numbering (a drawing now carries the core's mute and number), the rule that no press toggles
+  after a taken toggle until a snapshot changes the mute or the 30 s keep passes, and "a snapshot
+  that leaves the mute as it was answers nothing". A second quick press carries the same old
+  number, so the core mutes it. Kept: `REACTION`, a refused drawing forgets what was shown, a
+  waiting press offered again every `OFFER_AGAIN` (now as it was made: the core judges it), and
+  presses that wait together become one `SetMute(true)`. A snapshot whose number or answer goes
+  back is a core that started again, which may give an old number to another mute, so the user
+  knows its mute only once the tray has shown it for `REACTION` again (a tray that already shows
+  that very mute is not drawn again, so the restart costs one `REACTION`), and a press waiting
+  from the last life becomes `SetMute(true)`. Either half of that check catches a restart the
+  other misses: the number alone when no press was ever answered, the answer alone when the new
+  life's mute has the same number. The orders test keeps its every-order walk
+  to depth 6, with a model of the core's compare, and no longer assumes the core reads its queue
+  within a keep. `eileen-sim`'s invariant 9 counts the mute's changes from the core's
+  announcements (and takes the number from a snapshot a core resumes), and a `MutePress` that did
+  not see the mute the core holds may not turn capture on, and owes it off like any mute; the
+  exhaustive search, which makes no press, hashes its states without the number, so its reach is
+  unchanged. Not built here: the simulator's random inputs make no `MutePress` yet (adding one
+  changes every seed's inputs, so it waits for a run that regenerates the regression files), and
+  `ToggleMute` stays for the Linux shell (WP10), which moves in its own pull request. Not verified
+  on this Mac: the Windows hosts (`eileen-shell-win`) compile and run only on CI's Windows job;
+  their code is unchanged, since a host still reports a device's press as `ToggleMute` and the
+  component makes it a `MutePress`. Prior art: the Language Server Protocol's request ids
+  (`microsoft/vscode-languageserver-node`, `jsonrpc/src/common/connection.ts`, 8c3cad4a14,
+  `handleResponse`), Redux Toolkit's `requestId` and `condition`
+  (`packages/toolkit/src/createAsyncThunk.ts`, e688790c50), and Home Assistant's `Context`
+  (`homeassistant/core.py`, 825424ff94), which keeps the old context when a set changes nothing,
+  the blind spot `answers` closes. Done better: the safety rests on the core's compare in the step
+  that reads the press, not on the answer arriving or on when the core reads its queue. Tests:
+  `eileen-core` `mute::tests::{a_press_unmutes_only_the_mute_it_saw,
+  a_press_that_saw_no_mute_mutes, a_number_at_its_top_is_stuck_and_never_unmutes}`,
+  `tests::every_change_of_the_mute_is_numbered_and_kept_in_the_snapshot` and
+  `tests::mute::{a_press_unmutes_only_the_mute_whose_number_it_names,
+  a_press_that_saw_nothing_or_the_microphone_on_mutes,
+  a_press_that_changes_nothing_is_still_answered_by_a_snapshot}`; `eileen-platform`
+  `shell_component::tests::orders::{no_order_of_mutes_drawings_pauses_and_presses_lets_a_press_meant_to_mute_unmute,
+  a_press_answered_with_the_mute_as_it_was_leaves_the_next_press_free}` and
+  `shell_component::tests::presses::{a_press_is_numbered_above_every_press_the_core_answered,
+  a_core_that_starts_again_forgets_what_the_tray_showed,
+  a_core_that_starts_again_with_the_same_mute_costs_a_reaction_and_no_drawing,
+  a_press_that_waits_while_the_core_starts_again_names_no_mute_of_the_old_life}`; `eileen-sim`
+  `invariants::tests::audio::{invariant_9_holds_when_a_press_unmutes_the_very_mute_it_saw,
+  invariant_9_fails_when_a_press_that_saw_another_mute_turns_capture_on,
+  invariant_9_fails_when_a_stale_press_leaves_capture_on}` and
+  `world::mute_press::{a_press_unmutes_only_the_mute_it_saw_and_the_watch_agrees,
+  the_watch_takes_the_mute_number_from_the_snapshot_a_core_resumes}`.
+
+- `amend/session-shim` (amendment, toward acceptance 4): the `session` role of `eileen-shim`, and
+  the file by which a session the user started finds the Eileen that is running (BUILD.md section
+  3.3.9). The file is `eileen_contracts::tools::SessionFile`, format 1: the owner pipe's name, the
+  process id of the Eileen that serves it, and the token. `eileen-shim --role session --file
+  <path>` reads it at each try to connect and checks the pipe's server as in every other role. With
+  no Eileen it answers `initialize` and `tools/list` at once, and a call after 10 s with the words
+  that Eileen is not running. A run given `ServerParts::session_file` writes the file for the user
+  alone once both dispatcher pipes exist, and removes it before the owner pipe's name is free, if
+  it is still its own. A path is refused where what another run of Eileen started would pass for
+  the user's own: on Linux, and on Windows for a run whose owner's pipe has not the one name
+  `OWNER_PIPE`, since only that name keeps a second run from starting beside it there. Shim and
+  run read the file through `eileen_supervisor::ipc::read_at_most`, which nothing that takes the
+  file's place can hold. `eileen run` gives no path, since it serves no tool of the `session`
+  toolset; a Mesh node (WP12) is to be the first that does.
+  - **Read.** Bazel's client (`src/main/cpp/blaze.cc`) and server (`CommandServer.java`,
+    `ShutdownHooks.java`, `PidFileWatcher.java`), commit 20e2e12, and Tailscale's client
+    (`safesocket/safesocket_darwin.go`, commit 71dd0c8). Ideas only; no code was copied.
+  - **Taken.** An address and a secret in files that only the user can open, written once the
+    server listens and read again at each connect.
+  - **Better here.** Both clients send the secret to whoever listens at the address; here the OS
+    is asked first whether that is the process the file names, running `eileen` from the shim's
+    own folder. Bazel's server halts when another server has written over its files, so as not to
+    delete them; here the file is read before it is removed, and another run's stays.
+  - **What it does not protect.** Any program of the user can write the file, run the shim, or run
+    `eileen` itself. The module docs of `session_file` in `eileen-shim` and in `cli::run::servers`
+    list each case.
+  - **Tests.** In `eileen-shim`, those of `session_file`, `pipe` and `options`, and
+    `it::core::{a_session_the_user_started_finds_eileen_each_time_it_starts,
+    a_session_file_that_names_another_process_gets_it_no_token,
+    the_shim_tells_a_server_that_is_not_the_core_nothing,
+    the_log_stays_calm_with_no_eileen_and_never_has_the_file_s_token}`; here
+    `cli::run::servers::tests::session_file`; in `eileen-supervisor`, `tests::ipc::read` and, for
+    the bound, `ipc::read::tests`, which counts what is taken; in `eileen-mcp`,
+    `bridge::tests::with_no_eileen_running_a_list_waits_for_nothing_and_a_call_is_told_so`; in
+    `eileen-contracts`, the file's own in `tools::tests` and `it::wire`.
+  - **That a worker's shim is refused** is the dispatcher's rule, so `eileen-shim`'s
+    `it::core::the_os_says_that_the_same_shim_stands_in_a_job_when_eileen_started_it` shows only
+    what the OS says of such a shim. The refusal is shown on every OS from those facts, by
+    `dispatch::tests::every_role_is_admitted_only_from_its_own_place`, and with real processes at
+    the real pipes on macOS by
+    `cli::run::servers::tests::callers::each_server_takes_a_caller_only_from_its_own_place`,
+    whose owner's caller now has the pipe and the token from the file, and on Linux by
+    `it::run_callers::each_server_takes_a_caller_by_its_place_in_jobs_by_proven_parents` of
+    `eileen-shell-linux`. No test does that on Windows.
+  - **Undone to check.** On a Mac a line of this change was undone or altered 56 times, one at a
+    time, and a test notices 53 of them. That `make` asks for the rule can show only on Windows
+    and Linux, and that the rule asks the supervisor only on Linux, both in
+    `a_run_beside_another_is_refused_a_file_and_told_why`. No test holds the bound that the shim
+    and the end of a run each give to `read_at_most`: `SessionFile::read` refuses a longer file
+    with the same answer, so only one that fills the computer's memory would show it. None holds
+    `O_NOCTTY` either, which would take a terminal that belongs to no one.
+  - **Not verified.** The fuzz target `session_file` replayed its corpus; the fuzzer did not run.
+    That only the user can open the file is looked at here on macOS alone, and on Windows by the
+    tests of `ipc::write_user_only`.
+  - **Still open.** On Linux a path is refused until what outlived an earlier run can be told from
+    the user's own processes (`ipc::refuses_what_other_runs_started`). On Windows the run that has
+    the file does not keep one with another owner's pipe from starting beside it, so every run
+    that starts agents must take `OWNER_PIPE` there. The shim's `--notify` mode, which will need
+    the loopback endpoint's port beside what the file holds, and `session` tools in `eileen run`.
+- `amend/mesh-command` (amendment, for the command `eileen mesh` of WP12): two things the command
+  needs of these crates. `eileen_supervisor::run_in_place` gives a command's place to another
+  program, for `eileen mesh mcp`, which is the shim under another name. And the shim tells a
+  session of the user's in two lines when to use Mesh's tools
+  (`eileen_mcp::handshake::USER_SESSION`, BUILD.md section 3.3.9), since Claude Code and Codex load
+  a server's tools only when their model looks for them.
+  - **Read.** For the first, Cargo's `exec_replace` (`crates/cargo-util/src/process_builder.rs`,
+    commit [75508e4](https://github.com/rust-lang/cargo/blob/75508e4/crates/cargo-util/src/process_builder.rs))
+    and rustup's `run_command_for_dir` (`src/command.rs`, commit
+    [8a58171](https://github.com/rust-lang/rustup/blob/8a58171/src/command.rs)). For the second,
+    the instructions of Context7's server (`packages/mcp/src/lib/server-instructions.ts`, commit
+    [6bbb0fa](https://github.com/upstash/context7/blob/6bbb0fa/packages/mcp/src/lib/server-instructions.ts)),
+    and what Codex shows of any server's (`codex-rs/core/src/context/world_state/tools.rs`, commit
+    [44a0abc](https://github.com/openai/codex/blob/44a0abc/codex-rs/core/src/context/world_state/tools.rs)).
+    Ideas only; no code was copied.
+  - **Taken.** On Unix the program takes over the process, so that whoever started the command
+    sees its id, its signals and its end; Windows cannot do that, so there the command waits. Of
+    the instructions, the first line alone says when to use the tools, within the 250 characters
+    that Codex shows.
+  - **Better here.** Context7's text is there to make a model call more often, and tells it so in
+    capitals; this one says once what the tools are for, since a person who names another computer
+    is reason enough. Cargo and rustup ignore Ctrl+C on Windows while they wait, for programs that
+    a person runs in a terminal; an MCP server has no terminal and ends when its input closes, so
+    the command keeps the usual meaning of Ctrl+C.
+  - **Tests.** In `eileen-supervisor`,
+    `tests::a_program_run_in_place_is_the_process_to_whoever_started_that` and
+    `tests::a_program_that_cannot_run_in_place_says_so`; in `eileen-mcp`,
+    `bridge::tests::only_a_session_the_user_started_is_told_when_to_look_for_the_tools`; in
+    `eileen-shim`, the two tests of `initialize` in `it::core` and `it::process`.
+  - **Not verified.** On Windows only CI runs it. No real Claude Code or Codex session has read
+    the two lines yet.
+- `amend/node-process` (amendment, for `eileen mesh serve` of WP12): two things that every process
+  with servers and agents needs, which the review of the Mesh node found. `cli::Process` lets
+  itself have 1,024 files open as it starts (`eileen_supervisor::files`), since macOS gives a
+  program 256: the servers may hold 224 connections by their own limits, a child takes three pipes,
+  and a Mesh node may have 128 strangers at its port. And a second Eileen says that Eileen runs
+  already (`CliError::AlreadyRuns`); the log names the pipe.
+  - **Read.** Go (`src/syscall/rlimit.go` and `exec_libc2.go`, commit
+    [d202d3e](https://github.com/golang/go/tree/d202d3e015894fd6c6157e661238197cd142d12c)) and
+    Node.js (`src/node.cc`, commit
+    [da77de9](https://github.com/nodejs/node/tree/da77de94bdbc8a194cd7099b174af6d15cab2691)).
+    Ideas only; no code was copied.
+  - **Taken.** A program raises its own limit as it starts, and goes on where the system refuses.
+  - **Better here.** Both go as far up as the system lets them, and Go gives each child the old
+    limit back, since a program that waits with `select` cannot use a descriptor above 1023. Here
+    the limit stops at what `select` takes, so there is nothing to give back.
+  - **Tests.** `files::tests` in `eileen-supervisor`; here
+    `cli::process::tests::a_process_lets_itself_have_enough_files_open`,
+    `cli::run::servers::tests::os::the_servers_share_one_registry_and_a_second_owner_pipe_is_refused`
+    and, in `cli::run::servers::tests::session_file`,
+    `a_run_that_cannot_have_the_owner_s_pipe_leaves_the_file_of_the_one_that_has_it`.
+- `amend/ecoqos` (amendment, for rule 6 of section 2.1): Windows may run a process without a window
+  on slow cores at low clocks, which made one run of the voice more than ten times slower. The
+  supervisor's `qos::opt_out_of_ecoqos` had no caller. Now `spawn` opts out what it starts as a
+  sidecar, while that is still suspended, and `spawn_detached` the guard. `cli::Process` (the core,
+  and the Mesh node once its command is built) and the shim, which others start, do it for
+  themselves. Where Windows says no, `qos.refused` is logged.
+  - **Read.** Chromium (`base/process/process_win.cc` and `base/win/win_util.cc`, commit
+    [137509a](https://github.com/chromium/chromium/tree/137509ac5cd1bc3d0750958b80453d18792cecfd))
+    and llama.cpp (`ggml/src/ggml-cpu/ggml-cpu.c`, commit
+    [237d044](https://github.com/ggml-org/llama.cpp/tree/237d04487aef89b40e1b564bda5843308ac71b48)).
+    Ideas only; no code was copied.
+  - **Taken.** Chromium's browser process sets this for the processes it starts, from outside, and
+    asks Windows for a process' state with the same call that a test uses here
+    (`qos::is_opted_out`), which works from Windows 11 22H2 on. llama.cpp goes on when it is
+    refused.
+  - **Better here.** Chromium only ever slows a process down this way or leaves it to Windows; here
+    what Eileen keeps running is never left to Windows. llama.cpp opts out each thread it starts,
+    while Eileen's voice and ONNX Runtime start threads of their own, so here it is the whole
+    process. And one place does it for every sidecar, before its first instruction, so a new one
+    cannot forget it.
+  - **Left to Windows.** The agent sessions and the tools that Eileen starts: the core and the
+    voice go before them, and nobody has measured yet what it costs them.
+  - **Tests.** `qos::tests` and `tests` in `eileen-supervisor`; here
+    `cli::process::tests::a_process_is_not_slowed_down_while_it_works`; the core, the shim and the
+    speech process are asked about in the process tests of their crates. For a refusal the test in
+    `qos::tests` gives a handle that may only ask about a process.
+- `amend/served-tool-schemas` (amendment, for section 2.6's tool list target, #257): section 2.6's
+  target is measured as the bytes of the compact JSON of the `tools/list` entries a worker is
+  served, per toolset, since tokens differ by vendor and nothing here counts them. The shim now
+  serves a copy of each contract schema without `$schema`, `title`, the top level's `description`
+  and every `x-eileen-*` key (`bridge::served`). The contract schema, its snapshot and its hash
+  are unchanged; the catalogue's selector, the dispatcher's checks, the privacy walk and the share
+  serializer read the contracts' copy, never the served one. Nested `$defs`, `$ref` and field
+  descriptions stay.
+  - **Read.** rmcp's `handler/server/common.rs` (`validate_and_strip`) and the TypeScript SDK's
+    `validators/dialects.ts`, in modelcontextprotocol's `rust-sdk` and `typescript-sdk` on `main`.
+    Ideas only; no code was copied.
+  - **Taken.** rmcp drops the top-level `title` and `description` of a generated schema as noise
+    to the model; the TypeScript SDK takes a schema without `$schema` as 2020-12, the dialect
+    schemars writes, so leaving it out changes nothing for a client.
+  - **Better here.** rmcp keeps `$schema` and every extension key; here those go too, and a
+    `default`, `const`, `enum` or `examples` value keeps its keys, since it is a value and not a
+    schema.
+  - **Sizes**, in bytes with empty descriptions (the connectors that write them are crates
+    `eileen-mcp` cannot depend on), before and after: brain 25,127 to 17,347; act 24,523 to
+    19,969; worker 8,299 to 4,274; desktop 34,963 to 26,145; apps 26,128 to 21,053; learn 14,465
+    to 11,689; session 5,036 to 1,576; mesh 9,405 to 5,334; dev 6,506 to 2,580. Brain, act,
+    desktop and apps stay over about 15 KB under `FIXME(#257)` until WP5's tool-specs work
+    shortens the contract descriptions.
+  - **Tests.** `bridge::tests::a_tool_is_served_without_what_only_eileen_reads` and
+    `bridge::tests::each_toolset_is_served_within_its_ceiling`, whose ceilings sit just above
+    today's sizes, rounded up to the next 100 bytes.
+- `amend/shell-facts` (amendment, toward acceptance 10, for the rule of `amend/tool-tiers`): a
+  worker's `Bash` call reaches the core with a `PathFact` for every path its line names and a
+  `GitFact` for every repository its git commands may use. The core's parser (`eileen_core::shell`)
+  says what has to be looked up. `paths::shell` follows it on the disk, `paths::trail` one name
+  after the other, `paths::repository` finds the repository the way git does and without running
+  git, and `paths::repository::starts` says whether git would start hooks or other programs there. A
+  path that not every shell would find in the same place is `Unknown`, and a repository that git
+  might not use, or that keeps its files, objects or branches outside the job's folders, has no
+  fact: the person is asked about both. Git uses none that belongs to another user, no bare one that
+  it merely finds and none above another disk's edge, and then `git diff a b` compares any two
+  files, so the core has each of its words looked up. A submodule of the job's repository is the
+  job's own, with the hooks and programs that it names itself. On Linux a name that nothing has is
+  no short name of Windows' any more, for the file tools too. The loopback endpoint does this for
+  `Bash` where it places the paths of the file tools, on the same pool and within the same deadline;
+  a call past the pool's share now waits for its turn. The facts only wait for now: until the core
+  judges lines by them (its slice W2), it refuses every `Bash` call.
+  - **Read.** git
+    ([dec13ab](https://github.com/git/git/tree/dec13ab65fd1479d0d70a320aeac692fd289dcf2): `setup.c`,
+    `config.c`, `submodule.c`, `run-command.c`, `convert.c`, `diff-no-index.c`, `compat/mingw.c`),
+    gitoxide
+    ([4ef6b6f](https://github.com/GitoxideLabs/gitoxide/tree/4ef6b6f18fa2210e5474b60625531c6784b1557a):
+    `gix-discover`, `gix-config`, `gix/src/config/tree`), Codex
+    ([f8cc658](https://github.com/openai/codex/tree/f8cc658d4616a071489aa0d2d67a04b57cb20412):
+    `git-utils/src/trust.rs` and `worktree.rs`, `shell-command/src/parse_command.rs`,
+    `tui/src/get_git_diff.rs`), Microsoft's git
+    ([4bb6096](https://github.com/microsoft/git/tree/4bb60960027d9e21d2a2770d48332de4cf0e7ca4):
+    `config.c`, `git.c`, `odb.c`, `virtualfilesystem.c`), Gemini CLI
+    ([6506765](https://github.com/google-gemini/gemini-cli/tree/65067659da4db7a7f354379b7aa118b3cf2b749a):
+    `commandSafety.ts`, `fsUtils.ts`, `paths.ts`), the runtime of Git Bash
+    ([a8ad84a](https://github.com/git-for-windows/msys2-runtime/tree/a8ad84a61eae60ca6d792fab917b3ca946e39bed):
+    `mount.cc`, `path.cc`, `strfuncs.cc`, `uinfo.cc`, `msys2_path_conv.cc`), git-lfs
+    ([70ab27b](https://github.com/git-lfs/git-lfs/tree/70ab27b7190ed1ff46675cee08bcac90390f5072):
+    `config/git_fetcher.go`, `lfs/attribute.go`, `git/config.go`, `tq/custom.go`) and nbstripout
+    ([17552c9](https://github.com/kynan/nbstripout/tree/17552c9193044aa2f41b36718c2d37a1de7c7911)).
+    Ideas only; no code was copied.
+  - **Taken.** From git what a git directory is, where it looks for one, whose it has to be, and
+    where in its settings a name may stand. From Codex that a `.git` which leads nowhere is a
+    boundary and not a reason to go on upward. From gitoxide its list of the settings that name a
+    program, to compare with.
+  - **Better here.** Codex and Gemini CLI read `..` by the text alone; here a path goes up only
+    where the text and the disk agree. Neither asks what git starts by itself in an agent's command
+    (Codex does for the one diff that it shows itself). Here the hooks and the programs that the
+    settings name are found before the command runs, in submodules too, and by name alone: a place
+    that only might be a setting counts as one, so no spelling that git takes escapes. Neither
+    knows that Git Bash opens `data.exe`, or a link `data.lnk`, for a `data` that nothing has, nor
+    that git may find a repository and not use it, which a line can bring about by itself with
+    `mkdir objects refs` and `> HEAD`.
+  - **Tried** with git 2.54 and git-lfs 3.8 in scratch repositories: which settings start a program
+    while git reads or writes files (`editor`, without a terminal too, `gc.recentObjectsHook` in a
+    commit, an alias `credential-<name>` and what git-lfs fetches with in a checkout are easy to
+    miss), that `git status` runs the filters of a submodule, that the environment's
+    `core.fsmonitor=false` holds there too, that `extensions.refStorage`, new in 2.54, shows the
+    branches of another repository, and that `git diff a keys` prints the file behind a link `keys`
+    once git uses no repository.
+  - **Tests.** By the same rows in Windows' form and in Linux's, over a disk that is made up in the
+    test: `paths::shell::tests`, `paths::trail::tests` and `paths::repository::tests`.
+    `paths::shell::tests::judged` puts the facts through the core's own rule. Over real folders and
+    links: `paths::shell::tests::folders`, whose `a_submodule_that_git_made_is_the_job_s` lets git
+    make one and whose `what_git_compares_without_a_repository_has_been_looked_up` lets it use none,
+    and
+    `paths::repository::tests::real_git::every_setting_that_git_reads_stands_where_one_is_looked_for`,
+    which writes 2,268 spellings of a setting and asks the real git which of them it reads. Through
+    the endpoint's own server: `loopback::server::tests::lines`. Whose a file is:
+    `tests::ipc::owner` in `eileen-supervisor`. What git's index says is in conflict:
+    `paths::repository::tests::conflicts`, and against the real git in
+    `real_git::git_and_the_index_that_is_read_here_name_the_same_files_in_conflict`. And the fuzz
+    target `shell_facts` with 23 seeds.
+  - **Undone to check.** 295 rules of this code, one at a time: the tests notice 294. The other is
+    whether `objects` in a git directory is a link that leads somewhere else, which a second check
+    answers the same way.
+  - **Not verified.** Real links and the comparison with git's own reading run on Linux and macOS
+    only; on Windows the disk is made up in the tests, and `WinPathProbe`'s tests make the
+    junctions. What Git Bash does is from its code, not tried on Windows, and so is Microsoft's git.
+    No test has the rights of an administrator in use, with which Windows gives what they own to the
+    user. Nobody has run the fuzz target for its ten minutes yet.
+  - **Still open.** `PathScope::git_dirs` is empty (`eileen-harness`' `session.rs`, copied in
+    `eileen-cli`'s `wiring/endpoints.rs`), so no repository is the job's own yet: until the harness
+    fills it, a git command is asked about where its repository does not lie in the folder that it
+    runs in, and everywhere once the job has read something from outside. Whoever fills it adds the
+    folder that `core.hooksPath` names. macOS has no `PathProbe`. In Windows' form a `:` in a word
+    (`HEAD:src/a`) has two readings, a stream of a file and a character of Git Bash's, and both have
+    a fact; a word that Git Bash may change on the way (`a/b:/c`) is `Unknown`, and so is one with a
+    character outside ASCII, until the probe can ask Windows what the code page makes of it. So is a
+    name that ends in dots, also for git, where `main...` is a range of commits, as in `git diff
+    main... -- src`. Git Bash's own mounts are `Unknown` until its mount table is read. One session
+    can take every place of the pool; none has a share of its own. What a repository's own files say
+    comes through `GitFiles`, a second way to the disk beside the `PathProbe` of D86; it opens only
+    what the probe has settled. Those reads have no deadline of their own. The call that waits for
+    them has one, but a file server that stops answering in between keeps one of the pool's threads
+    until it answers.
+- `amend/settings-paths` (amendment, toward acceptance 10, on top of `amend/shell-facts`): a worker
+  no longer writes a file unasked from which a program starts by itself later. Until now it could
+  write `.codex/config.toml`, `.mcp.json`, `.vscode/tasks.json` or `.husky/pre-commit` in the job's
+  folder, and the next agent, editor or commit there would have started what the file names, in a
+  session of the user's own that Eileen does not see. Such a path has a class of its own now,
+  `PathClass::ProgramSettings`: to read it is tier 0, to write it is tier 2 and by hand, for the
+  file tools and in a shell line. The names stand in `paths::program_settings`, 98 of them, each
+  with the program that reads it.
+  - **Read.** What others protect: the claude CLI (its [protected
+    paths](https://code.claude.com/docs/en/permission-modes), on 2026-12-25), VS Code
+    ([f5b2b95](https://github.com/microsoft/vscode/tree/f5b2b95fc582): `chatSettings.ts`), Codex
+    ([f8cc658](https://github.com/openai/codex/tree/f8cc658d4616a071489aa0d2d67a04b57cb20412):
+    `protocol/src/permissions.rs`), Zed
+    ([51241d4](https://github.com/zed-industries/zed/tree/51241d4560e9): `tool_permissions.rs`), Roo
+    Code
+    ([b867ec9](https://github.com/RooCodeInc/Roo-Code/tree/b867ec9145750d0ae1ff7f02d35406e9bf2a0b16):
+    `RooProtectedController.ts`) and Gemini CLI
+    ([6506765](https://github.com/google-gemini/gemini-cli/tree/65067659da4db7a7f354379b7aa118b3cf2b749a):
+    `sandboxManager.ts`). And for each name the code or the documentation of the program that reads
+    it, among them opencode, goose, Crush, Cline, Continue, OpenHands, Aider, pi, mise, direnv,
+    nix-direnv, husky, lefthook, pre-commit, prek, hk, CaptainHook, Vim, coc.nvim, Sublime Text's
+    LSP package, Neovim, Helix, Obsidian and Sapling. Ideas only; no code was copied.
+  - **Taken.** From the claude CLI the list that this one began with. From VS Code that the settings
+    of every other agent count too. From Zed that a path counts as it is written and by where it
+    leads, in any case of its letters.
+  - **Better here.** None of them says why a name is on its list. Here each has the program that
+    reads it for its reason, and one test holds the list and its examples together. A name counts
+    only when something starts with no question about what has changed. So some of the claude CLI's
+    went, which only matter once somebody runs a tool (`.npmrc`, `.cargo`, the wrappers of Gradle
+    and Maven) and would have cost a question for many a harmless edit; and the settings of other
+    agents, of mise and prek and a shell's other start files came in. A name counts from the job's
+    own folder on, so a job whose folder lies below `~/.codex/worktrees` is not asked about every
+    file of its own.
+  - **Tests.** Each name with a path that it finds and one that it does not:
+    `paths::program_settings::tests`. The class in both forms, through links and in a shell line:
+    `paths::tests::a_name_from_which_programs_start_sets_a_path_in_the_job_s_folders_apart`,
+    `paths::shell::tests::judged::settings_that_start_programs_are_asked_about_before_they_are_written`
+    and, over real folders,
+    `paths::shell::tests::folders::settings_that_start_programs_are_found_by_every_name_that_opens_them`.
+    What the core makes of it: `tiers::tests` in `eileen-core`. The fuzz target `windows_path` has
+    five more seeds.
+  - **Undone to check.** 28 rules, one at a time: 21 of the matching and of the class's place in the
+    order, and 7 of what the core makes of it. The tests notice all of them.
+  - **Not verified.** None of these programs was started. What each reads, and whether it asks, is
+    from its code or its documentation, at the commit or on the day named in
+    `paths::program_settings` or above.
+  - **Still open.** A list is no proof, and the module says what it cannot see. Outside the job's
+    folders the start file of a shell (`~/.zshrc`) is `Elsewhere`: there any yes will do, a spoken
+    one too, which is less than the same name takes in the job's folder. A flag beside the class, as
+    `git_component` is one, would close that. Until the core asks about a worker's calls (its slice
+    W2), `worker_policy` refuses to write such a file.
+- `amend/guard-door` (amendment, for Codex on another computer, stage S3 of WP12): the part of the
+  loopback server that asks the core about a worker's call and waits for its decision is a module of
+  its own, `door`, with two functions: `Door::decide`, which a server calls, and `Door::answer`,
+  which takes the core's word. Codex will be stopped before each call by a tool of Eileen's own
+  server, which the dispatcher answers, and its calls have to pass the same door as Claude's, with
+  the same facts, bounds and denials. Whoever builds the core's permission gate stands behind these
+  two functions for both. Nothing changes for Claude.
+  - **Read.** opencode's one service for the permissions of all its tools (`permission.ts`, commit
+    [16cf4be](https://github.com/sst/opencode/blob/16cf4bee32b7d609fbd7e6116464d10e2fff60dc/packages/core/src/permission.ts)),
+    the approvals of Codex (`state/turn.rs` and `session/mod.rs`, commit
+    [1c48bf8](https://github.com/openai/codex/blob/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/core/src/state/turn.rs))
+    and vibe-kanban's one service for the agents of several vendors (`approvals.rs`, commit
+    [09576b3](https://github.com/BloopAI/vibe-kanban/blob/09576b3e6589abe3ee11d090fc1abd506bc39272/crates/services/src/services/approvals.rs)).
+    Ideas only; no code was copied.
+  - **Taken.** One place that every vendor's calls pass, as in vibe-kanban. From opencode, that
+    closing it refuses all that waits and all that comes later. From Codex, that a call leaves the
+    list when whoever asked goes away. The loopback server never drops a request before its
+    deadline; the dispatcher drops all that a connection still waits for once that ends, and such
+    a call may not keep its place.
+  - **Better here.** None of the three limits how many calls wait. opencode and Codex wait without a
+    deadline, and vibe-kanban starts a task for each one. Here one deadline covers the facts and the
+    decision, and ends with a denial in words. Codex lists a call under the vendor's id, so a second
+    one with that id takes the place of the first; here the door numbers them, and an answer that
+    names another session is not delivered.
+  - **Tests.** `loopback::server::tests` and its `lines` are unchanged, down to the last byte: they
+    judge the door through the hook endpoint, as they judged the code before it moved. New are
+    those of `door::tests`: that the core hears of a call as it was told, that a denial tells a door
+    with no room from a decision that did not come, that the disk has a second for each question,
+    that a call that nobody waits for any more leaves nothing behind, neither its place nor its
+    look-up, and that a door that closes leaves nobody waiting, neither for a decision nor for a turn
+    to be looked up.
+- `amend/guard-tool` (amendment, for Codex on another computer, stage S3 of WP12): the dispatcher
+  answers one tool itself, `guard`, with which Eileen's hook in a Codex asks before each of its calls
+  (section 3.3.8, D110). The call goes to the door as one of Claude's does. Where the core wants a
+  person's yes, the dispatcher sends `approve` in Codex's place, holds the hook until the reply, and
+  lets the call run only if that allows the very input that was judged. Nothing serves `guard` yet:
+  the Mesh node will, once it can start a Codex.
+  - **Read.** HumanLayer's daemon, which holds a Claude's calls until a person decides
+    (`claude-sessions/workflows/approvals.ts`, commit
+    [4537129](https://github.com/humanlayer/humanlayer/blob/4537129dc271ad7544b63b9768af1a04ea33000c/apps/riptide-daemon/src/effects/services/claude-sessions/workflows/approvals.ts)),
+    and how the ACP adapter for Claude reads the answer of a client (`permissions/response.ts`, commit
+    [05afa93](https://github.com/zed-industries/claude-code-acp/blob/05afa93df5a006b5033231cef59b18e7f893ab86/src/permissions/response.ts)).
+    How Codex calls a hook's tool and what it takes for a denial was read in its code (commit
+    [1c48bf8](https://github.com/openai/codex/tree/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs)),
+    and D110 has the result. Ideas only; no code was copied.
+  - **Taken.** From HumanLayer, that whatever goes wrong while a call waits is a no with words, and
+    that the yes carries the input that was asked about. From the adapter, that an answer is read once
+    and anything that was not offered is refused.
+  - **Better here.** HumanLayer waits without an end and holds any number of calls; here a call waits
+    for as long as a home may take, and a connection holds at most 32. HumanLayer runs what the yes
+    carries. Codex runs what the model wrote whatever the yes says, so a yes to any other input is
+    none. A folder that is not the session's own is written into the input before anybody judges it:
+    Codex tells a hook of it only beside the input, and a yes to a command would otherwise hold in
+    every folder. And the registry notes each call that was let through, so that the harness can end
+    a session that starts one which nobody was asked about.
+  - **Words for the model** (`amend/hook-words`) go with the answer that lets a call run. A denial
+    has a reason alone, so there they stand behind it.
+  - **An id counts once.** A second call with the id of one that ran needs a yes of its own. In the
+    bypass mode (section 2.20) Codex may ask more than once about a call that the mode let through;
+    what the record says then comes with the mode.
+  - **For whoever stands behind it.** The core gets `Input::Hook` with `PreToolUse` and, after its
+    `ask`, `Input::ToolCall` with `approve`, just as from a claude CLI. An `approve` that is open when
+    its turn is interrupted has to be answered with a no. The guard hears of no interrupt, and the
+    hook would wait until the time for a yes is over. Neither input names the vendor. The
+    core knows each session's route, and the rule for a call depends on it: Codex's tools have names
+    of their own, and the input of a call in another folder has the field `workdir`, which Claude's
+    shell tools do not know.
+  - **Known limits.** An answer goes back when the call of `guard` is over, and the shim says nothing
+    of one that Codex gave up. So a cancelled hook keeps its place on the connection, and its
+    question stays open, until somebody answers it or the time for a yes is over (12 hours at
+    most). Codex's calls and Claude's share the door's places for looking paths up. And the hook
+    hears nothing of a shell that the model named for one command; what Codex says of the command
+    once it has started does (section 3.3.8).
+  - **Tests.** `dispatch::server::tests::guard` has the hook's end of the pipe with the real door; the
+    record is tested in `sessions::tests`, the shim's part in `eileen-mcp`'s `bridge::tests`. Two
+    rules that no test noticed before have one now: the door closes with the loopback server
+    (`loopback::server::tests::door`), and a call that the core has no room for gives its place back
+    (`dispatch::server::tests::calls`).
+  - **Still open.** A list is no proof, and the module says what it cannot see. Until the core asks
+    about a worker's calls (its slice W2), `worker_policy` refuses to write such a file.
+- `amend/settings-outside` (amendment, toward acceptance 10, on top of `amend/settings-paths`): the
+  same kind of file outside the job's folders takes a yes by hand too. `~/.zshrc`, VS Code's
+  `tasks.json` for every project and a cron table were `Elsewhere` like a letter in the user's
+  documents, so a spoken yes was enough to write what the next shell runs. Such a path keeps its class
+  and has a flag now, `PathFact.program_settings`; a call that only reads it is what it was. The names
+  stand in `paths::program_settings`, a second list beside the first.
+  - **Read.** VS Code ([f5b2b95](https://github.com/microsoft/vscode/tree/f5b2b95fc582):
+    `extensions/copilot/src/extension/tools/node/editFileToolUtils.tsx`), Falco's rules
+    ([e7b066b](https://github.com/falcosecurity/rules/tree/e7b066bfbc8d)) and BlockBlock
+    ([9d53e22](https://github.com/objective-see/BlockBlock/tree/9d53e2230633): `watchList.plist`). For
+    where a program keeps such settings, the documentation of VS Code
+    ([98fd20e](https://github.com/microsoft/vscode-docs/tree/98fd20ed40df)), Windows Terminal
+    ([886e4d1](https://github.com/MicrosoftDocs/terminal/tree/886e4d1083ad)), Neovim
+    ([bbb9088](https://github.com/neovim/neovim/tree/bbb90883dd79)) and systemd
+    ([2f7372e](https://github.com/systemd/systemd/tree/2f7372ec33f4)). Ideas only; no code was
+    copied.
+  - **Taken.** From VS Code that whole folders count where a list of programs would never end:
+    whatever is hidden in the user's home, `AppData` and `Library`. From Falco all of `/etc` ("Write
+    below etc"). From BlockBlock what starts by itself on a Mac.
+  - **Better here.** VS Code takes all of `Library` and of `AppData\Local`, where the documents of
+    iCloud Drive and temporary files lie as well; here only the folders for settings count. Falco and
+    BlockBlock tell of a write that has happened, and here the question comes before it. A hidden
+    folder above the job's own does not count, so a link out of a worktree in `~/.local/share` is what
+    it leads to. A path with `..` in it counts as it stands and with them applied: from a job in
+    `~/.config/sway`, `../nvim/init.lua` is Neovim's file, wherever `~/.config/nvim` leads.
+  - **Along the way.** A path on another machine's share is classed by its name. It was `Elsewhere`
+    whatever it was called, so with the user's home on a share a file in its `.ssh` was asked about
+    and not refused, and `\\wsl$\Ubuntu\home\u\.bashrc` would have had no flag. The share's own name
+    counts for the flag (`\\nas\etc`). And `worker_policy` reads the flag, so a write whose facts do
+    not say no longer passes.
+  - **Tests.** Each name with a path that it finds and one that it does not, and which part of a path
+    counts: `paths::program_settings::tests`. The flag in both forms and through links:
+    `paths::tests::a_name_from_which_programs_start_flags_a_path_elsewhere` and
+    `paths::tests::linux::where_the_job_s_folder_stands_flags_nothing_that_a_link_in_it_leads_to`. In
+    a shell line, with the core's rule:
+    `paths::shell::tests::judged::settings_that_start_programs_are_asked_about_before_they_are_written`.
+    A share: `paths::place::tests::another_machine_s_share_is_classed_by_its_name`. What the core
+    makes of the flag: `tiers::tests` and `worker_policy::tests` in `eileen-core`. The fuzz target `windows_path` holds the flag
+    true, with two more seeds.
+  - **Undone to check.** 15 rules, one at a time: 10 of the matching and of the flag, 3 of what comes of
+    a path, one of the core's rule and one of the contract. The tests notice all of them.
+  - **Not verified.** None of these programs was started. Where each keeps its settings is from its
+    documentation or from the lists above.
+  - **Still open.** A command that arranges such a start itself (`crontab`, `systemctl --user
+    enable`, `launchctl`, `schtasks`) is one that the rule does not know: alone it takes any yes. A
+    program that is written to where the user's shell finds it (`~/bin`) takes any yes too.
 
 ## Surprises
 
@@ -1574,6 +2471,29 @@ Every pull request also meets the rules section 6.1 sets for every package.
     too is measured here, and nobody found documents it. Here the press must be a keyboard's, key
     and modifiers, so a program that holds Ctrl and Alt by injection cannot wait for the user to
     type an M. Any other press still mutes.
+- Keeping the tray true and the hotkey alive (`wp2/shell-win-component`), after reading how four
+  projects do it:
+  - **Read.** Handy's
+    ([tray.rs](https://github.com/cjpais/Handy/blob/da0efb5e43273ce8bd5901362079726b9843d62d/src-tauri/src/tray.rs),
+    MIT), PowerToys'
+    ([tray_icon.cpp](https://github.com/microsoft/PowerToys/blob/6cd203570ef41754ef5f34e799ced0bd14e78771/src/runner/tray_icon.cpp)
+    and
+    [centralized_hotkeys.cpp](https://github.com/microsoft/PowerToys/blob/6cd203570ef41754ef5f34e799ced0bd14e78771/src/runner/centralized_hotkeys.cpp),
+    MIT), EarTrumpet's
+    ([ShellNotifyIcon.cs](https://github.com/File-New-Project/EarTrumpet/blob/3e76d9128c4d6279edcbcc421396dd8cd0097d85/EarTrumpet/UI/Helpers/ShellNotifyIcon.cs)
+    and
+    [HotkeyManager.cs](https://github.com/File-New-Project/EarTrumpet/blob/3e76d9128c4d6279edcbcc421396dd8cd0097d85/EarTrumpet/Interop/Helpers/HotkeyManager.cs))
+    and Espanso's
+    ([native.cpp](https://github.com/espanso/espanso/blob/67c06647ed818779f23c2e68c2a91db2b9acf9a4/espanso-ui/src/win32/native.cpp),
+    GPL-3.0). Ideas only; no code was copied.
+  - **Taken.** From Handy: one wanted state, one place that draws it, and a drawing that counts only
+    once the call worked. From EarTrumpet: a change the taskbar refuses means the icon is gone, so
+    it is added again.
+  - **Better here.** When Windows refuses to add the icon after Explorer's restart, Espanso never
+    knows, EarTrumpet looks once more after 5 s, and PowerToys waits for a window message that
+    happens to come. PowerToys logs a refused hotkey and EarTrumpet ignores one, and neither asks
+    for it again. Here either is asked for again every 30 s once refused, the log says which way to
+    mute is missing, and the tooltip does not promise a chord that is not there.
 - The console view (`wp2/driver-loop`), by the narrowest reading of section 3.5's "what is
   heard, what Eileen says and the jobs, one line each":
   - It lives in `eileen_runtime::console`, beside `run`, which the runtime implements;
@@ -1582,8 +2502,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
     thread of its own, never on a runtime worker.
   - `Heard`, `Speaking` and the ten `Job*` events give a line, and so does a lag notice,
     since a view that drops lines without saying so would break invariant 6 at the last
-    step. Approvals, `SpeakingStopped`, `UserError` and the rest give none; the match names
-    every event, so a new one fails to build until someone decides.
+    step. Since `wp2/console-says` so do `UserError`, `SidecarRestarted` and `BrainReady`, and
+    what is new in the core's state for the HUD. Approvals, `SpeakingStopped` and the rest give
+    none; the match names every event, so a new one fails to build until someone decides.
   - No time on a line: an envelope's `at` is UTC and the view has no local offset until
     `wp2/shell-local-time`.
   - Control characters, the bidirectional controls and the line and paragraph separators
@@ -1597,7 +2518,71 @@ Every pull request also meets the rules section 6.1 sets for every package.
     whatever the text chose, such as `heard  ` or `says   `. A line no wider than the
     terminal is never wrapped, so on one of 80 columns or more every row starts with the
     view's own label. The cost is that a long summary or narration shows only its start;
-    the store keeps the whole text.
+    the store keeps the whole text. An answer or an error goes on in further rows instead, each
+    behind a gutter of the view's own.
+- `wp2/first-step`: the first input of every run is `Timer(TimerId(0))`, a number the core never
+  gives a timer of its own (`driver::tests::starting` holds it to that). `TimerId`'s comment says "a
+  timer the core set", so this stretches it. Proposed as an amendment: an `Input` variant for the
+  start of a run in section 3.3.3, or a sentence there that keeps number 0 for it, and in section
+  3.3.16 that a scenario's fresh core gets the same first step. Until then `TimerId(0)` stands for
+  the run's start, a reader of a recording must not take that first timer for one the core set,
+  and the driver's constant is the one place that names it.
+- `wp2/mac-unmute`: `eileen run --console` on a Mac had no way to unmute: "Eileen, mute" held
+  until a restart, since voice never unmutes and the menu bar and mute hotkey are WP13's. Now a
+  press of `m` in the run's own terminal is a mute press (`cli::run::view::keys`, `tty`). It goes
+  to the core as `UserInput::MutePress`, numbered above the last press answered, naming the mute
+  the console has printed for `REACTION` (1 s), or nothing, so the core's compare and set decides
+  unchanged, and the muted line says "press m here". Only a read of one byte, `m` or `M`, counts;
+  only stdin that is the run's controlling terminal with its process group in the foreground,
+  and only while stdout is a terminal too. The terminal is in cbreak mode (no echo, no line
+  editing, `ISIG` kept, so Ctrl+C still stops the run) until the view ends, and gets its modes
+  back on every way out, a panic's unwinding included; SIGKILL and SIGQUIT leave it for
+  `stty sane`. Windows and Linux are unchanged: their shells' hotkeys unmute there.
+  - Prior art read: LiveKit Agents' console (`livekit/agents` at `a1e3c415`,
+    `livekit-agents/livekit/agents/cli/readchar.py`, `cli/_legacy.py`): cbreak with `ISIG`,
+    Ctrl+T toggles text and audio, keys listed on screen, modes restored in a `finally`. The
+    OpenAI Agents SDK's streamed voice example (`openai/openai-agents-python` at `e5a888ce`,
+    `examples/voice/streamed/main.py`): K starts and stops recording, said on the status line.
+    Codex's TUI (`openai/codex` at `f8cc658d`, `codex-rs/tui/src/tui.rs`): refuses unless stdin
+    and stdout are terminals, restores from a panic hook. Taken: cbreak with `ISIG`, a letter
+    that says what it does, the line that names it, both ends checked, restore on every exit.
+    Better: LiveKit sets the mode around every key with `TCSAFLUSH`, dropping keys typed between;
+    here it is set once, a paste or an escape sequence is no press, a background run reads
+    nothing, and the key only proposes: the core decides against the mute the person saw, by its
+    number, as for the Windows hotkey.
+  - Not a device check: whatever can type into that terminal can press `m`, and on macOS
+    Eileen's children share the run's session and so its controlling terminal (they get a
+    process group of their own, not a session), so a worker could likely inject a key there with
+    `TIOCSTI` (read from the terminal driver's rules, not tried). BUILD.md section 2.9 says an unmute counts only from a device, so this waits on
+    an amendment; the pull request names the text, and a supervisor change (a new session for
+    each child on macOS) that closes the injection.
+- `wp2/clean-stop`: a run that was told to stop could log that a component "returned before
+  shutdown", or end with an error when one failed while it stopped. A shutdown wakes those who wait
+  for it one after the other, and `Run::drive` looks at the stop before it looks at ended
+  components, so one on another thread could end between the two looks. Now the end of a component
+  asks once more whether the run was told to stop (`driver::ends::after_end`), as Mesh's hub does
+  since pull request 1434, where the race was found. Tests: `driver::ends::tests::*`.
+- `wp2/show-unnamed`: `eileen run --console --show-unnamed` prints the words that were not for
+  Eileen, in place of how many there were ("heard  without her name: ..."). The console leaves them
+  out otherwise, since most of them are the room's. The first live runs dropped requests that had
+  begun with the name, and only the words tell why. They go to a terminal and nowhere else: with
+  stdout sent to a file the flag changes nothing. The HUD shows the same words greyed (section 2.8,
+  rule 6), but a run with `--no-hud` has none.
+  Tests: `eileen-runtime::console::tests::screen::words_that_were_not_for_her_are_told_whole_once_the_user_asked_for_them`.
+- `wp2/name-line`: `eileen run --console` told the user to say the name each time Eileen listened,
+  which is wrong once the judge of speech without the name is ready (BUILD.md section 2.8, decision
+  D113). Its line for the microphone now goes by `Indicators.name_needed`: "just talk to her" when
+  the name is not needed in quiet, and otherwise that it is, with the reason on a second row when a
+  model is missing, did not load, has no room or is too slow, or while the brain waits for the yes to
+  paid credits. While nothing is known of a judge the line is the old one, so before a model is
+  adopted nothing changes for a user who has not set `conversation.unnamed`. Words that were greyed
+  where the name is not needed are "left alone", not "without her name, so she does not answer":
+  the judge said no, or it was not quiet, and the state does not say which.
+  - Prior art is that of the view (`eileen_runtime::console`). The satellite read there says that it
+    waits for the wake word, never why, since it has no other way to be spoken to.
+  - The HUD does not draw `name_needed` yet (WP8).
+  - Tests: `eileen-runtime::console::tests::screen::the_microphone_s_line_says_whether_the_name_is_needed_and_why`
+    and `words_left_alone_where_the_name_is_not_needed_are_not_said_to_lack_it`.
 
 ## Outcome
 

@@ -9,7 +9,8 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use eileen_contracts::harness::{
-    BuildSlotTicket, JobBinding, SessionSpec, WorkerCmd, WorkerEvent, WorkerRefusal, WorktreeSpec,
+    AccountProblem, BuildSlotTicket, JobBinding, SessionSpec, WorkerCmd, WorkerEvent,
+    WorkerRefusal, WorktreeSpec,
 };
 use eileen_contracts::ids::{JobId, Personal, SkillId, TraceCtx, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::JobKind;
@@ -24,21 +25,30 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout};
 
 use super::{
-    Asked, EXIT_DEADLINE, KEPT_LINE_CAPACITY, Lines, Pipes, Process, STATUS_POLL, Session, Status,
+    Asked, ClaudeSession, EXIT_DEADLINE, Modes, Pipes, Process, STATUS_POLL, Session, Status,
     check_init, eileen_status, reply_to, unsupported, user_line, write_files,
 };
 use crate::session::session_files;
 use crate::stream::control::Requests;
-use crate::stream::{Init, Line, MAX_LINE_BYTES, parse};
+use crate::stream::service::Service;
+use crate::stream::{Init, Line, parse};
 use crate::worker::{ClaudeWorker, first_turn};
 use crate::{DriverError, HarnessConfig, WorkerDriver as _};
 
+mod bypass;
+mod failed_turn;
+
+use self::failed_turn::{NAMELESS, call_failed, failed_result};
+
 /// How long a call may take before a test calls it hung: a guard above every deadline the
 /// driver has, never a measurement.
-const HANG: Duration = Duration::from_secs(30);
+pub(crate) const HANG: Duration = Duration::from_secs(30);
+
+/// How long a CLI has here to get ready.
+const START: Duration = Duration::from_secs(20);
 
 /// The output of a future that answers without waiting, as every refusal before a spawn does.
-fn at_once<F: Future>(future: F) -> F::Output {
+pub(super) fn at_once<F: Future>(future: F) -> F::Output {
     let mut future = pin!(future);
     match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(output) => output,
@@ -67,6 +77,10 @@ fn binding() -> JobBinding {
 
 /// A `system/init` line with `eileen` at `status`, and `memory_paths` when `memory` is set.
 fn init(status: &str, memory: Option<&str>) -> Init {
+    init_from(Some("2.1.304"), status, memory)
+}
+
+fn init_from(version: Option<&str>, status: &str, memory: Option<&str>) -> Init {
     let mut line = json!({
         "type": "system",
         "subtype": "init",
@@ -78,6 +92,9 @@ fn init(status: &str, memory: Option<&str>) -> Init {
     });
     if let (Some(path), Value::Object(fields)) = (memory, &mut line) {
         fields.insert("memory_paths".to_owned(), json!({ "auto": path }));
+    }
+    if let (Some(version), Value::Object(fields)) = (version, &mut line) {
+        fields.insert("claude_code_version".to_owned(), json!(version));
     }
     let parsed = parse(line.to_string().as_bytes(), &Redactor::new());
     let Line::Init(init) = &parsed else { panic!("not an init: {parsed:?}") };
@@ -146,6 +163,7 @@ fn a_user_line_has_the_shape_the_contract_test_wrote() {
         line,
         json!({
             "type": "user",
+            "client_composed": true,
             "message": {
                 "role": "user",
                 "content": [{ "type": "text", "text": "Write hi to hello.txt" }],
@@ -153,7 +171,7 @@ fn a_user_line_has_the_shape_the_contract_test_wrote() {
             "parent_tool_use_id": null,
             "session_id": "",
         }),
-        "worker-command.json's first_user_line"
+        "worker-command.json's first_user_line, and given to the model as it is"
     );
     assert!(!user_line("a\nb").contains('\n'), "one line, whatever the text holds");
 }
@@ -176,12 +194,33 @@ fn only_an_init_with_eileen_connected_and_no_memory_folder_may_be_bound() {
 }
 
 #[test]
+fn a_cli_whose_guard_may_fail_open_is_never_bound() {
+    for version in [Some("2.1.294"), Some("1.9.999"), Some("2.1"), Some("newest"), None] {
+        assert_eq!(
+            check_init(&init_from(version, "connected", None)),
+            Err(WorkerRefusal::CliTooOld),
+            "{version:?}: not known to read `onFailure`"
+        );
+    }
+    for version in ["2.1.295", "2.1.304", "2.2.0", "3.0.0"] {
+        assert_eq!(check_init(&init_from(Some(version), "connected", None)), Ok(()), "{version}");
+    }
+    assert_eq!(
+        check_init(&init_from(Some("2.1.294"), "failed", Some("/notes"))),
+        Err(WorkerRefusal::CliTooOld),
+        "the reason the user can act on comes first"
+    );
+}
+
+#[test]
 fn a_worker_without_a_located_cli_refuses_to_start() {
     let mut worker = ClaudeWorker::new(HarnessConfig::default(), Arc::new(Redactor::new()));
     let spec = coding_spec();
     assert_eq!(at_once(worker.start(spec)).err(), Some(DriverError::NoExecutable), "no CLI");
     let start = WorkerCmd::Start(Box::new(coding_spec()));
     assert_eq!(at_once(worker.send(start)), Ok(()), "the command reports through events");
+    let refused = WorkerEvent::Refused { reason: WorkerRefusal::CliNotFound };
+    assert_eq!(at_once(worker.next_event()), Some(refused));
     assert_eq!(at_once(worker.next_event()), Some(WorkerEvent::Exited { code: None }));
     assert_eq!(at_once(worker.next_event()), None);
 }
@@ -336,27 +375,6 @@ fn only_the_reply_to_the_request_asked_is_taken() {
     assert_eq!(reply_to(b"not json", "eileen_ready_2"), None, "not JSON");
 }
 
-#[test]
-fn a_read_dropped_partway_keeps_the_part_of_the_line_it_had_read() {
-    let (mut writer, reader) = duplex(1024);
-    let mut lines = Lines::new(BufReader::new(reader));
-    let whole =
-        br#"{"type":"control_response","response":{"subtype":"success","request_id":"eileen_1"}}"#;
-    let (head, tail) = whole.split_at(30);
-    at_once(writer.write_all(head)).unwrap();
-    // Dropped after one poll, as a `select!` drops it when another branch wins.
-    let mut read = Box::pin(lines.next());
-    let polled = read.as_mut().poll(&mut Context::from_waker(Waker::noop()));
-    assert!(polled.is_pending(), "half a line is not a line");
-    drop(read);
-    at_once(writer.write_all(tail)).unwrap();
-    at_once(writer.write_all(b"\r\n\n")).unwrap();
-    let line = at_once(lines.next()).map(<[u8]>::to_vec);
-    assert_eq!(line.as_deref(), Some(&whole[..]), "the whole line, once, without its ending");
-    drop(writer);
-    assert_eq!(at_once(lines.next()), None, "the blank line is passed over, then stdout ends");
-}
-
 /// An email-shaped string in a CLI's `initialize` reply, which carries the signed-in account
 /// (section 3.3.8). It names no real account.
 const ACCOUNT_EMAIL: &str = "someone.signed.in@example.com";
@@ -389,7 +407,7 @@ fn eileen_at(status: &str) -> Value {
 #[derive(Debug)]
 struct Exchange {
     ready: Result<(), Asked>,
-    /// The subtype of each control request the driver wrote, in order.
+    /// The subtype of each control request the driver wrote, in order, and the mode it names.
     asked: Vec<String>,
     /// How long it took on the test's paused clock, which moves only when the driver sleeps.
     waited: Duration,
@@ -403,6 +421,11 @@ struct Exchange {
 /// run with tracing captured on a paused clock, so the waits between `mcp_status` requests
 /// cost nothing. A driver that waits for a reply that never comes fails at [`HANG`].
 fn ready_against(replies: &[String]) -> Exchange {
+    ready_under(false, replies)
+}
+
+/// [`ready_against`], for a session that starts under the bypass mode or not.
+fn ready_under(bypass: bool, replies: &[String]) -> Exchange {
     let (driver_stdin, mut cli_stdin) = duplex(64 * 1024);
     let (mut cli_stdout, driver_stdout) = duplex(64 * 1024);
     let mut pipes = Pipes::new(driver_stdin, BufReader::new(driver_stdout));
@@ -417,7 +440,8 @@ fn ready_against(replies: &[String]) -> Exchange {
                 cli_stdout.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
             }
             let started = Instant::now();
-            let ready = timeout(HANG, pipes.ready()).await.expect("the driver hung on a reply");
+            let ready = timeout(HANG, pipes.wait_ready(START, bypass)).await;
+            let ready = ready.expect("the driver hung on a reply");
             (ready, started.elapsed())
         })
     });
@@ -429,7 +453,9 @@ fn ready_against(replies: &[String]) -> Exchange {
         .lines()
         .map(|line| {
             let request: Value = serde_json::from_str(line).unwrap();
-            request["request"]["subtype"].as_str().unwrap().to_owned()
+            let subtype = request["request"]["subtype"].as_str().unwrap();
+            let mode = request["request"]["mode"].as_str();
+            mode.map_or_else(|| subtype.to_owned(), |mode| format!("{subtype} {mode}"))
         })
         .collect();
     let leaked = format!("{captured:?}").contains(ACCOUNT_EMAIL);
@@ -488,7 +514,7 @@ fn mcp_status_is_asked_again_while_eileen_is_not_listed_or_pending_until_it_conn
 
 /// A runtime for a test that starts a process or writes files, on the real clock: on Windows
 /// tokio waits for a child on threads of its own, which a paused clock does not wait for.
-fn runtime() -> tokio::runtime::Runtime {
+pub(crate) fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
 }
 
@@ -504,22 +530,60 @@ fn quiet_process() -> Process {
     Process::start(&spec).unwrap()
 }
 
+/// [`quiet_process`] with its stderr held open until the sender goes, as while the CLI's last
+/// lines are still being logged, so its end is not seen before then.
+fn logging_process() -> (Process, oneshot::Sender<()>) {
+    let mut process = quiet_process();
+    let (logged, still_logging) = oneshot::channel::<()>();
+    process.stderr = Some(eileen_rt::task::spawn("claude.test.stderr", async move {
+        let _released: Result<(), oneshot::error::RecvError> = still_logging.await;
+    }));
+    (process, logged)
+}
+
 /// A bound session of `process` holding `secrets`, as `start` and `bind` leave one.
 fn session_of(process: Process, secrets: Vec<LiteralGuard>) -> Session {
     Session {
         id: WorkerSessionId::from_parts(1_700_000_000_000, 21),
         process,
         init: None,
+        service: Service::default(),
         requests: Requests::default(),
+        modes: Modes::ready(false),
         _secrets: secrets,
     }
+}
+
+/// A session of `process`, for the brain's tests too.
+fn driving(process: Process) -> ClaudeSession {
+    let mut cli = ClaudeSession::new();
+    cli.session = Some(session_of(process, Vec::new()));
+    cli
+}
+
+/// A session with part of a line on its stdin, so the next write ends it.
+pub(crate) fn torn() -> ClaudeSession {
+    let mut process = quiet_process();
+    process.io.torn = true;
+    driving(process)
+}
+
+/// A session being killed for `reason`, its process not yet seen to exit: the read that found the
+/// reason was dropped there, as a `select!` drops it when a command comes first.
+pub(crate) fn refused(reason: DriverError) -> ClaudeSession {
+    let (process, _logged) = logging_process();
+    let mut cli = driving(process);
+    let mut refusing = Box::pin(cli.refuse(reason));
+    assert!(refusing.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+    drop(refusing);
+    cli
 }
 
 /// A worker holding `session`, as if it had started it.
 fn worker_with(session: Session, redactor: Arc<Redactor>) -> ClaudeWorker {
     let mut worker = ClaudeWorker::new(HarnessConfig::default(), redactor);
     worker.cli.session = Some(session);
-    worker.bound = true;
+    worker.bound = Some(Instant::now());
     worker
 }
 
@@ -565,27 +629,32 @@ fn a_wait_for_its_exit_dropped_again_and_again_still_kills_it_at_its_deadline() 
 
 #[test]
 fn a_refusal_survives_a_dropped_wait_for_the_process_to_end() {
-    runtime().block_on(async {
-        let mut process = quiet_process();
-        let (logged, still_logging) = oneshot::channel::<()>();
-        process.stderr = Some(eileen_rt::task::spawn("claude.test.stderr", async move {
-            let _released: Result<(), oneshot::error::RecvError> = still_logging.await;
-        }));
-        let mut worker = worker_with(session_of(process, Vec::new()), Arc::default());
-        let bad = Line::Init(Box::new(init("failed", None)));
-        // The check's read is dropped while the kill is still in flight.
-        let mut checking = Box::pin(worker.cli.on_line(bad));
-        assert!(checking.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
-        drop(checking);
-        logged.send(()).unwrap();
-        assert_eq!(
-            timeout(HANG, worker.next_event()).await.unwrap(),
-            Some(WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected })
-        );
-        let exit = timeout(HANG, worker.next_event()).await.unwrap();
-        assert!(matches!(exit, Some(WorkerEvent::Exited { .. })));
-        assert_eq!(timeout(HANG, worker.next_event()).await.unwrap(), None);
-    });
+    let unconnected = Line::Init(Box::new(init("failed", None)));
+    let unpaid = WorkerRefusal::Account(AccountProblem::Unpaid);
+    for (before, last, reason) in [
+        (None, unconnected, WorkerRefusal::EileenNotConnected),
+        (Some(call_failed("billing_error", NAMELESS)), failed_result(&json!({})), unpaid),
+    ] {
+        runtime().block_on(async {
+            let (process, logged) = logging_process();
+            let mut worker = worker_with(session_of(process, Vec::new()), Arc::default());
+            if let Some(line) = before {
+                assert!(worker.cli.on_line(line).await.is_none(), "the driver's own");
+            }
+            // The check's read is dropped while the kill is still in flight.
+            let mut checking = Box::pin(worker.cli.on_line(last));
+            assert!(checking.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+            drop(checking);
+            logged.send(()).unwrap();
+            assert_eq!(
+                timeout(HANG, worker.next_event()).await.unwrap(),
+                Some(WorkerEvent::Refused { reason })
+            );
+            let exit = timeout(HANG, worker.next_event()).await.unwrap();
+            assert!(matches!(exit, Some(WorkerEvent::Exited { .. })));
+            assert_eq!(timeout(HANG, worker.next_event()).await.unwrap(), None);
+        });
+    }
 }
 
 #[test]
@@ -593,12 +662,7 @@ fn a_session_ends_only_once_its_stderr_forwarding_has_ended_with_its_tokens_regi
     runtime().block_on(async {
         let redactor = Arc::new(Redactor::new());
         let token = redactor.add_literal("token-of-a-session-being-ended").unwrap();
-        let mut process = quiet_process();
-        // Stands in for the forwarding while the CLI's last stderr lines are still being logged.
-        let (logged, still_logging) = oneshot::channel::<()>();
-        process.stderr = Some(eileen_rt::task::spawn("claude.test.stderr", async move {
-            let _released: Result<(), oneshot::error::RecvError> = still_logging.await;
-        }));
+        let (process, logged) = logging_process();
         let mut worker = worker_with(session_of(process, vec![token]), Arc::clone(&redactor));
         let dropped = timeout(Duration::from_millis(250), worker.send(WorkerCmd::Cancel)).await;
         assert!(dropped.is_err(), "killed, and not ended while its stderr is still logged");
@@ -680,46 +744,4 @@ fn only_the_scratch_working_folder_is_made_and_a_missing_repository_is_refused()
         fs::create_dir_all(&repository).unwrap();
         assert_eq!(write_files(&in_folder(repository)).await, Ok(()), "an existing repository");
     });
-}
-
-#[test]
-fn a_line_past_the_cap_is_given_one_byte_past_it_and_leaves_no_big_buffer() {
-    let (mut writer, reader) = duplex(64 * 1024);
-    let mut lines = Lines::new(BufReader::new(reader));
-    let write = async move {
-        // Past the cap; exactly at the cap with `\r\n`; past the cap with a `\r` just after it.
-        let long: [(u8, usize, &[u8]); 3] = [
-            (b'a', MAX_LINE_BYTES + 10, b"\n"),
-            (b'b', MAX_LINE_BYTES, b"\r\n"),
-            (b'c', MAX_LINE_BYTES, b"\rcc\n"),
-        ];
-        for (byte, len, ending) in long {
-            writer.write_all(&vec![byte; len]).await.unwrap();
-            writer.write_all(ending).await.unwrap();
-        }
-        writer.write_all(b"{\"type\":\"keep_alive\"}\n").await.unwrap();
-    };
-    let read = async {
-        let redactor = Redactor::new();
-        let over_cap = |line: &[u8]| {
-            matches!(
-                parse(line, &redactor),
-                Line::Malformed { reason: "the line is longer than MAX_LINE_BYTES", .. }
-            )
-        };
-        let line = lines.next().await.unwrap();
-        assert_eq!(line.len(), MAX_LINE_BYTES + 1, "cut one byte past the cap");
-        assert!(over_cap(line), "so the parser takes it as malformed");
-        assert!(lines.line.capacity() <= MAX_LINE_BYTES + 1, "it cost no more than the cap");
-        let line = lines.next().await.unwrap();
-        assert_eq!(line.len(), MAX_LINE_BYTES, "a line exactly at the cap stays whole");
-        assert!(!over_cap(line), "and is parsed");
-        let line = lines.next().await.unwrap();
-        assert_eq!(line.len(), MAX_LINE_BYTES + 1, "the `\\r` after the cap is no line ending");
-        assert!(over_cap(line), "malformed too");
-        let line = lines.next().await.map(<[u8]>::to_vec);
-        assert_eq!(line.as_deref(), Some(&br#"{"type":"keep_alive"}"#[..]), "the next, whole");
-        assert!(lines.line.capacity() <= KEPT_LINE_CAPACITY, "the big buffer was given back");
-    };
-    runtime().block_on(async { tokio::join!(write, read) });
 }

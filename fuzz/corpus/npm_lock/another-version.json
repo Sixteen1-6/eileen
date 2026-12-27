@@ -1,0 +1,42 @@
+{
+  "name": "files",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "dependencies": {
+        "@example/files-mcp": "1.0.0"
+      }
+    },
+    "node_modules/@example/files-mcp": {
+      "version": "1.0.0",
+      "resolved": "https://registry.npmjs.org/@example/files-mcp/-/files-mcp-1.0.0.tgz",
+      "integrity": "sha512-qWO+mqAYTag+dsVMKaRBXknJIMGtjwJv0qorYUXzgdZL1vCEUF8FbFIJwj3psjLExOyMSORoMHGK3kf6dWfA6g==",
+      "license": "MIT",
+      "bin": {
+        "files-mcp": "dist/index.js"
+      },
+      "dependencies": {
+        "glob": "^10.4.0"
+      },
+      "optionalDependencies": {
+        "minimatch": "^10.0.1"
+      }
+    },
+    "node_modules/glob": {
+      "version": "10.5.0",
+      "resolved": "https://registry.npmjs.org/glob/-/glob-10.5.0.tgz",
+      "integrity": "sha512-BK9IwyB8wXosGwRuSCry9r8fz1uXIIXa5Z60kUzSvtnU4wUkwijOmLjelncDU+v/aPDDuE54t38twb8yRm0xrw==",
+      "license": "MIT",
+      "dependencies": {
+        "minimatch": "^9.0.4"
+      }
+    },
+    "node_modules/minimatch": {
+      "version": "9.0.5",
+      "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-9.0.5.tgz",
+      "integrity": "sha512-xdJ+9YMf8aUEqHtk48mcPboZj6XQKismk7bbZxhQ++SA5UaO5/zfm8XuGUNEiiy+B4ChDETCg6flK5IUSoTVmw==",
+      "license": "MIT"
+    }
+  }
+}

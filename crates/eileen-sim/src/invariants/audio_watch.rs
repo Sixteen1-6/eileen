@@ -1,8 +1,10 @@
 //! Invariants 2, 3 and 9's mute and microphone parts as the world checks them after every
-//! step: the watches of [`super::audio`] fed each record as it comes, with no trace kept.
+//! step: the watches of [`super::audio`] and [`super::heard`] fed each record as it comes, with no
+//! trace kept.
 
 use super::Violation;
-use super::audio::{AudioEvent, BargeInWatch, HeardWatch, MuteWatch};
+use super::audio::{AudioEvent, BargeInWatch, MuteWatch};
+use super::heard::HeardWatch;
 
 /// Invariants 2, 3 and 9's mute and microphone parts as the world follows the running core's
 /// audio path: every input, effect and playback callback, one record at a time, so a seeded run
@@ -42,11 +44,12 @@ impl AudioWatch {
         self.broken.as_ref()
     }
 
-    /// The core restarted at `now_ms` from a snapshot that holds `muted`. The utterance on the
-    /// floor and what the old core owed its next brain turn went with it.
-    pub(crate) fn core_restarted(&mut self, now_ms: u64, muted: bool) {
+    /// The core restarted at `now_ms` from a snapshot that holds `muted` and the mute's number
+    /// `epoch`. The utterance on the floor and what the old core owed its next brain turn went
+    /// with it.
+    pub(crate) fn core_restarted(&mut self, now_ms: u64, muted: bool, epoch: u64) {
         self.barge = BargeInWatch::default();
         self.heard = HeardWatch::default();
-        self.mute.core_restarted(now_ms, muted);
+        self.mute.core_restarted(now_ms, muted, epoch);
     }
 }

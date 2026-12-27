@@ -2,14 +2,15 @@
 //! stay `$ref`s, so a field added in one module changes only that module's file) and, for a
 //! toolset, the full input schema of each tool whose argument struct it holds. The desktop
 //! toolset also pins the output schema of every op, including the two tools shared with the
-//! brain, and the brain's the output schemas it has. Keys are sorted, so a feature-unified `preserve_order` cannot change a snapshot.
+//! brain, and the brain's and the mesh toolset the output schemas they have. Keys are sorted, so a
+//! feature-unified `preserve_order` cannot change a snapshot.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use eileen_contracts::jobs::Toolset;
 use eileen_contracts::schema::{catalogue, module_names};
-use eileen_contracts::tools::{brain, desktop, input_schemas, toolset_members};
+use eileen_contracts::tools::{brain, desktop, input_schemas, mesh, toolset_members};
 use serde_json::{Value, json};
 
 /// The snapshot file name of a module.
@@ -36,6 +37,9 @@ fn module_document(module: &str) -> Value {
     if module == "tools/brain" {
         document["tool_outputs"] = json!(brain::output_schemas());
     }
+    if module == "tools/mesh" {
+        document["tool_outputs"] = json!(mesh::output_schemas());
+    }
     if module == "tools" {
         let toolsets: BTreeMap<_, _> = [
             Toolset::Brain,
@@ -45,6 +49,7 @@ fn module_document(module: &str) -> Value {
             Toolset::Apps,
             Toolset::Learn,
             Toolset::Session,
+            Toolset::Mesh,
             Toolset::Dev,
         ]
         .into_iter()
@@ -82,6 +87,7 @@ const SNAPSHOT_MODULES: &[&str] = &[
     "tools/apps",
     "tools/learn",
     "tools/session",
+    "tools/mesh",
     "tools/dev",
     "intent",
     "config",
@@ -92,6 +98,7 @@ const SNAPSHOT_MODULES: &[&str] = &[
     "fleet",
     "ports",
     "machine",
+    "mesh",
 ];
 
 #[test]
@@ -170,6 +177,11 @@ fn tools_session_matches_its_snapshot() {
 }
 
 #[test]
+fn tools_mesh_matches_its_snapshot() {
+    assert_module_snapshot("tools/mesh");
+}
+
+#[test]
 fn tools_dev_matches_its_snapshot() {
     assert_module_snapshot("tools/dev");
 }
@@ -220,6 +232,11 @@ fn machine_matches_its_snapshot() {
 }
 
 #[test]
+fn mesh_matches_its_snapshot() {
+    assert_module_snapshot("mesh");
+}
+
+#[test]
 fn every_module_has_a_snapshot_test() {
     assert_eq!(SNAPSHOT_MODULES, module_names().as_slice(), "one snapshot test per module");
 }
@@ -254,6 +271,7 @@ fn every_tool_of_every_toolset_has_an_input_schema() {
         Toolset::Apps,
         Toolset::Learn,
         Toolset::Session,
+        Toolset::Mesh,
         Toolset::Dev,
     ] {
         for tool in toolset_members(toolset) {
@@ -270,6 +288,7 @@ fn every_tool_of_every_toolset_has_an_input_schema() {
         Toolset::Apps,
         Toolset::Learn,
         Toolset::Session,
+        Toolset::Mesh,
         Toolset::Dev,
     ]
     .into_iter()
@@ -391,6 +410,34 @@ fn path_and_match_fields_carry_their_extensions() {
         open_url["properties"]["wait_for_media_title"]["x-eileen-match"], true,
         "apps_open_url.wait_for_media_title"
     );
+    let wait = &inputs["desktop_wait_for"].schema["$defs"];
+    let opens = &wait["WaitCondition"]["oneOf"][0]["properties"]["window_open"];
+    for (field, schema) in [
+        ("title_contains", &opens["properties"]["title_contains"]),
+        ("query", &wait["ElementQuery"]["properties"]["query"]),
+    ] {
+        assert_eq!(schema["x-eileen-match"], true, "desktop_wait_for's {field}");
+    }
+}
+
+/// A caller learns each desktop cap from the schema it is served, not only from a refusal.
+#[test]
+fn desktop_input_caps_reach_the_input_schemas() {
+    let inputs = input_schemas();
+    for tool in ["desktop_type_text", "desktop_insert_text"] {
+        let text = &inputs[tool].schema["properties"]["text"];
+        assert_eq!(text["maxLength"], json!(desktop::TEXT_MAX_CHARS), "{tool}.text");
+    }
+    let launch = &inputs["desktop_launch_app"].schema["properties"]["wait_main_window_ms"];
+    assert_eq!(launch["maximum"], json!(desktop::LAUNCH_WAIT_MAX_MS), "wait_main_window_ms");
+    let wait = &inputs["desktop_wait_for"].schema["properties"];
+    assert_eq!(wait["conditions"]["minItems"], json!(1), "desktop_wait_for.conditions");
+    assert_eq!(
+        wait["conditions"]["maxItems"],
+        json!(desktop::WAIT_FOR_MAX_CONDITIONS),
+        "desktop_wait_for.conditions"
+    );
+    assert_eq!(wait["timeout_ms"]["maximum"], json!(desktop::WAIT_FOR_MAX_MS), "timeout_ms");
 }
 
 #[test]

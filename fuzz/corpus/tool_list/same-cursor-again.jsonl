@@ -1,0 +1,4 @@
+{"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"Playwright","version":"1.62.0"}},"jsonrpc":"2.0","id":0}
+{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"a","description":"","inputSchema":{"type":"object","properties":{}}}],"nextCursor":"p2"}}
+{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"b","description":"","inputSchema":{"type":"object","properties":{}}}],"nextCursor":"p3"}}
+{"jsonrpc":"2.0","id":3,"result":{"tools":[{"name":"c","description":"","inputSchema":{"type":"object","properties":{}}}],"nextCursor":"p2"}}

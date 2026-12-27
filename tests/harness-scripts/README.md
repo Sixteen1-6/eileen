@@ -53,6 +53,7 @@ recording replaces them.
 | Script | What it plays | Source |
 |---|---|---|
 | `driver-hold.ndjson` | A job that narrates and holds for a second user turn, writes init again, narrates again and holds until the session is cancelled | `worker-hello.ndjson`'s `system/init`; the narration lines are the stub's own `narration` kind |
+| `driver-silent.ndjson` | A CLI that takes its job and writes nothing for it, so the job passes its init deadline; at a second user line it writes init and narrates, as a job that began in time | `driver-hold.ndjson` with a second wait for a user line before its first init |
 | `driver-no-eileen.ndjson` | A session whose servers list `eileen` as `failed`, which is never bound | `worker-hello.ndjson`'s `system/init` with the server's status changed |
 | `driver-pending.ndjson` | A session whose servers list `eileen` as `pending` for as long as it runs, which passes its init deadline and is never bound | `driver-no-eileen.ndjson` with the server's status changed |
 | `driver-memory-path.ndjson` | A session whose first turn's `system/init` reports an auto-memory folder (`memory_paths.auto`), which is killed at that line | `worker-hello.ndjson`'s `system/init` with `memory_paths` added; the field's name is the one `eileen_harness::stream` reads, and the path is a placeholder |

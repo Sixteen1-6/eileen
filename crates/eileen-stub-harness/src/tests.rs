@@ -5,6 +5,7 @@ use std::io::{self, BufRead, Cursor, Read};
 use std::path::PathBuf;
 use std::sync::mpsc;
 
+use eileen_stdx::clock::{self, Clock as _};
 use serde_json::Value;
 
 use crate::play::{self, Input, Request};
@@ -13,6 +14,15 @@ use crate::{Ending, InputError, RunError, SCRIPT_ARG, ScriptError, load, script_
 /// Plays `script` with `inputs` already read and stdin closed after them, and gives its stdout
 /// lines and how it ended.
 fn played(script: &str, inputs: Vec<Input>) -> (Vec<String>, Result<Ending, RunError>) {
+    played_as(false, script, inputs)
+}
+
+/// [`played`], by a stub started so that it may enter the CLI's bypass or not.
+fn played_as(
+    may_bypass: bool,
+    script: &str,
+    inputs: Vec<Input>,
+) -> (Vec<String>, Result<Ending, RunError>) {
     let script = load(script).unwrap();
     let (queue, input) = mpsc::sync_channel(inputs.len().max(1));
     for one in inputs {
@@ -20,7 +30,7 @@ fn played(script: &str, inputs: Vec<Input>) -> (Vec<String>, Result<Ending, RunE
     }
     drop(queue);
     let mut out = Vec::new();
-    let ending = play::play(&script, &input, &mut out);
+    let ending = play::play(&script, may_bypass, &input, Err("nobody to ask"), &mut out);
     let text = String::from_utf8(out).unwrap();
     (text.lines().map(str::to_owned).collect(), ending)
 }
@@ -168,6 +178,47 @@ fn await_user_answers_an_interrupt_and_holds_until_a_user_line() {
     assert!(matches!(ending, Ok(Ending::Played)), "{ending:?}");
 }
 
+/// Stdout whose reader sends an interrupt when it reads the line `at`, and then no more.
+struct Interrupts {
+    at: &'static str,
+    queue: Option<mpsc::SyncSender<Input>>,
+}
+
+impl io::Write for Interrupts {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf == self.at.as_bytes()
+            && let Some(queue) = self.queue.take()
+        {
+            queue.send(interrupt("i1")).unwrap();
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn an_interrupt_before_the_turns_init_ends_none_of_its_delays() {
+    // A turn that has begun, then one whose first line is no init.
+    let hook = r#"{"type":"system","subtype":"hook_started"}"#;
+    let event = format!(r#"{{"kind":"event","json":{hook}}}"#);
+    let delay = r#"{"kind":"delay","ms":50}"#;
+    let script = load(&[AWAIT, INIT, AWAIT, &event, delay].join("\n")).unwrap();
+    let (queue, input) = mpsc::sync_channel(3);
+    for _turn in 0..2 {
+        queue.send(Input::User).unwrap();
+    }
+    let clock = clock::system();
+    let start = clock.mono();
+    let mut out = Interrupts { at: hook, queue: Some(queue) };
+    play::play(&script, false, &input, Err("nobody to ask"), &mut out).unwrap();
+    let waited = clock.mono().0.saturating_sub(start.0);
+    assert!(out.queue.is_none(), "it was sent");
+    assert!(waited >= 50_000_000, "waited out: {waited} ns");
+}
+
 #[test]
 fn another_control_request_gets_an_error_reply() {
     let request = Input::Control { request_id: "r1".to_owned(), request: Request::Other };
@@ -198,6 +249,43 @@ fn initialize_and_mcp_status_are_answered_before_the_first_user_line() {
 }
 
 #[test]
+fn a_permission_mode_is_entered_as_the_cli_enters_it_and_named_from_then_on() {
+    let ask = |id: &str, mode| Input::Control {
+        request_id: id.to_owned(),
+        request: Request::SetMode(mode),
+    };
+    let named = r#""subtype":"init","permissionMode":"dontAsk""#;
+    let init = INIT.replace(r#""subtype":"init""#, named);
+    let turn = [AWAIT, &init].join("\n");
+    // Without the argument that allows it the bypass is refused, and so is a mode the CLI does
+    // not have, whatever the session was started with.
+    for (may_bypass, mode) in [(false, Some("bypassPermissions")), (false, None), (true, None)] {
+        let (lines, _) = played_as(may_bypass, &turn, vec![ask("r1", mode), Input::User]);
+        let reply = json(&lines[0]);
+        assert_eq!(reply["response"]["subtype"], "error", "{may_bypass} {mode:?}");
+        assert_eq!(reply["response"]["request_id"], "r1", "for that request");
+        assert_eq!(json(&lines[1])["permissionMode"], "dontAsk", "the mode it was in");
+        assert!(init.contains(&lines[1]), "in the script's own bytes: {}", lines[1]);
+    }
+    for asked in [vec!["bypassPermissions"], vec!["bypassPermissions", "dontAsk"]] {
+        let mut inputs: Vec<Input> = asked.iter().map(|mode| ask(mode, Some(*mode))).collect();
+        inputs.push(Input::User);
+        let (lines, _) = played_as(true, &turn, inputs);
+        let read: Vec<Value> = lines.iter().map(|line| json(line)).collect();
+        assert_eq!(read.len(), asked.len() + 1, "an answer for each, then the init: {lines:?}");
+        for (reply, mode) in read.iter().zip(&asked) {
+            let named = serde_json::json!({ "mode": mode });
+            let answer =
+                serde_json::json!({ "subtype": "success", "request_id": mode, "response": named });
+            assert_eq!(reply["response"], answer, "{asked:?}: the mode it is in now");
+        }
+        let init = read.last().unwrap();
+        assert_eq!(init["permissionMode"], *asked.last().unwrap(), "{asked:?}: its next init");
+        assert_eq!(init["session_id"], "s1", "with the rest of the script's own");
+    }
+}
+
+#[test]
 fn stdin_closing_at_await_user_ends_the_run_quietly() {
     let (lines, ending) = played(&format!("{AWAIT}\n{INIT}"), Vec::new());
     assert!(lines.is_empty(), "nothing played: {lines:?}");
@@ -213,7 +301,7 @@ fn a_crash_line_ends_the_run_with_its_code_and_plays_nothing_after() {
 }
 
 #[test]
-fn a_permission_request_is_not_played_and_nothing_after_it_is() {
+fn a_permission_request_without_a_guard_ends_the_run_and_nothing_after_it_plays() {
     let script = concat!(
         r#"{"kind":"narration","line":"before"}"#,
         "\n",
@@ -223,7 +311,10 @@ fn a_permission_request_is_not_played_and_nothing_after_it_is() {
     );
     let (lines, ending) = played(script, Vec::new());
     assert_eq!(lines.len(), 1, "only the line before it: {lines:?}");
-    assert!(matches!(ending, Err(RunError::NotPlayed { line: 2 })), "{ending:?}");
+    assert!(
+        matches!(ending, Err(RunError::NoGuard { line: 2, why: "nobody to ask" })),
+        "{ending:?}"
+    );
 }
 
 #[test]
@@ -251,6 +342,10 @@ fn stdin_lines_are_classified_as_the_protocol() {
         "\r\n\n",
         r#"{"type":"control_request","request_id":"a","request":{"subtype":"interrupt"}}"#,
         "\n",
+        r#"{"type":"control_request","request_id":"b","request":{"subtype":"set_permission_mode","mode":"plan"}}"#,
+        "\n",
+        r#"{"type":"control_request","request_id":"c","request":{"subtype":"set_permission_mode","mode":"none"}}"#,
+        "\n",
         r#"{"type":"control_cancel_request","request_id":"a"}"#,
         "\n",
         r#"{"type":"control_request","request":{"subtype":"interrupt"}}"#,
@@ -258,9 +353,20 @@ fn stdin_lines_are_classified_as_the_protocol() {
         r#"{"type":"user"}"#,
         "\n",
     );
+    let mode = |id: &str, mode| Input::Control {
+        request_id: id.to_owned(),
+        request: Request::SetMode(mode),
+    };
     assert_eq!(
         read(lines),
-        [Input::User, interrupt("a"), Input::Other, Input::Broken(InputError::BadRequestId),],
+        [
+            Input::User,
+            interrupt("a"),
+            mode("b", Some("plan")),
+            mode("c", None),
+            Input::Other,
+            Input::Broken(InputError::BadRequestId),
+        ],
         "blank lines skipped, and reading stops at the first broken line"
     );
     assert_eq!(read("not json\n"), [Input::Broken(InputError::NotJson)], "not JSON");

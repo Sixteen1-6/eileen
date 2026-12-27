@@ -1,12 +1,12 @@
-//! HUD state (BUILD.md section 3.3.6) and the HUD's line protocol.
+//! HUD state (BUILD.md section 3.3.6), what the user can do on the HUD, and the line protocol
+//! between the two (`lines`).
 //!
 //! Provisional: WP8 pins this module (BUILD.md section 3.3).
 //!
-//! Wire: core to HUD `{"v":1,"state":{...}}` per line ([`HudStateLine`]); HUD to core
-//! `{"v":1,"input":{...},"physical":true}` per line ([`HudInputLine`]); at most
-//! [`MAX_LINE_BYTES`] per line. `physical` is false when the click arrived with no Raw Input
-//! device handle; the core ignores non-physical approvals, mute changes, draft and line
-//! approvals, "start it anyway" and first-run consent.
+//! The core ignores non-physical approvals, unmutes, heard lines (`RunHeardLine`), draft and line
+//! approvals, accepted route proposals (`AcceptRoute`), "start it anyway" and first-run consent. A
+//! click that mutes always counts. Emptying the consent box and ending the bypass mode only take
+//! something back, so they always count too.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -16,38 +16,20 @@ use crate::bus::VoiceApproval;
 use crate::config::DiffLine;
 use crate::desktop::Rect;
 use crate::ids::{
-    ApprovalId, JobId, Personal, ProposalId, RouteProposalId, SkillId, TurnId, Untrusted, WallTime,
+    ApprovalId, CallId, JobId, Personal, PressId, ProposalId, RouteProposalId, SkillId, TurnId,
+    Untrusted, WallTime,
 };
 use crate::jobs::{JobStatus, Tier};
+use crate::learn::RouteKind;
 use crate::machine::{FitChoice, FitPause, MachineBench, MachineClass, StagedFeature};
 use crate::record::BlobRef;
 use crate::schema::Registry;
 
-/// The protocol version both line kinds carry.
-pub const PROTOCOL_VERSION: u16 = 1;
+mod lines;
 
-/// The longest line either side may send, 64 KiB.
-pub const MAX_LINE_BYTES: usize = 64 * 1024;
-
-/// One core-to-HUD line.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct HudStateLine {
-    /// The protocol version, [`PROTOCOL_VERSION`].
-    pub v: u16,
-    /// The full state.
-    pub state: HudState,
-}
-
-/// One HUD-to-core line.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct HudInputLine {
-    /// The protocol version, [`PROTOCOL_VERSION`].
-    pub v: u16,
-    /// What was clicked or typed.
-    pub input: HudInput,
-    /// Whether the click came with a Raw Input device handle.
-    pub physical: bool,
-}
+pub use lines::{
+    HudInputLine, HudLine, HudStateLine, HudTookLine, MAX_LINE_BYTES, PROTOCOL_VERSION,
+};
 
 /// Everything the HUD shows, as one snapshot.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -58,6 +40,9 @@ pub struct HudState {
     pub layout: HudLayout,
     /// The microphone.
     pub mic: MicState,
+    /// The mute's number and the last press taken.
+    #[serde(default)]
+    pub mute: MuteMark,
     /// Seconds left in the conversation window.
     pub conversation: Option<u16>,
     /// What was heard.
@@ -78,12 +63,39 @@ pub struct HudState {
     pub watch: Option<HudWatch>,
     /// The open panel.
     pub panel: Option<HudPanel>,
-    /// Suggestions, at most 3.
+    /// One short line of Eileen's beside all else: what came of a lookup that nobody asked for, or
+    /// why a click did nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// What the user could say here, at most 3 of them.
     pub suggestions: Vec<String>,
     /// The first run's view, while it runs.
     pub first_run: Option<FirstRunView>,
-    /// The small indicators.
+    /// The small indicators, what the strip's Back and "Save a test" act on, and the bypass mode.
     pub indicators: Indicators,
+}
+
+/// The core's mute as a press can name it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MuteMark {
+    /// How many times the core's mute has changed. Unique within one life of the core; it is
+    /// kept in the snapshot's counters (`mute_epoch`), but a core resumed from a snapshot older
+    /// than its last change gives that change's number again, so the shell forgets what it saw
+    /// when the core starts again. At `u64::MAX` it stays there and no press unmutes.
+    pub epoch: u64,
+    /// The last `UserInput::MutePress` the core has taken from the shell, whether or not it
+    /// changed the mute. Only the shell's presses: a HUD press, when there is one, gets its own
+    /// field, since the HUD is another process with its own numbering.
+    pub answers: Option<PressId>,
+}
+
+/// What a press saw: the mute the tray had shown for `REACTION` and the number of that mute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MuteSeen {
+    /// Whether the tray showed the core as muted.
+    pub muted: bool,
+    /// The `MuteMark::epoch` of that mute.
+    pub epoch: u64,
 }
 
 /// Where and how the HUD is drawn.
@@ -281,6 +293,10 @@ pub enum HudPanel {
     },
     /// A settings proposal.
     Settings(SettingsPanel),
+    /// The common settings as clickable controls (BUILD.md section 1, E14): where the HUD sits,
+    /// its size and opacity, and whether it shows what was heard, read from `HudState.layout`.
+    /// Each control sends `HudInput::SetSetting` through the normal settings flow.
+    CommonSettings,
     /// A drafted skill held for review.
     DraftReview {
         /// The skill.
@@ -290,29 +306,12 @@ pub enum HudPanel {
         /// The lines held for approval.
         held_lines: Vec<u32>,
     },
-    /// A route proposal, shown only from registry fields.
-    RouteProposal {
-        /// The proposal.
-        proposal: RouteProposalId,
-        /// The app.
-        app: String,
-        /// The server's name.
-        server: Untrusted<String>,
-        /// The verified namespace's display.
-        publisher: Option<String>,
-        /// The namespace is a domain listed for this app.
-        from_app_vendor: bool,
-        /// Matched to a registry entry.
-        verified: bool,
-        /// The package.
-        package: Option<Untrusted<String>>,
-        /// The source repository.
-        source_url: Untrusted<String>,
-        /// The worker's note, fenced.
-        note: Untrusted<String>,
-    },
+    /// A route proposal.
+    RouteProposal(RoutePanel),
     /// Voices to pick from.
     VoicePicker {
+        /// The picker's id, for the answer.
+        id: u64,
         /// The voices.
         voices: Vec<String>,
         /// A sample of each.
@@ -320,6 +319,8 @@ pub enum HudPanel {
     },
     /// A user error.
     Error {
+        /// The error's id, which the Fix button sends back as `HudInput::Fix`.
+        id: u64,
         /// The sentence.
         sentence: String,
         /// The fix's button label.
@@ -345,6 +346,15 @@ pub enum HudPanel {
     },
     /// The machine panel, for "Eileen, about this PC" (section 2.16).
     Machine(MachineView),
+    /// What the bypass mode let through since it was last off for everything, for "what did you let
+    /// through" and `HudInput::ShowBypassed` (section 2.20). Once it has ended, what it let through
+    /// until then.
+    Bypassed {
+        /// The calls, the newest first, as many as the line has room for.
+        calls: Vec<HudBypassedCall>,
+        /// How many older ones are left out.
+        older: u32,
+    },
 }
 
 /// The machine panel (section 2.16). A choice's "Back to automatic" control sends
@@ -392,6 +402,35 @@ pub struct SettingsPanel {
     pub needs_yes: bool,
 }
 
+/// A route proposal on the HUD. A server's fields come from its registry entry alone. No registry
+/// vouches for the other kinds, so `verified` is false and Claude suggested them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RoutePanel {
+    /// The proposal.
+    pub proposal: RouteProposalId,
+    /// The app.
+    pub app: String,
+    /// The kind of route, which decides what accepting it does ([`HudInput::AcceptRoute`]).
+    pub kind: RouteKind,
+    /// The server's name; for links to the app the scheme they start with, with its colon
+    /// (`obsidian:`); for its scripting interface what the guide is called.
+    pub server: Untrusted<String>,
+    /// The verified namespace's display.
+    pub publisher: Option<String>,
+    /// The namespace is a domain listed for this app.
+    pub from_app_vendor: bool,
+    /// Matched to a registry entry.
+    pub verified: bool,
+    /// What accepting a server installs: the package's name, its exact version and where it comes
+    /// from, as in `@bmd/resolve-mcp@1.2.0 (npm)`. A server without one cannot be accepted.
+    pub package: Option<Untrusted<String>>,
+    /// The server's source repository, or the guide's link. The core sends none with a user name
+    /// before its site, as in `https://example.com@other.example`, which reads as the wrong site.
+    pub source_url: Untrusted<String>,
+    /// The worker's note, fenced.
+    pub note: Untrusted<String>,
+}
+
 /// One credits line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Credit {
@@ -408,7 +447,8 @@ pub struct Credit {
 pub struct FirstRunView {
     /// The choices on offer.
     pub choices: Vec<FirstRunChoice>,
-    /// Whether the own-voice consent box is ticked.
+    /// Whether the own-voice consent box is ticked. The core holds the one tick, set by
+    /// [`HudInput::ConsentOwnVoice`] or by "yes, use my voice".
     pub consent_own_voice: bool,
     /// Progress, percent.
     pub progress_pct: Option<u8>,
@@ -416,7 +456,8 @@ pub struct FirstRunView {
     pub reveal: bool,
 }
 
-/// The small indicators.
+/// The small indicators, what the strip's Back and "Save a test" act on, the bypass mode, and the
+/// page that was turned by voice.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[expect(clippy::struct_excessive_bools, reason = "one flag per indicator")]
 pub struct Indicators {
@@ -436,6 +477,57 @@ pub struct Indicators {
     pub desktop_jobs_paused: bool,
     /// The machine chip, which replaces the low-memory flag (section 2.16).
     pub machine: Option<MachineChip>,
+    /// The last `Show`, by its call, while the window it brought forward is still in front and the
+    /// one that had the front before is still open, so the strip offers Back (section 2.6, "Showing
+    /// the user something"). Once the user has moved to another window the offer ends, because going
+    /// back would take them away from it.
+    pub go_back: Option<CallId>,
+    /// The last request, while "save that as a test" can save it, so the strip offers "Save a
+    /// test" for it (section 1, E15). The offer ends once it is saved.
+    pub save_test: Option<TurnId>,
+    /// Why the name is needed even in quiet; `None` while it is not (section 2.8). A call and other
+    /// audio, beside which it always is, are no reason here.
+    pub name_needed: Option<JudgeGap>,
+    /// The bypass mode while it is on, so the strip shows its bar, which stays when the rest of the
+    /// HUD hides (section 2.20).
+    pub bypass: Option<HudBypass>,
+    /// The last "next page" or "previous page" that was for the HUD (section 2.4). The HUD turns
+    /// one page for it, however many states carry it, as at the user's own click. So the core sends
+    /// it only for words that it takes for the user's: a click can agree to what the pages say.
+    pub turned: Option<HudTurned>,
+}
+
+/// Why the judge of unnamed speech is not asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum JudgeGap {
+    /// `conversation.unnamed` leaves it out, as the user set it.
+    TurnedOff,
+    /// The speech process has not said whether it has one: it may still load.
+    Unknown,
+    /// Files of its model are missing.
+    FilesMissing,
+    /// Its model did not load.
+    NotLoaded,
+    /// The computer has no memory to spare for its model.
+    NoRoom,
+    /// It answered too late too often, and gets a minute's rest.
+    Late,
+    /// The brain waits for the user's yes to paid credits, so nothing goes on without the name.
+    Credits,
+}
+
+/// A page that the user turned by voice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HudTurned {
+    /// What they said.
+    pub turn: TurnId,
+    /// Whether that was "next page", and not "previous page".
+    pub next: bool,
+    /// When they began to say it. The HUD turns only the text that the words were for then, and to
+    /// the next page only when they could have read this one by then, so words for one text never
+    /// turn another.
+    pub said: WallTime,
 }
 
 /// The machine chip (section 2.16): the plan's class, what the live re-check let go and why,
@@ -453,14 +545,59 @@ pub struct MachineChip {
     pub line: Personal<String>,
 }
 
+/// The bypass mode while it is on (section 2.20): for what, for how long yet, and how many calls it
+/// let through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HudBypass {
+    /// Each thing that it is on for.
+    pub covers: Vec<HudBypassCover>,
+    /// How many calls it let through that would have asked or been refused, since it was last off
+    /// for everything.
+    pub let_through: u32,
+}
+
+/// One thing that the bypass mode is on for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HudBypassCover {
+    /// What, as it is said after "for": a task's name, "everything on this computer", or the name of
+    /// another computer or of an outside agent.
+    pub what: String,
+    /// Seconds left, or `None` when it lasts until the user turns it off. It is no time of day,
+    /// because the mode's clock counts sleep and no program can set it. The core sends the state
+    /// again as the time runs down.
+    pub seconds_left: Option<u32>,
+}
+
+/// A call that the bypass mode let through, which without it would have asked or been refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HudBypassedCall {
+    /// When it went through.
+    pub at: WallTime,
+    /// What it did, as `HudApproval::summary` would have said it.
+    pub summary: String,
+    /// Its tier: the mode lets even one through that Eileen refuses without asking.
+    pub tier: Tier,
+    /// Whose call it was: a job's name, or that of an outside agent.
+    pub by: String,
+}
+
 /// What a HUD click or text box sends. Every variant a click can send has a grammar entry or a
-/// hotkey; spoken first-run choices and consent are recognised by the core from the microphone,
-/// never accepted from a HUD line. Unknown fields are refused.
+/// hotkey, or still waits for one (`Reach::Gap` in `eileen_hud::access`); spoken first-run choices
+/// and consent are recognised by the core from the microphone, never accepted from a HUD line.
+/// Unknown fields are refused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum HudInput {
-    /// Toggle mute.
-    ToggleMute,
+    /// Mute the microphone. It is what the user asked for, not a flip: a click made to mute can
+    /// reach the core after another mute, a spoken one say, and a flip would then open the
+    /// microphone.
+    Mute,
+    /// End the mute the user saw and let the microphone listen again. The core ignores it once
+    /// that mute has ended, so it never ends one that came after the user aimed.
+    Unmute {
+        /// The `MuteMark::epoch` of the mute the HUD showed.
+        epoch: u64,
+    },
     /// Approve a question.
     Approve(ApprovalId),
     /// Deny a question.
@@ -471,8 +608,13 @@ pub enum HudInput {
     PauseDesktopJobs,
     /// Continue desktop jobs.
     ContinueDesktopJobs,
-    /// Save the last request as a scenario.
-    SaveScenario,
+    /// Save a request as a scenario. It names the turn that the strip offered, so a click cannot
+    /// save a request that came in after the user aimed. The core ignores a turn that it has saved
+    /// already or can no longer save.
+    SaveScenario {
+        /// The turn.
+        turn: TurnId,
+    },
     /// Close the panel.
     DismissPanel,
     /// Approve one held line of a draft.
@@ -487,12 +629,20 @@ pub enum HudInput {
         /// The skill.
         skill: SkillId,
     },
-    /// Answer a confirm panel, a contact sheet, a clarifying question or a route proposal.
+    /// Answer a confirm panel, a contact sheet, the voice picker or a clarifying question.
     Answer {
-        /// The question's id.
+        /// The question's id. The panels it answers take their ids from one counter, so an answer
+        /// that arrives after another of them opened is not taken for that one.
         id: u64,
         /// The chosen option.
         option: u8,
+    },
+    /// Accept a route proposal (BUILD.md section 2.5). A server and a link scheme become a Safety
+    /// settings change that asks for the user's approval; a link to an app's scripting interface
+    /// is stored as an approved fact with no further question, so this click is the approval.
+    AcceptRoute {
+        /// The proposal.
+        proposal: RouteProposalId,
     },
     /// "That was for you", by tap.
     RunHeardLine {
@@ -506,11 +656,19 @@ pub enum HudInput {
         /// The value the user chose or typed, which may name a person or a path.
         value: Personal<Value>,
     },
+    /// Tick the first run's own-voice consent box, or empty it. Only a tick needs the `physical`
+    /// flag: taking consent back is no harder than giving it, also where no click has the flag.
+    ConsentOwnVoice {
+        /// The value the user asked for, not a flip, so a line sent twice changes nothing more.
+        ticked: bool,
+    },
     /// A first-run choice.
     FirstRun {
         /// The choice.
         choice: FirstRunChoice,
-        /// Whether the own-voice consent box is ticked.
+        /// The own-voice consent box as the user saw it when choosing, false when none showed. It
+        /// is consent only when the core's own tick agrees, so a choice that crosses a change of
+        /// the box records nobody.
         consent_own_voice: bool,
     },
     /// Admit a queued job.
@@ -520,8 +678,31 @@ pub enum HudInput {
         /// The error's id.
         error: u64,
     },
-    /// Return the foreground.
-    Back,
+    /// Return the foreground to the window that had it before a `Show`. It names the `Show` that
+    /// the strip offered to go back from, so a click cannot take back a later one. The core ignores
+    /// it once the window that call brought forward is no longer in front, so sent twice it changes
+    /// nothing more.
+    Back {
+        /// The call.
+        show: CallId,
+    },
+    /// Turn the bypass mode off, for everything that it is on for (section 2.20). Eileen then asks
+    /// again as it does without the mode, so this needs no physical click, and sent twice it changes
+    /// nothing more.
+    EndBypass,
+    /// Open the list of what the bypass mode let through, `HudPanel::Bypassed`.
+    ShowBypassed,
+    /// Which ways the pages of a long text on the HUD turn now, both false while nothing shows in
+    /// pages. No click sends it: the HUD does when it changes. While a page turns either way, "next
+    /// page" and "previous page" are for the HUD, and Eileen says so when it is the last page or the
+    /// first; else they are for the app in front (section 2.4). The core takes both as false when
+    /// the HUD starts.
+    Pages {
+        /// Whether one turns to the page before.
+        back: bool,
+        /// Whether one turns to the next page.
+        next: bool,
+    },
     /// An audio clip dropped on the strip: starts voice enrollment.
     DropFile {
         /// The file.
@@ -542,12 +723,13 @@ pub enum FirstRunChoice {
 }
 
 pub(crate) fn register(r: &mut Registry) {
-    r.add::<HudStateLine>();
-    r.add::<HudInputLine>();
+    lines::register(r);
     r.add::<HudState>();
     r.add::<HudLayout>();
     r.add::<Corner>();
     r.add::<MicState>();
+    r.add::<MuteMark>();
+    r.add::<MuteSeen>();
     r.add::<HeardLine>();
     r.add::<HudJob>();
     r.add::<HudApproval>();
@@ -557,11 +739,17 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<HudPanel>();
     r.add::<ContactItem>();
     r.add::<SettingsPanel>();
+    r.add::<RoutePanel>();
     r.add::<Credit>();
     r.add::<FirstRunView>();
     r.add::<Indicators>();
+    r.add::<HudTurned>();
+    r.add::<JudgeGap>();
     r.add::<MachineView>();
     r.add::<MachineChip>();
+    r.add::<HudBypass>();
+    r.add::<HudBypassCover>();
+    r.add::<HudBypassedCall>();
     r.add::<HudInput>();
     r.add::<FirstRunChoice>();
 }

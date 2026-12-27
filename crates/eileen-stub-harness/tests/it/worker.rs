@@ -44,7 +44,7 @@ pub(super) const HANG: Duration = Duration::from_secs(20);
 /// whole seconds, which the error names. It is a real wait. Paused tokio time cannot stand in
 /// for it, since on Windows tokio reads a child's pipes on blocking threads, which hold a
 /// paused clock still.
-const SHORT_DEADLINE: Duration = Duration::from_secs(1);
+pub(super) const SHORT_DEADLINE: Duration = Duration::from_secs(1);
 
 /// The vendor session id every script's `system/init` carries.
 pub(super) const VENDOR_SESSION: &str = "a3b57c79-73b3-485d-8511-c5ae9b1cdac5";
@@ -60,29 +60,34 @@ pub(super) const USER_PATH: &str =
     if cfg!(windows) { r"C:\eileen-test\bin" } else { "/eileen-test/bin" };
 
 /// Variables the user's environment holds that the worker denylist removes (section 2.12).
-pub(super) const DENIED: [(&str, &str); 6] = [
+pub(super) const DENIED: [(&str, &str); 7] = [
     ("ANTHROPIC_API_KEY", "not-a-real-key"),
     ("CLAUDE_CONFIG_DIR", "/nowhere/claude-config"),
     ("GH_TOKEN", "not-a-real-token"),
     ("AWS_PROFILE", "not-a-real-profile"),
     ("STRIPE_API_KEY", "not-a-real-key"),
     ("SERVICE_SECRET", "not-a-real-secret"),
+    ("GIT_DIR", "/nowhere/.git"),
 ];
 
-/// The variables Eileen sets in every session after the policy has run, whatever the user's
-/// environment held (`eileen_harness::session`).
-const SESSION_VARS: [&str; 12] = [
+/// The variables Eileen sets in a worker's session, whatever the user's environment held
+/// (`eileen_harness::session`).
+const SESSION_VARS: [&str; 16] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
+    "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
+    "CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS",
     "CLAUDE_CODE_DISABLE_WORKFLOWS",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+    "CLAUDE_CODE_PLUGIN_DIR_WATCH",
     "MAX_MCP_OUTPUT_TOKENS",
     "EILEEN_SESSION_ID",
     "EILEEN_HOOK_TOKEN",
     "EILEEN_SHIM_TOKEN",
     "EILEEN_CORE_PID",
     "MCP_TOOL_TIMEOUT",
+    "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT",
     "TRACEPARENT",
 ];
 
@@ -125,7 +130,7 @@ impl Drop for Scratch {
 /// A worker whose `claude` is the stub playing `name`, with the denylisted variables, a
 /// pass-through proxy, a `PATH` and the user's own attempt to turn vendor memory on in its
 /// environment. The stub appends its environment to `<dir>/env.ndjson`.
-fn worker(dir: &Path, name: &str) -> ClaudeWorker {
+pub(super) fn worker(dir: &Path, name: &str) -> ClaudeWorker {
     worker_within(dir, name, HANG)
 }
 
@@ -172,7 +177,7 @@ pub(super) fn spec() -> SessionSpec {
         session,
         pool: None,
         kind: JobKind::Coding,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "claude-haiku-5-5".to_owned(),
         effort: None,
         cwd: format!("run/{session}/cwd"),
@@ -188,6 +193,7 @@ pub(super) fn spec() -> SessionSpec {
         snapshot: None,
         resume_session: None,
         chrome: false,
+        bypass: false,
         env: EnvPolicy::WorkerDenylist,
         build_slot: None,
         memory_limit_mb: None,
@@ -216,22 +222,33 @@ pub(super) fn binding() -> JobBinding {
     }
 }
 
-/// Starts a session of `worker` through `Start` and binds the job on its `Ready`; the CLI's
-/// process id. The stub writes nothing before the first user line, so readiness comes from
-/// `initialize` and `mcp_status` alone.
-async fn start_and_bind(worker: &mut ClaudeWorker) -> u32 {
+/// Starts a session of `worker` through `Start`, up to its `Ready`; the CLI's process id. The stub
+/// writes nothing before the first user line, so readiness comes from `initialize` and
+/// `mcp_status` alone.
+pub(super) async fn start(worker: &mut ClaudeWorker) -> u32 {
     let start = WorkerCmd::Start(Box::new(spec()));
     timeout(HANG, worker.send(start)).await.unwrap().unwrap();
     let Some(WorkerEvent::Ready { pid }) = next(worker).await else {
         panic!("expected readiness before the first user line");
     };
     assert_ne!(pid, 0, "the CLI's process id");
+    pid
+}
+
+/// Gives the session its job.
+pub(super) async fn bind(worker: &mut ClaudeWorker) {
     timeout(HANG, worker.send(WorkerCmd::Bind(binding()))).await.unwrap().unwrap();
+}
+
+/// [`start`], then [`bind`].
+pub(super) async fn start_and_bind(worker: &mut ClaudeWorker) -> u32 {
+    let pid = start(worker).await;
+    bind(worker).await;
     pid
 }
 
 /// A worker on `name` with its job bound.
-async fn started(dir: &Path, name: &str) -> ClaudeWorker {
+pub(super) async fn started(dir: &Path, name: &str) -> ClaudeWorker {
     let mut worker = worker(dir, name);
     start_and_bind(&mut worker).await;
     worker
@@ -242,7 +259,7 @@ async fn next(worker: &mut ClaudeWorker) -> Option<WorkerEvent> {
 }
 
 /// Events up to and including the first that `last` matches.
-async fn events_until(
+pub(super) async fn events_until(
     worker: &mut ClaudeWorker,
     last: impl Fn(&WorkerEvent) -> bool,
 ) -> Vec<WorkerEvent> {
@@ -258,7 +275,7 @@ async fn events_until(
 }
 
 /// Every event left, to the end of the session.
-async fn rest(worker: &mut ClaudeWorker) -> Vec<WorkerEvent> {
+pub(super) async fn rest(worker: &mut ClaudeWorker) -> Vec<WorkerEvent> {
     let mut events = Vec::new();
     while let Some(event) = next(worker).await {
         events.push(event);
@@ -283,7 +300,9 @@ pub(super) fn summary(event: &WorkerEvent) -> String {
         WorkerEvent::Exited { code } => format!("exited {code:?}"),
         other @ (WorkerEvent::Ready { .. }
         | WorkerEvent::Refused { .. }
+        | WorkerEvent::Bypass { .. }
         | WorkerEvent::MemoryLimit { .. }
+        | WorkerEvent::Service { .. }
         | WorkerEvent::RateLimit(_)
         | WorkerEvent::AuthFailed { .. }
         | WorkerEvent::Malformed { .. }) => format!("{other:?}"),
@@ -296,7 +315,7 @@ fn summaries(events: &[WorkerEvent]) -> Vec<String> {
 
 /// Cancels the session and checks it ends: any events already read come first, then one
 /// `Exited`, then nothing. Gives the exit code.
-async fn cancel(worker: &mut ClaudeWorker) -> Option<i32> {
+pub(super) async fn cancel(worker: &mut ClaudeWorker) -> Option<i32> {
     timeout(HANG, worker.send(WorkerCmd::Cancel)).await.unwrap().unwrap();
     let rest = rest(worker).await;
     let exits = rest.iter().filter(|e| matches!(e, WorkerEvent::Exited { .. })).count();
@@ -520,19 +539,16 @@ async fn a_later_turn_and_an_interrupt_reach_the_session() {
 }
 
 #[tokio::test]
-async fn start_reports_a_failed_connection_but_a_deadline_only_exits() {
+async fn a_failed_connection_or_a_missed_deadline_is_told_before_the_exit() {
     let dir = Scratch::new();
-    for (name, deadline, refused) in
-        [("driver-no-eileen.ndjson", HANG, true), ("driver-pending.ndjson", SHORT_DEADLINE, false)]
-    {
+    for (name, deadline, reason) in [
+        ("driver-no-eileen.ndjson", HANG, WorkerRefusal::EileenNotConnected),
+        ("driver-pending.ndjson", SHORT_DEADLINE, WorkerRefusal::TimedOut),
+    ] {
         let mut worker = worker_within(&dir, name, deadline);
         let start = WorkerCmd::Start(Box::new(spec()));
         timeout(HANG, worker.send(start)).await.unwrap().unwrap();
-        let mut expected = Vec::new();
-        if refused {
-            expected.push(WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected });
-        }
-        expected.push(WorkerEvent::Exited { code: None });
+        let expected = [WorkerEvent::Refused { reason }, WorkerEvent::Exited { code: None }];
         assert_eq!(rest(&mut worker).await, expected, "{name}");
         assert_eq!(worker.bind(binding()).await, Err(DriverError::NoSession), "{name}");
     }
@@ -621,7 +637,7 @@ fn a_later_init_that_reports_a_memory_path_kills_the_session() {
     assert!(!quotes_the_memory_folder(&logs), "no log quotes the folder the CLI reported");
 }
 
-fn assert_refused(events: &[WorkerEvent], expected: WorkerRefusal) {
+pub(super) fn assert_refused(events: &[WorkerEvent], expected: WorkerRefusal) {
     let [WorkerEvent::Refused { reason }, WorkerEvent::Exited { .. }] = events else {
         panic!("only the refusal and exit may reach the core: {events:?}");
     };
@@ -639,6 +655,80 @@ async fn a_lost_connection_at_the_second_init_refuses_before_narration() {
     events_until(&mut worker, |e| matches!(e, WorkerEvent::Narration { .. })).await;
     worker.send(WorkerCmd::Prompt { text: "Carry on".to_owned() }).await.unwrap();
     assert_refused(&rest(&mut worker).await, WorkerRefusal::EileenNotConnected);
+}
+
+#[test]
+fn a_session_on_a_cli_whose_guard_may_fail_open_is_killed_at_its_first_init() {
+    let dir = Scratch::new();
+    let hold = fs::read_to_string(script("driver-hold.ndjson")).unwrap();
+    let old =
+        hold.replace(r#""claude_code_version":"2.1.304""#, r#""claude_code_version":"2.1.294""#);
+    assert_ne!(old, hold, "the script names the CLI it was recorded on");
+    let path = dir.join("old-cli.ndjson");
+    fs::write(&path, old).unwrap();
+    let (events, logs) = with_logs(async {
+        let mut worker = started(&dir, path.to_str().unwrap()).await;
+        rest(&mut worker).await
+    });
+    assert_refused(&events, WorkerRefusal::CliTooOld);
+    assert_eq!(refusals(&logs), [DriverError::CliTooOld.to_string()], "logged with its reason");
+}
+
+#[test]
+fn what_the_cli_did_not_load_is_logged_once_and_each_compaction_when_it_happens() {
+    let dir = Scratch::new();
+    let hold = fs::read_to_string(script("driver-hold.ndjson")).unwrap();
+    let failing = hold.replace(
+        r#""subtype":"init","#,
+        r#""subtype":"init","plugin_errors":[{"plugin":"eileen-learned","type":"not-found","message":"no /Users/someone/skills"}],"#,
+    );
+    let narration = r#"{"kind":"narration""#;
+    let compacted = r#"{"kind":"event","json":{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":155000}}}"#;
+    // The second turn's init repeats the first error and adds one.
+    let (first, second) = failing.rsplit_once(r#""plugin_errors":["#).unwrap();
+    let late = r#"{"plugin":"late","type":"not-found"}"#;
+    let failing = format!(r#"{first}"plugin_errors":[{late},{second}"#);
+    let path = dir.join("notices.ndjson");
+    let lines = failing.replacen(narration, &format!("{compacted}\n{narration}"), 1);
+    assert_ne!(lines, failing, "the compaction went in");
+    fs::write(&path, lines).unwrap();
+    let ((), logs) = with_logs(async {
+        let mut worker = started(&dir, path.to_str().unwrap()).await;
+        events_until(&mut worker, |e| matches!(e, WorkerEvent::Narration { .. })).await;
+        worker.send(WorkerCmd::Prompt { text: "Carry on".to_owned() }).await.unwrap();
+        events_until(&mut worker, |e| matches!(e, WorkerEvent::Narration { .. })).await;
+        worker.send(WorkerCmd::Cancel).await.unwrap();
+        rest(&mut worker).await;
+    });
+    let failed = logs.events_named(names::WORKER_LOAD_FAILED);
+    let parts: Vec<_> = failed.iter().map(|event| &event.fields["part_name"]).collect();
+    assert_eq!(parts, ["eileen-learned", "late"], "each once, though the first came twice");
+    assert_eq!(failed[0].fields["error_type"], "not-found");
+    let compactions = logs.events_named(names::WORKER_COMPACTED);
+    assert_eq!(compactions.len(), 1);
+    assert_eq!(compactions[0].fields["trigger"], "auto");
+    assert_eq!(compactions[0].fields["pre_tokens"], 155_000);
+    assert!(!format!("{logs:?}").contains("someone"), "no message or path of the CLI's");
+}
+
+#[test]
+fn a_first_turn_without_an_init_that_can_be_checked_ends_the_session() {
+    let hold = fs::read_to_string(script("driver-hold.ndjson")).unwrap();
+    let unreadable =
+        hold.replace(r#""model":"claude-haiku-5-5","permissionMode""#, r#""permissionMode""#);
+    let renamed = hold.replacen(r#""subtype":"init""#, r#""subtype":"started""#, 1);
+    for script in [unreadable, renamed] {
+        assert_ne!(script, hold, "its inits changed");
+        let dir = Scratch::new();
+        let path = dir.join("no-init.ndjson");
+        fs::write(&path, script).unwrap();
+        let (events, logs) = with_logs(async {
+            let mut worker = started(&dir, path.to_str().unwrap()).await;
+            rest(&mut worker).await
+        });
+        assert!(matches!(events[..], [WorkerEvent::Exited { .. }]), "nothing of it: {events:?}");
+        assert_eq!(refusals(&logs), [DriverError::MissingInit.to_string()], "logged");
+    }
 }
 
 #[tokio::test]
@@ -690,6 +780,9 @@ async fn the_session_starts_in_its_folder_with_the_denylist_applied_and_memory_o
     assert_eq!(get("CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING"), Some("1"), "checkpointing off");
     assert_eq!(get("CLAUDE_CODE_DISABLE_WORKFLOWS"), Some("1"), "workflows off over the user's 0");
     assert_eq!(get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"), Some("1"), "background tasks off");
+    assert_eq!(get("CLAUDE_CODE_PLUGIN_DIR_WATCH"), Some("0"), "no mod of its agent's");
+    let folder = get("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR");
+    assert_eq!(folder, Some("1"), "each command starts in the session's folder");
     assert_eq!(get("MAX_MCP_OUTPUT_TOKENS"), Some("25000"), "the spill line over the user's 5000");
     assert_eq!(get("ENABLE_CLAUDEAI_MCP_SERVERS"), Some("false"), "connectors off");
     assert_eq!(get("HTTPS_PROXY"), Some("http://127.0.0.1:3128"), "the pass-through list");

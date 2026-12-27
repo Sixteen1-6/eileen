@@ -1,26 +1,24 @@
-//! The panels made of text alone, whose only control is Close: the brain's `---hud---` part,
-//! what Eileen learned and knows, a scenario share's preview, a job's changes, a settings
-//! proposal, an error, the about panel with its credits, and a question from the user's own
-//! Claude session. Each is answered by voice where it asks something, because none of these
-//! panels carries the id a click would need.
+//! The panels made mostly of text: the brain's `---hud---` part, what Eileen learned and knows,
+//! a scenario share's preview, a job's changes, a settings proposal, an error, the about panel
+//! with its credits, and a question from the user's own Claude session. Their only control is
+//! Close, but for an error's Fix button. The others are answered by voice where they ask
+//! something, because `HudInput` has no input that answers them by click.
 
 use eileen_contracts::config::DiffLine;
-use eileen_contracts::hud::{Credit, HudJob, SettingsPanel};
+use eileen_contracts::hud::{Credit, HudInput, HudJob, SettingsPanel};
 use eileen_contracts::ids::{JobId, Personal};
 
-use super::{Block, Panel, Tone};
+use super::{BODY, Block, Button, Ctx, GAP, ON_PAGES, Panel, START_LINES, Shows, Tone, Words};
 
-/// The most blocks a Markdown panel is split into; the panel's fitting cuts it further.
-const MAX_MARKDOWN_BLOCKS: usize = 64;
-/// The most lines one Markdown paragraph or a question takes.
-const PARAGRAPH_LINES: u8 = 6;
+/// The most blocks a Markdown panel is split into.
+const MAX_MARKDOWN_BLOCKS: usize = 1_000;
 
 /// The brain's `---hud---` part, up to [`MAX_MARKDOWN_BLOCKS`] blocks and then a line saying
 /// the rest was cut. Headings (`#` or an underline of `=` or `-`), bullets (`-`, `*`, `+`),
 /// numbered items and paragraphs become blocks, a fenced block's lines stay as they are (its
 /// blank lines left out), and a rule is left out; inline markers stay as they are. The text is
 /// the model's, so it is shown and never acted on.
-pub(super) fn markdown(source: &str) -> Panel {
+pub(super) fn markdown(source: &str, ctx: Ctx<'_>) -> Panel {
     let mut doc = Markdown::default();
     let mut fenced = false;
     for line in source.lines().map(str::trim) {
@@ -28,23 +26,23 @@ pub(super) fn markdown(source: &str) -> Panel {
             break;
         }
         if line.starts_with("```") || line.starts_with("~~~") {
-            doc.flush();
+            doc.flush(ctx);
             fenced = !fenced;
         } else if fenced && !line.is_empty() {
-            doc.push(Block::line(line.to_owned(), Tone::Dim, 1));
+            doc.push(Block::line(line, Tone::Dim, ctx));
         } else if line.is_empty() {
-            doc.flush();
+            doc.flush(ctx);
         } else if let Some(heading) = heading(line) {
-            doc.flush();
-            doc.push(Block::Heading(heading.to_owned()));
+            doc.flush(ctx);
+            doc.push(Block::heading(heading, ctx));
         } else if is_underline(line) && !doc.paragraph.is_empty() {
             let title = std::mem::take(&mut doc.paragraph);
-            doc.push(Block::Heading(title));
+            doc.push(Block::heading(&title, ctx));
         } else if is_rule(line) {
-            doc.flush();
+            doc.flush(ctx);
         } else if let Some(item) = item(line) {
-            doc.flush();
-            doc.push(Block::line(item, Tone::Plain, 3));
+            doc.flush(ctx);
+            doc.push(Block::line(&item, Tone::Plain, ctx));
         } else {
             if !doc.paragraph.is_empty() {
                 doc.paragraph.push(' ');
@@ -52,12 +50,12 @@ pub(super) fn markdown(source: &str) -> Panel {
             doc.paragraph.push_str(line);
         }
     }
-    doc.flush();
+    doc.flush(ctx);
     let mut blocks = doc.blocks;
     if doc.cut {
-        blocks.push(Block::line("The rest was cut.".to_owned(), Tone::Dim, 1));
+        blocks.push(Block::line("The rest was cut.", Tone::Dim, ctx));
     }
-    Panel { title: "From Eileen".to_owned(), blocks }
+    Panel::new("From Eileen", blocks)
 }
 
 /// A Markdown part being split into blocks.
@@ -81,10 +79,10 @@ impl Markdown {
     }
 
     /// Ends the paragraph so far, if any.
-    fn flush(&mut self) {
+    fn flush(&mut self, ctx: Ctx<'_>) {
         if !self.paragraph.is_empty() {
             let paragraph = std::mem::take(&mut self.paragraph);
-            self.push(Block::line(paragraph, Tone::Plain, PARAGRAPH_LINES));
+            self.push(Block::line(&paragraph, Tone::Plain, ctx));
         }
     }
 }
@@ -121,103 +119,121 @@ fn item(line: &str) -> Option<String> {
 }
 
 /// What Eileen learned, one line per skill.
-pub(super) fn learned(lines: &[String]) -> Panel {
+pub(super) fn learned(lines: &[String], ctx: Ctx<'_>) -> Panel {
     let blocks = if lines.is_empty() {
-        vec![Block::line("Nothing yet.".to_owned(), Tone::Dim, 1)]
+        vec![Block::line("Nothing yet.", Tone::Dim, ctx)]
     } else {
-        lines.iter().map(|line| Block::line(line.clone(), Tone::Plain, 2)).collect()
+        lines.iter().map(|line| Block::line(line, Tone::Plain, ctx)).collect()
     };
-    Panel { title: "What I learned".to_owned(), blocks }
+    Panel::new("What I learned", blocks)
 }
 
 /// What Eileen knows about the user, one line per fact.
-pub(super) fn facts(lines: &[Personal<String>]) -> Panel {
+pub(super) fn facts(lines: &[Personal<String>], ctx: Ctx<'_>) -> Panel {
     let blocks = if lines.is_empty() {
-        vec![Block::line("Nothing yet.".to_owned(), Tone::Dim, 1)]
+        vec![Block::line("Nothing yet.", Tone::Dim, ctx)]
     } else {
-        lines.iter().map(|line| Block::line(line.get().clone(), Tone::Plain, 2)).collect()
+        lines.iter().map(|line| Block::line(line.get(), Tone::Plain, ctx)).collect()
     };
-    Panel { title: "What I know about you".to_owned(), blocks }
+    Panel::new("What I know about you", blocks)
 }
 
 /// The files a scenario share would send, and how many values were redacted from them.
-pub(super) fn scenario_preview(files: &[String], redactions: u32) -> Panel {
+pub(super) fn scenario_preview(files: &[String], redactions: u32, ctx: Ctx<'_>) -> Panel {
     let redacted = match redactions {
         0 => "Nothing was redacted.".to_owned(),
         1 => "1 value was redacted.".to_owned(),
         count => format!("{count} values were redacted."),
     };
     let tone = if redactions == 0 { Tone::Dim } else { Tone::Warn };
-    let mut blocks = vec![Block::line(redacted, tone, 1), Block::Heading("Files".to_owned())];
-    blocks.extend(files.iter().map(|file| Block::line(file.clone(), Tone::Plain, 2)));
-    Panel { title: "What a shared test would send".to_owned(), blocks }
+    let mut blocks = vec![Block::line(&redacted, tone, ctx), Block::heading("Files", ctx)];
+    blocks.extend(files.iter().map(|file| Block::line(file, Tone::Plain, ctx)));
+    Panel::new("What a shared test would send", blocks)
 }
 
 /// A job's changes: the diff stat and the test summary, under the job's name.
-pub(super) fn diff(job: &JobId, stat: &str, tests: &str, jobs: &[HudJob]) -> Panel {
+pub(super) fn diff(job: &JobId, stat: &str, tests: &str, jobs: &[HudJob], ctx: Ctx<'_>) -> Panel {
     let name = jobs.iter().find(|known| known.id == *job).map_or("a job", |known| &known.name);
-    let title = format!("Changes: {name}");
     let blocks = vec![
-        Block::Heading("Files".to_owned()),
-        Block::line(stat.to_owned(), Tone::Plain, 4),
-        Block::Heading("Tests".to_owned()),
-        Block::line(tests.to_owned(), Tone::Plain, 2),
+        Block::heading("Files", ctx),
+        Block::line(stat, Tone::Plain, ctx),
+        Block::heading("Tests", ctx),
+        Block::line(tests, Tone::Plain, ctx),
     ];
-    Panel { title, blocks }
+    Panel::new(format!("Changes: {name}"), blocks)
 }
 
 /// A settings proposal: what would change, and the sentence Eileen confirms with.
-pub(super) fn settings(panel: &SettingsPanel) -> Panel {
-    let mut blocks: Vec<Block> = panel.diff.iter().map(change).collect();
-    blocks.push(Block::body(panel.confirm_sentence.clone(), 3));
+pub(super) fn settings(panel: &SettingsPanel, ctx: Ctx<'_>) -> Panel {
+    let mut blocks: Vec<Block> = panel.diff.iter().map(|line| change(line, ctx)).collect();
+    blocks.push(Block::body(&panel.confirm_sentence, ctx));
     if panel.needs_yes {
-        blocks.push(Block::line("Say yes to apply it.".to_owned(), Tone::Warn, 1));
+        blocks.push(Block::line("Say yes to apply it.", Tone::Warn, ctx));
     }
-    Panel { title: "Change settings".to_owned(), blocks }
+    Panel::new("Change settings", blocks)
 }
 
 /// One setting that would change.
-fn change(line: &DiffLine) -> Block {
+fn change(line: &DiffLine, ctx: Ctx<'_>) -> Block {
     let detail = match &line.from {
         Some(from) => format!("From {from} to {}", line.to),
         None => format!("Set to {}", line.to),
     };
-    Block::entry(line.key.clone(), detail, Tone::Plain, None)
+    Block::entry(line.key.clone(), &detail, Tone::Plain, None, ctx)
 }
 
-/// An error in the user's words, and the fix it offers by its button label. The panel carries
-/// no error id, so the fix runs by voice ("fix it") until it does.
-pub(super) fn error(sentence: &str, fix_label: Option<&str>) -> Panel {
-    let mut blocks = vec![Block::body(sentence.to_owned(), 4)];
+/// An error in the user's words and, when it offers a fix, the phrase that runs it and a button
+/// that sends `Fix` with the error's id. The button says the fix's own label, or "Fix" when that
+/// says nothing. It is there only when the user sees all of both texts; without it a line says why,
+/// and the phrase.
+pub(super) fn error(id: u64, sentence: &str, fix_label: Option<&str>, ctx: Ctx<'_>) -> Panel {
+    let error = Words::agreed(sentence, ctx.inner(), BODY, ON_PAGES, ctx);
+    let mut rest = Vec::new();
     if let Some(label) = fix_label {
-        blocks.push(Block::line(format!("Fix: {label}. Say \"fix it\"."), Tone::Plain, 2));
+        let label = match Button::label(label, GAP, START_LINES, ctx) {
+            label if label.shows() == Shows::Blank => Button::label("Fix", GAP, 1, ctx),
+            label => label,
+        };
+        let unseen =
+            error.shows().why_not("The error").or_else(|| label.shows().why_not("The fix"));
+        if let Some(why) = unseen {
+            let why = format!("{why}, so say \"fix it\" to run the fix.");
+            rest.push(Block::line(&why, Tone::Warn, ctx));
+        } else {
+            rest.push(Block::line("Say \"fix it\" to run the fix.", Tone::Dim, ctx));
+            let fix = Button::theirs(None, label, HudInput::Fix { error: id });
+            rest.push(Block::Button(fix));
+        }
     }
-    Panel { title: "Something went wrong".to_owned(), blocks }
+    let mut blocks = vec![Block::Text { words: error, tone: Tone::Plain }];
+    blocks.append(&mut rest);
+    Panel::new("Something went wrong", blocks)
 }
 
 /// The version, the release channel, and each component and model with its licence and
-/// attribution, the licence first so a long attribution never hides it. A short work area cuts
-/// the list like any panel's.
-pub(super) fn about(version: &str, channel: &str, credits: &[Credit]) -> Panel {
-    let mut blocks = vec![
-        Block::line(format!("Version {version}, {channel} channel"), Tone::Plain, 1),
-        Block::Heading("Credits".to_owned()),
-    ];
+/// attribution.
+pub(super) fn about(version: &str, channel: &str, credits: &[Credit], ctx: Ctx<'_>) -> Panel {
+    let running = format!("Version {version}, {channel} channel");
+    let mut blocks = vec![Block::line(&running, Tone::Plain, ctx), Block::heading("Credits", ctx)];
     blocks.extend(credits.iter().map(|credit| {
         let detail = format!("{}. {}", credit.licence, credit.attribution);
-        Block::entry(credit.component.clone(), detail, Tone::Plain, None)
+        Block::entry(credit.component.clone(), &detail, Tone::Plain, None, ctx)
     }));
-    Panel { title: "About Eileen".to_owned(), blocks }
+    Panel::new("About Eileen", blocks)
 }
 
 /// A question from the user's own Claude session, with its repository when known. The question
 /// is the session's text, shown and never acted on; the user answers by voice.
-pub(super) fn session_question(repo: Option<&Personal<String>>, question: &str) -> Panel {
+pub(super) fn session_question(
+    repo: Option<&Personal<String>>,
+    question: &str,
+    ctx: Ctx<'_>,
+) -> Panel {
     let mut blocks = Vec::new();
     if let Some(repo) = repo {
-        blocks.push(Block::line(format!("In {}", repo.get()), Tone::Dim, 1));
+        blocks.push(Block::line(&format!("In {}", repo.get()), Tone::Dim, ctx));
     }
-    blocks.push(Block::body(question.to_owned(), PARAGRAPH_LINES));
-    blocks.push(Block::line("Answer by voice.".to_owned(), Tone::Dim, 1));
-    Panel { title: "Your Claude session asks".to_owned(), blocks }
+    blocks.push(Block::quote(question, BODY, Tone::Plain, ctx));
+    blocks.push(Block::line("Answer by voice.", Tone::Dim, ctx));
+    Panel::new("Your Claude session asks", blocks)
 }

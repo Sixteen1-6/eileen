@@ -33,6 +33,7 @@ impl Design {
         let (up, down, taps, cutoff_hz) = match conversion {
             Conversion::From48kTo16k => (1, 3, 128, 8_000),
             Conversion::From44k1To16k => (160, 441, 120, 8_000),
+            Conversion::From24kTo16k => (2, 3, 64, 8_000),
             Conversion::From24kTo48k => (2, 1, 32, 12_000),
             Conversion::From24kTo44k1 => (147, 80, 32, 12_000),
         };

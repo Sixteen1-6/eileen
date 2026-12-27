@@ -1,0 +1,9 @@
+profile = "default"
+seed = "2"
+found_at_commit = "189fd2f"
+inputs = [
+    '{"seq":1,"mono":2183000000,"at":1767225602183000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":"toggle_mute"}}',
+    '{"seq":2,"mono":5233000000,"at":1767225605233000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"Eileen, create a file called hello dot txt"}}}}',
+]
+faults = []
+invariant = "questions_to_the_brain_end"

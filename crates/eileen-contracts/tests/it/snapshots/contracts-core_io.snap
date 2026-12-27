@@ -323,6 +323,19 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "record"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Another app took (`true`) or gave back (`false`) the microphone. The audio component\nanswers with `VoiceEvent::MicElsewhereAt` stamped with the next frame it will capture,\nsent in order with the events it forwards (BUILD.md section 2.8, decision D107).",
+          "properties": {
+            "mic_elsewhere": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "mic_elsewhere"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -366,7 +379,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ]
     },
     "Content": {
-      "description": "One block of a tool result. Never structured content beside an image: models see `output`\nas one JSON text block.",
+      "description": "One block of a tool result. Never structured content beside an image: models see `output`\nas one JSON text block, unless the content has a text of its own, as `desktop_tree`'s has.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -983,6 +996,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "minimum": 0,
           "type": "integer"
         },
+        "folder": {
+          "default": 0,
+          "description": "Which of the folders that the command may run in it was found from, counted from 0:\n`cd ./x; git log` has two. Each needs a fact of its own, also when they lead to one\nrepository.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
         "git_dir": {
           "description": "The git directory.",
           "type": "string",
@@ -993,7 +1014,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "boolean"
         },
         "job_repo": {
-          "description": "Whether it is the job's own repository.",
+          "description": "Whether it is the job's own: the repository that the job started with, or one whose git\ndirectory lies below that one's, as a submodule's does.",
+          "type": "boolean"
+        },
+        "names_programs": {
+          "default": true,
+          "description": "Whether its own settings name, or may name, a program that git or git-lfs runs, such as a\nfilter that is not git-lfs's own. True when nobody says.",
           "type": "boolean"
         }
       },
@@ -1502,7 +1528,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ]
     },
     "PathClass": {
-      "description": "The class of a path, tried in this order, first match wins (section 2.12): `Credential`,\n`BrowserProfile`, `GitInternals`, `SkillSnapshot`, `JobFolder`, `JobTemp`, `EileenData`,\n`Toolchain`, `Elsewhere`.",
+      "description": "The class of a path, tried in this order, first match wins (section 2.12): `Credential`,\n`BrowserProfile`, `GitInternals`, `SkillSnapshot`, `ProgramSettings`, `JobFolder`, `JobTemp`,\n`EileenData`, `Toolchain`, `Elsewhere`.",
       "oneOf": [
         {
           "const": "job_folder",
@@ -1517,6 +1543,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         {
           "const": "git_internals",
           "description": "A `.git` path component inside the job's own folders, and the job's own git and common\ndirectories.",
+          "type": "string"
+        },
+        {
+          "const": "program_settings",
+          "description": "A name inside the job's own folders that is known for settings from which a program starts\nby itself later: an agent's, an editor's, a shell's or those of a commit's hooks.",
           "type": "string"
         },
         {
@@ -1582,6 +1613,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "opens_web": {
           "description": "Its registered handler is a web browser, or it is a `.url` or `.website` file.",
+          "type": "boolean"
+        },
+        "program_settings": {
+          "default": true,
+          "description": "A name in it stands for settings from which a program may start by itself later (section\n2.12, \"Settings that start programs\"): a path of the class `ProgramSettings`, or one\n`Elsewhere`, which keeps its class and where a write is HUD only. True when nobody says.",
           "type": "boolean"
         },
         "runs_code": {
@@ -2092,6 +2128,13 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "$ref": "#/$defs/ToolName",
           "description": "The tool."
         },
+        "tool_use_id": {
+          "description": "The CLI's own id for the tool use, when it sent one. Nobody checked it: it tells the calls\nof one tool in a session apart and proves nothing. A call of `approve` carries the id of the\nuse it asks about, not one of its own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "traceparent": {
           "description": "The caller's W3C `traceparent`, when it sent one.",
           "type": [
@@ -2323,7 +2366,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ]
     },
     "UserInput": {
-      "description": "Input from the user's own hands and keyboard, never from screen or model text. The shell\nemits `Approve`, `Deny` and an unmuting `SetMute` or `ToggleMute` from a hotkey or the tray\nonly when Raw Input saw the keys or the click come from a device.",
+      "description": "Input from the user's own hands and keyboard, never from screen or model text. The shell\nemits `Approve`, `Deny` and `MutePress` from a hotkey or the tray only when Raw Input saw the\nkeys or the click come from a device; a press nothing vouches for is `SetMute(true)`. A\n`MutePress` unmutes only when `seen` is muted and its epoch is the core's mute now. On Linux\nthe shell emits none but the mute hotkey's `ToggleMute` (section 2.9), the plain flip.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -2340,8 +2383,41 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "const": "toggle_mute",
-          "description": "Toggle mute.",
+          "description": "Toggle mute: the plain flip of the core's mute. Kept for the Linux shell's mute hotkey and\nthe HUD until each moves to `MutePress`; the Windows shell turns each one into a\n`MutePress` before the core. A later amendment removes it.",
           "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A press of the mute hotkey or a click of the tray's mute item that a device made. It\nunmutes only when `seen` is a mute whose `epoch` is the core's mute now; every other press\nmutes. A press nothing vouches for stays `SetMute(true)`.",
+          "properties": {
+            "mute_press": {
+              "properties": {
+                "press": {
+                  "$ref": "#/$defs/PressId",
+                  "description": "The press, so that `MuteMark::answers` can name it."
+                },
+                "seen": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/MuteSeen"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "What the tray had shown for `REACTION`, or `None` when it showed nothing it could\nvouch for."
+                }
+              },
+              "required": [
+                "press"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "mute_press"
+          ],
+          "type": "object"
         },
         {
           "additionalProperties": false,

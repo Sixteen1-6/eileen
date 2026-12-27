@@ -1,0 +1,1 @@
+printf '%s\n' "it's" 'say "x"' a'b'"c"d

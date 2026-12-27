@@ -15,8 +15,10 @@
 #             the PipeWire and portal configuration, and starts dbus-run-session, whose bus is the
 #             session bus of every service below and of the tests.
 #   services  On that bus: checks that bwrap starts glycin's sandbox, starts the compositor and
-#             the services, waits up to 20 s for each to answer, prints what the session is, runs
-#             the command, and stops what it started.
+#             the services, waits up to 20 s for each to answer (the thumbnail service by making
+#             one thumbnail; the PulseAudio server by naming the microphone its default source),
+#             prints what the session is, runs the command, says whether the thumbnail service
+#             still runs, and stops what it started.
 # The exit status is the command's, or 1 naming what did not come up.
 #
 # weston's headless backend offers no seat (no keyboard or pointer), which GTK warns about and
@@ -38,6 +40,19 @@ wayland=eileen-0
 logs="${EILEEN_SESSION_LOGS:-$root/logs}"
 pids=()
 x11=none
+# tumbler's thumbnail service. The bus starts tumblerd on the first call to this name, from the
+# Exec line of tumbler's service file: dbus-run-session's bus has no systemd activation, so the
+# file's SystemdService line, which names tumbler's systemd user unit, goes unused.
+thumbnailer=org.freedesktop.thumbnails.Thumbnailer1
+picture=none
+thumbnail=none
+queued=
+# The microphone feed's monitor, as the PulseAudio server names it, and the session's microphone,
+# the server's default source, which the services step remaps from that monitor. The monitor itself
+# would not do: Eileen's microphone (#790) refuses a source that is a sink's monitor, which is what
+# the default source is on a machine with no microphone.
+feed=eileen-mic-feed.monitor
+microphone=eileen-microphone
 
 # Retries a check until it passes, for up to 20 s; else ends the step, naming what did not come
 # up and showing the end of each service's log.
@@ -114,6 +129,9 @@ bus() {
   # Set before the bus starts, so the services it starts find the compositor.
   export WAYLAND_DISPLAY="$wayland"
   unset DISPLAY
+  # Two null sinks: Eileen's speakers, and a microphone feed, which plays into the session's
+  # microphone. WirePlumber makes the sink of highest priority.session the default, and of two
+  # equal ones the first it finds, so the speakers' priority is the higher.
   cat >"$XDG_CONFIG_HOME/pipewire/pipewire.conf.d/50-eileen-null-sink.conf" <<'CONF'
 context.objects = [
   { factory = adapter
@@ -123,6 +141,17 @@ context.objects = [
       node.description = "Eileen null sink"
       media.class      = "Audio/Sink"
       audio.position   = [ FL FR ]
+      priority.session = 1000
+    }
+  }
+  { factory = adapter
+    args = {
+      factory.name     = support.null-audio-sink
+      node.name        = "eileen-mic-feed"
+      node.description = "Eileen microphone feed"
+      media.class      = "Audio/Sink"
+      audio.position   = [ FL FR ]
+      priority.session = 500
     }
   }
 ]
@@ -172,6 +201,24 @@ null_sink_is_default() {
     [[ "$sink" == *'node.name = "eileen-null-sink"'* ]]
 }
 
+# pactl on the session's PulseAudio socket. Naming the server keeps libpulse from starting a
+# PulseAudio of its own when the socket does not answer.
+pulse() { timeout 5 pactl --server="unix:$XDG_RUNTIME_DIR/pulse/native" "$@"; }
+
+# Whether the PulseAudio server lists the microphone feed's monitor among its sources.
+feed_listed() { [[ "$(pulse list short sources)" == *$'\t'"$feed"$'\t'* ]]; }
+
+# Whether the PulseAudio server lists $microphone as a source that is no sink's monitor.
+microphone_made() {
+  pulse list sources | sed -n "/^\tName: $microphone\$/,/^\tMonitor of Sink: /p" |
+    grep -Fx $'\tMonitor of Sink: n/a'
+}
+
+# Asks the PulseAudio server for $microphone as its default source, and whether it is.
+microphone_is_default() {
+  pulse set-default-source "$microphone" && [ "$(pulse get-default-source)" = "$microphone" ]
+}
+
 # The accessibility bus's address, from at-spi-bus-launcher, which starts the bus on the call.
 a11y_address() {
   local reply
@@ -187,6 +234,72 @@ secret_kept() {
     [ "$(timeout 5 secret-tool lookup eileen check)" = eileen-ci ]
 }
 
+bus_call() {
+  session_call --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+    --method "org.freedesktop.DBus.$1" "${@:2}"
+}
+
+# The thumbnail service makes the normal size's thumbnail of $picture, its pixbuf thumbnailer
+# loading the picture through glycin's sandbox, under the name the Thumbnail Managing Standard
+# gives it in the session's cache. One request, which starts tumblerd, then a look for the file.
+thumbnail_made() {
+  [ -s "$thumbnail" ] && return 0
+  if [ -z "$queued" ]; then
+    session_call --dest "$thumbnailer" --object-path /org/freedesktop/thumbnails/Thumbnailer1 \
+      --method "$thumbnailer.Queue" "['file://$picture']" "['image/png']" normal default 0 &&
+      queued=yes
+  fi
+  return 1
+}
+
+# Whether the bus can start the thumbnail service, and which process serves it, in which cgroup.
+# Its parent tells nothing: once tumblerd holds the name, dbus-daemon's helper that forked it
+# exits, and it passes to the closest subreaper. Its cgroup tells what started it: the bus leaves
+# it in the session's own, and systemd would have put it in tumblerd.service.
+thumbnail_service() {
+  local pid cgroup
+  if [[ "$(bus_call ListActivatableNames)" == *"'$thumbnailer'"* ]]; then
+    printf activatable
+  else
+    printf 'not activatable'
+  fi
+  if ! pid="$(bus_call GetConnectionUnixProcessID "$thumbnailer" 2>/dev/null)"; then
+    printf '; not running'
+    return 0
+  fi
+  pid="${pid#(uint32 }"
+  pid="${pid%,)}"
+  cgroup="$(cut -d: -f3 "/proc/$pid/cgroup")"
+  printf '; %s %s, in %s' "$(cat "/proc/$pid/comm")" "$pid" "$cgroup"
+  [ "$cgroup" = "$(cut -d: -f3 "/proc/$$/cgroup")" ] && printf ", the session's"
+  return 0
+}
+
+# The big-endian 32-bit number at byte $2 of file $1.
+png_u32() {
+  local bytes
+  read -ra bytes < <(od -An -tu1 -j "$2" -N 4 "$1")
+  echo $((bytes[0] << 24 | bytes[1] << 16 | bytes[2] << 8 | bytes[3]))
+}
+
+# The text of the PNG file $1's tEXt chunk named $2, as long as the chunk's length says.
+png_text() {
+  local at
+  at="$(LC_ALL=C grep -abo -m 1 -F "$2" "$1" | head -n 1)" || return 1
+  at="${at%%:*}"
+  [ "$(tail -c "+$((at - 3))" "$1" | head -c 4)" = tEXt ] || return 1
+  tail -c "+$((at + ${#2} + 2))" "$1" | head -c "$(($(png_u32 "$1" "$((at - 8))") - ${#2} - 1))"
+}
+
+# The thumbnail the check had made: its size and the two keys the Thumbnail Managing Standard
+# requires, beside the picture's modification time in seconds, as stat gives it.
+thumbnail_found() {
+  printf '%s by %s pixels; Thumb::URI %s; Thumb::MTime %s, of a picture modified at %s' \
+    "$(png_u32 "$thumbnail" 16)" "$(png_u32 "$thumbnail" 20)" \
+    "$(png_text "$thumbnail" Thumb::URI || echo none)" \
+    "$(png_text "$thumbnail" Thumb::MTime || echo none)" "$(stat -c %Y "$picture")"
+}
+
 # One row of the summary's table, on one line.
 row() {
   local value="${2//$'\n'/; }"
@@ -194,7 +307,7 @@ row() {
 }
 
 inventory() {
-  local package
+  local package info
   printf '### The headless session, for: %s\n\n| What | Found |\n|---|---|\n' "$*"
   row OS "$(sed -n 's/^PRETTY_NAME="\(.*\)"$/\1/p' /etc/os-release), kernel $(uname -r)"
   row "logind session" "$(loginctl show-session "$XDG_SESSION_ID" --property=Id --property=Type \
@@ -211,9 +324,16 @@ inventory() {
     org.freedesktop.UPower OnBattery 2>&1)"
   row "power profile" "$(system_get org.freedesktop.UPower.PowerProfiles \
     /org/freedesktop/UPower/PowerProfiles org.freedesktop.UPower.PowerProfiles ActiveProfile 2>&1)"
+  row "thumbnail service" "$(thumbnail_service 2>&1)"
+  row "its thumbnail of weston's background" "$(thumbnail_found 2>&1)"
+  row "PulseAudio socket" "$(ls -l "$XDG_RUNTIME_DIR/pulse/native" 2>&1)"
+  info="$(pulse info 2>&1)" || true
+  row "PulseAudio server (pactl info)" "$(grep -E \
+    '^(Server Name|Server Version|Default Sink|Default Source):' <<<"$info" || printf '%s' "$info")"
   for package in systemd libpam-systemd polkitd dbus-daemon weston xvfb pipewire wireplumber \
-    at-spi2-core xdg-desktop-portal xdg-desktop-portal-gtk notification-daemon bubblewrap \
-    glycin-loaders gnome-keyring mpv mpv-mpris upower power-profiles-daemon; do
+    pipewire-pulse pulseaudio-utils at-spi2-core xdg-desktop-portal xdg-desktop-portal-gtk \
+    notification-daemon bubblewrap glycin-loaders gnome-keyring mpv mpv-mpris upower \
+    power-profiles-daemon tumbler; do
     row "$package" "$(dpkg-query --show --showformat="\${Version}" "$package" 2>&1)"
   done
   echo
@@ -236,6 +356,19 @@ services() {
   await "PipeWire's sockets" pipewire_listens
   start wireplumber wireplumber
   await "the null sink as the default sink (PipeWire and WirePlumber)" null_sink_is_default
+  start pipewire-pulse pipewire-pulse
+  await "the PulseAudio socket (pipewire-pulse)" test -S "$XDG_RUNTIME_DIR/pulse/native"
+  await "the microphone feed among the PulseAudio sources (pipewire-pulse)" feed_listed
+  # The module also takes a master that is not there, so the feed is checked first. The source always
+  # processes: otherwise, when a recording ends while the feed plays, it keeps its last buffer and
+  # the next recording begins with that old sound.
+  if ! said="$(pulse load-module module-remap-source source_name="$microphone" \
+    master="$feed" source_properties=node.always-process=true 2>&1)"; then
+    echo "session.sh: pipewire-pulse cannot remap $microphone from $feed: $said" >&2
+    exit 1
+  fi
+  await "the microphone, remapped from its feed (pipewire-pulse)" microphone_made
+  await "the microphone as the default source (pipewire-pulse)" microphone_is_default
   await "the accessibility bus (at-spi-bus-launcher)" a11y_address
   await "the accessibility registry (at-spi2-registryd)" busctl --address="$(a11y_address)" \
     --timeout=5 call org.a11y.atspi.Registry /org/a11y/atspi/registry org.freedesktop.DBus.Peer Ping
@@ -258,6 +391,13 @@ services() {
     /org/freedesktop/portal/desktop org.freedesktop.portal.Inhibit version
   await "the portal's GTK backend (xdg-desktop-portal-gtk)" \
     session_ping org.freedesktop.impl.portal.desktop.gtk /org/freedesktop/portal/desktop
+  # A copy of weston's background (1024 by 768) in the session's own folder for the thumbnail
+  # service to make a thumbnail of. Both go before the command runs, so it finds the cache empty.
+  picture="$root/home/thumbnail-check.png"
+  thumbnail="$(printf '%s' "file://$picture" | md5sum | cut -d' ' -f1)"
+  thumbnail="$XDG_CACHE_HOME/thumbnails/normal/$thumbnail.png"
+  cp /usr/share/weston/background.png "$picture"
+  await "a thumbnail from the thumbnail service (tumbler)" thumbnail_made
   start mpris mpv --no-config --script=/usr/lib/mpv-mpris/mpris.so --pause --idle=yes --vo=null \
     --ao=pipewire --input-terminal=no 'av://lavfi:sine=frequency=440'
   await "the MPRIS player (mpv)" gdbus wait --session --timeout 1 org.mpris.MediaPlayer2.mpv
@@ -266,8 +406,11 @@ services() {
   await "power-profiles-daemon" system_get org.freedesktop.UPower.PowerProfiles \
     /org/freedesktop/UPower/PowerProfiles org.freedesktop.UPower.PowerProfiles ActiveProfile
   inventory "$@" | tee -a "$GITHUB_STEP_SUMMARY"
+  rm -f "$picture" "$thumbnail"
   local status=0
   "$@" || status=$?
+  printf 'After the command, the thumbnail service is %s.\n\n' "$(thumbnail_service 2>&1)" |
+    tee -a "$GITHUB_STEP_SUMMARY"
   exit "$status"
 }
 

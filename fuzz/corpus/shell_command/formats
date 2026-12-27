@@ -1,0 +1,1 @@
+printf 'a%-5s|%.2b%%\n' x 'y=1' && test -f ./a,b; printf x%n y; test -t 1

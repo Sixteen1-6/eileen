@@ -1,4 +1,4 @@
-//! The network on ONNX Runtime. Windows only, as BUILD.md section 4.1 keeps `ort`.
+//! The network on ONNX Runtime, on the targets `onnx` names.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -19,10 +19,16 @@ impl OnnxSilero {
     ///
     /// # Errors
     ///
-    /// When ONNX Runtime refuses it, or it is not a graph with v6's inputs and outputs.
+    /// When ONNX Runtime is not there or refuses it, or it is not a graph with v6's inputs and outputs.
     pub(crate) fn load(model: &Checked) -> Result<Self, NetworkError> {
         let session = onnx::session(model, 1, &["input", "state", "sr"], &["output", "stateN"])?;
         Ok(Self(Rc::new(RefCell::new(session))))
+    }
+}
+
+impl From<onnx::LoadError> for NetworkError {
+    fn from(error: onnx::LoadError) -> Self {
+        Self::Failed(error.to_string())
     }
 }
 

@@ -180,8 +180,32 @@ fn a_stop_maps_the_samples_played_to_the_heard_prefix() {
     // "The weather today" (17) plus half of "is sunny and warm." (18 chars, 9 heard).
     assert_eq!(turns.take_heard().as_deref(), Some("The weather today is sunny"), "prefix");
     assert_eq!(stopped(&out), Some((26, true, false)), "26 characters heard, interrupted");
-    assert_eq!(turns.take_rest().as_deref(), Some("and warm."), "the rest starts at the cut word");
+    assert_eq!(turns.rest(), Some("and warm."), "the rest starts at the cut word");
     assert_eq!(turns.take_heard(), None, "the heard prefix is given once");
+}
+
+/// Her last word would not be worth a line of its own, nor "go on".
+#[test]
+fn nothing_is_left_of_a_clause_that_was_cut_at_its_full_stop() {
+    let mut turns = speaking(&["It's 12:02 am.", "Rivers run."]);
+    let mut out = Vec::new();
+    turns.stop(true, &mut out);
+    turns.device_stopped(speak(1), 0, 950, &mut out);
+    assert_eq!(stopped(&out), Some((13, true, false)), "13 of 14 characters heard");
+    assert_eq!(turns.rest(), Some("Rivers run."));
+}
+
+/// Her own newer words that stop older ones are no interruption: the stop is reported with what was
+/// heard, but the next brain turn is not told of it and "go on" has nothing to go on with.
+#[test]
+fn only_an_interruption_leaves_the_heard_prefix_for_the_next_turn() {
+    let mut turns = speaking(&["The weather today", "is sunny and warm."]);
+    let mut out = Vec::new();
+    turns.played(speak(1), 1, 500);
+    turns.stop(false, &mut out);
+    assert_eq!(stopped(&out), Some((26, false, false)), "26 characters heard, not interrupted");
+    assert_eq!(turns.take_heard(), None, "nothing for the next turn");
+    assert_eq!(turns.rest(), None, "nothing for go on");
 }
 
 #[test]
@@ -195,11 +219,11 @@ fn a_mute_mid_sentence_counts_through_the_stopped_sample() {
     assert!(out.contains(&Out::Audio(AudioCmd::SetCapture(false))));
     assert_eq!(stopped(&out), None, "the last report is only a lower bound");
     assert_eq!(turns.take_heard(), None);
-    assert_eq!(turns.take_rest(), None);
+    assert_eq!(turns.rest(), None);
     turns.device_stopped(speak(1), 0, 500, &mut out);
     assert_eq!(stopped(&out), Some((4, true, false)), "five characters, trimmed");
     assert_eq!(turns.take_heard().as_deref(), Some("Café"));
-    assert_eq!(turns.take_rest().as_deref(), Some("noir."));
+    assert_eq!(turns.rest(), Some("noir."));
 }
 
 #[test]
@@ -216,7 +240,7 @@ fn a_stop_after_one_window_counts_into_the_next_clause() {
     turns.device_stopped(speak(1), 1, 100, &mut out);
     assert_eq!(turns.take_heard().as_deref(), Some("First. R"));
     assert_eq!(stopped(&out), Some((8, true, false)));
-    assert_eq!(turns.take_rest().as_deref(), Some("Rivers run"));
+    assert_eq!(turns.rest(), Some("Rivers run"));
     out.clear();
     turns.device_stopped(speak(1), 1, 200, &mut out);
     assert!(out.is_empty(), "a duplicate stop cannot end it again");
@@ -232,7 +256,16 @@ fn a_stop_at_the_last_sample_leaves_only_the_next_clause_for_go_on() {
     turns.device_stopped(speak(1), 0, 1_000, &mut out);
     assert_eq!(turns.take_heard().as_deref(), Some("Rivers run."));
     assert_eq!(stopped(&out), Some((11, true, false)));
-    assert_eq!(turns.take_rest().as_deref(), Some("Lakes fill."));
+    assert_eq!(turns.rest(), Some("Lakes fill."));
+}
+
+#[test]
+fn marks_that_the_voice_is_silent_on_leave_nothing_for_go_on() {
+    let mut turns = speaking(&["Rivers run on ..."]);
+    turns.stop(true, &mut Vec::new());
+    turns.device_stopped(speak(1), 0, 900, &mut Vec::new());
+    assert_eq!(turns.take_heard().as_deref(), Some("Rivers run on ."));
+    assert_eq!(turns.rest(), None);
 }
 
 #[test]
@@ -250,7 +283,7 @@ fn a_stale_drain_cannot_count_a_clause_the_device_stopped_before() {
     turns.device_stopped(speak(1), 0, 1_000, &mut out);
     assert_eq!(stopped(&out), Some((11, true, false)));
     assert_eq!(turns.take_heard().as_deref(), Some("Rivers run."));
-    assert_eq!(turns.take_rest().as_deref(), Some("Lakes fill."));
+    assert_eq!(turns.rest(), Some("Lakes fill."));
 }
 
 #[test]
@@ -266,7 +299,7 @@ fn a_pause_report_in_flight_takes_precedence_over_a_drain_at_timeout() {
     turns.complete_stop(&mut out);
     assert_eq!(stopped(&out), Some((11, true, false)));
     assert_eq!(turns.take_heard().as_deref(), Some("Rivers run."));
-    assert_eq!(turns.take_rest().as_deref(), Some("Lakes fill."));
+    assert_eq!(turns.rest(), Some("Lakes fill."));
 }
 
 #[test]
@@ -281,7 +314,7 @@ fn a_stop_between_batches_counts_the_drained_clause_without_a_stop_report() {
     turns.complete_stop(&mut out);
     assert_eq!(turns.take_heard().as_deref(), Some("Rivers run."));
     assert_eq!(stopped(&out), Some((11, true, false)));
-    assert_eq!(turns.take_rest().as_deref(), Some("Lakes fill."));
+    assert_eq!(turns.rest(), Some("Lakes fill."));
 }
 
 #[test]
@@ -317,6 +350,7 @@ fn a_speak_done_with_no_clause_frees_the_floor() {
         out.contains(&Out::Unspoken { speak: speak(1), text: "Hi.".to_owned() }),
         "its text goes to the HUD: {out:?}"
     );
+    assert_eq!(turns.rest(), None, "where \"go on\" leaves it");
     let mut ready = speaking(&["Played."]);
     ready.speak_done(speak(1), &mut out);
     assert_eq!(ready.speaking(), Some(speak(1)), "with its clauses ready it plays on");

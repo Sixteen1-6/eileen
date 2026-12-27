@@ -1,6 +1,6 @@
 ---
 source: crates/eileen-hud/src/layout/tests.rs
-expression: "render(&layout(&state, &DESKTOP))"
+expression: "render(&lay(&state, &DESKTOP))"
 ---
 overlay 16,944 320x26 opacity 100%
   fill 16,944 320x26 r10 #000000ff
@@ -19,7 +19,7 @@ strip 16,976 320x48 opacity 100%
   fill 24,984 32x32 r16 #606060ff
   stroke 24,984 32x32 r16 w2 #ffffffff
   icon 30,990 20x20 Mic #00ff00ff
-  hit 24,984 32x32 "toggle_mute"
+  hit 24,984 32x32 "mute"
   fill 62,1012 266x4 r2 #606060ff
   fill 62,1012 266x4 r2 #00ff00ff
   text 62,984 266x22 14px bold #ffffffff lines 1 "Hearing"

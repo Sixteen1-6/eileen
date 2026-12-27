@@ -9,9 +9,10 @@ use crate::schema::Registry;
 
 /// A worker's proposal of a better route to an app. `app` is a key of Eileen's app index,
 /// validated by the dispatcher; `registry_id`, `McpPackage.version` and `Publisher.namespace`
-/// have validated formats (a registry id, an exact semantic version, a reverse-DNS or
-/// `io.github.<user>` namespace). For `AppMcp` every other field but `why` comes from the
-/// registry entry the proposal matched; `why` is the worker's note.
+/// have validated formats (a registry id, an exact version in the form of its registry, semantic
+/// on npm and PEP 440 on `PyPI`, a reverse-DNS or `io.github.<user>` namespace). For `AppMcp`
+/// every other field but `why` comes from the registry entry the proposal matched; `why` is the
+/// worker's note.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RouteProposal {
     /// Its id.

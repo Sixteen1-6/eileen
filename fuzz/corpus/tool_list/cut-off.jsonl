@@ -1,0 +1,2 @@
+{"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{"listChanged":true}},"resultType":"complete","ttlMs":0,"cacheScope":"private","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"memory-server","version":"2.2.4"}}},"jsonrpc":"2.0","id":"server-discover-probe-1"}
+{"jsonrpc":"2.0","id":0,"result":{"tools":[{"name":"goto","description":"","inputSchema":{"type":"object","properties":{}}},{"name":"render","description":"","inputSchema":{"type"

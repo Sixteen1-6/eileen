@@ -16,7 +16,9 @@ use eileen_buildguard::{CargoInvocation, spawn_cargo};
 
 #[cfg(unix)]
 use crate::support::Watched;
-use crate::support::{TempRoot, helper, read_ready, ready_helper, wait_until_free};
+use crate::support::{
+    TempRoot, helper, read_ready, ready_helper, ready_helper_with, wait_until_free,
+};
 
 /// Holds `block.lock`, which keeps the blocking helpers alive until it is dropped.
 fn hold_block(root: &TempRoot) -> slots::Held {
@@ -127,36 +129,45 @@ fn two_processes_appending_one_hour_leave_one_line() {
     assert_eq!(hours.len(), 1, "and samples::hours reads it back");
 }
 
-#[test]
-fn kill_stale_frees_a_dead_holders_slot() {
-    let root = TempRoot::new("stale");
+/// Kills the process that holds `slot` and frees the slot of its record.
+fn kill_stale_frees(slot: Slot) {
+    let index = slot.index();
+    let root = TempRoot::new(&format!("stale-{index}"));
     let block = hold_block(&root);
-    let (mut holder, mut stdout) = ready_helper("hold-slot", &root);
-    assert_eq!(read_ready(&mut stdout), "slot 0", "the helper took slot 0");
+    let extra = [("EILEEN_BG_SLOT", index.to_string())];
+    let (mut holder, mut stdout) = ready_helper_with("hold-slot", &root, &extra);
+    assert_eq!(read_ready(&mut stdout), format!("slot {index}"), "the helper took the slot");
     let machine = root.machine();
     assert_eq!(
-        slots::slot_holder(&machine, Slot::Zero).unwrap().pid,
+        slots::slot_holder(&machine, slot).unwrap().pid,
         holder.id(),
         "its holder is recorded"
     );
-    assert!(slots::is_slot_held(&machine, Slot::Zero).unwrap(), "held");
-    assert_eq!(slots::list(&machine).unwrap()[0].holder_alive, Some(true), "live holder");
+    assert!(slots::is_slot_held(&machine, slot).unwrap(), "held");
+    assert!(Store::at(&machine).slot_held(), "and seen by the runtime's sampler");
+    let alive = || slots::list(&machine).unwrap()[usize::from(index)].holder_alive;
+    assert_eq!(alive(), Some(true), "live holder");
     holder.kill().unwrap();
     holder.wait().unwrap();
-    wait_until_free(&machine, "build-slot-0.lock");
-    assert!(!slots::is_slot_held(&machine, Slot::Zero).unwrap(), "the OS released the lock");
-    let listed = slots::list(&machine).unwrap();
-    assert_eq!(listed[0].holder_alive, Some(false), "the record names a dead holder");
+    wait_until_free(&machine, &format!("build-slot-{index}.lock"));
+    assert!(!slots::is_slot_held(&machine, slot).unwrap(), "the OS released the lock");
+    assert_eq!(alive(), Some(false), "the record names a dead holder");
     let freed = slots::kill_stale(&machine).unwrap();
     assert_eq!(freed.len(), 1, "one stale slot");
-    assert_eq!(
-        (freed[0].slot, freed[0].holder.pid),
-        (Slot::Zero, holder.id()),
-        "slot 0, the dead holder"
-    );
-    assert!(slots::slot_holder(&machine, Slot::Zero).is_none(), "record removed");
+    assert_eq!((freed[0].slot, freed[0].holder.pid), (slot, holder.id()), "the dead holder's");
+    assert!(slots::slot_holder(&machine, slot).is_none(), "record removed");
     drop(stdout);
     drop(block);
+}
+
+#[test]
+fn kill_stale_frees_a_dead_holders_slot() {
+    kill_stale_frees(Slot::Zero);
+}
+
+#[test]
+fn kill_stale_frees_a_dead_holders_last_slot() {
+    kill_stale_frees(Slot::Three);
 }
 
 /// The process ids on a stand-in cargo's ready line: its own, then its stand-in rustc's.

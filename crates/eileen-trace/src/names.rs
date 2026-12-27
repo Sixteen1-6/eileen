@@ -179,21 +179,38 @@ names! {
     CHILD_STDERR = "child.stderr", Event, "all", parents: [Any], outlives: false, fields: ["child", "pii.line"];
     /// A child exited.
     CHILD_EXITED = "child.exited", Event, "all", parents: [Any], outlives: false, fields: ["child", "code"];
+    /// Windows would not opt a process out of being slowed down as one in the background: `child`,
+    /// or without one the process that says so.
+    QOS_REFUSED = "qos.refused", Event, "all", parents: [Any], outlives: false, fields: ["child", "error"];
     /// A child missed its heartbeat.
     HEARTBEAT_MISSED = "heartbeat.missed", Event, "all", parents: [Any], outlives: false, fields: ["child", "silent_ms"];
-    /// The harness killed a worker session for a policy reason: `eileen` not connected, or an
-    /// auto-memory folder reported (section 2.5, D77). The reason is the driver's own text.
+    /// The harness killed a worker or brain session for what its CLI reported: `eileen` not
+    /// connected, an auto-memory folder, a version too old, no sign-in, or an account that the
+    /// vendor does not serve, say (sections 2.5 and 3.3.8, D77). The reason is the driver's own
+    /// text.
     WORKER_REFUSED = "worker.refused", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "reason"];
-    /// A fault in a worker session: a start that failed other than by refusal, a write that
-    /// failed, a control reply that matched nothing or carried an error, requests left
-    /// unanswered, a kill whose exit was not seen. The fault is the driver's own text, never the
-    /// CLI's.
+    /// A fault in a worker or brain session: a start that failed other than by refusal, before
+    /// its process existed too, a write that failed, a turn gone silent, a call to the model that
+    /// the CLI gave up on, with its cause, a control reply that matched nothing or carried an error,
+    /// requests left unanswered, a kill whose exit was not seen. The fault is the driver's own text,
+    /// never the CLI's.
     WORKER_FAULT = "worker.fault", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "fault"];
+    /// The CLI started a session without one of its plugins or MCP servers. The name and the
+    /// type are the CLI's, kept only when each is a plain identifier; its message is not logged.
+    WORKER_LOAD_FAILED = "worker.load_failed", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "part", "part_name", "error_type"];
+    /// The CLI replaced a session's conversation so far with a summary.
+    WORKER_COMPACTED = "worker.compacted", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "trigger", "pre_tokens", "post_tokens"];
     /// A call to another process passed its deadline.
     DEADLINE_PASSED = "deadline.passed", Event, "all", parents: [Any], outlives: false, fields: ["call", "deadline_ms"];
     /// The driver dropped an effect no running component serves, logged once per family per
     /// run; `component` names the one that served it before it ended, or is `none`.
     EFFECT_UNSERVED = "effect.unserved", Event, "core", parents: [Any], outlives: false, fields: ["family", "component"];
+    /// A turn the person spoke was answered aloud, once, at the answer's first sound: how long that
+    /// took from the end of their speech, and its parts, which `eileen-runtime`'s
+    /// `driver/answer.rs` defines. The two that need the time of the speech are left out when it is
+    /// not known.
+    TURN_ANSWERED = "turn.answered", Event, "core", parents: [Any], outlives: false,
+        fields: ["turn_id", "route", "first_sound_ms", "silence_ms", "settle_ms", "words_ms", "voice_ms"];
     /// A component's task ended other than by stopping when asked: with an error, a panic, by
     /// returning early, or aborted when it did not stop in time. A component's error text can
     /// quote a path, so it goes in `pii.message`.
@@ -202,28 +219,63 @@ names! {
     /// The time zone's rules could not be read at start, so "what time is it" speaks UTC until
     /// the next start.
     LOCAL_TIME_UNREAD = "local_time.unread", Event, "core", parents: [Any], outlives: false, fields: ["error"];
+    /// The OS would not let the process have more files open, so a connection or a child that
+    /// needs one past what it may have fails.
+    FILES_FEW = "files.few", Event, "core", parents: [Any], outlives: false, fields: ["error"];
     /// The OS would not deliver the stop signal `signal` names, so the run does not stop at it:
     /// another stop signal, a component's failure or a kill from outside still ends it.
     SIGNAL_UNHEARD = "signal.unheard", Event, "core", parents: [Any], outlives: false, fields: ["signal", "error"];
     /// The run heard a stop signal: `sigint`, `sigterm` or `sighup` on Unix, `ctrl_c` elsewhere.
     /// The first asks the components to stop; then a second Ctrl+C drops the run at once.
     SIGNAL_RECEIVED = "signal.received", Event, "core", parents: [Any], outlives: false, fields: ["signal"];
-    /// The OS has no pipes for Eileen, so the run serves no dispatcher and no session's shim
-    /// can connect.
+    /// The run serves no dispatcher, so no session's shim can connect: the OS has no pipes for
+    /// Eileen, or the owner's pipe is taken, by another Eileen or by something else at its name.
     DISPATCHER_UNSERVED = "dispatcher.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
     /// The OS has no pipes for Eileen, so the run starts no speech process, hears nothing and
     /// speaks nothing.
     SPEECH_UNSERVED = "speech.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
+    /// A part of the shell the run goes on without, and why: the `shell` itself, which did not
+    /// start, so there is no tray and no hotkey, logged again only for another reason while it is
+    /// tried again; or `toasts`, logged once until one is shown.
+    SHELL_UNSERVED = "shell.unserved", Event, "core", parents: [Any], outlives: false, fields: ["part", "reason"];
+    /// The ways the user has to mute and unmute besides speech, at start and after each change:
+    /// `ready`, or why not.
+    SHELL_MUTES = "shell.mutes", Event, "core", parents: [Any], outlives: false, fields: ["hotkey", "tray"];
     /// A flag of `eileen run` put a test's part in place of a real one: a recording for the
     /// microphone, a file for the speakers, or a stub for the speech models or the claude CLI.
-    /// One line per flag at start, and one with `error` when a stub's script could not be placed.
-    TEST_ROUTE = "test.route", Event, "core", parents: [Any], outlives: false, fields: ["flag", "error"];
-    /// A part of the harness's configuration could not be found at start (the shim or the
-    /// `claude` executable), so a session's start refuses until it is.
+    /// One line per flag at start, one with `silent` (`microphone`) when a test has no recording,
+    /// and one with `error` when a stub's script could not be placed.
+    TEST_ROUTE = "test.route", Event, "core", parents: [Any], outlives: false, fields: ["flag", "silent", "error"];
+    /// The run lacks a real device it would use: Eileen has none on this OS yet (`no_devices`),
+    /// or no microphone (`no_microphone`) or no speakers (`no_speakers`) here, or the run has no
+    /// speech process, so it opens neither (`no_speech`). Once at start.
+    SOUND_UNSERVED = "sound.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
+    /// A run's real microphone and speakers, in words for the person at it: one line at start
+    /// without fields, then one each time the `device` stops working or works again, or another
+    /// program takes the microphone or lets go of it.
+    SOUND_DEVICE = "sound.device", Event, "core", parents: [Any], outlives: false, fields: ["device", "state"];
+    /// A part of the harness's configuration could not be found at start: the shim or the
+    /// `claude` executable, without which a session's start refuses, or the jobs folder, without
+    /// which general jobs work in Eileen's data folder.
     HARNESS_UNSET = "harness.unset", Event, "core", parents: [Any], outlives: false, fields: ["part", "error"];
     /// The run-wide folders were read in part: variables that could not be used, and folders
     /// whose final path could not be read.
     PATHS_PARTIAL = "paths.partial", Event, "core", parents: [Any], outlives: false, fields: ["unread", "unresolved"];
+    /// The HUD could not read a state of the core's, so it says that what it shows may be old.
+    HUD_STATE_REFUSED = "hud.state_refused", Event, "hud", parents: [Any], outlives: false, fields: ["error"];
+    /// The HUD's windows could not be drawn and are hidden: once, until they are drawn again or
+    /// the reason is another.
+    HUD_UNDRAWN = "hud.undrawn", Event, "hud", parents: [Any], outlives: false, fields: ["error"];
+    /// A click that counted did not get to the core.
+    HUD_CLICK_LOST = "hud.click_lost", Event, "hud", parents: [Any], outlives: false, fields: ["error"];
+    /// What macOS says of where a press on the HUD's demo came from: the `pid` of the process that
+    /// made it, 0 for none, and whether the `device` whose event it carries is `attached`, `virtual`
+    /// (made up by a program) or `gone`. It is `absent` without such an event, and `unknown` where
+    /// this macOS does not say. The `sender` is the number that the press has for the device, and the
+    /// `chain` the classes that this and all that it is attached to go by. At debug level.
+    HUD_CLICK_SOURCE = "hud.click_source", Event, "hud", parents: [Any], outlives: false, fields: ["pid", "device", "sender", "chain"];
+    /// The core's states can no longer be read, so the HUD's process ends.
+    HUD_PIPE_BROKEN = "hud.pipe_broken", Event, "hud", parents: [Any], outlives: false, fields: ["error"];
 }
 
 /// The row for `name`, if it is declared.

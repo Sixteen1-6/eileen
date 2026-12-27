@@ -26,6 +26,8 @@
 //!   named pipe, whose open would wait; the same command run again needs another name, or the old
 //!   file gone.
 //! - **In the log.** One `test.route` warning names each flag in use.
+//! - **Never listening beside a test.** Any of these flags keeps the real microphone closed, and
+//!   `--audio-sink` the real speakers ([`super::sound`]).
 //!
 //! Prior art read, ideas only: Pipecat's evaluations (`src/pipecat/evals/suite.py` and
 //! `transport.py`, `src/pipecat/runner/run.py`, commit f5ebf3e39d), the fakes of `livekit/agents`
@@ -46,6 +48,8 @@ use eileen_audio::{
 use eileen_harness::models::PROBE_FOLDER;
 use eileen_runtime::cli::{CliError, RunArgs};
 use eileen_trace::names;
+
+use super::sound::Sound;
 
 pub mod stub;
 
@@ -73,10 +77,11 @@ const MAX_LINE_BYTES: usize = 4_096;
 /// The copy of the transcripts, in Eileen's `run` folder.
 const TRANSCRIPTS: &str = "stub-speech.txt";
 
-/// What a run uses in place of real parts. A normal run's is empty.
+/// What a run uses in place of real parts, none in a normal run.
 #[derive(Debug, Default)]
 pub struct Routes {
-    /// The audio component's two ends. [`Routes::make`] adds the capture.
+    /// The recording and the capture that stand in for the microphone and the speakers.
+    /// [`Routes::make`] adds the capture.
     pub sound: Sound,
     /// What the speech process hears.
     pub transcripts: Option<Transcripts>,
@@ -119,25 +124,6 @@ impl fmt::Debug for Transcripts {
     }
 }
 
-/// Where the audio component captures and plays; neither without a flag, until the run is given
-/// the real microphone and speakers.
-#[derive(Default)]
-pub struct Sound {
-    /// The recording that stands in for the microphone.
-    pub capture: Option<SharedSource>,
-    /// The file that stands in for the speakers.
-    pub playback: Option<SharedSink>,
-}
-
-impl fmt::Debug for Sound {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Sound")
-            .field("capture", &self.capture.is_some())
-            .field("playback", &self.playback.is_some())
-            .finish()
-    }
-}
-
 /// Reads the routes `args` ask for, for a run over the data folder `data_dir`, and writes
 /// nothing. `eileen` names this process's executable, beside which the stub harness is looked for.
 ///
@@ -176,7 +162,7 @@ pub fn read(
             );
         }
     }
-    let sound = Sound { capture, playback: None };
+    let sound = Sound { capture, ..Sound::default() };
     Ok(Routes { sound, transcripts, stub, captured: captured.map(Path::to_path_buf) })
 }
 

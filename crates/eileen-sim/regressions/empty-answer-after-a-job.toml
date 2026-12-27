@@ -1,0 +1,16 @@
+profile = "barge-in-heavy"
+seed = "2"
+found_at_commit = "189fd2f"
+inputs = [
+    '{"seq":1,"mono":83134000000,"at":1767225683134000,"ctx":{"turn":"turn_0000002H5YWCYKH381DQ0WPSR7","job":null,"call":null},"input":{"voice":{"speech_started":{"turn":"turn_0000002H5YWCYKH381DQ0WPSR7","source":0,"replayed":false,"frame":0}}}}',
+    '{"seq":2,"mono":83174000000,"at":1767225683174000,"ctx":{"turn":"turn_0000002H5YWCYKH381DQ0WPSR7","job":null,"call":null},"input":{"voice":{"end_of_turn":{"turn":"turn_0000002H5YWCYKH381DQ0WPSR7","text":"Eileen, create a file called hello dot txt","smart_turn_pct":98,"silence_ms":961,"asr_confidence_pct":71,"reason":"muted","source":0,"level_db":-48,"frame":0}}}}',
+    '{"seq":3,"mono":83256000000,"at":1767225683256000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"set_mute":true}}}',
+    '{"seq":4,"mono":83566000000,"at":1767225683566000,"ctx":{"turn":null,"job":null,"call":null},"input":{"tool_call":{"caller":{"shim":{"connection":1,"role":"brain"}},"origin":{"brain":{"turn":"turn_0000002H5YWCYKH381DQ0WPSR7","authority":"addressed"}},"tool":"jobs_dispatch","args":{"kind":"general","task":"create hello.txt containing hi","title_hint":"the hello file"},"paths":[],"urls":[],"traceparent":null}}}',
+    '{"seq":5,"mono":83586000000,"at":1767225683586000,"ctx":{"turn":null,"job":null,"call":null},"input":{"brain":{"turn_done":{"instance":1,"turn":"turn_0000002H5YWCYKH381DQ0WPSR7","cost":{"duration_ms":0,"api_ms":0,"model_turns":0,"tokens_in":0,"tokens_out":0,"tokens_cache_read":0},"context_tokens":1000,"is_error":false}}}}',
+]
+invariant = "questions_to_the_brain_end"
+
+[[faults]]
+seq = 2
+site = "sim.brain.empty"
+fault = "the brain's turn ended with no words and no error"

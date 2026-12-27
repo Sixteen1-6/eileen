@@ -15,7 +15,9 @@
 //! endpoint takes the same 160:441 conversion. An endpoint mixing at any other rate gets
 //! [`ResampleError::UnsupportedRates`]. Synthesis to a 44.1 kHz endpoint takes `up` 147 and
 //! `down` 80, which Eileen keeps so that the render path need not rely on Windows' own converter,
-//! whose quality this crate cannot measure on CI.
+//! whose quality this crate cannot measure on CI. On macOS too a capture stream runs only at the
+//! device's own rate, which is 24 kHz for many a Bluetooth headset's microphone: `up` 2, `down` 3,
+//! offered on macOS alone, as BUILD.md section 2.8 lists it, so Windows and Linux still refuse it.
 //!
 //! Each conversion meets the bar of section 6.6, measured in `tests` through `realfft`: a capture
 //! conversion is flat within 0.1 dB up to 7 kHz and at least 60 dB down from 9 kHz up, so nothing
@@ -68,13 +70,16 @@ pub(crate) enum ResampleError {
 }
 
 /// The conversions Eileen's audio needs: capture to the speech pipe's 16 kHz, and 24 kHz
-/// synthesis to the endpoint, at an endpoint rate of 48 kHz or 44.1 kHz.
+/// synthesis to the endpoint, at an endpoint rate of 48 kHz or 44.1 kHz, and capture from a
+/// headset's 24 kHz.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Conversion {
     /// Capture at 48 kHz to 16 kHz: the 3:1 decimator.
     From48kTo16k,
     /// Capture at 44.1 kHz to 16 kHz: up by 160, down by 441.
     From44k1To16k,
+    /// Capture at 24 kHz, a Bluetooth headset's rate on macOS, to 16 kHz: up by 2, down by 3.
+    From24kTo16k,
     /// Synthesis at 24 kHz to a 48 kHz endpoint: the 1:2 interpolator.
     From24kTo48k,
     /// Synthesis at 24 kHz to a 44.1 kHz endpoint: up by 147, down by 80.
@@ -84,14 +89,21 @@ pub(crate) enum Conversion {
 impl Conversion {
     /// Every conversion, capture first.
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 4] =
-        [Self::From48kTo16k, Self::From44k1To16k, Self::From24kTo48k, Self::From24kTo44k1];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::From48kTo16k,
+        Self::From44k1To16k,
+        Self::From24kTo16k,
+        Self::From24kTo48k,
+        Self::From24kTo44k1,
+    ];
 
     /// The conversion from `input_hz` to `output_hz`, if this crate has one.
     pub(crate) const fn between(input_hz: u32, output_hz: u32) -> Option<Self> {
         match (input_hz, output_hz) {
             (48_000, 16_000) => Some(Self::From48kTo16k),
             (44_100, 16_000) => Some(Self::From44k1To16k),
+            // Only on macOS, as BUILD.md sections 2.8 and 6.6 list the rate.
+            (24_000, 16_000) if cfg!(target_os = "macos") => Some(Self::From24kTo16k),
             (24_000, 48_000) => Some(Self::From24kTo48k),
             (24_000, 44_100) => Some(Self::From24kTo44k1),
             _ => None,
@@ -103,7 +115,7 @@ impl Conversion {
         match self {
             Self::From48kTo16k => 48_000,
             Self::From44k1To16k => 44_100,
-            Self::From24kTo48k | Self::From24kTo44k1 => 24_000,
+            Self::From24kTo16k | Self::From24kTo48k | Self::From24kTo44k1 => 24_000,
         }
     }
 
@@ -111,7 +123,7 @@ impl Conversion {
     #[cfg(test)]
     pub(crate) const fn output_hz(self) -> u32 {
         match self {
-            Self::From48kTo16k | Self::From44k1To16k => 16_000,
+            Self::From48kTo16k | Self::From44k1To16k | Self::From24kTo16k => 16_000,
             Self::From24kTo48k => 48_000,
             Self::From24kTo44k1 => 44_100,
         }

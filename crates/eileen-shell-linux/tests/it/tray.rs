@@ -32,7 +32,7 @@ use zbus::{OwnedObjectPath, OwnedVariant};
 use crate::shell_host::{DESKTOP_ENTRY, settings};
 
 /// The watcher's name, which is also its interface's, and its object.
-const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+pub(super) const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 /// The item's object and interface, and the menu's.
 pub(super) const ITEM_PATH: &str = "/StatusNotifierItem";
@@ -129,7 +129,7 @@ pub(super) struct HeldWatcher {
 
 impl HeldWatcher {
     /// The next registration it is asked for, passing over the other messages it gets.
-    fn call(&mut self, rig: &Rig) -> Message {
+    pub(super) fn call(&mut self, rig: &Rig) -> Message {
         rig.runtime.block_on(async {
             loop {
                 let message = next_message(&mut self.messages).await;
@@ -143,7 +143,7 @@ impl HeldWatcher {
     /// Answers `call` with success, then clicks the menu item `id` of the item `item` over the
     /// same connection. The bus carries one connection's messages in order, so the holder has
     /// the answer by the time the click's choice reaches the shell's events.
-    fn answer_then_click(&self, rig: &Rig, call: &Message, item: &str, id: i32) {
+    pub(super) fn answer_then_click(&self, rig: &Rig, call: &Message, item: &str, id: i32) {
         rig.runtime.block_on(async {
             self.conn.reply(&call.header(), &()).await.unwrap();
             let click = (id, "clicked", OwnedVariant::from(0_i32), 0_u32);
@@ -259,7 +259,7 @@ impl Rig {
     }
 
     /// Starts a watcher whose registrations the test answers itself.
-    fn held_watcher(&self) -> HeldWatcher {
+    pub(super) fn held_watcher(&self) -> HeldWatcher {
         self.runtime.block_on(async {
             let conn = self.bus.connect().await;
             // Before the name, so that the stream has every call made to it.

@@ -1,7 +1,7 @@
 //! Each child's own Job Object on Windows (decision D86): made before the child, the child put
 //! in it while still suspended, entered in the registry, and its completion port read by a
 //! named thread that tells the [`Child`](super::Child) when the job is empty or reached its
-//! memory limit.
+//! memory limit. A sidecar is opted out of `EcoQoS` in the same moment.
 
 use std::future::Future;
 use std::io;
@@ -13,9 +13,10 @@ use std::time::Duration;
 use process_wrap::tokio::ChildWrapper;
 use tokio::sync::watch;
 
-use super::ChildSpec;
+use super::{ChildClass, ChildSpec};
 use crate::ffi::job::{self as sys, Job, JobMessage};
 use crate::ipc::JobEntry;
+use crate::qos::opt_child_out;
 
 /// How often [`ChildJob::emptied`] counts the job's processes while no message has come.
 const RECOUNT_EVERY: Duration = Duration::from_secs(1);
@@ -63,6 +64,10 @@ impl Made {
         let missing = |what| io::Error::other(format!("the child started without {what}"));
         let process = inner.process_handle().ok_or_else(|| missing("a process handle"))?;
         self.job.assign(process)?;
+        // What a session or a tool does may be slowed down.
+        if spec.class == ChildClass::Sidecar {
+            opt_child_out(spec.name, process);
+        }
         let pid = inner.id().ok_or_else(|| missing("a process id"))?;
         let Job { job, port } = self.job;
         let job = Arc::new(job);

@@ -1,5 +1,6 @@
 //! `app-vendors.toml`, the only source of `from_app_vendor` (BUILD.md section 2.5): each
-//! app-index key with its maker's name and the domain namespaces the maker publishes under.
+//! app-index key with its maker's name, the domain namespaces the maker publishes under and what
+//! descriptions call the app.
 
 use std::collections::BTreeMap;
 
@@ -27,8 +28,8 @@ pub enum VendorsError {
         /// The namespace as written.
         namespace: String,
     },
-    /// An app lists no namespace or no maker name.
-    #[error("app-vendors.toml gives `{app}` no maker name or no namespace")]
+    /// An app lists no namespace, no maker name or no name of its own.
+    #[error("app-vendors.toml gives `{app}` no maker name, no namespace or no app name")]
     Incomplete {
         /// The app.
         app: String,
@@ -39,6 +40,7 @@ pub enum VendorsError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vendor {
     name: String,
+    app_names: Vec<String>,
     namespaces: Vec<Namespace>,
 }
 
@@ -47,6 +49,12 @@ impl Vendor {
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// What descriptions call the app ("`DaVinci` Resolve").
+    #[must_use]
+    pub fn app_names(&self) -> &[String] {
+        &self.app_names
     }
 }
 
@@ -61,6 +69,7 @@ pub struct AppVendors {
 #[serde(deny_unknown_fields)]
 struct VendorEntry {
     name: String,
+    app_names: Vec<String>,
     namespaces: Vec<String>,
 }
 
@@ -77,7 +86,12 @@ impl AppVendors {
             toml::from_str(text).map_err(|error| VendorsError::Toml(error.message().to_owned()))?;
         let mut apps = BTreeMap::new();
         for (app, entry) in entries {
-            if entry.name.trim().is_empty() || entry.namespaces.is_empty() {
+            let app_named = entry.app_names.iter().all(|name| name.contains(char::is_alphanumeric));
+            if entry.name.trim().is_empty()
+                || entry.namespaces.is_empty()
+                || entry.app_names.is_empty()
+                || !app_named
+            {
                 return Err(VendorsError::Incomplete { app });
             }
             let mut namespaces = Vec::with_capacity(entry.namespaces.len());
@@ -89,7 +103,8 @@ impl AppVendors {
                     _ => return Err(VendorsError::NotDomain { app, namespace: written }),
                 }
             }
-            apps.insert(app, Vendor { name: entry.name, namespaces });
+            let vendor = Vendor { name: entry.name, app_names: entry.app_names, namespaces };
+            apps.insert(app, vendor);
         }
         Ok(Self { apps })
     }
@@ -123,7 +138,11 @@ mod tests {
     #[test]
     fn the_shipped_file_names_resolve_and_its_maker() {
         let vendors = AppVendors::builtin().unwrap();
-        assert_eq!(vendors.vendor("resolve").unwrap().name(), "Blackmagic Design");
+        let resolve = vendors.vendor("resolve").unwrap();
+        assert_eq!(
+            (resolve.name(), resolve.app_names()),
+            ("Blackmagic Design", ["DaVinci Resolve".to_owned()].as_slice())
+        );
         assert!(vendors.is_vendor("resolve", &ns("com.blackmagicdesign")));
         assert!(vendors.is_vendor("photoshop", &ns("com.adobe.photoshop")), "a sub-namespace");
         assert!(!vendors.is_vendor("resolve", &ns("com.adobe")), "another app's maker");
@@ -140,7 +159,7 @@ mod tests {
             ("blackmagicdesign", "one label"),
         ] {
             let text = format!(
-                "[resolve]\nname = \"Blackmagic Design\"\nnamespaces = [\"{namespace}\"]\n"
+                "[resolve]\nname = \"B\"\napp_names = [\"R\"]\nnamespaces = [\"{namespace}\"]\n"
             );
             assert_eq!(
                 AppVendors::from_toml(&text),
@@ -155,17 +174,26 @@ mod tests {
 
     #[test]
     fn an_incomplete_or_unknown_table_is_refused() {
-        let empty = "[resolve]\nname = \"Blackmagic Design\"\nnamespaces = []\n";
-        assert_eq!(
-            AppVendors::from_toml(empty),
-            Err(VendorsError::Incomplete { app: "resolve".to_owned() })
-        );
-        let unnamed = "[resolve]\nname = \" \"\nnamespaces = [\"com.blackmagicdesign\"]\n";
-        assert_eq!(
-            AppVendors::from_toml(unnamed),
-            Err(VendorsError::Incomplete { app: "resolve".to_owned() })
-        );
-        let extra = "[resolve]\nname = \"B\"\nnamespaces = [\"com.b\"]\nofficial = true\n";
-        assert!(matches!(AppVendors::from_toml(extra), Err(VendorsError::Toml(_))), "unknown key");
+        let table = |name: &str, app_names: &str, namespaces: &str| {
+            format!(
+                "[resolve]\nname = \"{name}\"\napp_names = [{app_names}]\nnamespaces = [{namespaces}]\n"
+            )
+        };
+        for text in [
+            table("B", "\"R\"", ""),
+            table(" ", "\"R\"", "\"com.b\""),
+            table("B", "", "\"com.b\""),
+            table("B", "\"R\", \" - \"", "\"com.b\""),
+        ] {
+            assert_eq!(
+                AppVendors::from_toml(&text),
+                Err(VendorsError::Incomplete { app: "resolve".to_owned() }),
+                "{text}"
+            );
+        }
+        let whole = table("B", "\"R\"", "\"com.b\"");
+        assert!(AppVendors::from_toml(&whole).is_ok());
+        let extra = format!("{whole}official = true\n");
+        assert!(matches!(AppVendors::from_toml(&extra), Err(VendorsError::Toml(_))), "unknown key");
     }
 }

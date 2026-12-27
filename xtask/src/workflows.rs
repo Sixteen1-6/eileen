@@ -4,7 +4,8 @@
 //! out of the tree and in the run's artifact, every changed one from a single run, that clippy
 //! lints the configuration that ships as well as every target, and check 11's configuration: the
 //! root manifest's `missing_docs` lint, which every member inherits, and the doc step that denies
-//! warnings. The Mesh fixtures run the shell steps that choose and enforce the lanes, including the
+//! warnings; and that ONNX Runtime is opened and never linked, and is there where tests open it.
+//! The lane fixtures run the shell steps that choose and enforce the lanes, including the
 //! aggregate that blocks a merge on a failure. CI runs these tests like any other, so a later edit
 //! that drops or changes one of these steps fails the pull request that makes it.
 
@@ -13,14 +14,24 @@ pub(crate) use tests::bash_step;
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    mod corpus;
     mod deps_age;
+    mod fuzz;
+    #[cfg(unix)]
+    mod lanes;
+    mod lint_repo;
+    mod long;
     #[cfg(unix)]
     mod macos;
     mod mergify;
     #[cfg(unix)]
-    mod mesh;
+    mod mutants;
+    mod native;
+    mod nightly;
     mod pending;
     mod public_docs;
+    mod simulator;
     mod zizmor;
 
     const CI: &str = include_str!("../../.github/workflows/ci.yml");
@@ -107,12 +118,23 @@ mod tests {
             .unwrap_or_else(|| panic!("no step holds {needles:?}: {steps:#?}"))
     }
 
-    /// Run a step with the runner's Bash flags. Fixtures can substitute commands such as
-    /// npm and cargo, and read the step's outputs in a scratch directory.
+    /// Run a step of `ci.yml` with the runner's Bash flags. Fixtures can substitute commands
+    /// such as cargo, and read the step's outputs in a scratch directory.
     #[cfg(unix)]
     pub(crate) fn bash_step(name: &str, label: &str, setup: &str) -> BashStep {
-        let steps = steps(&job(CI, name));
-        let step = &steps[position(&steps, &[label])];
+        bash_step_of(CI, name, label, setup)
+    }
+
+    /// Run a step of any workflow the same way.
+    #[cfg(unix)]
+    fn bash_step_of(workflow: &str, name: &str, label: &str, setup: &str) -> BashStep {
+        bash_step_in(&steps(&job(workflow, name)), label, setup)
+    }
+
+    /// Run one of these steps, which can be those of an action, the same way.
+    #[cfg(unix)]
+    fn bash_step_in(steps: &[String], label: &str, setup: &str) -> BashStep {
+        let step = &steps[position(steps, &[label])];
         let (_, script) = step.split_once("run: ").expect("a shell step");
         let script = script.strip_prefix("|\n").unwrap_or(script);
         let mut command = std::process::Command::new("bash");

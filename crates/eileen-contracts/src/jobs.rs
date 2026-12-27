@@ -12,47 +12,9 @@ use crate::intent::SlotValues;
 use crate::learn::SkillRef;
 use crate::schema::Registry;
 
-/// A route: which vendor harness or model family does a piece of work. Workers are named only
-/// by route.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum Route {
-    /// Claude, through the user's own signed-in `claude` CLI. The only route built in v0.1.
-    Claude,
-    /// The Codex app server (a designed slot).
-    Codex,
-    /// Grok over ACP (a designed slot).
-    Grok,
-    /// `DeepSeek` (a designed slot; its API key is the one key Eileen would store).
-    DeepSeek,
-    /// A local model (a designed slot).
-    Local,
-}
+mod route;
 
-impl Route {
-    /// Every route, in declaration order.
-    pub const ALL: [Self; 5] = [Self::Claude, Self::Codex, Self::Grok, Self::DeepSeek, Self::Local];
-
-    /// The only place a worker's user-facing name is defined.
-    #[must_use]
-    pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::Claude => "Claude",
-            Self::Codex => "Codex",
-            Self::Grok => "Grok",
-            Self::DeepSeek => "DeepSeek",
-            Self::Local => "Local model",
-        }
-    }
-
-    /// Whether v0.1 builds this route: true only for Claude.
-    #[must_use]
-    pub const fn built_in_v0_1(self) -> bool {
-        matches!(self, Self::Claude)
-    }
-}
+pub use route::Route;
 
 /// Permission tier of a call (section 2.12), ordered from harmless to refused.
 #[derive(
@@ -218,6 +180,8 @@ pub enum Toolset {
     Learn,
     /// The owner's own Claude sessions, through the plugin.
     Session,
+    /// The person's other computers, and the agents on them.
+    Mesh,
     /// Read-only developer tools for coding workers in an Eileen worktree.
     Dev,
 }
@@ -527,6 +491,19 @@ pub struct PlanUsage {
     pub seven_day_pct: Option<u8>,
     /// When the nearer window resets.
     pub resets_at: Option<WallTime>,
+    /// Paid usage credits, if they go on in the place of a limit that is used up. Usage recorded
+    /// before this was known reads as `None`.
+    #[serde(default)]
+    pub on_credits: Option<PaidCredits>,
+}
+
+/// Paid usage credits that go on in the place of a limit of the plan that is used up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PaidCredits {
+    /// Whether the limit counts the calls to one model alone, so the others cost nothing extra.
+    pub model_only: bool,
+    /// When calls cost nothing extra again, which is when the last such limit resets.
+    pub resets_at: Option<WallTime>,
 }
 
 /// The machine's memory, sampled every 5 s.
@@ -567,21 +544,13 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<ObservedSource>();
     r.add::<Taint>();
     r.add::<PlanUsage>();
+    r.add::<PaidCredits>();
     r.add::<MemoryPressure>();
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{JobKind, JobStatus, Route, Tier};
-
-    #[test]
-    fn route_names_are_defined_once_and_only_claude_is_built() {
-        let names: Vec<_> = Route::ALL.iter().map(|r| r.display_name()).collect();
-        assert_eq!(names, ["Claude", "Codex", "Grok", "DeepSeek", "Local model"], "names");
-        let built: Vec<_> = Route::ALL.into_iter().filter(|r| r.built_in_v0_1()).collect();
-        assert_eq!(built, [Route::Claude], "built in v0.1");
-        assert_eq!(serde_json::to_string(&Route::DeepSeek).unwrap(), "\"deepseek\"", "wire name");
-    }
+    use super::{JobKind, JobStatus, Tier};
 
     #[test]
     fn only_ml_project_is_reserved() {

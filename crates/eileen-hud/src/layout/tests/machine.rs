@@ -9,7 +9,7 @@ use eileen_contracts::machine::{
     MachineBench, MachineClass, PauseCause, Precision, StagedFeature, StagedState,
 };
 
-use super::{DESKTOP, NOW, frames, lay, state};
+use super::{DESKTOP, NOW, frames, lay, read, state};
 use crate::draw::{Frame, Item, Rect};
 use crate::layout::Screen;
 
@@ -262,7 +262,8 @@ fn texts(frame: &Frame) -> Vec<&str> {
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
             | Item::Image { .. }
-            | Item::Hit { .. } => None,
+            | Item::Hit { .. }
+            | Item::Turn { .. } => None,
         })
         .collect()
 }
@@ -319,7 +320,7 @@ fn every_panel_control_goes_back_to_automatic_or_closes() {
         state.panel = Some(HudPanel::Machine(view));
         let frame = lay(&state, &PORTRAIT);
         let mut inputs: Vec<_> = frame.strip.hits().map(|(_, input)| input.clone()).collect();
-        assert_eq!(inputs.remove(0), HudInput::ToggleMute);
+        assert_eq!(inputs.remove(0), HudInput::Mute);
         assert_eq!(inputs.remove(0), HudInput::DismissPanel);
         assert_eq!(inputs, overrides);
     }
@@ -343,7 +344,8 @@ fn endpoint_names_appear_only_on_the_panel() {
         | Item::Icon { .. }
         | Item::Thumbnail { .. }
         | Item::Image { .. }
-        | Item::Hit { .. } => None,
+        | Item::Hit { .. }
+        | Item::Turn { .. } => None,
     });
     let overlay: Vec<_> = overlay.collect();
     for name in names {
@@ -353,44 +355,25 @@ fn endpoint_names_appear_only_on_the_panel() {
 }
 
 #[test]
-fn a_short_screen_cuts_the_panel_and_keeps_close() {
+fn a_short_screen_shows_the_panel_in_pages_that_keep_close_and_the_chip() {
     let short = Screen { work_area: Rect { x: 0, y: 0, w: 1366, h: 420 }, dpi_pct: 100 };
     for corner in [Corner::TopRight, Corner::BottomLeft] {
         let mut state = state(corner);
         state.indicators.machine = Some(chip());
         state.panel = Some(HudPanel::Machine(owners_shape()));
-        let frame = lay(&state, &short);
-        let texts = texts(&frame);
-        let count = texts.iter().position(|text| text.ends_with("more rows did not fit"));
-        let count = count.unwrap_or_else(|| panic!("{texts:?}"));
-        let headings = ["The plan", "Optional features", "Facts", "Audio", "Last measurements"];
-        assert!(!headings.contains(&texts[count - 1]), "a heading left last: {texts:?}");
-        // Eight plan rows, a staged feature, three facts, two endpoints and three measurements,
-        // less the rows shown: headings are not counted.
-        let shown = texts[..count].iter().filter(|text| text.starts_with("Automatic.")).count();
-        let left = 8 + 1 + 3 + 2 + 3 - shown;
-        assert_eq!(texts[count], format!("{left} more rows did not fit"), "{texts:?}");
-        assert!(texts.contains(&"spare paused: Resolve, 6 GB"), "the chip keeps its room");
-        assert!(frame.strip.hits().any(|(_, input)| *input == HudInput::DismissPanel));
-        let strip = frame.strip.bounds;
-        assert!(
-            strip.y >= 16 && strip.y + i32::try_from(strip.h).unwrap() <= 420 - 16,
-            "{strip:?}"
-        );
+        let pages = read(&state, &short);
+        assert_eq!(pages.len(), 4);
+        for page in &pages {
+            let texts = texts(page);
+            assert!(texts.contains(&"spare paused: Resolve, 6 GB"), "the chip keeps its room");
+            assert!(page.strip.hits().any(|(_, input)| *input == HudInput::DismissPanel));
+            let strip = page.strip.bounds;
+            assert!(
+                strip.y >= 16 && strip.y + i32::try_from(strip.h).unwrap() <= 420 - 16,
+                "{strip:?}"
+            );
+        }
     }
-
-    // Room for the title and the count line only: Close still shows.
-    let tiny = Screen { work_area: Rect { x: 0, y: 0, w: 1366, h: 140 }, dpi_pct: 100 };
-    let mut state = state(Corner::TopRight);
-    state.panel = Some(HudPanel::Machine(owners_shape()));
-    let frame = lay(&state, &tiny);
-    let inputs: Vec<_> = frame.strip.hits().map(|(_, input)| input.clone()).collect();
-    assert_eq!(inputs, [HudInput::ToggleMute, HudInput::DismissPanel]);
-    assert!(texts(&frame).contains(&"18 more rows did not fit"), "{:?}", texts(&frame));
-
-    let tinier = Screen { work_area: Rect { x: 0, y: 0, w: 1366, h: 120 }, dpi_pct: 100 };
-    let frame = lay(&state, &tinier);
-    assert_eq!(frame.strip.hits().count(), 1, "no room for a panel: only the mic");
 }
 
 #[test]
@@ -406,12 +389,12 @@ fn an_override_keeps_its_whole_reason_above_its_button() {
         | Item::Icon { .. }
         | Item::Thumbnail { .. }
         | Item::Image { .. }
-        | Item::Hit { .. } => None,
+        | Item::Hit { .. }
+        | Item::Turn { .. } => None,
     });
     let reason = reason.unwrap();
     assert_eq!(reason.rect.w, 304, "across the panel");
-    let fits = super::super::per_line(304, 12) * usize::from(reason.max_lines);
-    assert!(reason.content.chars().count() <= fits, "{} lines", reason.max_lines);
+    assert!(super::shows_whole(reason), "{} lines", reason.max_lines);
     let (back, _) =
         frame.strip.hits().find(|(_, input)| matches!(input, HudInput::SetSetting { .. })).unwrap();
     assert!(back.y >= reason.rect.y + i32::try_from(reason.rect.h).unwrap(), "below the reason");

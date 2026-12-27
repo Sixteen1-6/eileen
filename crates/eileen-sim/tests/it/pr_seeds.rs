@@ -2,11 +2,18 @@
 //! with every invariant the world checks so far and doublechecked: run twice, one trace hash.
 //! The tests and the list the coverage test compares with `PR_SEEDS` and the profile names come
 //! from one list of seeds (`with_seeds!`) and one of profiles (`profiles!`), so a seed or a
-//! profile cannot be listed without its tests, or the other way round.
+//! profile cannot be listed without its tests, or the other way round. The same seeds run the
+//! handoffs to screen drivers and the outside agents, which have worlds of their own
+//! (`eileen_sim::handoff`, `eileen_sim::guest`).
 
-use eileen_sim::Profile;
+use std::collections::{BTreeMap, BTreeSet};
+
+use eileen_contracts::core_io::{Input, PlaybackEvent};
+use eileen_contracts::speech::VoiceEvent;
+use eileen_sim::faults::SITES;
 use eileen_sim::profile::names;
-use eileen_sim::run::{PR_SEEDS, doublecheck};
+use eileen_sim::run::{PR_SEEDS, doublecheck, run_seed};
+use eileen_sim::{Profile, guest, handoff};
 
 /// Runs `seed` of `profile` twice; fails on a broken invariant or two traces.
 fn check(profile: &str, seed: u64) {
@@ -26,6 +33,24 @@ fn check(profile: &str, seed: u64) {
             panic!("seed {seed} of `{}`: trace {first:#018x} then {second:#018x}", profile.name)
         }
     }
+}
+
+/// Runs the handoffs of `seed` twice; fails on a broken invariant or two traces.
+fn check_handoffs(seed: u64) {
+    let run = || {
+        handoff::run_seed(seed, handoff::TURNS, handoff::Fault::Off)
+            .unwrap_or_else(|broken| panic!("the handoffs of seed {seed} failed: {broken}"))
+    };
+    assert_eq!(run(), run(), "one seed gives one trace");
+}
+
+/// Runs the outside agents of `seed` twice; fails on a broken invariant or two traces.
+fn check_guests(seed: u64) {
+    let run = || {
+        guest::run_seed(seed, guest::TURNS, guest::Fault::Off)
+            .unwrap_or_else(|broken| panic!("the guests of seed {seed} failed: {broken}"))
+    };
+    assert_eq!(run(), run(), "one seed gives one trace");
 }
 
 /// Calls the macro `$m` with `$args`, then every pull request seed as `test_name = seed;`, in
@@ -66,6 +91,22 @@ macro_rules! seed_tests {
     };
 }
 
+/// One module of tests for a world apart from the profiles': one test per seed.
+macro_rules! tests_apart {
+    ($module:ident = $check:ident; $($name:ident = $seed:expr;)*) => {
+        mod $module {
+            use super::$check;
+
+            $(
+                #[test]
+                fn $name() {
+                    $check($seed);
+                }
+            )*
+        }
+    };
+}
+
 /// The seeds, as an array.
 macro_rules! seed_list {
     ($($name:ident = $seed:expr;)*) => {
@@ -90,6 +131,81 @@ profiles! {
     flaky_sidecars = "flaky-sidecars";
     media_playing = "media-playing";
     low_memory = "low-memory";
+    room_talk = "room-talk";
+}
+
+with_seeds!(tests_apart! handoffs = check_handoffs;);
+with_seeds!(tests_apart! guests = check_guests;);
+
+/// What the invariants say of a brain that fails holds for nothing unless a seed makes one fail in
+/// each way. This profile has every fault on.
+#[test]
+fn the_seeds_reach_every_fault_of_the_brain() {
+    let profile = Profile::load("flaky-sidecars").unwrap();
+    let sites = SITES.iter().map(|(site, _)| *site);
+    let mut left: BTreeSet<_> = sites.filter(|site| site.starts_with("sim.brain.")).collect();
+    for seed in PR_SEEDS {
+        if left.is_empty() {
+            break;
+        }
+        for fault in run_seed(&profile, *seed, None).unwrap().faults {
+            left.remove(fault.site.as_str());
+        }
+    }
+    assert_eq!(left, BTreeSet::new(), "no seed reaches these");
+}
+
+/// What the invariants say of words that no speaker plays holds for nothing unless a seed loses the
+/// speaker under some.
+#[test]
+fn the_seeds_lose_the_speaker_under_her_words() {
+    let profile = Profile::load("default").unwrap();
+    let lost = PR_SEEDS.iter().any(|seed| {
+        // The device reports how far it is until the utterance is over.
+        let mut playing = false;
+        run_seed(&profile, *seed, None).unwrap().inputs.iter().any(|record| {
+            let Input::Playback(event) = &record.input else { return false };
+            let was_playing = playing;
+            playing = matches!(event, PlaybackEvent::Played { .. });
+            was_playing && matches!(event, PlaybackEvent::Stalled)
+        })
+    });
+    assert!(lost, "none does");
+}
+
+/// What the invariants say of speech without the name holds for nothing unless a seed has the judge
+/// say each of its words, in time and too late, and has it missing.
+#[test]
+fn the_seeds_reach_every_answer_of_the_judge() {
+    let profile = Profile::load("room-talk").unwrap();
+    let mut left = BTreeSet::from(
+        ["Ready", "FilesMissing", "NotLoaded", "No", "Unsure", "Yes", "a late answer"]
+            .map(str::to_owned),
+    );
+    for seed in PR_SEEDS {
+        if left.is_empty() {
+            break;
+        }
+        let mut ended = BTreeMap::new();
+        for record in run_seed(&profile, *seed, None).unwrap().inputs {
+            let now = record.mono;
+            let Input::Voice(event) = record.input else { continue };
+            if let VoiceEvent::EndOfTurn { turn, .. } = event {
+                ended.insert(turn, now);
+            } else if let VoiceEvent::Judge(state) = event {
+                left.remove(&format!("{state:?}"));
+            } else if let VoiceEvent::Judged { turn, verdict } = event {
+                let asked = ended.get(&turn).expect("it is asked at the end of a turn");
+                let late = now.0 - asked.0 > 600_000_000;
+                left.remove(&if late {
+                    "a late answer".to_owned()
+                } else {
+                    format!("{verdict:?}")
+                });
+            }
+        }
+    }
+    assert_eq!(left, BTreeSet::new(), "no seed reaches these");
 }
 
 #[test]

@@ -65,7 +65,7 @@ fn every_approval_and_queued_job_has_its_controls_on_the_strip() {
     assert_eq!(
         inputs,
         [
-            HudInput::ToggleMute,
+            HudInput::Mute,
             HudInput::Approve(first.id),
             HudInput::Deny(first.id),
             HudInput::Approve(second.id),
@@ -120,7 +120,8 @@ pub(super) fn texts(items: &[Item]) -> Vec<&str> {
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
             | Item::Image { .. }
-            | Item::Hit { .. } => None,
+            | Item::Hit { .. }
+            | Item::Turn { .. } => None,
         })
         .collect()
 }

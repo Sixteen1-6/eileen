@@ -118,7 +118,7 @@ fn a_merged_turn_s_cancel_is_recorded_by_its_newer_part() {
 fn a_scenario_s_cancel_is_recorded_as_voice() {
     let mut h = Harness::new();
     let (job, _) = start(&mut h, "general", "the hello file");
-    let effects = h.turn_from(TurnSource::Scenario, "cancel the hello file");
+    let effects = h.turn_from(&TurnSource::Scenario, "cancel the hello file");
     assert_eq!(cancelled(&effects), [(job, CancelSource::Voice)], "{effects:?}");
 }
 
@@ -126,7 +126,7 @@ fn a_scenario_s_cancel_is_recorded_as_voice() {
 fn a_turn_whose_source_is_not_the_user_cannot_cancel_or_reroute() {
     let mut h = Harness::new();
     let (job, session) = start(&mut h, "general", "the hello file");
-    let effects = h.turn_from(TurnSource::JobEvent, "cancel the hello file");
+    let effects = h.turn_from(&TurnSource::JobEvent, "cancel the hello file");
     assert!(cancelled(&effects).is_empty(), "nothing cancelled: {effects:?}");
     assert!(
         events(&effects).iter().any(
@@ -140,7 +140,7 @@ fn a_turn_whose_source_is_not_the_user_cannot_cancel_or_reroute() {
     );
 
     let (turn, _) =
-        brain_turn(&h.turn_from(TurnSource::ClaudeSession, "drop it")).expect("a brain turn");
+        brain_turn(&h.turn_from(&TurnSource::ClaudeSession, "drop it")).expect("a brain turn");
     for (input, case) in [
         (cancel(turn, "the hello file"), "cancel"),
         (reroute(turn, "the hello file"), "reroute"),
@@ -157,7 +157,7 @@ fn a_turn_whose_source_is_not_the_user_cannot_cancel_or_reroute() {
 fn a_part_whose_source_cannot_cancel_keeps_a_merged_turn_from_cancelling() {
     let mut h = Harness::new();
     let (report, _) = start(&mut h, "general", "the report");
-    let first = h.turn_from(TurnSource::ClaudeSession, "drop the");
+    let first = h.turn_from(&TurnSource::ClaudeSession, "drop the");
     let (first, _) = brain_turn(&first).expect("a brain turn");
     let (turn, message) = brain_turn(&h.step(typed("report job"))).expect("the merged turn");
     assert!(turn != first && message.contains("drop the report job"), "merged: {message}");

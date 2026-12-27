@@ -51,7 +51,7 @@ use crate::invariants::{
 /// The depth pull requests run (section 4.7).
 pub const PR_DEPTH: u8 = 6;
 /// The depth the nightly lane runs.
-pub const NIGHTLY_DEPTH: u8 = 8;
+pub const NIGHTLY_DEPTH: u8 = 12;
 /// The environment variable that sets the depth of `turn::exhaustive`; the nightly lane sets it
 /// to [`NIGHTLY_DEPTH`].
 pub const DEPTH_ENV: &str = "EILEEN_EXHAUSTIVE_DEPTH";
@@ -395,7 +395,7 @@ impl Search {
 }
 
 /// A [`Hasher`] over [`TraceHash`], so state keys are the same on every OS and in every build.
-struct Fnv(TraceHash);
+pub(crate) struct Fnv(pub(crate) TraceHash);
 
 impl Hasher for Fnv {
     fn finish(&self) -> u64 {
@@ -494,7 +494,8 @@ impl Device {
             | AudioCmd::Unduck
             | AudioCmd::PlayPhrase { .. }
             | AudioCmd::Earcon(_)
-            | AudioCmd::Record { .. } => {}
+            | AudioCmd::Record { .. }
+            | AudioCmd::MicElsewhere(_) => {}
         }
         None
     }
@@ -633,7 +634,9 @@ impl Bench {
     }
 
     /// The state's key: a hash of everything that can change what follows, with every time as
-    /// an age. The id counter is left out: two states that differ in it alone go on alike.
+    /// an age. The id counter, and the mute's number, which only a `MutePress` and a click on the
+    /// HUD read and the search makes neither, are left out: two states that differ in them alone
+    /// go on alike.
     #[must_use]
     pub fn key(&self) -> u64 {
         let mut hasher = Fnv(TraceHash::default());
@@ -646,7 +649,7 @@ impl Bench {
         self.window.hash(&mut hasher);
         self.watches.barge.aged(self.now_ms).hash(&mut hasher);
         self.watches.heard.hash(&mut hasher);
-        self.watches.mute.hash(&mut hasher);
+        self.watches.mute.unnumbered().hash(&mut hasher);
         self.watches.overlap.hash(&mut hasher);
         hasher.finish()
     }
@@ -717,7 +720,12 @@ impl Bench {
             TurnId::from_parts(id, u128::from(id))
         };
         self.user.turn = Some(turn);
-        self.input(Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }))?;
+        self.input(Input::Voice(VoiceEvent::SpeechStarted {
+            turn,
+            source: 0,
+            replayed: false,
+            frame: 0,
+        }))?;
         self.turns.speech_started(turn);
         Ok(())
     }
@@ -737,6 +745,7 @@ impl Bench {
             reason: TurnEndReason::SmartTurn,
             source: 0,
             level_db: -30,
+            frame: 0,
         }))?;
         let during_call = self.turns.heard_during_call(turn);
         self.turns.end_of_turn();

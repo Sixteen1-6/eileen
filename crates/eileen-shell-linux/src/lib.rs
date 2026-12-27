@@ -16,8 +16,8 @@
 //!   ([`set_run_at_sign_in`]), logind's lock state ([`SessionLock`]), keeping the session awake
 //!   ([`LinuxPowerRequest`]), toasts ([`Notifier`], [`NotificationEvents`]), the portal's shortcuts
 //!   ([`ShortcutsSession`], [`ShortcutEvents`], [`trigger_of_chord`]), GNOME's idle monitor's
-//!   activity, the tray ([`TraySettings`]); `eileen run`'s shell [`component()`]: toasts, and the
-//!   mute hotkey's and tray's mutes; [`LinuxPlatform`], the root's pieces on one [`Bridge`].
+//!   activity, the tray ([`TraySettings`]); `eileen run`'s shell [`component()`]: toasts, the
+//!   tray's mute, the hotkey's mute and unmute; [`LinuxPlatform`], the root's pieces.
 //!
 //! # Does not own
 //!
@@ -50,7 +50,7 @@
 //!   `Component` port), `eileen-dbus-linux` (D-Bus, `Bridge`, `bounded`, `keyfile`), `eileen-stdx`
 //!   (the clock, named threads), `zbus`, `tokio` (the portal's deadline, holder tasks, component
 //!   channels), `rustix` (`statvfs`, open flags, `openat2`, `statx`, `readlinkat`, uevent sockets),
-//!   `thiserror`, `tracing`. Only Linux's composition root and `fuzz/` use it. No wire types.
+//!   `thiserror`, `tracing`, `eileen-trace` (event names). Only Linux's root and `fuzz/` use it.
 //!
 //! # Testing
 //!
@@ -71,8 +71,8 @@
 //!
 //! # Logs and tracing
 //!
-//! - Warnings only: why `watch` reports no display changes, or no more, and `watch_input` no
-//!   activity. A keep-awake holder that missed and a refused path's reason belong in a span first.
+//! - `shell.mutes` and `shell.unserved` (`component`'s doc); why `watch` reports no display changes
+//!   and `watch_input` no activity. A missed keep-awake holder and a refused path go unlogged yet.
 //!
 //! # Do not change without a decision record
 //!
@@ -114,14 +114,14 @@ mod upower;
 pub mod zone;
 
 pub use autostart::{SIGN_IN_ARGUMENTS, default_autostart_dir, set_run_at_sign_in};
-pub use component::{COMPONENT_STOP_WAIT, ShellConfig, component};
+pub use component::{COMPONENT_STOP_WAIT, ShellConfig, component, component_with_clock};
 pub use disk::{Volume, read_volume};
 pub use eileen_dbus_linux::{Bridge, DbusError};
 pub use error::{AutostartError, ReadError};
 pub use host::{
     ACTIVITY_PAUSE, BoundHotkey, CONSENT_WAIT, LinuxShell, LinuxShellEvent, LinuxShellSettings,
     MUTE_HOTKEY, MUTE_ITEM, PORTAL_RETRY_AFTER, PRESS_GAP, RELEASE_WAIT, SETTLE, ShortcutId,
-    ShortcutNames, mute_input,
+    ShortcutNames,
 };
 pub use keep_awake::{DesktopHolder, LinuxPowerRequest};
 pub use kit::LinuxPlatform;

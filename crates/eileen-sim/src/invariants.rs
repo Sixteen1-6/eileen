@@ -1,10 +1,10 @@
 //! The invariants of BUILD.md section 4.7, each a named function over the events and effects
 //! the run has produced so far. Their numbers are the section's, which regressions and
-//! acceptance lines cite. The world checks 2, 3, 4, 5, 6, 8, 9, 10, 11, 12 and 13 after every
-//! step ([`CHECKED`]); 2, 3 and 9's watches follow each input, effect and playback callback as
-//! it comes, so no trace is kept, and a replay runs the callbacks between its inputs as the run
+//! acceptance lines cite. The world checks 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 19 and 20 after
+//! every step ([`CHECKED`]); 2, 3 and 9's watches follow each input, effect and playback callback
+//! as it comes, so no trace is kept, and a replay runs the callbacks between its inputs as the run
 //! did. `turn::exhaustive` checks 2, 3, 9 and 10 after every input it enumerates
-//! ([`EXHAUSTIVE`]). WP1 adds the others.
+//! ([`EXHAUSTIVE`]), and [`crate::handoff`] checks 17. WP1 adds the others.
 //!
 //! - 2, [`barge_in_pauses_in_time`]: after a speech window while Eileen speaks, playback is
 //!   ducked by the next callback and paused by the callback after the third consecutive
@@ -12,14 +12,19 @@
 //!   stopped within [`PAUSE_RESOLVES_MS`].
 //! - 3, [`heard_prefix_matches_playback`]: what the brain is told the user heard equals the
 //!   text mapped from the samples handed to the device. The same count must appear in
-//!   `SpeakingStopped` after an interruption.
+//!   `SpeakingStopped` after an interruption. A device that was lost may count for less, down to
+//!   its last report.
 //! - 4, `jobs_end_on_time`: every job the core accepts ends once, with one terminal event and
 //!   a saved row in the same terminal state, within [`JOB_DEADLINE_MS`] of its acceptance plus
 //!   [`KILL_BOUND_MS`], and a running job that a worker runs is never without its live session
 //!   for more than [`HUNG_KILL_MS`]. The job contract gives a deadline only to approvals, so
 //!   the job deadline is the simulator's, and workers send no heartbeat, so the timeout is the
-//!   sidecars'. A session is live from its `Start` to its `Exited`. The world keeps the
-//!   check's state between steps, so it reads only each step's effects.
+//!   sidecars'. What a worker's CLI waits between calls to the model that got no answer comes on
+//!   top of the deadline, and of that of the fan-out it is an agent of. A job whose turn fails
+//!   after a call that was given up names the cause, a fan-out names the one that all its failed
+//!   agents share, and no other failure names any. A session is live from its `Start` to its
+//!   `Exited`. The world keeps the check's state between steps, so it reads only each step's
+//!   input and effects.
 //! - 5, `job_states_follow_the_graph`: every job row the core saves is checked against the job
 //!   graph, `eileen_core::lifecycle::legal`, which `eileen-core`'s reference model checks in
 //!   turn: a job is first saved `queued`, and each later row keeps its state or takes one edge
@@ -38,14 +43,18 @@
 //!   [`HUNG_KILL_MS`] of hanging, a load that never finishes within [`LOAD_KILL_MS`] of its
 //!   start, and a crashed or hung child is restarted only after it went down, between
 //!   [`BACKOFF_MIN_MS`] and [`BACKOFF_MAX_MS`] later, and at most [`RESTARTS_PER_WINDOW`] times
-//!   in any [`RESTART_WINDOW_MS`]. That killed children leave no descendants waits for the
-//!   simulated Job Objects. The primary brain, `the_primary_brain_restarts`: once its process
-//!   exits the core starts it again within [`BACKOFF_MAX_MS`], before any turn it sends it,
-//!   and never while one runs.
+//!   in any [`RESTART_WINDOW_MS`] of one core's life. That killed children leave no descendants
+//!   waits for the simulated Job Objects. The primary brain, `the_primary_brain_restarts`: once
+//!   its process exits the core starts it again within [`BACKOFF_MAX_MS`], before any turn it
+//!   sends it, and never while one runs.
 //! - 9, [`nothing_sounds_while_muted`]: capture stops within one 10 ms frame of a mute the user
 //!   asks for, and nothing is spoken, played or handed to the device while muted or while
-//!   another app uses the microphone. The world also checks each call turn against its routing
-//!   effects. A voice request must start with the name and its transcript must stay off the bus.
+//!   another app uses the microphone; a `MutePress` that did not see the mute the core holds,
+//!   by the number the watch counts from the core's announcements, never turns capture on and
+//!   owes it off like any mute. A click on the HUD's "Muted" turns it on under the same rule and
+//!   only from a hand, and otherwise changes nothing. The world also checks each call turn
+//!   against its routing effects. A voice request must start with the name and its transcript
+//!   must stay off the bus.
 //! - 10, [`utterances_do_not_overlap`]: two utterances never overlap and the speech queue stays
 //!   bounded. The world checks the running core's events, since an utterance ends with the core
 //!   that spoke it.
@@ -55,6 +64,27 @@
 //!   one utterance; and if it lands while the user talks, its text is never said (`speeds`).
 //! - 13, [`spans_follow_the_table`]: the span-parent table holds for every span the run
 //!   produced, and every log line inside a turn carries its turn id.
+//! - 17, `handoffs_stop_and_end_truly` ([`HandoffWatch`]): a stop reaches a handoff to a screen
+//!   driver in its step, and within [`STOP_BOUND_MS`] the handoff is over or the user is told that
+//!   the driver did not stop. The driver's processes are ended only after a stop, no sooner than
+//!   [`ENDED_AFTER_MS`]. It gets the task once, never after a stop and never while it is at work
+//!   on something else. No end is reported while it acts on the task or still may, two never share
+//!   a desktop, and once it is done its handoff ends.
+//! - 18, `guests_do_what_the_user_let_them`: an outside agent starts only what its level has and
+//!   the user allowed, with a call waiting for it and no stop holding its tools closed; every call
+//!   is answered once, in time and in truth, unless its client took it back; and one stop of the
+//!   user's own reaches each agent in its step. The world has no outside agents yet, so
+//!   [`crate::guest`] checks it, on a bench of its own.
+//! - 19, `questions_to_the_brain_end`: a turn the core routes to the brain gives a sign that it was
+//!   taken, is asked within 100 ms and ends. Its end is on its way from the moment it is sent, the
+//!   core waits for it and for no other, and by the time it came the user was told something: some
+//!   of the answer, why there is none, or, for a turn that the core was unsure of and the brain
+//!   wrote no answer to, its words greyed. It is taken back only for something that takes its place
+//!   (`questions`). While no speaker works, what nobody heard of her words is on the HUD's line,
+//!   and the news of jobs beside it (`speaker`).
+//! - 20, `unnamed_speech_waits_for_the_judge`: words said without the name are sent to the judge, and
+//!   pass on its word, only when they were heard live and in quiet; they wait for it within
+//!   600 ms of the last request; and what it said no to never reaches the brain (`unnamed`).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -66,27 +96,42 @@ use eileen_trace::names;
 use eileen_trace::{EventRecord, SpanRecord};
 use serde_json::Value;
 
+mod anew;
 mod audio;
 mod audio_watch;
 mod brain;
+mod credits;
+mod guests;
+mod handoffs;
+mod heard;
 mod jobs;
+mod questions;
 mod rows;
+mod service;
+mod speaker;
 mod speeds;
+mod unnamed;
 
 pub(crate) use audio::CallWatch;
 pub use audio::{
-    AudioEvent, AudioRecord, BargeInWatch, CAPTURE_STOPS_MS, HEARD_MARKER, Handed, HeardWatch,
-    MuteWatch, ONSET_TO_SILENCE_MS, OverlapWatch, PAUSE_BY_WINDOW, PAUSE_RESOLVES_MS, WINDOW_MS,
-    barge_in_pauses_in_time, heard_prefix_matches_playback, nothing_sounds_while_muted,
+    AudioEvent, AudioRecord, BargeInWatch, CAPTURE_STOPS_MS, Handed, MuteWatch,
+    ONSET_TO_SILENCE_MS, OverlapWatch, PAUSE_BY_WINDOW, PAUSE_RESOLVES_MS, WINDOW_MS,
+    barge_in_pauses_in_time, nothing_sounds_while_muted,
 };
 pub(crate) use audio_watch::AudioWatch;
 pub(crate) use brain::BrainWatch;
+pub(crate) use credits::CreditsWatch;
+pub(crate) use guests::{GuestWatch, Limits};
+pub use handoffs::{ENDED_AFTER_MS, HandoffWatch, STOP_BOUND_MS, Truth};
+pub use heard::{HEARD_MARKER, HeardWatch, heard_prefix_matches_playback};
 pub use jobs::{JOB_DEADLINE_MS, KILL_BOUND_MS};
 pub(crate) use jobs::{JobWatch, jobs_end_on_time};
+pub(crate) use questions::QuestionWatch;
 pub(crate) use rows::{
     RowWatch, job_states_follow_the_graph, restarts_interrupt_jobs_and_repeat_no_id,
 };
 pub(crate) use speeds::SpeedsWatch;
+pub(crate) use unnamed::UnnamedWatch;
 
 /// The invariants the world checks after every step, by number and name.
 pub const CHECKED: &[(u8, &str)] = &[
@@ -103,6 +148,9 @@ pub const CHECKED: &[(u8, &str)] = &[
     (11, SpeedsWatch::NAME),
     (12, "restarts_interrupt_jobs_and_repeat_no_id"),
     (13, "spans_follow_the_table"),
+    (19, QuestionWatch::NAME),
+    (19, CreditsWatch::NAME),
+    (20, UnnamedWatch::NAME),
 ];
 
 /// The invariants `turn::exhaustive` checks after every input, by number and name (section
@@ -300,6 +348,8 @@ pub fn children_restart_with_bounded_backoff(
             ChildEvent::Started => {
                 *down = None;
                 *loaded = record.at_ms;
+                // A restarted core starts its children, with the backoff from its first step.
+                restarts.clear();
             }
             ChildEvent::Hung if kill_by.is_none() => {
                 *kill_by = Some(record.at_ms.saturating_add(HUNG_KILL_MS));
@@ -480,6 +530,12 @@ fn tag_of(event: &BusEvent) -> String {
 fn job_of(event: &BusEvent) -> Option<String> {
     let Ok(Value::Object(map)) = serde_json::to_value(event) else { return None };
     map.values().next()?.get("job")?.as_str().map(str::to_owned)
+}
+
+/// Whether `text` tells the user anything: it has a letter or a digit. The voice makes no sound of
+/// anything less.
+fn says_something(text: &str) -> bool {
+    text.contains(char::is_alphanumeric)
 }
 
 /// Events that belong to a turn and must carry its id.

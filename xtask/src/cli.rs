@@ -16,22 +16,38 @@ commands:
   check      cargo check (default --workspace --all-targets)
   test       cargo nextest run (default --workspace); --owner runs the owner profile
   clippy     cargo clippy (default --workspace --all-targets)
-  build      cargo build; --timings is cargo's, --release takes both slots
+  build      cargo build; --timings is cargo's, --release takes every slot
   insta      cargo insta test --unreferenced reject; --review is cargo-insta's
   ci         what the pull request lane runs, then the CI-only steps it skipped
   pre-push   fmt, clippy, the changed crates' tests and lint-repo (.githooks/pre-push)
-  sim        the simulator's pull request seeds, or the eileen-sim arguments given
-  lint-repo  the fast repository checks, or --check mesh-hosts for Mesh alone
-  pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19, 30)
-  setup      the pinned toolchain, the prebuilt tools and the git hooks
+  sim        the simulator's pull request seeds, the eileen-sim arguments given, or random
+             seeds for --minutes
+  eval       an evaluation suite: --suite <file> with --stand-in <file> or --plan
+  lint-repo  the fast repository checks (BUILD.md section 4b.3)
+  pr-meta    check a pull request's title, description and changed files (checks 7, 8, 19, 30, 31)
+  setup      the pinned toolchain, the prebuilt tools, the git hooks and, on Windows,
+             fetch-native
   slots      list the build slots' holders; --kill-stale, --baseline [--hours <n>],
              --pressure <GB>
   desktop-lock --hold
              hold desktop.lock until Enter or until stopped, for manual desktop work
   fetch-native
-             fetch and verify the pinned native libraries (Windows); --print-env prints the
-             variables cargo needs, one NAME=value per line
+             fetch and verify the pinned ONNX Runtime (Windows and Linux on x64, macOS
+             on Apple silicon); --print-env prints the variable cargo runs need, as
+             NAME=value
   lock       cargo update --workspace, failing if any third-party version changed
+  fuzz       fuzz the named targets side by side with cargo-fuzz (Linux and macOS); --build
+             builds every target; --list and --touched name the ones to fuzz
+  failures   say which tests failed and why, or what else went wrong, in a few lines: from the
+             log of a job on GitHub or of a test run
+  nightly-report
+             tell in issues what failed in a nightly run and in CI on main
+  weekly-plan
+             of the changes to the code that `cargo mutants --list --json` prints, read from
+             standard input, name those to what is compiled on this system
+  weekly-report
+             tell in issues what failed in a weekly run, which changes to the code no test
+             notices, and when pull requests wait too long for their checks
   deps-age   fail on a crates.io version Cargo.lock gains that is under 14 days old or yanked,
              unless it is the fix a RustSec advisory against the version it replaces lists, or
              decision D93's way out of a yanked version (check 13)
@@ -42,8 +58,8 @@ commands:
 Options of the commands that take a slot:
   --wait-max <minutes>          how long to wait for a slot (default 30)
   --recheck-wait-max <minutes>  how long a running build waits on its re-check (default 20)
-  --exclusive                   take both slots (speech models, soaks, benchmarks)
-Every other argument goes to cargo (or to eileen-sim for `sim`); `--` passes the rest as is.
+  --exclusive                   take every slot (speech models, soaks, benchmarks)
+Every other argument goes to cargo (or to the tool, for `sim` and `eval`); `--` passes the rest as is.
 
 cargo xtask pr-meta --body-file <file> [--title <title>] [--base <rev>] [--head <rev>] [--author <login>]
   --body-file  the pull request description, as Markdown
@@ -56,12 +72,36 @@ cargo xtask pr-meta --body-file <file> [--title <title>] [--base <rev>] [--head 
 cargo xtask pre-push [--base <rev>]
   --base       what the changed crates are counted from (default origin/main)
 
+cargo xtask fuzz <target>... [--minutes <n> | --prune] | --build | --list | --touched [--base <rev>]
+  --minutes    how long to fuzz each target, 1 to 300 (default 10); a run takes every slot and
+               fuzzes as many targets at once as it has compile jobs
+  --prune      drop those of the inputs found that add nothing to the others; takes every slot too
+  --build      build every target without optimizing it, on Linux only, since some call Linux code
+  --list       print the targets whose entry reads its input, one per line (no slot)
+  --touched    print those of them the commits since --base touch (no slot)
+  --base       for --touched, the commit they are counted from (default origin/main)
+
+cargo xtask sim --minutes <n> [--profile <name>]...
+  --minutes    how long each profile has a processor, 1 to 300: it runs random seeds that long;
+               a run takes every slot and runs as many seeds at once as it has compile jobs
+  --profile    run only this profile, and any other named so (default: all of them)
+
+cargo xtask failures <log>
+  a job's log comes from `gh api repos/<owner>/<name>/actions/jobs/<id>/logs`, which from gh 2.97
+  on needs the option `--allow-escape-sequences`, since the log has colors
+
+cargo xtask nightly-report --repo <owner>/<name> --run <id> [--dry-run]
+cargo xtask weekly-report --repo <owner>/<name> --run <id> [--mutants <folder>] [--dry-run]
+  --repo       the repository on GitHub, which `gh` has to be signed in to
+  --run        the nightly or weekly run
+  --dry-run    print what it would post
+
 cargo xtask deps-age [--base <rev>]
   --base       the commit whose Cargo.lock the working tree's is compared with (default origin/main)
 ";
 
-/// Every command BUILD.md section 4b.5 names, built or not. Check 4 of `lint-repo` reads this
-/// list: a guidance file may name any of them.
+/// Every command BUILD.md section 4b.5 names, built or not. Check 4 of `lint-repo` reads this list:
+/// a guidance file may name any of them.
 pub(crate) const COMMANDS: &[&str] = &[
     "setup",
     "slots",
@@ -82,12 +122,17 @@ pub(crate) const COMMANDS: &[&str] = &[
     "fuzz",
     "scenarios",
     "e2e",
+    "eval",
     "bench",
     "soak",
     "measure-idle",
     "nightly-local",
     "fetch-native",
     "lock",
+    "failures",
+    "nightly-report",
+    "weekly-plan",
+    "weekly-report",
     "deps-age",
     "symbolicate",
     "triage",
@@ -111,7 +156,6 @@ const LATER: &[(&str, &str)] = &[
     ("bench", "WP0 phase B, as a dispatcher to the harness and end-to-end binaries"),
     ("fleet-validate", "WP0 phase B, as a dispatcher to WP9's binary"),
     ("fuzz-replay", "the pull request that adds fuzz corpus replay to CI"),
-    ("fuzz", "the pull request that adds fuzzing to CI"),
     ("e2e", "WP9, as a dispatcher to its binary"),
     ("soak", "the nightly lane"),
     ("nightly-local", "the owner's nightly lane"),
@@ -125,8 +169,8 @@ pub(crate) enum Command {
     Help,
     /// Run the pull request checks.
     PrMeta(PrMetaOptions),
-    /// Run all fast repository checks, or just the named check.
-    LintRepo(Option<String>),
+    /// Run the fast repository checks.
+    LintRepo,
     /// One guarded cargo command.
     Cargo(CargoCommand),
     /// What the pull request lane runs, locally.
@@ -135,16 +179,33 @@ pub(crate) enum Command {
     PrePush(PrePushOptions),
     /// The simulator, through the guard.
     Sim(SimOptions),
+    /// Random seeds of the simulator for a while.
+    Seeds(SeedOptions),
+    /// An evaluation suite, through the guard.
+    Eval(SimOptions),
     /// The toolchain, the prebuilt tools and the hooks.
     Setup,
     /// The build slots.
     Slots(SlotsCommand),
     /// Hold `desktop.lock`.
     DesktopLock(DesktopLockOptions),
-    /// The pinned native libraries.
+    /// The pinned ONNX Runtime.
     FetchNative(FetchNativeOptions),
     /// Update the lockfile within the pins.
     Lock,
+    /// cargo-fuzz over the fuzz workspace.
+    Fuzz(FuzzCommand),
+    /// What went wrong according to a log.
+    Failures {
+        /// The file that holds it.
+        log: PathBuf,
+    },
+    /// Issues on what failed at night.
+    NightlyReport(RunReport),
+    /// The changes on standard input to what this system compiles.
+    WeeklyPlan,
+    /// Issues on what a weekly run found.
+    WeeklyReport(RunReport),
     /// The cooling-off period of the crate versions the lock gains since `base`.
     DepsAge {
         /// The commit whose lock the working tree's is compared with.
@@ -160,6 +221,40 @@ pub(crate) enum Command {
         when: &'static str,
     },
 }
+
+/// What `cargo xtask fuzz` does.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FuzzCommand {
+    /// Fuzz the targets side by side.
+    Run {
+        /// The guard's options.
+        guard: GuardOptions,
+        /// The targets, in the order given.
+        targets: Vec<String>,
+        /// How long each one runs.
+        minutes: u32,
+    },
+    /// Drop from what runs of the targets have found the inputs that add nothing.
+    Prune {
+        /// The guard's options.
+        guard: GuardOptions,
+        /// The targets, in the order given.
+        targets: Vec<String>,
+    },
+    /// Build every target.
+    Build(GuardOptions),
+    /// Print the targets whose entry reads its input.
+    List,
+    /// Print those of them the commits since `base` touch.
+    Touched {
+        /// The commit they are counted from.
+        base: String,
+    },
+}
+
+/// The most `--minutes` takes. GitHub ends a job after six hours, which leaves a fuzz run of
+/// that length an hour to build in.
+pub(crate) const MAX_MINUTES: u32 = 300;
 
 /// Options of `cargo xtask pr-meta`.
 #[derive(Debug, PartialEq, Eq)]
@@ -183,7 +278,7 @@ pub(crate) struct GuardOptions {
     pub(crate) wait_max: Duration,
     /// How long a running build waits on its re-check.
     pub(crate) recheck_wait_max: Duration,
-    /// Both slots.
+    /// Every slot.
     pub(crate) exclusive: bool,
 }
 
@@ -235,13 +330,24 @@ pub(crate) struct PrePushOptions {
     pub(crate) base: String,
 }
 
-/// Options of `cargo xtask sim`.
+/// Options of `cargo xtask sim` and `cargo xtask eval`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SimOptions {
     /// The guard's options.
     pub(crate) guard: GuardOptions,
-    /// The arguments `eileen-sim` gets; none runs the pull request seeds.
+    /// The arguments the binary gets; none runs the simulator's pull request seeds.
     pub(crate) args: Vec<String>,
+}
+
+/// Options of `cargo xtask sim --minutes <n>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SeedOptions {
+    /// The guard's options, which always take every slot.
+    pub(crate) guard: GuardOptions,
+    /// How long each profile has a processor, in minutes.
+    pub(crate) minutes: u32,
+    /// The profiles, or none for all of them.
+    pub(crate) profiles: Vec<String>,
 }
 
 /// The forms of `cargo xtask slots`.
@@ -268,6 +374,19 @@ pub(crate) enum SlotsCommand {
 pub(crate) struct DesktopLockOptions {
     /// How long to wait for the lock.
     pub(crate) wait_max: Duration,
+}
+
+/// Options of `cargo xtask nightly-report` and `weekly-report`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunReport {
+    /// The repository, as `<owner>/<name>`.
+    pub(crate) repo: String,
+    /// The id of the run that is reported on.
+    pub(crate) run: u64,
+    /// The folder with what the weekly mutation run has kept.
+    pub(crate) mutants: Option<PathBuf>,
+    /// Print what it would post.
+    pub(crate) dry_run: bool,
 }
 
 /// Options of `cargo xtask fetch-native`.
@@ -298,7 +417,7 @@ where
     match command.as_str() {
         "help" | "--help" | "-h" => no_options(&command, &rest).map(|()| Command::Help),
         "pr-meta" => parse_pr_meta(rest).map(Command::PrMeta),
-        "lint-repo" => parse_lint_repo(rest),
+        "lint-repo" => no_options(&command, &rest).map(|()| Command::LintRepo),
         "check" => parse_cargo(CargoTool::Check, rest).map(Command::Cargo),
         "test" => parse_cargo(CargoTool::Test { owner: false }, rest).map(Command::Cargo),
         "clippy" => parse_cargo(CargoTool::Clippy, rest).map(Command::Cargo),
@@ -308,13 +427,28 @@ where
         "pre-push" => parse_pre_push(rest).map(Command::PrePush),
         "sim" => {
             let (guard, args) = split_guard(rest)?;
+            if args.iter().any(|arg| arg == "--minutes" || arg.starts_with("--minutes=")) {
+                return parse_seeds(guard, args).map(Command::Seeds);
+            }
             Ok(Command::Sim(SimOptions { guard, args }))
+        }
+        "eval" => {
+            let (guard, args) = split_guard(rest)?;
+            Ok(Command::Eval(SimOptions { guard, args }))
         }
         "setup" => no_options(&command, &rest).map(|()| Command::Setup),
         "slots" => parse_slots(&rest).map(Command::Slots),
         "desktop-lock" => parse_desktop_lock(rest).map(Command::DesktopLock),
         "fetch-native" => parse_fetch_native(&rest).map(Command::FetchNative),
         "lock" => no_options(&command, &rest).map(|()| Command::Lock),
+        "fuzz" => parse_fuzz(rest).map(Command::Fuzz),
+        "failures" => match rest.as_slice() {
+            [log] if !log.starts_with('-') => Ok(Command::Failures { log: PathBuf::from(log) }),
+            _ => Err("failures takes the file that holds the log".to_owned()),
+        },
+        "nightly-report" => parse_run_report(&command, rest).map(Command::NightlyReport),
+        "weekly-plan" => no_options(&command, &rest).map(|()| Command::WeeklyPlan),
+        "weekly-report" => parse_run_report(&command, rest).map(Command::WeeklyReport),
         "deps-age" => parse_base(&command, rest).map(|base| Command::DepsAge { base }),
         "tidy" => parse_tidy(&rest),
         other => match LATER.iter().find(|(name, _)| *name == other) {
@@ -343,20 +477,6 @@ fn parse_tidy(rest: &[String]) -> Result<Command, String> {
         [] => Err("tidy needs a subcommand: denylist-add".to_owned()),
         [_, ..] => Err("tidy has one subcommand, denylist-add".to_owned()),
     }
-}
-
-fn parse_lint_repo(rest: Vec<String>) -> Result<Command, String> {
-    let mut args = rest.into_iter();
-    let Some(first) = args.next() else { return Ok(Command::LintRepo(None)) };
-    let (flag, inline) = split_flag(first);
-    if flag != "--check" {
-        return Err(format!("lint-repo does not take `{flag}`"));
-    }
-    let check = value_of(&flag, inline, &mut args)?;
-    if let Some(extra) = args.next() {
-        return Err(format!("lint-repo does not take `{extra}` here"));
-    }
-    Ok(Command::LintRepo(Some(check)))
 }
 
 fn parse_pr_meta(rest: Vec<String>) -> Result<PrMetaOptions, String> {
@@ -459,6 +579,114 @@ fn parse_pre_push(rest: Vec<String>) -> Result<PrePushOptions, String> {
     Ok(PrePushOptions { guard, base: parse_base("pre-push", args)? })
 }
 
+fn parse_seeds(guard: GuardOptions, args: Vec<String>) -> Result<SeedOptions, String> {
+    let (mut minutes, mut profiles) = (None, Vec::new());
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag.as_str() {
+            "--minutes" if minutes.is_some() => {
+                return Err("`--minutes` is given twice".to_owned());
+            }
+            "--minutes" => minutes = Some(run_minutes(&value_of(&flag, inline, &mut args)?)?),
+            "--profile" => {
+                let name = value_of(&flag, inline, &mut args)?;
+                if profiles.contains(&name) {
+                    return Err(format!("profile `{name}` is given twice"));
+                }
+                profiles.push(name);
+            }
+            _ => return Err(format!("sim takes only `--profile` with `--minutes`, not `{flag}`")),
+        }
+    }
+    let minutes = minutes.ok_or("sim needs `--minutes` for random seeds")?;
+    // A run keeps every processor busy, as a soak does.
+    Ok(SeedOptions { guard: GuardOptions { exclusive: true, ..guard }, minutes, profiles })
+}
+
+fn parse_fuzz(rest: Vec<String>) -> Result<FuzzCommand, String> {
+    let (guard, args) = split_guard(rest)?;
+    let (mut targets, mut minutes, mut base) = (Vec::new(), None, None);
+    let mut form = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let (flag, inline) = split_flag(arg);
+        let twice =
+            |given: bool| if given { Err(format!("`{flag}` is given twice")) } else { Ok(()) };
+        match flag.as_str() {
+            "--minutes" => {
+                twice(minutes.is_some())?;
+                minutes = Some(run_minutes(&value_of(&flag, inline, &mut args)?)?);
+            }
+            "--base" => {
+                twice(base.is_some())?;
+                base = Some(value_of(&flag, inline, &mut args)?);
+            }
+            "--prune" | "--build" | "--list" | "--touched" if inline.is_none() => {
+                twice(form.as_ref() == Some(&flag))?;
+                if let Some(other) = form.replace(flag.clone()) {
+                    return Err(format!("fuzz takes `{other}` or `{flag}`, not both"));
+                }
+            }
+            name if !name.starts_with('-') => {
+                if !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+                    return Err(format!("`{name}` is not a fuzz target's name"));
+                }
+                twice(targets.contains(&flag))?;
+                targets.push(flag);
+            }
+            _ => return Err(format!("fuzz does not take `{flag}`")),
+        }
+    }
+    let alone = targets.is_empty() && minutes.is_none();
+    let unguarded = guard == GuardOptions::default();
+    match form.as_deref() {
+        None if targets.is_empty() => {
+            Err("fuzz needs a target, `--build`, `--list` or `--touched`".to_owned())
+        }
+        None if base.is_none() => {
+            Ok(FuzzCommand::Run { guard, targets, minutes: minutes.unwrap_or(10) })
+        }
+        Some("--prune") if !targets.is_empty() && minutes.is_none() && base.is_none() => {
+            Ok(FuzzCommand::Prune { guard, targets })
+        }
+        Some("--build") if alone && base.is_none() => Ok(FuzzCommand::Build(guard)),
+        Some("--list") if alone && base.is_none() && unguarded => Ok(FuzzCommand::List),
+        Some("--touched") if alone && unguarded => {
+            Ok(FuzzCommand::Touched { base: base.unwrap_or_else(|| "origin/main".to_owned()) })
+        }
+        _ => Err("fuzz takes targets with `--minutes` or `--prune`, `--build` or `--list` \
+                  alone, or `--touched` with `--base`"
+            .to_owned()),
+    }
+}
+
+fn parse_run_report(command: &str, rest: Vec<String>) -> Result<RunReport, String> {
+    let (mut repo, mut run, mut mutants, mut dry_run) = (None, None, None, false);
+    let mut args = rest.into_iter();
+    while let Some(arg) = args.next() {
+        let (flag, inline) = split_flag(arg);
+        let slot = match flag.as_str() {
+            "--repo" => &mut repo,
+            "--run" => &mut run,
+            "--mutants" if command == "weekly-report" => &mut mutants,
+            "--dry-run" if inline.is_none() && !dry_run => {
+                dry_run = true;
+                continue;
+            }
+            _ => return Err(format!("{command} does not take `{flag}`")),
+        };
+        if slot.is_some() {
+            return Err(format!("`{flag}` is given twice"));
+        }
+        *slot = Some(value_of(&flag, inline, &mut args)?);
+    }
+    let repo = repo.ok_or_else(|| format!("{command} needs `--repo <owner>/<name>`"))?;
+    let run = run.ok_or_else(|| format!("{command} needs `--run <id>`"))?;
+    let run = run.parse().map_err(|_| format!("`--run` needs a run's id, not `{run}`"))?;
+    Ok(RunReport { repo, run, mutants: mutants.map(PathBuf::from), dry_run })
+}
+
 /// A command whose one option is `--base <rev>`, by default `origin/main`.
 fn parse_base(command: &str, args: Vec<String>) -> Result<String, String> {
     let mut base = None;
@@ -541,6 +769,15 @@ fn number(flag: &str, value: &str) -> Result<u32, String> {
     value.parse().map_err(|_| format!("`{flag}` needs a whole number, not `{value}`"))
 }
 
+/// The value of a run's `--minutes`.
+fn run_minutes(value: &str) -> Result<u32, String> {
+    let n = number("--minutes", value)?;
+    if !(1..=MAX_MINUTES).contains(&n) {
+        return Err(format!("`--minutes` takes 1 to {MAX_MINUTES}, not {n}"));
+    }
+    Ok(n)
+}
+
 fn minutes(flag: &str, value: &str) -> Result<Duration, String> {
     number(flag, value).map(|m| Duration::from_secs(u64::from(m).saturating_mul(60)))
 }
@@ -556,191 +793,4 @@ fn split_flag(arg: String) -> (String, Option<String>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn parse_strs(args: &[&str]) -> Result<Command, String> {
-        parse(args.iter().map(OsString::from))
-    }
-
-    #[test]
-    fn no_arguments_prints_help() {
-        assert_eq!(parse_strs(&[]), Ok(Command::Help), "bare `cargo xtask` should print usage");
-    }
-
-    #[test]
-    fn pr_meta_takes_both_flag_forms_and_defaults() {
-        let parsed = parse_strs(&["pr-meta", "--body-file", "b.md", "--title=Add a check"]);
-        assert_eq!(
-            parsed,
-            Ok(Command::PrMeta(PrMetaOptions {
-                body_file: PathBuf::from("b.md"),
-                title: Some("Add a check".to_owned()),
-                base: "origin/main".to_owned(),
-                head: "HEAD".to_owned(),
-                author: String::new(),
-            })),
-            "flags with a space or an equals sign, base and head defaulted"
-        );
-    }
-
-    #[test]
-    fn pr_meta_runs_as_documented_with_only_the_body_file() {
-        let parsed = parse_strs(&["pr-meta", "--body-file", "b.md"]);
-        assert!(
-            matches!(parsed, Ok(Command::PrMeta(PrMetaOptions { title: None, .. }))),
-            "BUILD.md section 4b.3's local form needs no title: {parsed:?}"
-        );
-    }
-
-    #[test]
-    fn pr_meta_rejects_missing_repeated_and_unknown_flags() {
-        let missing = parse_strs(&["pr-meta", "--title", "Add a check"]);
-        assert!(missing.is_err_and(|e| e.contains("--body-file")), "body file is required");
-        let twice = parse_strs(&["pr-meta", "--title", "A", "--title", "B"]);
-        assert!(twice.is_err_and(|e| e.contains("twice")), "a repeated flag is an error");
-        let unknown = parse_strs(&["pr-meta", "--bodyfile", "b.md"]);
-        assert!(unknown.is_err_and(|e| e.contains("--bodyfile")), "a misspelt flag is named");
-        let dangling = parse_strs(&["pr-meta", "--body-file"]);
-        assert!(dangling.is_err_and(|e| e.contains("needs a value")), "a flag needs its value");
-    }
-
-    #[test]
-    fn unknown_command_is_named() {
-        let parsed = parse_strs(&["lint-repos"]);
-        assert!(parsed.is_err_and(|e| e.contains("lint-repos")), "the unknown command is named");
-    }
-
-    #[test]
-    fn guarded_commands_take_the_guards_options_and_pass_the_rest_to_cargo() {
-        let parsed = parse_strs(&[
-            "test",
-            "-p",
-            "eileen-core",
-            "--wait-max",
-            "5",
-            "--exclusive",
-            "--owner",
-            "--",
-            "--exclusive",
-        ]);
-        assert_eq!(
-            parsed,
-            Ok(Command::Cargo(CargoCommand {
-                tool: CargoTool::Test { owner: true },
-                guard: GuardOptions {
-                    wait_max: Duration::from_secs(300),
-                    exclusive: true,
-                    ..GuardOptions::default()
-                },
-                args: vec![
-                    "-p".to_owned(),
-                    "eileen-core".to_owned(),
-                    "--".to_owned(),
-                    "--exclusive".to_owned()
-                ],
-            })),
-            "the guard's flags are taken out, and `--` with everything after it passes through"
-        );
-        let build = parse_strs(&["build", "--timings", "--recheck-wait-max=1"]);
-        assert_eq!(
-            build,
-            Ok(Command::Cargo(CargoCommand {
-                tool: CargoTool::Build,
-                guard: GuardOptions {
-                    recheck_wait_max: Duration::from_secs(60),
-                    ..GuardOptions::default()
-                },
-                args: vec!["--timings".to_owned()],
-            })),
-            "cargo's own --timings passes through"
-        );
-    }
-
-    #[test]
-    fn guard_options_need_whole_minutes_and_come_once() {
-        let bad = parse_strs(&["check", "--wait-max", "soon"]);
-        assert!(bad.is_err_and(|e| e.contains("whole number")), "minutes are numbers");
-        let twice = parse_strs(&["clippy", "--exclusive", "--exclusive"]);
-        assert!(twice.is_err_and(|e| e.contains("twice")), "a repeated guard flag is an error");
-        let ci = parse_strs(&["ci", "--workspace"]);
-        assert!(ci.is_err_and(|e| e.contains("--workspace")), "ci passes nothing to cargo");
-    }
-
-    #[test]
-    fn slots_has_four_forms() {
-        assert_eq!(parse_strs(&["slots"]), Ok(Command::Slots(SlotsCommand::List)), "list");
-        assert_eq!(
-            parse_strs(&["slots", "--kill-stale"]),
-            Ok(Command::Slots(SlotsCommand::KillStale)),
-            "kill-stale"
-        );
-        assert_eq!(
-            parse_strs(&["slots", "--baseline", "--hours", "8"]),
-            Ok(Command::Slots(SlotsCommand::Baseline { hours: Some(8) })),
-            "a baseline for eight hours"
-        );
-        assert_eq!(
-            parse_strs(&["slots", "--pressure", "2"]),
-            Ok(Command::Slots(SlotsCommand::Pressure { gb: 2 })),
-            "two GB of pressure"
-        );
-        let both = parse_strs(&["slots", "--kill-stale", "--baseline"]);
-        assert!(both.is_err(), "one form at a time");
-    }
-
-    #[test]
-    fn desktop_lock_needs_hold() {
-        assert_eq!(
-            parse_strs(&["desktop-lock", "--hold", "--wait-max", "2"]),
-            Ok(Command::DesktopLock(DesktopLockOptions { wait_max: Duration::from_secs(120) })),
-            "hold with a wait"
-        );
-        assert!(parse_strs(&["desktop-lock"]).is_err(), "--hold is required");
-        assert!(parse_strs(&["desktop-lock", "--hold", "--exclusive"]).is_err(), "no slots");
-    }
-
-    #[test]
-    fn every_command_section_4b5_names_parses() {
-        for name in COMMANDS {
-            let parsed = match *name {
-                "pr-meta" => parse_strs(&[name, "--body-file", "b.md"]),
-                "desktop-lock" => parse_strs(&[name, "--hold"]),
-                "tidy" => parse_strs(&[name, "denylist-add"]),
-                _ => parse_strs(&[name]),
-            };
-            assert!(parsed.is_ok(), "`cargo xtask {name}` parses: {parsed:?}");
-        }
-        let later = parse_strs(&["codegen"]);
-        assert_eq!(
-            later,
-            Ok(Command::Later { name: "codegen", when: "WP0 phase B" }),
-            "a later command says when it arrives"
-        );
-    }
-
-    #[test]
-    fn tidy_takes_names_only_on_standard_input() {
-        assert_eq!(parse_strs(&["tidy", "denylist-add"]), Ok(Command::TidyDenylistAdd));
-        let named = parse_strs(&["tidy", "denylist-add", "Some Name"]).unwrap_err();
-        assert!(named.contains("standard input") && !named.contains("Some"), "{named}");
-        assert!(parse_strs(&["tidy"]).is_err(), "a subcommand is needed");
-        let other = parse_strs(&["tidy", "Zorblax"]).unwrap_err();
-        assert!(!other.contains("Zorblax"), "a mistyped name is not repeated either: {other}");
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStringExt;
-            let raw =
-                vec!["tidy".into(), "denylist-add".into(), OsString::from_vec(b"Zo\xEB".to_vec())];
-            let named = parse(raw).unwrap_err();
-            assert!(!named.contains("Zo"), "nor one that is not UTF-8: {named}");
-        }
-    }
-
-    #[test]
-    fn later_commands_are_all_in_the_command_list() {
-        for (name, _) in LATER {
-            assert!(COMMANDS.contains(name), "`{name}` is a section 4b.5 command");
-        }
-    }
-}
+mod tests;

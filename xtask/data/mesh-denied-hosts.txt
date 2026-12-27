@@ -1,5 +1,0 @@
-# Autonomous production and staging domains, including all subdomains.
-# Source: autonomous-ai/openharness at e03f8ba3, cli/src/config/env.ts and backend/src/config/env.ts.
-# Third-party hosts, including shared download services, belong on the strip list.
-autonomous.ai
-autonomousdev.xyz

@@ -1,0 +1,1 @@
+{"type":"assistant","error":"server_error","message":{"id":"m1","model":"<synthetic>","role":"assistant","content":[{"type":"thinking","thinking":"Let me see.","signature":"s"}],"stop_reason":"stop_sequence"},"parent_tool_use_id":null,"session_id":"s","uuid":"u"}

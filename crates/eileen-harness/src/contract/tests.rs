@@ -99,7 +99,7 @@ fn text_line(text: &str) -> Value {
 #[test]
 fn every_recorded_script_reads_and_the_scripts_agree_on_each_fields_type() {
     let scripts = scripts();
-    assert_eq!(scripts.len(), 12, "a script was added or removed; check this test still covers it");
+    assert_eq!(scripts.len(), 13, "a script was added or removed; check this test still covers it");
     let mut union = Shapes::new();
     for (name, script) in &scripts {
         assert!(!script.capped(), "{name} met a cap");

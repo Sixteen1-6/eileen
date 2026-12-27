@@ -4,57 +4,69 @@
 //! order.
 //!
 //! - The speech process answers `Speak` with one `ClauseReady` per clause, a synthesis time
-//!   apart, then `SpeakDone`; `Cancel` drops what it has not delivered. It answers the core's
-//!   `Start` and `Restart` with `Ready` after a load, and the audio component's pings with a
-//!   `Heartbeat` every second while it is ready; `HangDumpThenKill` ends it with `Exited`. A
-//!   test or a fault can hang it (no more heartbeats or clauses), crash it (`Exited` at once),
-//!   slow its next load or make its loads never finish. While it is not ready the audio
-//!   component answers `Speak` with `SpeakDone` and no clause.
+//!   apart, then `SpeakDone`; `Cancel` drops what it has not delivered. While it is not ready the
+//!   audio component answers `Speak` with `SpeakDone` and no clause. It lives as a [`Child`] does.
 //! - The device plays the clauses whose `ClauseReady` was delivered, in 10 ms callbacks of
 //!   240 samples (24 kHz), reports `Played` at most every 50 ms, and honours `Duck`, `Pause`
 //!   (with a `Paused` report), `Resume` and `Stop` (with a `Stopped` report). It reports
-//!   `Drained` when every sample it was given has played.
+//!   `Drained` when every sample it was given has played. From a `Stalled` on it is lost, as when
+//!   the only headset is gone: it takes and keeps no samples and reports the first of each later
+//!   utterance as `Stalled`, before their `ClauseReady`, as the audio component does. It answers
+//!   the `Stop` of such an utterance at once, and of one that it played only when a
+//!   `DeviceChanged` has brought another device.
 //! - The brain runs one process per slot, each with its own instance number, which it stamps on
 //!   everything it sends: the primary from the start as instance 1, and each `Start`,
-//!   `Recycle` and `Promote` a new one with the next number and its `Ready`; `Stop` ends one
-//!   with `Exited`. A slot answers each `Turn` sent to it with the next scripted reply (text in
-//!   deltas, an optional `jobs_dispatch` call and an optional `jobs_control` call, `TurnDone`),
-//!   after a delay the profile draws
-//!   ([`BrainTurn`]); `Interrupt` drops the rest of the slot's turn. A stalled turn sends
+//!   `Recycle` and `Promote` a new one with the next number and its `Ready`, or its `Exited` when
+//!   a fault keeps it from starting; `Stop` ends one with `Exited`. A slot answers each `Turn`
+//!   sent to it with the next scripted reply (text in deltas, an optional `jobs_dispatch` call and
+//!   an optional `jobs_control` call, `TurnDone`), after a delay the profile draws
+//!   ([`BrainTurn`]); `Interrupt` drops the rest of the slot's turn, with its `TurnDone` if the
+//!   process was asked, and nothing if the turn still waited for it. A stalled turn sends
 //!   nothing for the stall, then its whole answer; its process hears no interrupt until then,
 //!   and a later turn to the same slot waits for it, as a stuck process would, while the other
-//!   slots answer at once. A failed turn ends in an error with no text, and a crashed one in its
-//!   process's `Exited` after its first text; a turn sent to a slot with no process ends at once
-//!   with an errored `TurnDone` from instance 0, as the harness ends it.
+//!   slots answer at once. A failed turn ends in an error with no text, an empty one with no text
+//!   and no error, and a crashed one in its process's `Exited` after its first text; a turn sent
+//!   to a slot with no process ends at once with an errored `TurnDone` from instance 0, as the
+//!   harness ends it. A turn's calls to the model can fail too, before its answer or in the middle
+//!   of it, until one gets through or the turn ends in an error ([`Outage`]). The model then goes on
+//!   from what had come, or gives all of the answer anew.
 //!   A reply nobody scripted dispatches a job when the user asked for a file or the profile
 //!   draws a dispatch: a deep answer for "tell me about", and the general hello file otherwise.
+//!   Room talk in a turn marked unsure is ignored.
 //! - A worker session answers `Start` with `Ready`, `Bind` with the first turn's `Init`, one
 //!   `PreToolUse` for a write in its job folder (none for a deep answer, which only reads) and
 //!   then `TurnDone` (three sentences for a deep answer; later when slow, or `Exited` when it
 //!   crashes), `Prompt` with a `TurnDone` after the same work, `Interrupt` with an errored
-//!   `TurnDone` in place of the turn in progress, if one is, and `Cancel` with `Exited`. A
-//!   test can make every turn's work take longer ([`Workers::set_work_ms`]), so jobs overlap.
+//!   `TurnDone` in place of the turn in progress, if one is, and `Cancel` with `Exited`. The calls
+//!   to the model of any of a job's turns can fail as a brain's can ([`Outage`]). A test can make
+//!   every turn's work take longer ([`Workers::set_work_ms`]), so jobs overlap.
 
 use std::collections::{BTreeMap, VecDeque};
 
-use eileen_contracts::connectors::{
-    ConnectorManifest, Platform, RunsIn, SidecarCmd, SidecarEvent, SidecarId,
-};
+use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{
     AudioCmd, Caller, Input, PathAccess, PathClass, PathFact, PlaybackEvent, ShimRole,
     ToolCallRequest,
 };
 use eileen_contracts::harness::{
-    BrainCmd, BrainEvent, BrainSlot, HookRequest, WorkerCmd, WorkerEvent,
+    BrainCmd, BrainEvent, BrainExit, BrainSlot, FailedCall, HookRequest, WorkerCmd, WorkerEvent,
 };
-use eileen_contracts::ids::{
-    ConnectorId, Personal, SpeakId, ToolName, TurnId, Untrusted, WorkerSessionId,
-};
-use eileen_contracts::jobs::{CallOrigin, Cost, JobKind, Route, TurnAuthority};
+use eileen_contracts::ids::{Personal, SpeakId, ToolName, TurnId, Untrusted, WorkerSessionId};
+use eileen_contracts::jobs::{CallOrigin, Cost, JobKind, PaidCredits, Route, TurnAuthority};
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 use serde_json::{Value, json};
 
+pub mod judge;
+mod outage;
+pub(crate) mod paid;
+
+pub use self::outage::{Came, Outage, Then};
 use crate::invariants::Handed;
+
+mod child;
+
+use child::CRASH_CODE;
+pub use child::{Child, HEARTBEAT_MS, Process, SLOW_LOAD_MS};
 
 /// The device's callback period, ms.
 pub const CALLBACK_MS: u64 = 10;
@@ -68,13 +80,6 @@ const SAMPLES_PER_CHAR: u32 = 1_600;
 const SYNTH_MS: u64 = 60;
 /// How long the speech process takes from `Start` or `Restart` to `Ready`, ms.
 pub const LOAD_MS: u64 = 2_000;
-/// How often the audio component pings the speech process, ms.
-pub const HEARTBEAT_MS: u64 = 1_000;
-/// How long the supervisor takes to report the exit of a process the guard killed, ms,
-/// unless a test makes the hang dump slower.
-const EXIT_MS: u64 = 50;
-/// The exit code of a crashed speech process.
-const CRASH_CODE: i32 = 1;
 /// How long the brain takes to its first text, and between deltas, ms, unless the profile
 /// says otherwise.
 const BRAIN_FIRST_MS: u64 = 800;
@@ -86,6 +91,20 @@ const BRAIN_INTERRUPT_MS: u64 = 50;
 pub const BRAIN_START_MS: u64 = 2_000;
 /// The model every simulated brain process reports.
 const BRAIN_MODEL: &str = "sim-brain";
+/// What the core adds to a turn that may not be for Eileen.
+pub(crate) const UNSURE: &str = "[addressee: unsure]";
+/// Why a brain process that never gets ready exits.
+const START_EXITS: [BrainExit; 6] = [
+    BrainExit::Other,
+    BrainExit::CliNotFound,
+    BrainExit::CliTooOld,
+    BrainExit::SignedOut,
+    BrainExit::TimedOut,
+    BrainExit::BadSetting,
+];
+/// What a brain sends that ends a turn well with no words: nothing, or marks that the voice is
+/// silent on, or a screen part of them.
+const NO_WORDS: [&[&str]; 4] = [&[], &["..."], &["\u{1f44d}"], &["---hud---\n```\n```\n"]];
 /// Time to readiness, then time from the bind to init, the first hook and completion, ms.
 const WORKER_START_MS: u64 = 500;
 const WORKER_INIT_MS: u64 = 100;
@@ -102,9 +121,6 @@ const WORKER_INTERRUPT_MS: u64 = 50;
 const WORKER_CRASH_MS: u64 = 600;
 /// The exit code of a crashed worker session.
 const WORKER_CRASH_CODE: i32 = 1;
-/// How much longer a slow load of the speech process takes, ms (the fault
-/// [`crate::faults::SPEECH_SLOW_LOAD`]): well inside the core's 120 s.
-pub const SLOW_LOAD_MS: u64 = 10_000;
 /// How much longer a slow worker session takes over its job, ms (the fault
 /// [`crate::faults::WORKER_SLOW`]).
 pub const SLOW_WORKER_MS: u64 = 5_000;
@@ -129,6 +145,12 @@ impl Due {
         self.items.keys().next().map(|(at, _)| *at)
     }
 
+    /// The next item due at or before `now_ms`, left where it is.
+    #[must_use]
+    pub fn peek(&self, now_ms: u64) -> Option<&Input> {
+        self.items.iter().next().filter(|((at, _), _)| *at <= now_ms).map(|(_, input)| input)
+    }
+
     /// The next item due at or before `now_ms`.
     pub fn pop(&mut self, now_ms: u64) -> Option<Input> {
         let key = *self.items.keys().next().filter(|(at, _)| *at <= now_ms)?;
@@ -138,6 +160,16 @@ impl Due {
     /// Whether a scheduled item is one `pick` picks.
     pub fn any(&self, pick: impl Fn(&Input) -> bool) -> bool {
         self.items.values().any(pick)
+    }
+
+    /// When the first scheduled item is due that `pick` picks.
+    pub fn first_at(&self, pick: impl Fn(&Input) -> bool) -> Option<u64> {
+        self.items.iter().find(|(_, input)| pick(input)).map(|((at, _), _)| *at)
+    }
+
+    /// Drops every item scheduled until `at_ms` that `drop` picks.
+    pub fn drop_until(&mut self, at_ms: u64, drop: impl Fn(&Input) -> bool) {
+        self.items.retain(|(at, _), input| *at > at_ms || !drop(input));
     }
 
     /// Drops every scheduled item `drop` picks.
@@ -158,183 +190,82 @@ impl Due {
     }
 }
 
-/// Where the simulated speech process stands.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Process {
-    /// Not started.
-    #[default]
-    Off,
-    /// Loading its models after a `Start` or `Restart`.
-    Loading,
-    /// Ready: it synthesizes, and the audio component's pings come back as heartbeats.
-    Up,
-    /// Hung: it answers nothing until it is killed.
-    Hung,
-    /// Ended, by a crash or a kill.
-    Dead,
-}
-
 /// The simulated speech process: synthesis and its life (recognition comes from the
 /// generator).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Speech {
     /// The next clause number of each utterance, and when its synthesis is free.
     utterances: BTreeMap<SpeakId, (u16, u64)>,
-    process: Process,
-    /// Its loads never finish: no `Ready` comes (a fault a test injects).
-    stuck_loads: bool,
-    /// How long a kill's `Exited` takes instead of [`EXIT_MS`] (a slow hang dump a test
-    /// injects).
-    exit_ms: Option<u64>,
-    /// The next load takes [`SLOW_LOAD_MS`] longer (a fault).
-    slow_load: bool,
+    child: Child,
 }
 
-/// What the speech process sends that stops when it ends or hangs: clauses, `SpeakDone`,
-/// `Ready` and heartbeats.
-const fn from_the_process(input: &Input) -> bool {
-    matches!(
-        input,
-        Input::Voice(VoiceEvent::ClauseReady { .. } | VoiceEvent::SpeakDone { .. })
-            | Input::Sidecar(
-                SidecarId::Speech,
-                SidecarEvent::Ready { .. } | SidecarEvent::Heartbeat
-            )
-    )
-}
-
-/// The speech process's `Ready`. The speech process serves no MCP, so the transport fills its
-/// manifest, with no tools.
-fn ready() -> Option<Input> {
-    let manifest = ConnectorManifest {
-        id: ConnectorId::new("pc.speech").ok()?,
-        version: "0.1.0".to_owned(),
-        runs: RunsIn::Sidecar { binary: "eileen-speech".to_owned() },
-        platforms: vec![Platform::Windows, Platform::Linux],
-        tools: Vec::new(),
-        events: Vec::new(),
-        checks: Vec::new(),
-        senses_room: false,
-        requires_opt_in: false,
-    };
-    Some(Input::Sidecar(SidecarId::Speech, SidecarEvent::Ready { manifest: Box::new(manifest) }))
+impl Default for Speech {
+    fn default() -> Self {
+        Self { utterances: BTreeMap::new(), child: Child::new(SidecarId::Speech, LOAD_MS) }
+    }
 }
 
 impl Speech {
     /// Where the process stands.
     #[must_use]
     pub const fn process(&self) -> Process {
-        self.process
+        self.child.process()
     }
 
     /// Makes every later load never send `Ready` (`true`), or finish again (`false`).
     pub const fn stick_loads(&mut self, stuck: bool) {
-        self.stuck_loads = stuck;
+        self.child.stick_loads(stuck);
     }
 
     /// Whether its loads never finish.
     #[must_use]
     pub const fn loads_stuck(&self) -> bool {
-        self.stuck_loads
+        self.child.loads_stuck()
     }
 
     /// Makes the supervisor report each later kill's `Exited` `ms` after the kill.
     pub const fn slow_exits(&mut self, ms: u64) {
-        self.exit_ms = Some(ms);
+        self.child.slow_exits(ms);
     }
 
     /// Makes the next load take [`SLOW_LOAD_MS`] longer than [`LOAD_MS`].
     pub const fn slow_next_load(&mut self) {
-        self.slow_load = true;
+        self.child.slow_next_load();
     }
 
-    /// Answers the core's command for the process: `Start` and `Restart` load it, and
-    /// `HangDumpThenKill` ends it.
+    /// Answers the core's command for the process, which holds no utterance from then on.
     pub fn sidecar(&mut self, now_ms: u64, cmd: SidecarCmd, due: &mut Due) {
-        match cmd {
-            SidecarCmd::Start | SidecarCmd::Restart => {
-                due.drop_where(from_the_process);
-                self.utterances.clear();
-                self.process = Process::Loading;
-                let load =
-                    if self.slow_load { LOAD_MS.saturating_add(SLOW_LOAD_MS) } else { LOAD_MS };
-                self.slow_load = false;
-                if !self.stuck_loads
-                    && let Some(ready) = ready()
-                {
-                    due.schedule(now_ms.saturating_add(load), ready);
-                }
-            }
-            SidecarCmd::HangDumpThenKill => {
-                if matches!(self.process, Process::Off | Process::Dead) {
-                    return;
-                }
-                self.end(due);
-                let exited = Input::Sidecar(SidecarId::Speech, SidecarEvent::Exited { code: None });
-                due.schedule(now_ms.saturating_add(self.exit_ms.unwrap_or(EXIT_MS)), exited);
-            }
-        }
+        self.child.sidecar(now_ms, cmd, due);
+        self.utterances.clear();
     }
 
-    /// The world delivered `input`: a `Ready` makes a loading process ready, and while it is,
-    /// each heartbeat brings the next a second later.
-    pub fn delivered(&mut self, now_ms: u64, input: &Input, due: &mut Due) {
-        let Input::Sidecar(SidecarId::Speech, event) = input else { return };
-        let beats = match event {
-            SidecarEvent::Ready { .. } if self.process == Process::Loading => {
-                self.process = Process::Up;
-                true
-            }
-            SidecarEvent::Heartbeat => self.process == Process::Up,
-            SidecarEvent::Ready { .. } | SidecarEvent::Event(_) | SidecarEvent::Exited { .. } => {
-                false
-            }
-        };
-        if beats {
-            let beat = Input::Sidecar(SidecarId::Speech, SidecarEvent::Heartbeat);
-            due.schedule(now_ms.saturating_add(HEARTBEAT_MS), beat);
-        }
+    /// The world delivered `event` from the process.
+    pub fn delivered(&mut self, now_ms: u64, event: &SidecarEvent, due: &mut Due) {
+        self.child.delivered(now_ms, event, due);
     }
 
     /// The process hangs: no heartbeat, clause or `Ready` comes until it is killed.
     pub fn hang(&mut self, due: &mut Due) {
-        if matches!(self.process, Process::Loading | Process::Up) {
-            due.drop_where(from_the_process);
-            self.process = Process::Hung;
-        }
+        self.child.hang(due);
     }
 
     /// The process crashes: the supervisor reports `Exited` at once.
     pub fn crash(&mut self, now_ms: u64, due: &mut Due) {
-        if matches!(self.process, Process::Off | Process::Dead) {
-            return;
-        }
-        self.end(due);
-        let exited = SidecarEvent::Exited { code: Some(CRASH_CODE) };
-        due.schedule(now_ms, Input::Sidecar(SidecarId::Speech, exited));
+        self.child.crash(now_ms, due);
+        self.utterances.clear();
     }
 
-    /// The core that started the process is gone, and the process with it: nothing it had
-    /// not sent comes now, and the next core starts it afresh. A test's stuck loads and slow
-    /// exits stay.
+    /// The core that started the process is gone, and the process with it.
     pub fn core_gone(&mut self, due: &mut Due) {
-        due.drop_where(from_the_process);
+        self.child.core_gone(due);
         self.utterances.clear();
-        self.process = Process::Off;
-    }
-
-    /// The process is gone, with everything it had not sent.
-    fn end(&mut self, due: &mut Due) {
-        due.drop_where(from_the_process);
-        self.utterances.clear();
-        self.process = Process::Dead;
     }
 
     /// Answers a speech command. Only a ready process synthesizes; while none is, the audio
     /// component answers `Speak` with `SpeakDone` and no clause, and a hung one answers
     /// nothing.
     pub fn command(&mut self, now_ms: u64, cmd: &SpeechCmd, due: &mut Due) {
-        match self.process {
+        match self.process() {
             Process::Up => {}
             Process::Hung => return,
             Process::Off | Process::Loading | Process::Dead => {
@@ -379,6 +310,7 @@ impl Speech {
             | SpeechCmd::SetHotwords { .. }
             | SpeechCmd::Embed { .. }
             | SpeechCmd::Check { .. }
+            | SpeechCmd::Judge { .. }
             | SpeechCmd::LoadModel { .. }
             | SpeechCmd::UnloadModel { .. }
             | SpeechCmd::Enroll { .. }
@@ -408,13 +340,25 @@ pub struct Device {
     playing: VecDeque<Playing>,
     ducked: bool,
     capture: bool,
+    lost: bool,
+    /// The utterance that was last reported `Stalled`.
+    stalled: Option<SpeakId>,
+    /// The answer to the `Stop` of what it played, which came while it was lost.
+    owed: Option<PlaybackEvent>,
 }
 
 impl Device {
     /// A device with capture on.
     #[must_use]
     pub const fn new() -> Self {
-        Self { playing: VecDeque::new(), ducked: false, capture: true }
+        Self {
+            playing: VecDeque::new(),
+            ducked: false,
+            capture: true,
+            lost: false,
+            stalled: None,
+            owed: None,
+        }
     }
 
     /// Whether other audio is ducked.
@@ -435,8 +379,33 @@ impl Device {
         self.playing.iter().map(|playing| playing.speak).collect()
     }
 
-    /// A clause's samples arrived (its `ClauseReady` was delivered).
+    /// The core heard that the device is lost.
+    pub fn lose(&mut self) {
+        if !self.lost {
+            self.lost = true;
+            self.stalled = self.playing.back().map(|playing| playing.speak);
+        }
+    }
+
+    /// The core heard of another device, which takes the samples from here on.
+    pub fn found(&mut self, now_ms: u64, due: &mut Due) {
+        self.lost = false;
+        if let Some(stopped) = self.owed.take() {
+            due.schedule(now_ms, Input::Playback(stopped));
+        }
+    }
+
+    /// The sound of a clause of `speak` comes, and then the word that the clause is ready. Whether
+    /// the device is lost and has still to say so of this utterance.
+    pub fn stalls(&mut self, speak: SpeakId) -> bool {
+        self.lost && self.stalled.replace(speak) != Some(speak)
+    }
+
+    /// A clause's samples arrived (its `ClauseReady` was delivered). A lost device keeps none.
     pub fn clause_ready(&mut self, speak: SpeakId, clause: u16, samples: u32) {
+        if self.lost {
+            return;
+        }
         if let Some(playing) = self.playing.iter_mut().find(|p| p.speak == speak) {
             playing.queued.push_back((clause, samples));
             return;
@@ -479,11 +448,22 @@ impl Device {
                 if let Some(playing) = self.playing.iter().find(|p| p.speak == *speak) {
                     let (clause, samples_played) = playing.position();
                     let event = PlaybackEvent::Stopped { speak: *speak, clause, samples_played };
+                    if self.lost {
+                        self.owed = Some(event);
+                    } else {
+                        due.schedule(now_ms, Input::Playback(event));
+                    }
+                } else if self.lost && self.stalled == Some(*speak) {
+                    let event =
+                        PlaybackEvent::Stopped { speak: *speak, clause: 0, samples_played: 0 };
                     due.schedule(now_ms, Input::Playback(event));
                 }
                 self.forget(*speak);
             }
-            AudioCmd::PlayPhrase { .. } | AudioCmd::Earcon(_) | AudioCmd::Record { .. } => {}
+            AudioCmd::PlayPhrase { .. }
+            | AudioCmd::Earcon(_)
+            | AudioCmd::Record { .. }
+            | AudioCmd::MicElsewhere(_) => {}
         }
     }
 
@@ -498,7 +478,7 @@ impl Device {
     /// samples it handed to the device, clause by clause.
     pub fn callback(&mut self, now_ms: u64, due: &mut Due) -> Vec<Handed> {
         let mut handed = Vec::new();
-        let Some(playing) = self.playing.front_mut() else { return handed };
+        let Some(playing) = self.playing.front_mut().filter(|_| !self.lost) else { return handed };
         if playing.paused {
             return handed;
         }
@@ -556,15 +536,18 @@ impl Playing {
 pub struct BrainReply {
     /// The text, in the deltas it streams in.
     pub deltas: Vec<String>,
-    /// A `jobs_dispatch` call's arguments, sent after the first delta.
+    /// A `jobs_dispatch` call's arguments, sent just after the first delta, or where that would
+    /// have come.
     pub dispatch: Option<Value>,
-    /// A `jobs_control` call's arguments, sent after the first delta and any dispatch.
+    /// A `jobs_control` call's arguments, sent after any dispatch.
     pub control: Option<Value>,
     /// Whether the turn ends in an error.
     pub fail: bool,
     /// How long the brain sends nothing before this answer, ms: a stalled instance, which
     /// hears no interrupt until the stall ends and then sends its whole answer.
     pub stall_ms: Option<u64>,
+    /// How its calls to the model fail, if they do.
+    pub outage: Option<Outage>,
 }
 
 impl BrainReply {
@@ -577,6 +560,7 @@ impl BrainReply {
             control: None,
             fail: false,
             stall_ms: None,
+            outage: None,
         }
     }
 
@@ -607,10 +591,18 @@ impl BrainReply {
         self.stall_ms = Some(ms);
         self
     }
+
+    /// The same reply, whose calls to the model fail.
+    #[must_use]
+    pub const fn failing(mut self, outage: Outage) -> Self {
+        self.outage = Some(outage);
+        self
+    }
 }
 
 /// How the brain answers one turn: its pace, which the profile draws, and the faults that
 /// fired for it.
+#[expect(clippy::struct_excessive_bools, reason = "each is drawn by itself")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BrainTurn {
     /// Time to the first text, ms.
@@ -625,6 +617,12 @@ pub struct BrainTurn {
     pub fail: bool,
     /// The process exits after the answer's first text, and nothing more of it comes.
     pub crash: bool,
+    /// The turn ends well with no words, after any job it starts or changes.
+    pub empty: bool,
+    /// The turn's calls to the model fail like this, unless its scripted reply says otherwise.
+    pub outage: Option<Outage>,
+    /// Paid usage credits pay for the answer, which tells of them.
+    pub paid: Option<PaidCredits>,
 }
 
 impl Default for BrainTurn {
@@ -637,8 +635,22 @@ impl Default for BrainTurn {
             stall_ms: None,
             fail: false,
             crash: false,
+            empty: false,
+            outage: None,
+            paid: None,
         }
     }
+}
+
+/// A turn as one brain process has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Answering {
+    turn: TurnId,
+    /// When the process is asked, ms: until then the turn waits for it, to start or to end the
+    /// answer before.
+    asked_at: u64,
+    /// When the answer ends, ms.
+    ends_at: u64,
 }
 
 /// One brain process: the instance a slot runs.
@@ -648,19 +660,18 @@ struct Instance {
     number: u32,
     /// When it has loaded and can answer, ms.
     ready_at: u64,
-    /// The turn it answers now and when that answer ends, ms; an interrupt before then ends
-    /// it.
-    live: Option<(TurnId, u64)>,
+    /// The newest turn it was sent; an interrupt before its answer ends takes it back.
+    live: Option<Answering>,
     /// Until when it is stuck in a stalled answer, ms: it hears no interrupt before then, and a
     /// later turn's answer starts no sooner.
     busy_until: u64,
-    /// When it dies part way through an answer, ms: it keeps its slot until its `Exited` is
-    /// delivered, and a turn sent to it before then ends as an error just before that.
-    dies_at: Option<u64>,
+    /// Whether it dies as it starts or part way through the answer it gives: it keeps its slot
+    /// until its `Exited` is delivered, which ends a turn sent to it before then too.
+    dying: bool,
 }
 
 /// The scripted brain: one process per slot, each with its own instance number. The primary
-/// runs from the start as instance 1 (the runtime started it before the core's first step);
+/// runs from the start as instance 1 (the harness starts it with the run, unasked);
 /// `Start`, `Recycle` and `Promote` start a process with the next number and send its `Ready`
 /// after a load, and `Stop` ends one. A turn is answered by the slot it was sent to, so a stall
 /// in one slot holds up only that slot.
@@ -670,15 +681,24 @@ pub struct Brain {
     slots: BTreeMap<BrainSlot, Instance>,
     /// The last instance number given out.
     last: u32,
+    /// The next process started exits in place of its `Ready` (a fault).
+    fail_start: bool,
+    /// How many did so, each for the next of [`START_EXITS`].
+    failed_starts: usize,
+    /// How many answers had no words (a fault): each has the next of [`NO_WORDS`].
+    empty_answers: usize,
 }
 
 impl Default for Brain {
     fn default() -> Self {
-        let primary = Instance { number: 1, ready_at: 0, live: None, busy_until: 0, dies_at: None };
+        let primary = Instance { number: 1, ready_at: 0, live: None, busy_until: 0, dying: false };
         Self {
             script: VecDeque::new(),
             slots: BTreeMap::from([(BrainSlot::Primary, primary)]),
             last: 1,
+            fail_start: false,
+            failed_starts: 0,
+            empty_answers: 0,
         }
     }
 }
@@ -689,21 +709,21 @@ impl Brain {
         self.script.push_back(reply);
     }
 
-    /// The brain as the runtime starts it before the core's first step: the primary, instance
-    /// 1, whose `Ready` comes at once, as the harness sends it.
+    /// The brain as the harness starts it with the run, unasked: the primary, instance 1, whose
+    /// `Ready` comes at once.
     pub fn started(due: &mut Due) -> Self {
         let brain = Self::default();
         brain.primary_ready(0, due);
         brain
     }
 
-    /// The core is gone, and every brain process with it. The runtime starts a fresh primary
-    /// for the next core before its first step, as it did for the first, with the next
-    /// instance number and its `Ready` at once. The script stays.
+    /// The core is gone, and every brain process with it. The harness starts a fresh
+    /// primary with the next core, as it did with the first, with the next instance number and
+    /// its `Ready` at once. The script stays.
     pub fn core_gone(&mut self, now_ms: u64, due: &mut Due) {
         self.last = self.last.saturating_add(1);
         let primary =
-            Instance { number: self.last, ready_at: 0, live: None, busy_until: 0, dies_at: None };
+            Instance { number: self.last, ready_at: 0, live: None, busy_until: 0, dying: false };
         self.slots = BTreeMap::from([(BrainSlot::Primary, primary)]);
         self.primary_ready(now_ms, due);
     }
@@ -722,7 +742,7 @@ impl Brain {
             let ready = BrainEvent::Ready {
                 which: BrainSlot::Primary,
                 instance: primary.number,
-                route: Route::Claude,
+                route: Route::CLAUDE,
                 model: BRAIN_MODEL.to_owned(),
             };
             due.schedule(now_ms, Input::Brain(ready));
@@ -741,11 +761,23 @@ impl Brain {
         self.slots.get(&slot).map(|instance| instance.number)
     }
 
+    /// The next process started never gets ready.
+    pub const fn fail_next_start(&mut self) {
+        self.fail_start = true;
+    }
+
     /// The reply to a turn nobody scripted: a short answer, and a job when the user asked
     /// for a file or `dispatch` says so. That job is a deep answer when the user asked to be
     /// told about something (section 2.3's two speeds), and the general hello file otherwise.
+    /// What the user asked to be shown comes on the screen alone, a line at a time. Talk to
+    /// someone else in the room, in a turn marked unsure, is ignored.
     fn default_reply(message: &str, dispatch: bool) -> BrainReply {
-        if dispatch && message.contains("tell me about") && !message.contains("file") {
+        let room_talk = message.to_lowercase().contains("want coffee?");
+        if room_talk && message.contains(UNSURE) {
+            BrainReply::text(&["---ignore---"])
+        } else if message.contains("show me") {
+            BrainReply::text(&["---hud---\n| River | Length |\n", "| Nile | 6,650 km |\n"])
+        } else if dispatch && message.contains("tell me about") && !message.contains("file") {
             BrainReply::text(&["Rivers carry rain to the sea. ", "I'm checking for more."])
                 .dispatching_args(json!({
                     "kind": "deep_answer", "task": "Find out more about rivers", "depth": "deep",
@@ -763,27 +795,33 @@ impl Brain {
         }
     }
 
-    /// Starts a fresh process in `slot`: the next instance number, its `Ready` after a load.
-    fn start(&mut self, now_ms: u64, slot: BrainSlot, due: &mut Due) -> Instance {
+    /// Starts a fresh process in `slot`: the next instance number, and after a load its `Ready`,
+    /// or its `Exited` when it cannot start.
+    fn start(&mut self, now_ms: u64, slot: BrainSlot, due: &mut Due) {
         self.last = self.last.saturating_add(1);
+        let (number, dying) = (self.last, std::mem::take(&mut self.fail_start));
         let ready_at = now_ms.saturating_add(BRAIN_START_MS);
-        let instance =
-            Instance { number: self.last, ready_at, live: None, busy_until: 0, dies_at: None };
-        self.slots.insert(slot, instance);
-        let ready = BrainEvent::Ready {
-            which: slot,
-            instance: instance.number,
-            route: Route::Claude,
-            model: BRAIN_MODEL.to_owned(),
+        self.slots.insert(slot, Instance { number, ready_at, live: None, busy_until: 0, dying });
+        let event = if dying {
+            let reason = next_of(&START_EXITS, &mut self.failed_starts).unwrap_or_default();
+            BrainEvent::Exited { which: slot, instance: number, code: None, reason }
+        } else {
+            let (route, model) = (Route::CLAUDE, BRAIN_MODEL.to_owned());
+            BrainEvent::Ready { which: slot, instance: number, route, model }
         };
-        due.schedule(ready_at, Input::Brain(ready));
-        instance
+        due.schedule(ready_at, Input::Brain(event));
     }
 
-    /// Ends `instance`, which ran in `slot`: nothing more of it comes, then its `Exited`.
+    /// Ends `instance`, which ran in `slot`, as the core ordered: nothing more of it comes, then
+    /// its `Exited`.
     fn end(now_ms: u64, slot: BrainSlot, instance: Instance, code: Option<i32>, due: &mut Due) {
         due.drop_where(|input| of_instance(input, instance.number, None));
-        let exited = BrainEvent::Exited { which: slot, instance: instance.number, code };
+        let exited = BrainEvent::Exited {
+            which: slot,
+            instance: instance.number,
+            code,
+            reason: BrainExit::Ordered,
+        };
         due.schedule(now_ms.saturating_add(BRAIN_INTERRUPT_MS), Input::Brain(exited));
     }
 
@@ -803,15 +841,8 @@ impl Brain {
             due.schedule(now_ms.saturating_add(BRAIN_INTERRUPT_MS), Input::Brain(refused));
             return;
         };
-        if let Some(dies_at) = instance.dies_at {
-            // The harness ends a turn still queued for a process as it exits, before its exit.
-            let number = instance.number;
-            due.drop_where(|input| exit_of(input, number));
-            let at = dies_at.max(now_ms);
-            due.schedule(at, Input::Brain(turn_done(number, turn, true)));
-            let exited =
-                BrainEvent::Exited { which: slot, instance: number, code: Some(CRASH_CODE) };
-            due.schedule(at, Input::Brain(exited));
+        if instance.dying {
+            // It waits for the process, and the exit already due ends it, as in the harness.
             return;
         }
         let mut reply =
@@ -822,12 +853,17 @@ impl Brain {
             reply.control = None;
             reply.fail = true;
         }
+        if pace.empty {
+            let sent = next_of(&NO_WORDS, &mut self.empty_answers).unwrap_or_default();
+            reply.deltas = sent.iter().map(|text| (*text).to_owned()).collect();
+        }
         if pace.crash {
             reply.deltas.truncate(1);
             reply.dispatch = None;
             reply.control = None;
         }
         reply.stall_ms = reply.stall_ms.or(pace.stall_ms);
+        reply.outage = reply.outage.or(pace.outage);
         let start = now_ms.max(instance.ready_at).max(instance.busy_until);
         let sent = Sent { number: instance.number, turn, authority };
         let end = answer(start, sent, &reply, pace, due);
@@ -838,14 +874,18 @@ impl Brain {
                 matches!(input, Input::Brain(BrainEvent::TurnDone { instance, .. })
                     if *instance == number)
             });
-            instance.dies_at = Some(end);
+            instance.dying = true;
             self.slots.insert(slot, instance);
-            let exited =
-                BrainEvent::Exited { which: slot, instance: number, code: Some(CRASH_CODE) };
+            let exited = BrainEvent::Exited {
+                which: slot,
+                instance: number,
+                code: Some(CRASH_CODE),
+                reason: BrainExit::Other,
+            };
             due.schedule(end, Input::Brain(exited));
             return;
         }
-        instance.live = Some((turn, end));
+        instance.live = Some(Answering { turn, asked_at: start, ends_at: end });
         if reply.stall_ms.is_some() {
             instance.busy_until = instance.busy_until.max(end);
         }
@@ -860,15 +900,22 @@ impl Brain {
                 self.turn(now_ms, sent, message, pace, due);
             }
             BrainCmd::Interrupt { slot } => {
-                // A stuck process hears nothing: its whole answer still comes, late. A turn
-                // already answered has nothing left to end.
+                // A turn already answered has nothing left to end. A process stuck in a stall
+                // hears no interrupt: its whole answer still comes, late. And a turn that waits
+                // for its process is dropped before it was asked, so nothing comes of it, not even
+                // an end, as in the harness.
                 if let Some(instance) = self.slots.get_mut(slot)
-                    && now_ms >= instance.busy_until
-                    && let Some((turn, end)) = instance.live.take()
-                    && now_ms < end
+                    && let Some(Answering { turn, asked_at, ends_at }) = instance.live
+                    && now_ms < ends_at
+                    && (now_ms < asked_at || now_ms >= instance.busy_until)
                 {
                     let number = instance.number;
+                    instance.live = None;
                     due.drop_where(|input| of_instance(input, number, Some(turn)));
+                    if now_ms < asked_at {
+                        instance.busy_until = instance.busy_until.min(asked_at);
+                        return;
+                    }
                     let done = Input::Brain(turn_done(number, turn, false));
                     due.schedule(now_ms.saturating_add(BRAIN_INTERRUPT_MS), done);
                 }
@@ -884,7 +931,8 @@ impl Brain {
                     return;
                 }
                 let Some(promoted) = self.slots.remove(slot) else { return };
-                // A spare still loading becomes ready as the primary only.
+                // A spare still loading becomes ready as the primary only. So does one that is
+                // dying, unlike in the harness, which is for the day the core promotes any.
                 let number = promoted.number;
                 due.drop_where(|input| {
                     if let Input::Brain(BrainEvent::Ready { instance, .. }) = input {
@@ -899,7 +947,7 @@ impl Brain {
                 let ready = BrainEvent::Ready {
                     which: BrainSlot::Primary,
                     instance: promoted.number,
-                    route: Route::Claude,
+                    route: Route::CLAUDE,
                     model: BRAIN_MODEL.to_owned(),
                 };
                 due.schedule(now_ms.max(promoted.ready_at), Input::Brain(ready));
@@ -919,13 +967,11 @@ impl Brain {
     }
 }
 
-/// Whether `input` is the `Exited` of brain instance `number`.
-const fn exit_of(input: &Input, number: u32) -> bool {
-    if let Input::Brain(BrainEvent::Exited { instance, .. }) = input {
-        *instance == number
-    } else {
-        false
-    }
+/// The next of `all`, of which `taken` were taken already, and the first again after the last.
+fn next_of<T: Copy>(all: &[T], taken: &mut usize) -> Option<T> {
+    let next = taken.checked_rem(all.len()).and_then(|at| all.get(at)).copied();
+    *taken = taken.saturating_add(1);
+    next
 }
 
 /// A turn as one brain instance was sent it.
@@ -937,28 +983,78 @@ struct Sent {
     authority: TurnAuthority,
 }
 
-/// Schedules a reply's deltas, its dispatch and its end from `start_ms` at `pace`, after its
-/// stall; returns when it ends.
+impl Sent {
+    /// What the instance tells of one call to the model.
+    fn calls(self) -> impl Fn(Option<FailedCall>) -> Input {
+        let Self { number: instance, turn, .. } = self;
+        move |failed| Input::Brain(BrainEvent::Service { instance, turn, failed })
+    }
+}
+
+/// Schedules a reply's deltas, its calls and its end from `start_ms` at `pace`, after its
+/// stall and around its outage; returns when it ends, which is after its calls.
 fn answer(start_ms: u64, sent: Sent, reply: &BrainReply, pace: BrainTurn, due: &mut Due) -> u64 {
     let Sent { number, turn, authority } = sent;
-    let stall = reply.stall_ms.unwrap_or(0);
-    let mut at = start_ms.saturating_add(stall).saturating_add(pace.first_ms);
-    for (index, text) in reply.deltas.iter().enumerate() {
-        let text = Untrusted::new(text.clone());
-        let delta = BrainEvent::TextDelta { instance: number, turn, text };
-        due.schedule(at, Input::Brain(delta));
-        if index == 0 {
-            let calls =
-                [("jobs_dispatch", &reply.dispatch, 20), ("jobs_control", &reply.control, 40)];
-            for (tool, args, after) in calls {
-                if let Some(call) =
-                    args.as_ref().and_then(|args| tool_call(number, turn, authority, tool, args))
-                {
-                    due.schedule(at.saturating_add(after), Input::ToolCall(call));
-                }
-            }
+    let gives_up = |at, due: &mut Due| {
+        due.schedule(at, Input::Brain(turn_done(number, turn, true)));
+        at
+    };
+    let write = |mut at: u64, deltas: &[&str], due: &mut Due| {
+        for text in deltas {
+            let text = Untrusted::new((*text).to_owned());
+            let delta = BrainEvent::TextDelta { instance: number, turn, text };
+            due.schedule(at, Input::Brain(delta));
+            at = at.saturating_add(pace.delta_ms);
         }
-        at = at.saturating_add(pace.delta_ms);
+        at
+    };
+    let deltas: Vec<_> = reply.deltas.iter().map(String::as_str).collect();
+    let mut start = start_ms.saturating_add(reply.stall_ms.unwrap_or(0));
+    // An outage comes before all of the answer, or in the middle of it.
+    let mut middle = reply.outage;
+    let calls_a_tool = reply.dispatch.is_some() || reply.control.is_some();
+    let (before, after) = if let Some(outage) = reply.outage
+        && !outage.came.has_first_text(calls_a_tool)
+    {
+        middle = None;
+        let fails_at = match outage.came.lost() {
+            "" => start,
+            lost => write(start.saturating_add(pace.first_ms), &[lost], due),
+        };
+        match outage.schedule(fails_at, sent.calls(), due) {
+            Ok(through) => start = through,
+            Err(end) => return gives_up(end, due),
+        }
+        (deltas.as_slice(), [].as_slice())
+    } else if middle.is_some() {
+        deltas.split_at_checked(1).unwrap_or_default()
+    } else {
+        (deltas.as_slice(), [].as_slice())
+    };
+    let first = start.saturating_add(pace.first_ms);
+    if let Some(paid) = pace.paid {
+        due.schedule(first, paid::told(paid));
+    }
+    let mut at = write(first, before, due);
+    let calls = [("jobs_dispatch", &reply.dispatch, 20), ("jobs_control", &reply.control, 40)];
+    for (tool, args, after) in calls {
+        if let Some(call) =
+            args.as_ref().and_then(|args| tool_call(number, turn, authority, tool, args))
+        {
+            let called = first.saturating_add(after);
+            due.schedule(called, Input::ToolCall(call));
+            at = at.max(called.saturating_add(20));
+        }
+    }
+    if let Some(outage) = middle {
+        let lost = outage.came.lost();
+        if !lost.is_empty() {
+            at = write(at, &[lost], due);
+        }
+        match outage.schedule(at, sent.calls(), due) {
+            Ok(through) => at = write(through.saturating_add(pace.first_ms), after, due),
+            Err(end) => return gives_up(end, due),
+        }
     }
     due.schedule(at, Input::Brain(turn_done(number, turn, reply.fail)));
     at
@@ -985,6 +1081,7 @@ fn tool_call(
         paths: Vec::new(),
         urls: Vec::new(),
         traceparent: None,
+        tool_use_id: None,
     })
 }
 
@@ -995,6 +1092,7 @@ fn of_instance(input: &Input, number: u32, turn: Option<TurnId>) -> bool {
         input,
         Input::Brain(
             BrainEvent::TextDelta { instance, turn: t, .. }
+                | BrainEvent::Service { instance, turn: t, .. }
                 | BrainEvent::TurnDone { instance, turn: t, .. }
         ) if *instance == number && ours(*t)
     );
@@ -1010,8 +1108,9 @@ fn of_instance(input: &Input, number: u32, turn: Option<TurnId>) -> bool {
     text || ready || call
 }
 
-/// How a worker session's job goes wrong (the faults [`crate::faults::WORKER_CRASH`] and
-/// [`crate::faults::WORKER_SLOW`]).
+/// How a worker session's job goes wrong (the faults [`crate::faults::WORKER_CRASH`],
+/// [`crate::faults::WORKER_SLOW`], [`crate::faults::WORKER_NO_ANSWER`] and
+/// [`crate::faults::WORKER_PAID`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WorkerFault {
     /// It does not.
@@ -1021,6 +1120,11 @@ pub enum WorkerFault {
     Crash,
     /// Everything after the `Bind` comes [`SLOW_WORKER_MS`] later.
     Slow,
+    /// Calls to the model get no answer, from the job's first one on or from the one after its
+    /// write.
+    NoAnswer(Outage),
+    /// Paid usage credits pay for the turn's first answer, which tells of them.
+    Paid(PaidCredits),
 }
 
 /// The scripted worker sessions.
@@ -1029,12 +1133,19 @@ pub struct Workers {
     hooks: u64,
     /// How long a turn's work takes, ms, when a test set it; otherwise `WORKER_DONE_MS`.
     work_ms: Option<u64>,
+    /// How the calls to the model of each turn go that no fault takes, when a test set it.
+    outage: Option<Outage>,
 }
 
 impl Workers {
     /// Makes every turn's work from now on take `ms` before its `TurnDone`.
     pub const fn set_work_ms(&mut self, ms: u64) {
         self.work_ms = Some(ms);
+    }
+
+    /// Makes each turn of a job from now on meet `outage`.
+    pub const fn set_outage(&mut self, outage: Outage) {
+        self.outage = Some(outage);
     }
 
     /// How long a turn's work takes, ms.
@@ -1045,7 +1156,71 @@ impl Workers {
         }
     }
 
-    /// Answers a worker command; `fault` says how a `Bind` goes wrong, if it does.
+    /// How the calls to the model go of a turn that `fault` takes, when they get no answer.
+    const fn outage_of(&self, fault: WorkerFault) -> Option<Outage> {
+        match fault {
+            WorkerFault::NoAnswer(outage) => Some(outage),
+            WorkerFault::None => self.outage,
+            WorkerFault::Crash | WorkerFault::Slow | WorkerFault::Paid(_) => None,
+        }
+    }
+
+    /// The turn that a session bound to a job of `kind` begins with.
+    fn first_turn(
+        &mut self,
+        now_ms: u64,
+        session: WorkerSessionId,
+        kind: JobKind,
+        fault: WorkerFault,
+        due: &mut Due,
+    ) {
+        let deep = kind == JobKind::DeepAnswer;
+        let init = WorkerEvent::Init {
+            session_id: format!("sim-{session}"),
+            model: "sim-model".to_owned(),
+            tools: vec!["Write".to_owned()],
+            mcp_servers: vec!["eileen:connected".to_owned()],
+            plugins: Vec::new(),
+            capabilities: Vec::new(),
+        };
+        let late = if fault == WorkerFault::Slow { SLOW_WORKER_MS } else { 0 };
+        let mut from = now_ms.saturating_add(late);
+        let first_call = from.saturating_add(WORKER_INIT_MS.min(self.work()));
+        due.schedule(first_call, Input::Worker(session, init));
+        if let WorkerFault::Paid(paid) = fault {
+            due.schedule(first_call, paid::told_in(session, paid));
+        }
+        let outage = self.outage_of(fault);
+        if let Some(outage) = outage.filter(|outage| !outage.came.has_first_text(true)) {
+            let Some(lost) = lost_to(outage, first_call, session, due) else { return };
+            from = from.saturating_add(lost);
+        }
+        let write = from.saturating_add(WORKER_HOOK_MS);
+        if !deep {
+            self.hooks = self.hooks.saturating_add(1);
+            due.schedule(write, Input::Hook(session, write_hook(self.hooks)));
+        }
+        if let Some(outage) = outage.filter(|outage| outage.came.has_first_text(true)) {
+            let Some(lost) = lost_to(outage, write, session, due) else { return };
+            from = from.saturating_add(lost);
+        }
+        if fault == WorkerFault::Crash {
+            let exited = WorkerEvent::Exited { code: Some(WORKER_CRASH_CODE) };
+            let at = from.saturating_add(WORKER_CRASH_MS);
+            due.schedule(at, Input::Worker(session, exited));
+            return;
+        }
+        let done = WorkerEvent::TurnDone {
+            cost: Cost::default(),
+            is_error: false,
+            summary: Untrusted::new(if deep { DEEP_ANSWER } else { WRITTEN }.to_owned()),
+        };
+        let at = from.saturating_add(self.work());
+        due.schedule(at, Input::Worker(session, done));
+    }
+
+    /// Answers a worker command; `fault` says how a `Bind` goes wrong, or the calls of a `Prompt`'s
+    /// turn, if they do.
     pub fn command(
         &mut self,
         now_ms: u64,
@@ -1060,50 +1235,38 @@ impl Workers {
                 due.schedule(now_ms.saturating_add(WORKER_START_MS), Input::Worker(session, ready));
             }
             WorkerCmd::Bind(binding) => {
-                let deep = binding.kind == JobKind::DeepAnswer;
-                let init = WorkerEvent::Init {
-                    session_id: format!("sim-{session}"),
-                    model: "sim-model".to_owned(),
-                    tools: vec!["Write".to_owned()],
-                    mcp_servers: vec!["eileen:connected".to_owned()],
-                    plugins: Vec::new(),
-                    capabilities: Vec::new(),
-                };
-                let late = if fault == WorkerFault::Slow { SLOW_WORKER_MS } else { 0 };
-                let at = |ms: u64| now_ms.saturating_add(ms).saturating_add(late);
-                due.schedule(at(WORKER_INIT_MS.min(self.work())), Input::Worker(session, init));
-                if !deep {
-                    self.hooks = self.hooks.saturating_add(1);
-                    let hook = write_hook(self.hooks);
-                    due.schedule(at(WORKER_HOOK_MS), Input::Hook(session, hook));
-                }
-                if fault == WorkerFault::Crash {
-                    let exited = WorkerEvent::Exited { code: Some(WORKER_CRASH_CODE) };
-                    due.schedule(at(WORKER_CRASH_MS), Input::Worker(session, exited));
-                    return;
-                }
-                let done = WorkerEvent::TurnDone {
-                    cost: Cost::default(),
-                    is_error: false,
-                    summary: Untrusted::new(if deep { DEEP_ANSWER } else { WRITTEN }.to_owned()),
-                };
-                due.schedule(at(self.work()), Input::Worker(session, done));
+                self.first_turn(now_ms, session, binding.kind, fault, due);
             }
             WorkerCmd::Prompt { .. } => {
+                let mut from = now_ms;
+                // After the turn that an `Interrupt` ends for it.
+                let first_call = from.saturating_add(WORKER_INIT_MS);
+                if let WorkerFault::Paid(paid) = fault {
+                    due.schedule(first_call, paid::told_in(session, paid));
+                }
+                if let Some(outage) = self.outage_of(fault) {
+                    let Some(lost) = lost_to(outage, first_call, session, due) else { return };
+                    from = from.saturating_add(lost);
+                }
                 let done = WorkerEvent::TurnDone {
                     cost: Cost::default(),
                     is_error: false,
                     summary: Untrusted::new("Done as you asked.".to_owned()),
                 };
-                due.schedule(now_ms.saturating_add(self.work()), Input::Worker(session, done));
+                due.schedule(from.saturating_add(self.work()), Input::Worker(session, done));
             }
             WorkerCmd::Interrupt => {
-                let turn_done = |input: &Input| {
-                    of_session(input, session)
-                        && matches!(input, Input::Worker(_, WorkerEvent::TurnDone { .. }))
+                let ends = |input: &Input| matches!(input, Input::Worker(s, WorkerEvent::TurnDone { .. }) if *s == session);
+                let tells = |input: &Input| {
+                    let of_calls = matches!(
+                        input,
+                        Input::Worker(_, WorkerEvent::Service { .. } | WorkerEvent::RateLimit(_))
+                    );
+                    of_calls && of_session(input, session)
                 };
-                if due.any(turn_done) {
-                    due.drop_where(turn_done);
+                // The turn in progress alone: the words of a steer before it wait for their own.
+                if let Some(end) = due.first_at(ends) {
+                    due.drop_until(end, |input| ends(input) || tells(input));
                     let stopped = WorkerEvent::TurnDone {
                         cost: Cost::default(),
                         is_error: true,
@@ -1118,7 +1281,28 @@ impl Workers {
                 let exited = WorkerEvent::Exited { code: None };
                 due.schedule(now_ms.saturating_add(20), Input::Worker(session, exited));
             }
-            WorkerCmd::Recycle | WorkerCmd::RemoveWorktree | WorkerCmd::RestoreSnapshot { .. } => {}
+            WorkerCmd::SetBypass { .. }
+            | WorkerCmd::Recycle
+            | WorkerCmd::RemoveWorktree
+            | WorkerCmd::RestoreSnapshot { .. } => {}
+        }
+    }
+}
+
+/// Schedules the calls of a job's turn that meet `outage` from `at` on: how much later the rest of
+/// its work comes, or none when the turn ends there in an error.
+fn lost_to(outage: Outage, at: u64, session: WorkerSessionId, due: &mut Due) -> Option<u64> {
+    let told = |failed| Input::Worker(session, WorkerEvent::Service { failed });
+    match outage.schedule(at, told, due) {
+        Ok(through) => Some(through.saturating_sub(at)),
+        Err(end) => {
+            let failed = WorkerEvent::TurnDone {
+                cost: Cost::default(),
+                is_error: true,
+                summary: Untrusted::new("API Error: no answer".to_owned()),
+            };
+            due.schedule(end, Input::Worker(session, failed));
+            None
         }
     }
 }
@@ -1138,6 +1322,7 @@ fn write_hook(request: u64) -> HookRequest {
             runs_code: false,
             opens_web: false,
             git_component: false,
+            program_settings: false,
         }],
         git: Vec::new(),
         urls: Vec::new(),
@@ -1153,14 +1338,15 @@ fn of_session(input: &Input, session: WorkerSessionId) -> bool {
 mod tests {
     use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
     use eileen_contracts::core_io::{AudioCmd, Input, PlaybackEvent};
-    use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
+    use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainExit, BrainSlot, ServiceProblem};
     use eileen_contracts::ids::{SpeakId, TurnId, Untrusted};
     use eileen_contracts::jobs::{Route, TurnAuthority};
     use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 
     use super::{
-        BRAIN_MODEL, BRAIN_START_MS, Brain, BrainReply, BrainTurn, CALLBACK_MS, CRASH_CODE, Device,
-        Due, HEARTBEAT_MS, LOAD_MS, Process, SLOW_LOAD_MS, Speech, turn_done,
+        BRAIN_MODEL, BRAIN_START_MS, Brain, BrainReply, BrainTurn, CALLBACK_MS, CRASH_CODE, Came,
+        Device, Due, HEARTBEAT_MS, LOAD_MS, Outage, Process, SLOW_LOAD_MS, Speech, Then, UNSURE,
+        turn_done,
     };
 
     const fn speak() -> SpeakId {
@@ -1175,7 +1361,9 @@ mod tests {
     fn deliver(speech: &mut Speech, due: &mut Due, now_ms: u64) -> Vec<Input> {
         let inputs = drain(due, now_ms);
         for input in &inputs {
-            speech.delivered(now_ms, input, due);
+            if let Input::Sidecar(SidecarId::Speech, event) = input {
+                speech.delivered(now_ms, event, due);
+            }
         }
         inputs
     }
@@ -1345,6 +1533,38 @@ mod tests {
         assert!(device.speaking().is_empty(), "and forgotten");
     }
 
+    #[test]
+    fn a_lost_device_takes_nothing_and_says_so_once_for_each_utterance() {
+        let (mut device, mut due) = (Device::new(), Due::default());
+        let (one, two) = (speak(), SpeakId::from_parts(2, 2));
+        device.clause_ready(one, 0, 24_000);
+        device.callback(10, &mut due);
+        assert!(!device.stalls(one), "it plays");
+        device.lose();
+        assert_eq!(device.callback(20, &mut due), [], "it takes nothing");
+        assert!(!device.stalls(one), "the core knows of this one");
+        device.clause_ready(one, 1, 24_000);
+        device.command(20, &AudioCmd::Stop { speak: one }, &mut due);
+        assert_eq!(drain(&mut due, 20), [], "nothing says yet where it stopped");
+        assert!(device.stalls(two), "the next");
+        // The world tells the device of each `Stalled` that the core hears.
+        device.lose();
+        device.clause_ready(two, 0, 24_000);
+        assert!(!device.stalls(two), "once");
+        device.clause_ready(two, 1, 24_000);
+        assert_eq!(device.speaking(), [], "and none of it is kept");
+        let stopped = |speak, samples_played| {
+            Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played })
+        };
+        device.command(30, &AudioCmd::Stop { speak: two }, &mut due);
+        assert_eq!(drain(&mut due, 30), [stopped(two, 0)], "it never began");
+        device.found(40, &mut due);
+        assert_eq!(drain(&mut due, 40), [stopped(one, 240)], "now it is known where this one did");
+        assert!(!device.stalls(two), "there is a device again");
+        device.clause_ready(two, 2, 24_000);
+        assert_eq!(device.callback(50, &mut due).len(), 1, "and what comes now plays");
+    }
+
     fn turn(n: u128) -> (TurnId, BrainCmd) {
         turn_to(BrainSlot::Primary, n)
     }
@@ -1415,15 +1635,13 @@ mod tests {
         brain.command(5_000, &BrainCmd::Interrupt { slot: BrainSlot::Primary }, pace, &mut due);
         let (two, cmd) = turn(2);
         brain.command(5_000, &cmd, pace, &mut due);
-        // Turn 2 is the live one now, but the process is still stuck in turn 1's stall.
+        // Turn 2 is the newest, but the process is still stuck in turn 1's stall.
         brain.command(6_000, &BrainCmd::Interrupt { slot: BrainSlot::Primary }, pace, &mut due);
         let items = all(&mut due);
         let (deltas, done) = timeline(&items, one);
         assert_eq!(deltas, [20_300, 20_400], "the whole answer, after the stall");
         assert_eq!(done, Some((20_500, false)), "and its end, though it was interrupted");
-        let (deltas, done) = timeline(&items, two);
-        assert_eq!(deltas, [20_800, 20_900, 21_000], "the next turn waits for the stuck process");
-        assert_eq!(done, Some((21_100, false)), "and no interrupt reached it while stuck");
+        assert_eq!(timeline(&items, two), (vec![], None), "never asked: it was still waiting");
         let (four, cmd) = turn(4);
         brain.command(30_000, &cmd, pace, &mut due);
         brain.command(30_100, &BrainCmd::Interrupt { slot: BrainSlot::Primary }, pace, &mut due);
@@ -1436,6 +1654,132 @@ mod tests {
         let (three, cmd) = turn(3);
         Brain::default().command(0, &cmd, failed, &mut due);
         assert_eq!(timeline(&all(&mut due), three), (vec![], Some((300, true))), "a failed turn");
+    }
+
+    #[test]
+    fn an_answer_waits_for_a_call_that_gets_through() {
+        let outage = |then, came| Outage { problem: ServiceProblem::Busy, then, came };
+        let pace = BrainTurn { first_ms: 300, delta_ms: 100, ..BrainTurn::default() };
+        let interrupt = BrainCmd::Interrupt { slot: BrainSlot::Primary };
+        let asked = |outage| {
+            let (mut brain, mut due) = (Brain::default(), Due::default());
+            let (one, cmd) = turn(1);
+            brain.script(BrainReply::text(&["One. ", "Two."]).failing(outage));
+            brain.command(0, &cmd, pace, &mut due);
+            (brain, due, one)
+        };
+        for (outage, deltas, done) in [
+            (outage(Then::Passes(2), Came::Nothing), vec![1_800, 1_900], (2_000, false)),
+            (outage(Then::Passes(2), Came::FirstText), vec![300, 2_200], (2_300, false)),
+            (outage(Then::Passes(2), Came::Broken), vec![300, 2_200, 2_300], (2_400, false)),
+            (outage(Then::GivenUp, Came::Nothing), vec![], (0, true)),
+            (outage(Then::GivenUp, Came::FirstText), vec![300], (400, true)),
+            (outage(Then::GivenUp, Came::Broken), vec![300], (400, true)),
+            // Without a tool call it is all one message.
+            (
+                outage(Then::Passes(2), Came::BrokenAfterCalls),
+                vec![300, 2_200, 2_300],
+                (2_400, false),
+            ),
+        ] {
+            let (_, mut due, one) = asked(outage);
+            assert_eq!(timeline(&all(&mut due), one), (deltas, Some(done)), "{outage:?}");
+        }
+        // With one, the first text stands: it is not given again after the call that got through.
+        let (mut brain, mut due) = (Brain::default(), Due::default());
+        let (one, cmd) = turn(1);
+        let reply = BrainReply::text(&["One.\n\n", "Two."]).dispatching("a job", "do it");
+        brain.script(reply.failing(outage(Then::Passes(2), Came::BrokenAfterCalls)));
+        brain.command(0, &cmd, pace, &mut due);
+        let answered = timeline(&all(&mut due), one);
+        assert_eq!(answered, (vec![300, 400, 2_300], Some((2_400, false))));
+        let (mut brain, mut due, one) = asked(outage(Then::Lasts, Came::Nothing));
+        assert_eq!(drain(&mut due, 5_000).len(), 4, "tried for the fourth time after 3.5 s");
+        brain.command(5_000, &interrupt, pace, &mut due);
+        let rest = all(&mut due);
+        assert_eq!((rest.len(), timeline(&rest, one)), (1, (vec![], Some((5_050, false)))));
+    }
+
+    #[test]
+    fn a_turn_waits_for_a_starting_process_whose_exit_ends_it_if_it_cannot_start() {
+        let mut due = Due::default();
+        let mut brain = Brain::default();
+        let pace = BrainTurn { first_ms: 300, delta_ms: 100, ..BrainTurn::default() };
+        let start = BrainCmd::Start { slot: BrainSlot::Fallback };
+        let interrupt = BrainCmd::Interrupt { slot: BrainSlot::Fallback };
+        let (one, two) = (turn_to(BrainSlot::Fallback, 1), turn_to(BrainSlot::Fallback, 2));
+        brain.command(0, &start, pace, &mut due);
+        brain.command(0, &one.1, pace, &mut due);
+        brain.command(100, &interrupt, pace, &mut due);
+        brain.script(BrainReply::text(&["Fresh. "]));
+        brain.command(100, &two.1, pace, &mut due);
+        let items = all(&mut due);
+        assert_eq!(timeline(&items, one.0), (vec![], None), "taken back, it is never asked");
+        assert_eq!(timeline(&items, two.0), (vec![2_300], Some((2_400, false))), "the newest is");
+
+        brain.command(3_000, &BrainCmd::Stop { slot: BrainSlot::Fallback }, pace, &mut due);
+        all(&mut due);
+        brain.fail_next_start();
+        brain.command(4_000, &start, pace, &mut due);
+        brain.command(4_000, &one.1, pace, &mut due);
+        let exited = |instance, reason| BrainEvent::Exited {
+            which: BrainSlot::Fallback,
+            instance,
+            code: None,
+            reason,
+        };
+        let failed = exited(3, BrainExit::Other);
+        assert_eq!(all(&mut due), [(6_000, Input::Brain(failed))], "the exit alone ends the turn");
+        brain.exited(BrainSlot::Fallback, 3);
+        brain.command(7_000, &start, pace, &mut due);
+        assert!(
+            matches!(all(&mut due)[..], [(9_000, Input::Brain(BrainEvent::Ready { .. }))]),
+            "the next one starts"
+        );
+        brain.command(10_000, &BrainCmd::Stop { slot: BrainSlot::Fallback }, pace, &mut due);
+        all(&mut due);
+        brain.fail_next_start();
+        brain.command(11_000, &start, pace, &mut due);
+        let failed = exited(5, BrainExit::CliNotFound);
+        assert_eq!(all(&mut due), [(13_000, Input::Brain(failed))], "for the next reason");
+    }
+
+    #[test]
+    fn an_empty_answer_ends_well_after_its_calls_with_no_words() {
+        let mut due = Due::default();
+        let mut brain = Brain::default();
+        let pace = BrainTurn { first_ms: 300, delta_ms: 100, ..BrainTurn::default() };
+        let empty = BrainTurn { empty: true, ..pace };
+        let (one, cmd) = turn(1);
+        brain.script(BrainReply::text(&["Starting. "]).dispatching("the file", "make a file"));
+        brain.command(0, &cmd, empty, &mut due);
+        let items = all(&mut due);
+        assert!(matches!(items[0], (320, Input::ToolCall(_))), "the call: {items:?}");
+        assert_eq!(timeline(&items, one), (vec![], Some((340, false))), "then the end");
+        let mut texts = Vec::new();
+        for n in 2..=5_u64 {
+            brain.command(n * 1_000, &turn(n.into()).1, empty, &mut due);
+            for (_, input) in all(&mut due) {
+                if let Input::Brain(BrainEvent::TextDelta { text, .. }) = input {
+                    texts.push(text);
+                } else {
+                    let ends_well =
+                        matches!(input, Input::Brain(BrainEvent::TurnDone { is_error: false, .. }));
+                    assert!(ends_well, "an answer that ends well, not {input:?}");
+                }
+            }
+        }
+        let texts: Vec<&str> = texts.iter().map(|text| text.get().as_str()).collect();
+        assert_eq!(texts, ["...", "\u{1f44d}", "---hud---\n```\n```\n"], "then nothing again");
+    }
+
+    /// The same words are a question when the core is sure that they were for Eileen.
+    #[test]
+    fn room_talk_is_ignored_only_when_the_core_was_unsure_of_it() {
+        let answer = |message: &str| Brain::default_reply(message, false).deltas.concat();
+        assert_eq!(answer(&format!("[heard] Want coffee?\n        {UNSURE}")), "---ignore---");
+        let sure = answer("[heard] Want coffee?");
+        assert!(sure.starts_with("Here is a short answer"), "{sure}");
     }
 
     /// Which instance sent each of `turn`'s text deltas, in time order.
@@ -1471,23 +1815,22 @@ mod tests {
         let (two, cmd) = turn(2);
         brain.command(2_000, &cmd, BrainTurn { crash: true, ..pace }, &mut due);
         assert_eq!(brain.instance(BrainSlot::Primary), Some(1), "it runs until it exits");
-        let (three, cmd) = turn(3);
-        brain.command(2_100, &cmd, pace, &mut due);
+        brain.command(2_100, &turn(3).1, pace, &mut due);
         let first = BrainEvent::TextDelta {
             instance: 1,
             turn: two,
             text: Untrusted::new("First. ".to_owned()),
         };
-        let exited =
-            BrainEvent::Exited { which: BrainSlot::Primary, instance: 1, code: Some(CRASH_CODE) };
+        let exited = BrainEvent::Exited {
+            which: BrainSlot::Primary,
+            instance: 1,
+            code: Some(CRASH_CODE),
+            reason: BrainExit::Other,
+        };
         assert_eq!(
             all(&mut due),
-            [
-                (2_300, Input::Brain(first)),
-                (2_400, Input::Brain(turn_done(1, three, true))),
-                (2_400, Input::Brain(exited)),
-            ],
-            "its first text, the turn sent to it ended, then its exit, and no end of the first"
+            [(2_300, Input::Brain(first)), (2_400, Input::Brain(exited))],
+            "its first text, then its exit, which alone ends both turns"
         );
         brain.exited(BrainSlot::Primary, 1);
         assert_eq!(brain.instance(BrainSlot::Primary), None, "gone once its exit is delivered");
@@ -1512,7 +1855,7 @@ mod tests {
         let ready = BrainEvent::Ready {
             which: BrainSlot::Fallback,
             instance: 2,
-            route: Route::Claude,
+            route: Route::CLAUDE,
             model: BRAIN_MODEL.to_owned(),
         };
         assert!(items.contains(&(5_000 + BRAIN_START_MS, Input::Brain(ready))), "{items:?}");
@@ -1523,7 +1866,12 @@ mod tests {
         );
         brain.command(30_000, &BrainCmd::Stop { slot: BrainSlot::Fallback }, pace, &mut due);
         assert_eq!((brain.instance(BrainSlot::Fallback), brain.running()), (None, 1), "stopped");
-        let exited = BrainEvent::Exited { which: BrainSlot::Fallback, instance: 2, code: Some(0) };
+        let exited = BrainEvent::Exited {
+            which: BrainSlot::Fallback,
+            instance: 2,
+            code: Some(0),
+            reason: BrainExit::Ordered,
+        };
         assert_eq!(all(&mut due), [(30_050, Input::Brain(exited))], "and its exit reported");
     }
 
@@ -1548,7 +1896,12 @@ mod tests {
         assert_eq!(brain.running(), 2, "the killed primary holds nothing");
         let items = all(&mut due);
         assert!(senders(&items, one).is_empty(), "the killed primary sends nothing more");
-        let killed = BrainEvent::Exited { which: BrainSlot::Primary, instance: 3, code: None };
+        let killed = BrainEvent::Exited {
+            which: BrainSlot::Primary,
+            instance: 3,
+            code: None,
+            reason: BrainExit::Ordered,
+        };
         assert!(items.contains(&(10_150, Input::Brain(killed))), "{items:?}");
         // A spare promoted while it still loads is ready once, as the primary, when loaded.
         brain.command(20_000, &BrainCmd::Stop { slot: BrainSlot::Spare }, pace, &mut due);

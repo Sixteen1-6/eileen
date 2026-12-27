@@ -31,3 +31,96 @@ languages = { listed = [
     "ko", "mr", "nl", "no", "pl", "pt", "ru", "tr", "uk", "vi", "zh",
 ] }
 residency = "always"
+
+# Nemotron's files at commit 52056fdc0709 of csukuangfj2's export (decision D98), the same bytes as
+# in sherpa-onnx's archive of 2026-04-25. Hugging Face serves `tokens.txt` itself at its `/raw/`
+# address and sends the three graphs on to its CDN, whose hosts it says may change.
+
+[nemotron-encoder]
+role = "asr"
+file = "asr/nemotron-speech-streaming-en-0.6b-560ms/encoder.int8.onnx"
+url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25/resolve/52056fdc070914a48dcd68b31b44d6a6f5b85902/encoder.int8.onnx"
+redirects = ["us.aws.cdn.hf.co", "us.gcp.cdn.hf.co", "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co"]
+size = 652916849
+sha256 = "7d932213491ad355c6e5576705dc3494731a52af87d7a1b954559340147909d8"
+license = "NVIDIA Open Model License"
+languages = { listed = ["en"] }
+residency = "always"
+
+[nemotron-decoder]
+role = "asr"
+file = "asr/nemotron-speech-streaming-en-0.6b-560ms/decoder.int8.onnx"
+url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25/resolve/52056fdc070914a48dcd68b31b44d6a6f5b85902/decoder.int8.onnx"
+redirects = ["us.aws.cdn.hf.co", "us.gcp.cdn.hf.co", "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co"]
+size = 7257753
+sha256 = "0be9702c2f427a2b6bb241d298e0d3836a558de1f5b9fd3018f1cce6e2b3fa98"
+license = "NVIDIA Open Model License"
+languages = { listed = ["en"] }
+residency = "always"
+
+[nemotron-joiner]
+role = "asr"
+file = "asr/nemotron-speech-streaming-en-0.6b-560ms/joiner.int8.onnx"
+url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25/resolve/52056fdc070914a48dcd68b31b44d6a6f5b85902/joiner.int8.onnx"
+redirects = ["us.aws.cdn.hf.co", "us.gcp.cdn.hf.co", "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co"]
+size = 1735862
+sha256 = "a35eac38a22ebceb04d230ed7afe0d68f446ba6914a036b97f14fece95967e23"
+license = "NVIDIA Open Model License"
+languages = { listed = ["en"] }
+residency = "always"
+
+[nemotron-tokens]
+role = "asr"
+file = "asr/nemotron-speech-streaming-en-0.6b-560ms/tokens.txt"
+url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25/raw/52056fdc070914a48dcd68b31b44d6a6f5b85902/tokens.txt"
+size = 8952
+sha256 = "dc0b4584ab2e4ddbf888425c076c61b736e7356a015250db7d307e6f1a8188ff"
+license = "NVIDIA Open Model License"
+languages = { listed = ["en"] }
+residency = "always"
+
+# Phonon 31M English at revision a924866d9e6e (decision D101) and its default voice, Hadley, from
+# the maker's voice catalogue at revision 6eb682034a8b. The configuration and the tokenizer come
+# from their `/raw/` addresses, as `tokens.txt` does; the weights and the voice from the CDN.
+
+[phonon-config]
+role = "tts"
+file = "tts/phonon-31m-en/config.json"
+url = "https://huggingface.co/gradium/phonon-31m-en/raw/a924866d9e6e2ad91fc3c797d3ef28587f021026/config.json"
+size = 4634
+sha256 = "b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85"
+license = "Apache-2.0"
+languages = { listed = ["en"] }
+residency = "always"
+
+[phonon-tokenizer]
+role = "tts"
+file = "tts/phonon-31m-en/tokenizer.json"
+url = "https://huggingface.co/gradium/phonon-31m-en/raw/a924866d9e6e2ad91fc3c797d3ef28587f021026/tokenizer.json"
+size = 277967
+sha256 = "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936"
+license = "Apache-2.0"
+languages = { listed = ["en"] }
+residency = "always"
+
+[phonon-weights]
+role = "tts"
+file = "tts/phonon-31m-en/model.q8.gguf"
+url = "https://huggingface.co/gradium/phonon-31m-en/resolve/a924866d9e6e2ad91fc3c797d3ef28587f021026/model.q8.gguf"
+redirects = ["us.aws.cdn.hf.co", "us.gcp.cdn.hf.co", "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co"]
+size = 64512352
+sha256 = "a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae"
+license = "Apache-2.0"
+languages = { listed = ["en"] }
+residency = "always"
+
+[phonon-voice]
+role = "tts"
+file = "tts/phonon-31m-en/hadley.safetensors"
+url = "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/bXwrkHhURL1VFJdG.safetensors"
+redirects = ["us.aws.cdn.hf.co", "us.gcp.cdn.hf.co", "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co"]
+size = 256136
+sha256 = "a879938aa9a2df0a8220bdadef88137929f71e887bd91e7db205bd5fa11661d2"
+license = "Apache-2.0"
+languages = { listed = ["en"] }
+residency = "always"

@@ -33,6 +33,7 @@
 "UrlFact.arg" = "the name of the argument the URL came from"
 "UrlFact.host" = "the host the runtime parsed from the wrapped URL, compared by the URL rule"
 "ToolCallRequest.traceparent" = "a W3C traceparent value, parsed and checked before use"
+"ToolCallRequest.tool_use_id" = "the vendor's id for a tool use, only ever compared"
 "JobSpec.slots{key}" = "slot names, validated against the skill's SlotSpecs by the dispatcher"
 
 # Tool results: media types, encodings and Eileen's own verification kinds.
@@ -59,13 +60,17 @@
 "AppEvent.version_changed.version" = "the app's version string, read from the app itself"
 
 # The desktop: operating-system facts, not page or document text.
-"Monitor.device_path" = "the display's device path from the OS, for example \\\\.\\DISPLAY1"
+"Monitor.device_path" = "the display's device path from the OS, for example \\\\?\\DISPLAY#GSM5B09#..."
 "Monitor.friendly_name" = "the display's model name from its EDID, through the OS"
 "WindowInfo.process" = "the window's executable name"
 "WindowInfo.class" = "the window class name"
 "WindowInfo.exe_version" = "the executable's file version"
 "ElementInfo.control_type" = "a UI Automation control type name, enum-like"
 "ElementInfo.patterns[]" = "UI Automation pattern names, enum-like"
+"Selector.process" = "the window's executable name"
+"Selector.window_class" = "the window class name"
+"Selector.control_type" = "a UI Automation control type name, enum-like"
+"SelectorStep.control_type" = "a UI Automation control type name, enum-like"
 "DesktopState.degraded[]" = "names of DesktopState fields that timed out"
 "MediaState.session" = "the media session's id from the OS"
 "MediaState.app" = "the app id that owns the media session"
@@ -143,7 +148,7 @@
 "RouteProposal.registry_id" = "a registry id in a validated format (section 3.3.13)"
 "Publisher.namespace" = "a registry-verified namespace in a validated format (section 3.3.13)"
 "Publisher.display" = "what Eileen derived from the verified namespace to show and speak"
-"McpPackage.version" = "an exact semantic version, validated (section 3.3.13)"
+"McpPackage.version" = "an exact version in the form of its registry, validated (section 3.3.13)"
 "RouteStat.app" = "a key of Eileen's app index"
 "RouteStat.app_major" = "the app's major version"
 "RouteStat.task" = "a task class key, enum-like"
@@ -161,3 +166,10 @@
 "BenchKind.embed.model" = "an embedding model's name, a key of Eileen's own models.toml"
 "BenchConditions.eileen_version" = "Eileen's own version string"
 "BenchResult.failed.reason" = "the sentence Eileen's benchmark code wrote"
+
+# Mesh (section 6.13): how this computer names the person's other computers. Whatever those
+# computers say is Untrusted.
+"MeshMachine.machine" = "what the person calls that computer, kept on this one"
+"MeshMachine.id" = "a computer's id, made by Eileen there and held to its key here"
+"MeshAgent.machine" = "that computer's name or id, as `mesh_list` shows it"
+"MeshAway.machine" = "that computer's name or id, as `mesh_list` shows it"

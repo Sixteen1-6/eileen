@@ -1,0 +1,111 @@
+# The problems main had when `cargo xtask lint-repo` joined CI's pull request lane (BUILD.md
+# section 4.6): each passes, a new one fails. The list only shrinks: when a problem is fixed,
+# lint-repo fails until its entry here is removed. Fix a problem rather than add it here.
+#
+# An entry is the check's number, the file and the problem as lint-repo writes it, with every run
+# of digits as `#`, so a line move or a changed count keeps the entry (lint_repo::baseline).
+
+[[known]]
+check = 1
+path = "crates/eileen-audio/src/lib.rs"
+problem = "the crate doc has # lines; section #b.# allows #"
+
+[[known]]
+check = 1
+path = "crates/eileen-core/src/lib.rs"
+problem = "`# Owns` has # bullets; section #b.# allows #"
+
+[[known]]
+check = 1
+path = "crates/eileen-core/src/lib.rs"
+problem = "the crate doc has # lines; section #b.# allows #"
+
+[[known]]
+check = 1
+path = "crates/eileen-harness/src/lib.rs"
+problem = "`# Owns` has # bullets; section #b.# allows #"
+
+[[known]]
+check = 1
+path = "crates/eileen-harness/src/lib.rs"
+problem = "the crate doc has # lines; section #b.# allows #"
+
+[[known]]
+check = 1
+path = "crates/eileen-record/src/lib.rs"
+problem = "the crate doc has # lines; section #b.# allows #"
+
+[[known]]
+check = 1
+path = "crates/eileen-runtime/src/lib.rs"
+problem = "the crate doc has # lines; section #b.# allows #"
+
+[[known]]
+check = 1
+path = "crates/eileen-sim/src/lib.rs"
+problem = "`# Owns` has # bullets; section #b.# allows #"
+
+[[known]]
+check = 1
+path = "crates/eileen-sim/src/lib.rs"
+problem = "the crate doc has # lines; section #b.# allows #"
+
+[[known]]
+check = 1
+path = "crates/eileen-stub-harness/src/lib.rs"
+problem = "`# Owns` has # bullets; section #b.# allows #"
+
+[[known]]
+check = 1
+path = "crates/eileen-stub-harness/src/lib.rs"
+problem = "the crate doc has # lines; section #b.# allows #"
+
+[[known]]
+check = 14
+path = "crates/eileen-dbus-linux/src/testing.rs"
+problem = "an `#[expect(clippy::disallowed_methods)]` on `start_in` that section #b.# does not sanction"
+
+[[known]]
+check = 14
+path = "crates/eileen-dbus-linux/src/testing.rs"
+problem = "a process spawn outside the supervisor"
+
+[[known]]
+check = 16
+path = "crates/eileen-audio/src/aec/tests.rs"
+problem = "the module has # lines; over # needs a reason"
+
+[[known]]
+check = 16
+path = "crates/eileen-audio/tests/it/speech_pipe.rs"
+problem = "the module has # lines; over # needs a reason"
+
+[[known]]
+check = 16
+path = "crates/eileen-contracts/src/speech.rs"
+problem = "the module has # lines; over # needs a reason"
+
+[[known]]
+check = 16
+path = "crates/eileen-contracts/src/speech/codec.rs"
+problem = "the module has # lines; over # needs a reason"
+
+[[known]]
+check = 16
+path = "crates/eileen-harness/src/stream.rs"
+problem = "the module has # lines; over # needs a reason"
+
+[[known]]
+check = 16
+path = "crates/eileen-sim/src/exhaustive.rs"
+problem = "the module has # lines; over # needs a reason"
+
+[[known]]
+check = 16
+path = "crates/eileen-sim/src/parts.rs"
+problem = "the module has # lines; over # needs a reason"
+
+[[known]]
+check = 16
+path = "crates/eileen-sim/src/world.rs"
+problem = "the module has # lines; over # needs a reason"

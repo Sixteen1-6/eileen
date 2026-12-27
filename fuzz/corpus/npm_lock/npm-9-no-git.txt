@@ -1,0 +1,9 @@
+npm ERR! code ENOENT
+npm ERR! syscall spawn /eileen/mcp/files/no-git
+npm ERR! path /eileen/mcp/files/no-git
+npm ERR! errno -2
+npm ERR! enoent An unknown git error occurred
+npm ERR! enoent This is related to npm not being able to find a file.
+npm ERR! enoent 
+
+npm ERR! Log files were not written due to the config logs-max=0

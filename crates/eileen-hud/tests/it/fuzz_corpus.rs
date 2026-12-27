@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use eileen_contracts::hud::HudInput;
+use eileen_contracts::hud::{HudInput, HudLine};
 use eileen_hud::fuzz_entry;
-use eileen_hud::protocol::{decode_input, decode_state};
+use eileen_hud::protocol::{decode_input, decode_state, decode_state_line};
 
 const MAX_SEED_BYTES: u64 = 4096;
 
@@ -48,18 +48,27 @@ fn hud_line_corpus_replays() {
 fn every_seed_reads_as_its_name_says() {
     let corpus = files(&fuzz_dir().join("corpus/hud_line"));
     let mut inputs = Vec::new();
+    let mut numbers = Vec::new();
     for seed in &corpus {
         let bytes = std::fs::read(seed).unwrap();
         let name = name(seed);
         if name.starts_with("state-") {
-            assert!(decode_state(&bytes).is_ok(), "{name}: {:?}", decode_state(&bytes));
+            let line = decode_state_line(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+            numbers.extend(line.seq);
+        } else if name.starts_with("took-") {
+            let line = serde_json::from_slice(&bytes).unwrap();
+            assert!(matches!(line, HudLine::Took(_)), "{name}: {line:?}");
         } else if name.starts_with("input-") {
             inputs.push(decode_input(&bytes).unwrap_or_else(|e| panic!("{name}: {e}")).input);
         } else {
-            assert!(name.starts_with("refused-"), "{name} is not state-, input- or refused-");
+            assert!(
+                name.starts_with("refused-"),
+                "{name} is not state-, input-, took- or refused-"
+            );
             assert!(decode_state(&bytes).is_err() && decode_input(&bytes).is_err(), "{name}");
         }
     }
+    assert_eq!(numbers.len(), 1, "one state asks for an answer");
     let kinds: Vec<_> = inputs.iter().map(kind).collect();
     for kind in ALL_KINDS {
         assert!(kinds.contains(kind), "no input- seed sends {kind}");
@@ -68,7 +77,8 @@ fn every_seed_reads_as_its_name_says() {
 
 /// Every kind of `HudInput`, by its wire name.
 const ALL_KINDS: &[&str] = &[
-    "toggle_mute",
+    "mute",
+    "unmute",
     "approve",
     "deny",
     "cancel_job",
@@ -79,12 +89,17 @@ const ALL_KINDS: &[&str] = &[
     "approve_skill_line",
     "approve_draft",
     "answer",
+    "accept_route",
     "run_heard_line",
     "set_setting",
+    "consent_own_voice",
     "first_run",
     "start_anyway",
     "fix",
     "back",
+    "end_bypass",
+    "show_bypassed",
+    "pages",
     "drop_file",
 ];
 
@@ -92,23 +107,29 @@ const ALL_KINDS: &[&str] = &[
 /// fails to compile here until it has a name, a place in `ALL_KINDS` and a seed.
 fn kind(input: &HudInput) -> &'static str {
     match input {
-        HudInput::ToggleMute => "toggle_mute",
+        HudInput::Mute => "mute",
+        HudInput::Unmute { .. } => "unmute",
         HudInput::Approve(_) => "approve",
         HudInput::Deny(_) => "deny",
         HudInput::CancelJob(_) => "cancel_job",
         HudInput::PauseDesktopJobs => "pause_desktop_jobs",
         HudInput::ContinueDesktopJobs => "continue_desktop_jobs",
-        HudInput::SaveScenario => "save_scenario",
+        HudInput::SaveScenario { .. } => "save_scenario",
         HudInput::DismissPanel => "dismiss_panel",
         HudInput::ApproveSkillLine { .. } => "approve_skill_line",
         HudInput::ApproveDraft { .. } => "approve_draft",
         HudInput::Answer { .. } => "answer",
+        HudInput::AcceptRoute { .. } => "accept_route",
         HudInput::RunHeardLine { .. } => "run_heard_line",
         HudInput::SetSetting { .. } => "set_setting",
+        HudInput::ConsentOwnVoice { .. } => "consent_own_voice",
         HudInput::FirstRun { .. } => "first_run",
         HudInput::StartAnyway(_) => "start_anyway",
         HudInput::Fix { .. } => "fix",
-        HudInput::Back => "back",
+        HudInput::Back { .. } => "back",
+        HudInput::EndBypass => "end_bypass",
+        HudInput::ShowBypassed => "show_bypassed",
+        HudInput::Pages { .. } => "pages",
         HudInput::DropFile { .. } => "drop_file",
     }
 }

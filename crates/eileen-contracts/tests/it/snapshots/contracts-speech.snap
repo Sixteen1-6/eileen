@@ -183,6 +183,46 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       ]
     },
+    "JudgeState": {
+      "description": "Whether the judge of unnamed speech can be asked.",
+      "oneOf": [
+        {
+          "const": "ready",
+          "description": "It is loaded.",
+          "type": "string"
+        },
+        {
+          "const": "files_missing",
+          "description": "Files of its model are missing.",
+          "type": "string"
+        },
+        {
+          "const": "not_loaded",
+          "description": "Its files are here, and it did not load.",
+          "type": "string"
+        }
+      ]
+    },
+    "Judgement": {
+      "description": "Whether words said without the name were meant for Eileen, by the thresholds that the judge's\nmodel was adopted with.",
+      "oneOf": [
+        {
+          "const": "no",
+          "description": "They were not.",
+          "type": "string"
+        },
+        {
+          "const": "unsure",
+          "description": "Nobody could tell from the words.",
+          "type": "string"
+        },
+        {
+          "const": "yes",
+          "description": "They were.",
+          "type": "string"
+        }
+      ]
+    },
     "LanguageSupport": {
       "description": "The languages a component handles, as BCP 47 tags, reported by the component itself: a\nspeech stage from its model's entry in `models.toml`, a brain backend or worker driver for\nits resolved model (the Claude backend and driver report `Any`). Eileen's code holds no list\nof supported languages.",
       "oneOf": [
@@ -256,6 +296,52 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "sample_rate"
       ],
       "type": "object"
+    },
+    "SaidBefore": {
+      "description": "A line said shortly before the words to judge.",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/SaidBy",
+          "description": "Who said it, and to whom."
+        },
+        "ms_ago": {
+          "description": "How long before the words to judge it ended, milliseconds.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "description": "The words, at most the last [`JUDGE_CHARS`] characters of them.",
+          "type": "string",
+          "x-eileen-text": "personal"
+        }
+      },
+      "required": [
+        "by",
+        "text",
+        "ms_ago"
+      ],
+      "type": "object"
+    },
+    "SaidBy": {
+      "description": "Who said a line, as far as the core knows.",
+      "oneOf": [
+        {
+          "const": "eileen",
+          "description": "Eileen.",
+          "type": "string"
+        },
+        {
+          "const": "to_eileen",
+          "description": "Somebody, to Eileen.",
+          "type": "string"
+        },
+        {
+          "const": "someone",
+          "description": "Somebody, and not to Eileen as far as she knows.",
+          "type": "string"
+        }
+      ]
     },
     "SpeechCheck": {
       "description": "A check's result.",
@@ -682,6 +768,42 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
+          "description": "Judge whether a turn's words, said without the name, were meant for Eileen (BUILD.md\nsection 2.8, decision D113). `VoiceEvent::Judged` answers; no answer counts as not sure.",
+          "properties": {
+            "judge": {
+              "properties": {
+                "before": {
+                  "description": "What was said in the minute before it, the oldest first, at most [`JUDGE_LINES`].",
+                  "items": {
+                    "$ref": "#/$defs/SaidBefore"
+                  },
+                  "type": "array"
+                },
+                "said": {
+                  "description": "Its last words, at most [`JUDGE_CHARS`] characters.",
+                  "type": "string",
+                  "x-eileen-text": "personal"
+                },
+                "turn": {
+                  "$ref": "#/$defs/TurnId",
+                  "description": "The turn, which the answer names."
+                }
+              },
+              "required": [
+                "turn",
+                "said",
+                "before"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "judge"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "Load a model.",
           "properties": {
             "load_model": {
@@ -927,6 +1049,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "properties": {
             "speech_started": {
               "properties": {
+                "frame": {
+                  "description": "The number of the Audio frame the turn's ID was minted at (its `seq`, decision D81),\nhowever late the start is sent. The core judges a call by it (BUILD.md section 2.8,\ndecision D107).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "replayed": {
                   "description": "The speech began in a replayed audio frame ([`AudioFlags::REPLAYED`]): heard late,\nso the turn is addressed only by the name and never answers an approval, a question\nor a confirm step (BUILD.md section 2.8).",
                   "type": "boolean"
@@ -946,7 +1074,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "required": [
                 "turn",
                 "source",
-                "replayed"
+                "replayed",
+                "frame"
               ],
               "type": "object"
             }
@@ -1024,6 +1153,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                   "minimum": 0,
                   "type": "integer"
                 },
+                "frame": {
+                  "description": "The number of the last Audio frame the turn heard, however late the end is sent. With\nthe start's frame it bounds the frames the turn was heard in (BUILD.md section 2.8,\ndecision D107).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "level_db": {
                   "description": "The active speech level: the median RMS of the turn's VAD-speech frames,\necho-cancelled, before Eileen's input gain, in dBFS.",
                   "format": "int16",
@@ -1073,7 +1208,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "asr_confidence_pct",
                 "reason",
                 "source",
-                "level_db"
+                "level_db",
+                "frame"
               ],
               "type": "object"
             }
@@ -1326,6 +1462,117 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "health"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Sent by the audio component, not the speech process: the answer to\n`AudioCmd::MicElsewhere`. From frame `frame` on, another app holds the microphone\n(`held`) or no longer does. Every event caused by a frame at or after `frame` reaches the\ncore after this one (BUILD.md section 2.8, decision D107).",
+          "properties": {
+            "mic_elsewhere_at": {
+              "properties": {
+                "frame": {
+                  "description": "The first frame captured after the change was stamped.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "held": {
+                  "description": "Whether another app now holds the microphone.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "held",
+                "frame"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "mic_elsewhere_at"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Eileen has no voice for as long as this speech process lives, so replies are only shown:\nsent once, at the start of the connection or when the voice stops working. Listening goes on.",
+          "properties": {
+            "voice_lost": {
+              "properties": {
+                "why": {
+                  "$ref": "#/$defs/VoiceLoss",
+                  "description": "Why."
+                }
+              },
+              "required": [
+                "why"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "voice_lost"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Whether what is said without the name can be judged (BUILD.md section 2.8, decision D113):\nsent once the judge was to be loaded, and when that changes. Until it comes, nothing can.",
+          "properties": {
+            "judge": {
+              "$ref": "#/$defs/JudgeState"
+            }
+          },
+          "required": [
+            "judge"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The answer to `SpeechCmd::Judge`.",
+          "properties": {
+            "judged": {
+              "properties": {
+                "turn": {
+                  "$ref": "#/$defs/TurnId",
+                  "description": "The turn that was asked about."
+                },
+                "verdict": {
+                  "$ref": "#/$defs/Judgement",
+                  "description": "Whether its words were meant for Eileen."
+                }
+              },
+              "required": [
+                "turn",
+                "verdict"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "judged"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "VoiceLoss": {
+      "description": "Why the speech process has no voice, as far as it matters to what the person can do.",
+      "oneOf": [
+        {
+          "const": "files_missing",
+          "description": "Files of its model are not in the data folder; `eileen-speech setup` fetches them.",
+          "type": "string"
+        },
+        {
+          "const": "not_loaded",
+          "description": "Its files are there, and it did not load, or not in time.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "It loaded and then failed too often. The process ends for it once nothing is said, and the\nnext one loads the voice again.",
+          "type": "string"
         }
       ]
     }

@@ -38,7 +38,7 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
 | Test one crate | `cargo xtask test -p <crate>` (nextest; add a test name to filter) |
 | Lint one crate | `cargo xtask clippy -p <crate>` |
 | Snapshot tests | `cargo xtask insta` (`--review` to accept), or take them from CI (Testing) |
-| Simulator, pull request seeds | `cargo xtask sim` (one run: `--seed <n> --profile <name>`) |
+| Simulator, pull request seeds; fuzz a target (Linux, macOS) | `cargo xtask sim` (one run: `--seed <n> --profile <name>`); `cargo xtask fuzz <target> --minutes <n>` |
 | Fast repository checks | `cargo xtask lint-repo` |
 | Check a pull request description | `cargo xtask pr-meta --body-file <file>` |
 | Before pushing (the git hook runs it) | `cargo xtask pre-push` |
@@ -69,8 +69,8 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
    reach an effect or a snapshot is a `BTreeMap` or an `IndexMap`.
 10. Only `eileen-contracts` types cross a process, pipe, file or socket. Only `eileen-mcp` knows
     rmcp; only `eileen-harness` knows vendor CLI flags.
-11. Native libraries appear only under the Windows and macOS tables BUILD.md section 4.1 allows, and
-    the `-win` crates are `#![cfg(windows)]`, so the neutral crates build and test on Linux.
+11. Native libraries only under BUILD.md section 4.1's target tables, macOS' own frameworks only in a
+    `-mac` crate's `ffi`. `-win` crates are `#![cfg(windows)]`, so neutral crates build and test on Linux.
 12. Docs, comments and messages are plain and editorial: no em or en dashes, no marketing words.
 
 ## On the owner's PC (16 GB, shared with other agents)
@@ -87,8 +87,8 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
 - Inner loop on `-p <crate>`; build only the binary you need. No language server during build
   work: its background `cargo check` compiles outside the slots.
 - Session's end: start no long build, simulation, soak or benchmark; stop every process you started.
-- A target folder per worktree, deleted when its branch merges. Keep every open pull request up to
-  date with `main` (merge `main` in); branch protection requires it.
+- A target folder per worktree, deleted when its branch merges. Merge `main` into a pull request
+  only when the two conflict (no check runs then) or it needs what merged; the queue does the rest.
 
 ## Making a change
 
@@ -103,10 +103,10 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
    `cargo xtask pr-meta` checks: `## Evidence` first, at least one test or scenario for a feature,
    fix or refactor, a regression for a fix, and an imperative title under 72 characters.
 7. Merge only when `all-green` and `pr-meta` pass; merges are squashed.
-8. A change to `docs/BUILD.md`, `docs/DECISIONS.md` or `docs/OWNER-DIRECTION.md`, to another
+8. A change to `docs/BUILD.md` (with its entry in `docs/revisions/`), `docs/DECISIONS.md` (with
+   `docs/PLAYBOOK.md`, or why not under "Playbook") or `docs/OWNER-DIRECTION.md`, to another
    package's merged files, or to the root manifest's feature lists is a separate `amendment` pull
-   request that touches only that, and the owner reviews it. A change to `docs/DECISIONS.md`
-   also updates `docs/PLAYBOOK.md`, or says under "Playbook" why it is unaffected.
+   request that touches only that, and the owner reviews it.
 9. Keep your `docs/wp/` file current, and crate docs and ARCHITECTURE.md true, in each pull request.
 
 ## Testing
@@ -141,7 +141,7 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
 ## The checks
 
 CI's `all-green` must pass. `cargo xtask lint-repo` runs the fast repository checks; each failure
-names its check and the fix. BUILD.md section 4b.3 lists all thirty.
+names its check and the fix. BUILD.md section 4b.3 lists them all.
 
 ## Changing guidance files
 

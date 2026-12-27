@@ -31,7 +31,7 @@ async fn each_role_is_served_its_own_tools_and_gets_the_core_s_replies() {
         ),
         (2, ShimRole::Worker(ws(2)), job(2), &["ask_user", "report"]),
         (3, ShimRole::Librarian, job(3), &["learn_skill_list"]),
-        (4, ShimRole::Session, CallOrigin::Session, &["session_say"]),
+        (4, ShimRole::Session, CallOrigin::Session, &["session_say", "mesh_list"]),
     ];
     for (n, role, origin, tools) in table {
         let mut shim = if role == ShimRole::Session {
@@ -127,6 +127,21 @@ async fn a_full_input_queue_answers_at_once_and_the_next_call_passes() {
     let (call, request) = rig.called().await;
     rig.reply(request.caller, call, "done").await;
     assert_eq!(brain.result().await.id, 1, "the first is still answered");
+    brain.call(3, "jobs_status").await;
+    let (_, request) = rig.called().await;
+    assert_eq!(request.args, Untrusted::new(json!({"n": 3})));
+}
+
+/// The first call keeps its place, so the third needs the one that the second had.
+#[tokio::test(start_paused = true)]
+async fn a_call_that_the_core_has_no_room_for_gives_its_place_back() {
+    let limits = Limits { calls: nz(2), ..Limits::default() };
+    let mut rig = rig(Options { inputs: 1, limits, ..Options::default() });
+    let mut brain = rig.brain(1).await;
+    brain.call(1, "jobs_status").await;
+    brain.call(2, "jobs_status").await;
+    assert_eq!(brain.result().await, refused(2, BUSY), "the queue is full with the first");
+    let _first = rig.called().await;
     brain.call(3, "jobs_status").await;
     let (_, request) = rig.called().await;
     assert_eq!(request.args, Untrusted::new(json!({"n": 3})));
@@ -293,6 +308,21 @@ async fn a_burst_of_refused_calls_loses_no_reply() {
     got.sort_unstable();
     let expected: Vec<(u64, bool)> = (1..=500).map(|id| (id, id != 1)).collect();
     assert_eq!(got, expected, "each answered once");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_is_passed_on_with_the_id_the_cli_gave_its_use() {
+    let mut rig = rig(Options::default());
+    let token = rig.open(2, ShimRole::Worker(ws(2)));
+    rig.doing.set(ws(2), job(2));
+    let mut worker = rig.shim(2, &token, ShimRole::Worker(ws(2))).await;
+    for (id, given) in (1..).zip([Some("toolu_01A"), None]) {
+        let ShimLine::Call(mut line) = call(id, "ask_user") else { panic!("not a call") };
+        line.meta.tool_use_id = given.map(str::to_owned);
+        worker.write(&ShimLine::Call(line)).await;
+        let (_, request) = rig.called().await;
+        assert_eq!(request.tool_use_id.as_deref(), given);
+    }
 }
 
 #[tokio::test(start_paused = true)]

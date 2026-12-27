@@ -7,8 +7,8 @@ inputs = [
     '{"seq":3,"mono":7237000000,"at":1767225607237000,"ctx":{"turn":"turn_00000005FWM1KSTGA1JVYZ0Q4A","job":null,"call":null},"input":{"voice":{"speech_ended":{"turn":"turn_00000005FWM1KSTGA1JVYZ0Q4A"}}}}',
     '{"seq":4,"mono":7300000000,"at":1767225607300000,"ctx":{"turn":null,"job":null,"call":null},"input":{"activity":{"mic_in_use_elsewhere":false}}}',
     '{"seq":5,"mono":10236000000,"at":1767225610236000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":"toggle_mute"}}',
-    '{"seq":6,"mono":10412000000,"at":1767225610412000,"ctx":{"turn":"turn_00000005FWM1KSTGA1JVYZ0Q4A","job":null,"call":null},"input":{"voice":{"speech_started":{"turn":"turn_00000005FWM1KSTGA1JVYZ0Q4A","source":0,"replayed":false}}}}',
-    '{"seq":7,"mono":10834000000,"at":1767225610834000,"ctx":{"turn":"turn_00000005FWM1KSTGA1JVYZ0Q4A","job":null,"call":null},"input":{"voice":{"end_of_turn":{"turn":"turn_00000005FWM1KSTGA1JVYZ0Q4A","text":"Eileen, stop","smart_turn_pct":26,"silence_ms":1013,"asr_confidence_pct":23,"reason":"silence","source":0,"level_db":-18}}}}',
+    '{"seq":6,"mono":10412000000,"at":1767225610412000,"ctx":{"turn":"turn_00000005FWM1KSTGA1JVYZ0Q4A","job":null,"call":null},"input":{"voice":{"speech_started":{"turn":"turn_00000005FWM1KSTGA1JVYZ0Q4A","source":0,"replayed":false,"frame":0}}}}',
+    '{"seq":7,"mono":10834000000,"at":1767225610834000,"ctx":{"turn":"turn_00000005FWM1KSTGA1JVYZ0Q4A","job":null,"call":null},"input":{"voice":{"end_of_turn":{"turn":"turn_00000005FWM1KSTGA1JVYZ0Q4A","text":"Eileen, stop","smart_turn_pct":26,"silence_ms":1013,"asr_confidence_pct":23,"reason":"silence","source":0,"level_db":-18,"frame":0}}}}',
 ]
 faults = []
 invariant = "call_turns_require_a_leading_name"

@@ -32,7 +32,7 @@ use crate::pipes::fakes::{Door, Inputs, Queue};
 use crate::pipes::{Image, Incoming, Listener, Stream};
 use crate::sessions::{OsRandom, RandomFailed, TOKEN_BYTES, TokenSource};
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod os;
 mod starting;
 

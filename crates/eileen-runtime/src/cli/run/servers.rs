@@ -13,18 +13,21 @@
 //!   what each session is doing: the runtime cannot depend on the crates that know them. Where
 //!   there is no probe, [`NoProbe`] reads no path, so every path is unknown; [`NoOrigins`]
 //!   knows of nothing sent, so every call from a session Eileen started is refused, and only
-//!   the runtime's own tests use it.
+//!   the runtime's own tests use it. It brings the tools too, since who answers them differs:
+//!   `eileen run` serves the core's (`dispatch::catalogue::core_tools`), a Mesh node those it
+//!   answers itself (section 6.13).
 //! - **No pipes.** Where `eileen_supervisor::ipc` answers `Unsupported`, the run logs
 //!   `dispatcher.unserved` once and serves no dispatcher (section 3.3.8): a session's shim
-//!   cannot connect, and its start ends at the readiness check. Any other pipe failure, such as
-//!   a second Eileen holding the owner's pipe, ends the run at its start.
+//!   cannot connect, and its start ends at the readiness check. Any other pipe failure ends the
+//!   run at its start, and [`CliError::AlreadyRuns`] says when another Eileen has the owner's.
 //! - **The shim.** The one executable the dispatcher admits is `eileen-shim` beside the
 //!   process's own image, as the OS names it, so the two compare by the same spelling.
 //! - **The owner's pipe.** A call on it carries the owner's authority and asks no origins, and
-//!   its caller must be outside every job of the run. No owner's session can reach it until a
-//!   later part writes the owner's token file, which must wait until the harness enters each
-//!   session it starts in the run's `Jobs`: before that, a session Eileen started would be
-//!   outside every job too.
+//!   its caller must be outside every job of the run. The sessions the user starts find it by the
+//!   file at [`ServerParts::session_file`] (`session_file`), and reach nothing in a run that
+//!   writes none. What the run starts is in its `Jobs`, so it is refused. What another run
+//!   started is in none of them, so a path is refused where that process would pass for the
+//!   user's own: on Linux, and on Windows without the one name of [`OWNER_PIPE`].
 //!
 //! Prior art read: Vector's topology (`src/topology/running.rs`, `start_init_validated`, commit
 //! d34b1fc3b6), which builds every source, transform and sink, its listeners bound, and runs
@@ -38,21 +41,27 @@ use std::sync::Arc;
 use eileen_contracts::harness::SessionToken;
 use eileen_contracts::ids::{SessionId, WorkerSessionId};
 use eileen_contracts::jobs::CallOrigin;
+use eileen_contracts::tools::ToolSpec;
 use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind};
 use eileen_supervisor::ipc::{IpcError, Moment, Peer, PipeServer};
 use eileen_trace::names;
 
+use self::session_file::{Announced, OtherRuns};
 use super::Root;
 use crate::Component;
 use crate::cli::CliError;
-use crate::dispatch::catalogue::core_tools;
 use crate::dispatch::server::{self as dispatch, Dispatcher, Origins, Pipes};
 use crate::loopback::server::{self as loopback, Loopback, OsCallers};
-use crate::pipes::{Image, OsPipe};
+use crate::pipes::{Image, Listener, OsPipe};
 use crate::sessions::{self, OsRandom, Sessions, TokenSource};
+
+mod session_file;
 
 /// The pipe the owner's own Claude sessions reach the dispatcher by: one per machine.
 pub const OWNER_PIPE: &str = "eileen-dispatch-owner";
+
+/// What an error calls the owner's pipe.
+const OWNERS: &str = "the owner's dispatcher pipe";
 
 /// The shim's executable, beside Eileen's own.
 const SHIM: &str = "eileen-shim";
@@ -63,13 +72,32 @@ pub struct ServerParts {
     pub probe: Arc<dyn PathProbe>,
     /// What each session Eileen started is doing, which a call's authority comes from.
     pub origins: Arc<dyn Origins>,
-    /// The name of the owner's pipe: [`OWNER_PIPE`], or a test's own.
+    /// The tools the dispatcher serves, each to the roles whose toolsets hold it: only those
+    /// something in this process answers.
+    pub tools: Vec<ToolSpec>,
+    /// The name of the owner's pipe: [`OWNER_PIPE`], or another one for a process that can run
+    /// beside the one that has it, such as a test, or a Mesh node on macOS. On Windows only the
+    /// one name keeps two runs apart, so a run that starts agents takes it there, and a run with
+    /// another name gets no [`Self::session_file`].
     pub owner_pipe: String,
+    /// The path of this run's session file, by which the sessions the user starts find it
+    /// (`eileen-shim --role session --file <path>`). It is written once both pipes exist and
+    /// removed when the owner's is served no more. Its folder must exist, and only the user may
+    /// write there. `None` for a run they are not to find. A path is refused on Linux, and on
+    /// Windows unless [`Self::owner_pipe`] is [`OWNER_PIPE`], since what another run started
+    /// would pass for the user's own. A run that cannot write its file, be it for a folder at the
+    /// path, does not start: one that those it serves tools to cannot find should not look as if
+    /// it runs.
+    pub session_file: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for ServerParts {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ServerParts").field("owner_pipe", &self.owner_pipe).finish_non_exhaustive()
+        let tools: Vec<&str> = self.tools.iter().map(|tool| tool.name.as_str()).collect();
+        f.debug_struct("ServerParts")
+            .field("tools", &tools)
+            .field("owner_pipe", &self.owner_pipe)
+            .finish_non_exhaustive()
     }
 }
 
@@ -103,10 +131,15 @@ pub fn sessions_pipe(session: SessionId) -> String {
 ///
 /// # Errors
 ///
+/// [`CliError::AlreadyRuns`] when another Eileen has the owner's pipe.
+///
+/// [`CliError::Wiring`] for a [`ServerParts::session_file`] that cannot be written, or that this
+/// run may not have on this OS.
+///
 /// [`CliError::Start`] when the loopback port cannot be bound; [`CliError::Wiring`] when a pipe
-/// cannot be made for a reason other than an OS with no pipes, Eileen's own executable cannot
-/// be named, or the core's tools do not match their contract; [`CliError::Random`] when the
-/// OS's random generator fails. Each names the part.
+/// cannot be made for a reason other than an OS with no pipes, or Eileen's own executable
+/// cannot be named; [`CliError::Random`] when the OS's random generator fails. Each names the
+/// part.
 pub fn servers(root: &Root<'_>, parts: ServerParts) -> Result<Servers, CliError> {
     let Made { sessions, loopback, dispatcher } = make(root, parts)?;
     let mut components: Vec<Box<dyn Component>> = vec![Box::new(loopback)];
@@ -126,7 +159,17 @@ struct Made {
 }
 
 fn make(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
-    let ServerParts { probe, origins, owner_pipe } = parts;
+    if parts.session_file.is_some() {
+        session_file::allowed(&parts.owner_pipe, OtherRuns::here())?;
+    }
+    make_allowed(root, parts)
+}
+
+/// [`make`], once the run may have the session file its parts name. The tests that write a file
+/// call it, since on Windows [`make`] gives one only to [`OWNER_PIPE`], a name no test may take
+/// from an Eileen that runs.
+fn make_allowed(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
+    let ServerParts { probe, origins, tools, owner_pipe, session_file } = parts;
     let listener =
         loopback::bind().map_err(|e| CliError::Start("the loopback endpoint", e.kind()))?;
     let port = listener
@@ -146,20 +189,35 @@ fn make(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
         );
         return Ok(Made { sessions, loopback, dispatcher: None });
     };
-    let Some(owner_door) = pipe_named(&owner_pipe, root, "the owner's dispatcher pipe")? else {
-        return Err(CliError::Wiring("the owner's dispatcher pipe: unsupported here".to_owned()));
+    let owner_door = match bound(&owner_pipe, root) {
+        Ok(Some(door)) => door,
+        Ok(None) => return Err(not_made(OWNERS, &IpcError::Unsupported)),
+        // An Eileen has it. Should it be something else, the log names what to look for.
+        Err(error @ IpcError::NameTaken { .. }) => {
+            tracing::warn!(name: names::DISPATCHER_UNSERVED, reason = %error);
+            return Err(CliError::AlreadyRuns);
+        }
+        Err(error) => return Err(not_made(OWNERS, &error)),
     };
     let setup = dispatch::Setup {
         sessions: sessions.clone(),
         owner: owner_token(&*random)?,
         shim: shim_image()?,
         origins,
-        tools: core_tools().map_err(|error| CliError::Wiring(error.to_string()))?,
+        door: loopback.door(),
+        tools,
         clock: Arc::clone(root.clock),
         random,
         limits: dispatch::Limits::default(),
     };
-    let pipes = Pipes { sessions: Box::new(sessions_door), owner: Box::new(owner_door) };
+    let owner_door: Box<dyn Listener> = match session_file {
+        Some(path) => {
+            let token = setup.owner.clone();
+            Box::new(Announced::new(owner_door, owner_pipe, token, path, root.redactor)?)
+        }
+        None => Box::new(owner_door),
+    };
+    let pipes = Pipes { sessions: Box::new(sessions_door), owner: owner_door };
     Ok(Made { sessions, loopback, dispatcher: Some(Dispatcher::new(pipes, setup)) })
 }
 
@@ -170,11 +228,19 @@ pub(super) fn pipe_named(
     root: &Root<'_>,
     part: &'static str,
 ) -> Result<Option<OsPipe>, CliError> {
+    bound(name, root).map_err(|error| not_made(part, &error))
+}
+
+fn bound(name: &str, root: &Root<'_>) -> Result<Option<OsPipe>, IpcError> {
     match PipeServer::bind(name) {
         Ok(server) => Ok(Some(OsPipe { server, jobs: root.jobs.clone() })),
         Err(IpcError::Unsupported) => Ok(None),
-        Err(error) => Err(CliError::Wiring(format!("{part}: {error}"))),
+        Err(error) => Err(error),
     }
+}
+
+fn not_made(part: &str, why: &IpcError) -> CliError {
+    CliError::Wiring(format!("{part}: {why}"))
 }
 
 /// This run's token for the owner's own sessions.
@@ -211,7 +277,7 @@ fn shim() -> Result<String, ShimUnnamed> {
 
 /// Eileen's executable `name` beside this process's image, as the OS names the image, or why
 /// the OS cannot name it.
-pub(super) fn beside_eileen(name: &str) -> Result<String, String> {
+pub(crate) fn beside_eileen(name: &str) -> Result<String, String> {
     let own = Peer::open(std::process::id(), Moment::now()).and_then(|peer| peer.image());
     match own {
         Ok(Some(image)) => Ok(beside(&image, name)),

@@ -55,8 +55,8 @@ fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
     Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
 }
 
-/// Available physical memory (free plus standby), bytes.
-pub(crate) fn available_physical_bytes() -> io::Result<u64> {
+/// What `GlobalMemoryStatusEx` says about physical memory.
+fn memory_status() -> io::Result<MEMORYSTATUSEX> {
     let mut status =
         MEMORYSTATUSEX { dwLength: size_of_u32::<MEMORYSTATUSEX>(), ..Default::default() };
     // SAFETY: `status` is a writable MEMORYSTATUSEX owned by this frame, with `dwLength` set to
@@ -65,7 +65,17 @@ pub(crate) fn available_physical_bytes() -> io::Result<u64> {
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(status.ullAvailPhys)
+    Ok(status)
+}
+
+/// Available physical memory (free plus standby), bytes.
+pub(crate) fn available_physical_bytes() -> io::Result<u64> {
+    Ok(memory_status()?.ullAvailPhys)
+}
+
+/// The physical memory Windows can use, bytes.
+pub(crate) fn physical_bytes() -> io::Result<u64> {
+    Ok(memory_status()?.ullTotalPhys)
 }
 
 /// The commit limit minus the commit charge, bytes.

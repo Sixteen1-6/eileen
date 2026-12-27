@@ -7,11 +7,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::desktop::{
-    DesktopDelta, DesktopState, ElementInfo, FieldCategory, Point, Rect, Selection, WindowInfo,
-    WindowRef,
+    DesktopDelta, DesktopState, ElementInfo, FieldCategory, Point, Rect, Selection, Selector,
+    WindowInfo, WindowRef,
 };
 use crate::ids::{Personal, Untrusted};
 use crate::schema::Registry;
+use crate::tools::desktop::{ElementRef, SnapshotId};
 use crate::tools::tool_schema;
 
 mod result_windows;
@@ -19,10 +20,11 @@ mod result_windows;
 /// What `desktop_state` returns.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StateOutput {
-    /// The cached snapshot, or `None` when only changes were requested.
+    /// What the user is looking at, or `None` when nothing has changed since `since_seq`.
     #[serde(serialize_with = "result_windows::snapshot")]
     pub state: Option<DesktopState>,
-    /// The sequence to use for the next call and the changes since `since_seq`, if requested.
+    /// The number of this state, for `since_seq` in a later call. It lists no changes: when there
+    /// are some, `state` has all that is so now.
     #[serde(serialize_with = "result_windows::delta")]
     pub delta: DesktopDelta,
 }
@@ -53,12 +55,12 @@ pub struct WindowsOutput {
     pub windows: Vec<WindowInfo>,
 }
 
-/// An element a later action can address by window and index.
+/// An element that a later action can name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct IndexedElement {
-    /// The index accepted by `desktop_click_element` and the text tools.
+    /// Its index in the read, which names it together with the read's `snapshot_id`.
     pub index: u32,
-    /// The parent index, when included in the tree.
+    /// The index of the nearest element above it in the same result.
     pub parent: Option<u32>,
     /// The element and the window it belongs to.
     pub info: ElementInfo,
@@ -69,9 +71,14 @@ pub struct IndexedElement {
 /// What `desktop_tree` returns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TreeOutput {
-    /// Matching elements, parents before children.
+    /// The read the indexes belong to.
+    pub snapshot_id: SnapshotId,
+    /// The elements the outline lists, parents before children: with a query the matching ones and
+    /// those they are under.
     pub elements: Vec<IndexedElement>,
-    /// Whether a limit cut the tree short.
+    /// How many more elements the outline would list for this call.
+    pub left_out: u32,
+    /// Whether anything is missing: some are left out, or the read itself was cut short.
     pub truncated: bool,
 }
 
@@ -85,26 +92,30 @@ pub struct ScreenshotOutput {
 }
 
 /// What `desktop_click_element` returns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ClickElementOutput {
-    /// The element actually invoked, which can change after a selector match.
-    pub element: u32,
+    /// What the element is known by, for a step that is recorded. `None` when nothing but its place
+    /// tells it from another one.
+    pub selector: Option<Selector>,
     /// Whether the invocation changed the foreground window.
     pub foreground_changed: bool,
 }
 
 /// What `desktop_set_value` returns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SetValueOutput {
-    /// The element whose value was replaced.
-    pub element: u32,
+    /// What the element is known by, as in [`ClickElementOutput::selector`].
+    pub selector: Option<Selector>,
     /// Whether the read-back matched the requested value.
     pub verified: bool,
 }
 
 /// What `desktop_type_text` returns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TypeTextOutput {
+    /// What the element that was focused first is known by, as in
+    /// [`ClickElementOutput::selector`]. `None` when the call named none.
+    pub selector: Option<Selector>,
     /// Characters typed.
     pub chars: u32,
     /// Whether the read-back matched the text.
@@ -265,15 +276,22 @@ pub struct LaunchAppOutput {
     pub candidates: Vec<LaunchCandidate>,
 }
 
-/// The observation that satisfied a wait.
+/// What ended a wait.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WaitMatch {
-    /// A window opened or took the foreground.
+    /// A window is open or in the foreground.
     Window(#[serde(serialize_with = "result_windows::window")] WindowInfo),
-    /// A selector matched an element.
+    /// An element is in the window.
     Element(IndexedElement),
-    /// The requested window closed, so there is no live window to return.
+    /// An element is not in the window.
+    ElementGone {
+        /// The window.
+        hwnd: i64,
+        /// Whether it was there earlier in the wait. If not, it may be yet to appear.
+        was_there: bool,
+    },
+    /// The window closed, so there is no live window to return.
     WindowClosed {
         /// The handle that disappeared.
         hwnd: i64,
@@ -285,6 +303,14 @@ pub enum WaitMatch {
 pub struct WaitForOutput {
     /// The match, or `None` if the deadline passed.
     pub matched: Option<WaitMatch>,
+    /// Which of the call's conditions it is, counted from 0.
+    pub condition: Option<u8>,
+    /// The last read of the window whose elements the call named, for `desktop_tree`. A matched
+    /// element's index is one of it. `None` when the call named none or no read of it succeeded.
+    pub snapshot_id: Option<SnapshotId>,
+    /// Whether the window holds more than that read took, so that an element nobody found can be
+    /// there.
+    pub truncated: bool,
 }
 
 /// What `desktop_selection` returns.
@@ -292,6 +318,11 @@ pub struct WaitForOutput {
 pub struct SelectionOutput {
     /// The text and its source, if anything was selected.
     pub selection: Option<Selection>,
+    /// Whether the selection may hold more than this text: what comes after it, a secret that is
+    /// covered, or something that is no text, such as a picture or a table. To put a new text in its
+    /// place would delete that.
+    #[serde(default)]
+    pub partial: bool,
 }
 
 /// What `desktop_insert_text` returns. Dictation records the length and category only.
@@ -299,8 +330,8 @@ pub struct SelectionOutput {
 pub struct InsertTextOutput {
     /// The window that received the insertion, even for a focused target.
     pub window: WindowRef,
-    /// The element index when known.
-    pub element: Option<u32>,
+    /// The element, when the call named one.
+    pub element: Option<ElementRef>,
     /// Characters inserted.
     pub chars: u32,
     /// The kind of field, when known.

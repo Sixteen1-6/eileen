@@ -5,25 +5,40 @@
 //! The search reads only what it is given ([`LocateEnv`]), so both layouts are tested in a
 //! temporary folder on every OS. It walks `PATH` in order, because the first `claude` there is
 //! the one the user runs, then npm's global folder under `%APPDATA%` and the native installer's
-//! `~/.local/bin`. Only those two layouts are accepted (section 2.5): any other `claude` found,
-//! the desktop app's copy or a stray executable earlier on `PATH`, is skipped and named, so the
-//! user learns why it was passed over, and a `PATH` folder under a `.claude` folder is refused
-//! before anything in it is looked at.
+//! `~/.local/bin`, and on Unix, last, the folders npm links `claude` into that `PATH` may lack:
+//! those of the prefix the environment names and of nvm's node versions (the `unix` module).
+//! Only those two layouts are accepted (section 2.5): any other `claude` found, the desktop
+//! app's copy or a stray executable earlier on `PATH`, is skipped and named, so the user learns
+//! why it was passed over, and a `PATH` folder under a `.claude` folder is refused before
+//! anything in it is looked at.
 //!
 //! The native layout, from the installer's documentation: the binary at
 //! `~/.local/bin/claude.exe` (on Unix `~/.local/bin/claude`, a link), and each downloaded
-//! release under `~/.local/share/claude/versions/<version>`.
+//! release under `~/.local/share/claude/versions/<version>`. Seen on a Mac and in the updater,
+//! not documented: a release for macOS can be an app bundle, as 2.1.358 is and 2.1.351 was not,
+//! and `versions/<version>` is then a link to
+//! `versions/bundles/<version>@<build>/claude.app/Contents/MacOS/claude`.
 
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::iter;
 use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
 use crate::session::under_claude_folder;
 
-/// The oldest CLI Eileen runs: 2.1.284 neutralises invisible characters and markup imitation in
-/// notes (D77, section 2.10 item 15).
-pub const MIN_CLI: ClaudeVersion = ClaudeVersion { major: 2, minor: 1, patch: 284 };
+mod again;
+mod toolchains;
+mod unix;
+
+pub(crate) use again::current;
+pub use toolchains::toolchain_dirs;
+
+/// The oldest CLI Eileen runs, checked at every session's init. 2.1.295 is the first to read
+/// `onFailure: "block"`: on an older one a guard hook that times out or cannot be reached lets the
+/// tool call go ahead (section 2.5). It also covers 2.1.284, which neutralises invisible
+/// characters and markup imitation in notes (D77, section 2.10 item 15).
+pub const MIN_CLI: ClaudeVersion = ClaudeVersion { major: 2, minor: 1, patch: 295 };
 
 /// The newest CLI the contract tests have run against (WP3's approval contract test). A newer
 /// one is allowed; the nightly drift job checks each release.
@@ -83,6 +98,12 @@ pub struct LocateEnv {
     pub appdata: Option<PathBuf>,
     /// The user's home folder (`%USERPROFILE%`, or `$HOME`), which holds the native layout.
     pub home: Option<PathBuf>,
+    /// npm's global prefix as `NPM_CONFIG_PREFIX` names it. Read on Unix, where npm links
+    /// `claude` into its `bin`, and only when absolute.
+    pub npm_prefix: Option<PathBuf>,
+    /// nvm's folder as `NVM_DIR` names it. Read on Unix, and only when absolute; otherwise nvm's
+    /// folder is `~/.nvm`.
+    pub nvm_dir: Option<PathBuf>,
     /// Whether to look for Windows names (`claude.cmd`, `claude.ps1`, `claude.exe`) rather than
     /// Unix ones (`claude`). The caller sets it to `cfg!(windows)`; it is a field so both are
     /// tested on every OS.
@@ -112,6 +133,9 @@ pub enum RefusalReason {
     ShimWithoutBinary,
     /// An executable that is neither npm's package binary nor the native installer's.
     UnknownInstall,
+    /// Found off `PATH`, through npm's prefix or nvm, where another user could change it or a
+    /// folder that leads to it.
+    OthersCanChange,
 }
 
 impl fmt::Display for RefusalReason {
@@ -121,6 +145,7 @@ impl fmt::Display for RefusalReason {
             Self::UnderClaudeFolder => "under a .claude folder, which Eileen never opens",
             Self::ShimWithoutBinary => "a shim with no claude executable behind it",
             Self::UnknownInstall => "not an npm or native-installer copy",
+            Self::OthersCanChange => "another user could change it, or a folder that leads to it",
         })
     }
 }
@@ -151,25 +176,59 @@ pub struct ClaudeInstall {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LocateError {
     /// No `claude` in any folder searched.
-    #[error("no claude CLI was found (searched {} folders)", .searched.len())]
+    #[error("no claude CLI was found (searched {} folders){}", .searched.len(), native_route(*.windows))]
     NotFound {
         /// Every folder searched, in order.
         searched: Vec<PathBuf>,
+        /// Whether it was a Windows search ([`LocateEnv::windows`]). Off Windows the message
+        /// names the native installer, whose folder is searched whatever `PATH` holds.
+        windows: bool,
     },
     /// Every `claude` found was passed over.
-    #[error("no usable claude CLI was found ({} passed over)", .refused.len())]
+    #[error("no usable claude CLI was found{}{}", passed_over(.refused), native_route(*.windows))]
     NoUsableCli {
         /// What was found, and why each was passed over.
         refused: Vec<Refusal>,
+        /// As in [`Self::NotFound`].
+        windows: bool,
     },
 }
 
+/// The copies passed over, and why, for the message: the first three, and how many more. A run's
+/// log has only this, so a copy whose layout is new to Eileen can be told from none at all.
+fn passed_over(refused: &[Refusal]) -> String {
+    const NAMED: usize = 3;
+    let named = |Refusal { path, reason }: &Refusal| format!("{} ({reason})", path.display());
+    let mut copies: Vec<String> = refused.iter().take(NAMED).map(named).collect();
+    let more = refused.len().saturating_sub(NAMED);
+    if more > 0 {
+        copies.push(format!("{more} more"));
+    }
+    if copies.is_empty() { String::new() } else { format!(": passed over {}", copies.join(", ")) }
+}
+
+/// Where to install the CLI so that Eileen finds it whatever its `PATH`, off Windows.
+const fn native_route(windows: bool) -> &'static str {
+    if windows {
+        ""
+    } else {
+        "; Claude Code's native installer puts one in ~/.local/bin, which Eileen always searches"
+    }
+}
+
 /// Finds the real `claude` executable: the first usable one on `PATH`, then in npm's global
-/// folder, then in the native installer's layout.
+/// folder on Windows, then in the native installer's layout, then on Unix in the folders the
+/// `unix` module gives, where one that another user could change is passed over.
 pub fn locate_claude(env: &LocateEnv) -> Result<ClaudeInstall, LocateError> {
     let mut searched = Vec::new();
     let mut refused = Vec::new();
-    for dir in search_dirs(env) {
+    let listed = search_dirs(env);
+    // Eileen's own additions, looked up only once the folders before them gave nothing.
+    let unlisted = iter::once_with(|| unix::npm_dirs(env))
+        .flatten()
+        .filter(|dir| !listed.contains(dir))
+        .map(|dir| (dir, true));
+    for (dir, unlisted) in listed.iter().map(|dir| (dir.clone(), false)).chain(unlisted) {
         // A folder that is, or links into, a `.claude` folder is refused before anything in it
         // is looked at. A desktop app folder is searched: its `claude` is refused by name and
         // named, so the user learns why it was passed over.
@@ -177,7 +236,10 @@ pub fn locate_claude(env: &LocateEnv) -> Result<ClaudeInstall, LocateError> {
             refused.push(Refusal { path: dir, reason: RefusalReason::UnderClaudeFolder });
             continue;
         }
-        let found = if env.windows { in_windows_dir(&dir) } else { in_unix_dir(&dir) };
+        let mut found = if env.windows { in_windows_dir(&dir) } else { in_unix_dir(&dir) };
+        if unlisted {
+            found = found.map(|found| unix::unshared(found?, &dir, env.home.as_deref()));
+        }
         searched.push(dir);
         match found {
             Some(Ok(mut install)) => {
@@ -189,9 +251,9 @@ pub fn locate_claude(env: &LocateEnv) -> Result<ClaudeInstall, LocateError> {
         }
     }
     if refused.is_empty() {
-        Err(LocateError::NotFound { searched })
+        Err(LocateError::NotFound { searched, windows: env.windows })
     } else {
-        Err(LocateError::NoUsableCli { refused })
+        Err(LocateError::NoUsableCli { refused, windows: env.windows })
     }
 }
 
@@ -288,7 +350,8 @@ enum Reached {
 fn install_kind(found: &Path, exe: &Path, reached: Reached) -> Option<InstallKind> {
     if in_npm_package(exe) {
         Some(InstallKind::NpmShim { shim: found.to_path_buf() })
-    } else if is_native_release(exe) || (reached == Reached::Directly && is_native_bin(exe)) {
+    } else if native_release(exe).is_some() || (reached == Reached::Directly && is_native_bin(exe))
+    {
         Some(InstallKind::Native)
     } else {
         None
@@ -447,31 +510,44 @@ fn is_native_bin(path: &Path) -> bool {
         && from_end.next().is_some_and(|local| local.eq_ignore_ascii_case(".local"))
 }
 
-/// Whether `path` is one of the native installer's releases,
-/// `.local/share/claude/versions/<version>`.
-fn is_native_release(path: &Path) -> bool {
+/// The version of the native installer's release `path` is, when it is one: the file
+/// `.local/share/claude/versions/<version>`, or on macOS the program of the app bundle that
+/// `versions/<version>` links to,
+/// `.local/share/claude/versions/bundles/<version>@<build>/claude.app/Contents/MacOS/claude`.
+/// The build is the installer's own (two hashes in 2.1.358), so nothing is asked of its form.
+fn native_release(path: &Path) -> Option<ClaudeVersion> {
+    const BUNDLED: [&str; 4] = ["claude.app", "Contents", "MacOS", "claude"];
+    const VERSIONS: [&str; 4] = [".local", "share", "claude", "versions"];
     let names = names(path);
-    let mut from_end = names.iter().rev();
-    let wanted = ["versions", "claude", "share", ".local"];
-    from_end.next().is_some_and(|release| ClaudeVersion::parse(release).is_some())
-        && wanted.iter().all(|want| from_end.next().is_some_and(|name| named(name, want)))
+    let (folder, version) = if let Some(bundle) = under(&names, &BUNDLED) {
+        let (release, bundles) = bundle.split_last()?;
+        let (version, _) = release.split_once('@').filter(|(_, build)| !build.is_empty())?;
+        (under(bundles, &["bundles"])?, version)
+    } else {
+        let (release, versions) = names.split_last()?;
+        (versions, *release)
+    };
+    under(folder, &VERSIONS)?;
+    ClaudeVersion::parse(version)
+}
+
+/// `names` without the last ones, when those are `end`.
+fn under<'a, 'n>(names: &'a [&'n str], end: &[&str]) -> Option<&'a [&'n str]> {
+    let (above, last) = names.split_at_checked(names.len().checked_sub(end.len())?)?;
+    last.iter().zip(end).all(|(name, want)| named(name, want)).then_some(above)
 }
 
 /// The version the layout records: `version` in npm's `package.json` for the package's binary,
-/// or the name of the native installer's release a Unix link leads to
-/// (`~/.local/share/claude/versions/<version>`). `None` when the layout says nothing, as for
-/// the native installer's `claude.exe` on Windows: it is a copy of a release, and the newest
-/// release in the versions folder need not be the one copied (after a rollback, or while an
-/// update waits), so the doctor asks the CLI itself.
+/// or the name of the native installer's release a Unix link leads to ([`native_release`]).
+/// `None` when the layout says nothing, as for the native installer's `claude.exe` on Windows: it
+/// is a copy of a release, and the newest release in the versions folder need not be the one
+/// copied (after a rollback, or while an update waits), so the doctor asks the CLI itself.
 fn layout_version(exe: &Path) -> Option<ClaudeVersion> {
     if in_npm_package(exe) {
         let package = exe.parent()?.parent()?.join("package.json");
         return package_version(&read_small(&package).ok()?);
     }
-    if is_native_release(exe) {
-        return exe.file_name()?.to_str().and_then(ClaudeVersion::parse);
-    }
-    None
+    native_release(exe)
 }
 
 /// Read the package's own version only from valid JSON. Lossy decoding could repair a

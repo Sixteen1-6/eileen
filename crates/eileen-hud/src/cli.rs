@@ -1,5 +1,6 @@
-//! The `eileen-hud` command line: it runs the HUD process on the pipe the core names. A stub
-//! until WP8 builds it: it says it is not built yet.
+//! The `eileen-hud` command line: it runs the HUD process, which reads the core's state lines from
+//! standard input and writes the clicks that count to standard output. Built for macOS; elsewhere
+//! it says that it is not built yet.
 
 use std::io::{self, Write as _};
 use std::process::ExitCode;
@@ -7,14 +8,22 @@ use std::process::ExitCode;
 use clap::Parser;
 
 /// Why a command of this crate failed.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum CliError {
-    /// The command exists, and WP8 has not built it yet.
+    /// The command exists, and WP8 has not built it for this system yet.
     #[error("`{command}` is not built yet (WP8 builds it)")]
     NotBuilt {
         /// The command as the user typed it, without its arguments.
         command: &'static str,
     },
+    /// The log could not start.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[error("the log could not start: {0}")]
+    Trace(#[from] eileen_trace::TraceError),
+    /// The HUD process ended before the core did.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[error("{0}")]
+    Ended(#[from] crate::process::RunError),
 }
 
 /// `eileen-hud`.
@@ -22,7 +31,31 @@ pub enum CliError {
 #[command(name = "eileen-hud", version, about = "Eileen's on-screen layer")]
 pub struct HudCli;
 
+/// Runs `eileen-hud` until the core closes its pipe. Only on the first thread of the process.
+///
+/// # Errors
+///
+/// [`CliError`].
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub fn run(_cli: HudCli) -> Result<(), CliError> {
+    use eileen_trace::{Console, ProcessKind, TraceConfig};
+
+    // The core's supervisor takes what a child says on stderr into the core's own log.
+    let config = TraceConfig {
+        console: Console::Always,
+        console_filter: "info".to_owned(),
+        ..TraceConfig::new(None)
+    };
+    let _trace = eileen_trace::init(ProcessKind::Hud, &config)?;
+    let make = eileen_hud_mac::MacHudSurface::new;
+    let clock = eileen_stdx::clock::system();
+    // The report that macOS writes of it says where the windows hang.
+    let hung = || std::process::abort();
+    Ok(crate::process::run(make, io::stdin(), io::stdout(), clock, hung)?)
+}
+
 /// Runs `eileen-hud`.
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 pub const fn run(_cli: HudCli) -> Result<(), CliError> {
     Err(CliError::NotBuilt { command: "eileen-hud" })
 }

@@ -1,5 +1,6 @@
 //! Fixture tests for `pr-meta` cover checks 7, 8, 19 and 30 (BUILD.md section 6.2, WP0
 //! acceptance 8 and 11) over an in-memory repository, plus runs against scratch git repositories.
+//! Check 31 has its own in `controls::tests`.
 
 use super::*;
 use crate::repo::mem::{MemRepo, ScratchGit};
@@ -526,6 +527,22 @@ fn deleting_a_populated_playbook_is_not_an_update() {
 }
 
 #[test]
+fn a_change_that_leaves_the_controls_page_untrue_fails_at_its_line() {
+    let repo = code_change().file("docs/HANDOFF-CONTROLS.md", "Moved to the wiki.\n");
+    let outcome = run_person(&body("feature", &format!("tests: {XTASK_TEST}")), &repo);
+    assert_fails_with(&outcome, Check::Controls, "marks no control as built");
+    let mut report = Vec::new();
+    render(&outcome, "body.md", "cargo xtask pr-meta", true, &mut report).expect("it is in memory");
+    let report = String::from_utf8(report).expect("the report is text");
+    for line in [
+        "check 31 failed at docs/HANDOFF-CONTROLS.md:1: ",
+        "::error file=docs/HANDOFF-CONTROLS.md,line=1,title=pr-meta check 31::",
+    ] {
+        assert!(report.contains(line), "`{line}` in {report}");
+    }
+}
+
+#[test]
 fn template_order_is_enforced() {
     let good = body("feature", &format!("tests: {XTASK_TEST}"));
     let swapped =
@@ -682,6 +699,23 @@ fn reproduce_command_quotes_the_title() {
         "cargo xtask pr-meta --body-file 'pr body.md' --base abc --head def",
         "a run without a title reproduces without one"
     );
+}
+
+/// A pull request may merge once this exits with 0, so a check that could not run must not.
+#[test]
+fn a_description_that_cannot_be_read_is_an_error() {
+    let options = PrMetaOptions {
+        body_file: "no-such-folder/body.md".into(),
+        title: None,
+        base: "HEAD".to_owned(),
+        head: "HEAD".to_owned(),
+        author: String::new(),
+    };
+    let mut out = Vec::new();
+    let code = main(&options, &mut out).expect("writing to memory cannot fail");
+    let report = String::from_utf8(out).expect("the report is UTF-8");
+    assert_eq!(code, ExitCode::from(crate::EXIT_ERROR), "{report}");
+    assert!(report.starts_with("pr-meta: cannot read no-such-folder/body.md: "), "{report}");
 }
 
 #[test]

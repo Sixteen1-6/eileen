@@ -14,10 +14,10 @@
 //! of failures and dropped, since a job's next upsert carries its whole row again, except a
 //! purge, which goes back too. A purge whose checkpoint another connection holds back is
 //! reported once a later try empties the WAL, so a forget reports done only when no copy is
-//! left. A database that does not open (a newer Eileen's, a damaged file) is left untouched,
-//! nothing is loaded or written for the run, and the effects are still taken. An input the
-//! queue refuses is sent again a second later, with any that came after it; at most 8 wait,
-//! and past that the oldest `Purged` is dropped, never `Loaded`.
+//! left. A database that does not open (a damaged file, or a newer Eileen's that this one cannot
+//! work with) is left untouched, nothing is loaded or written for the run, and the effects are
+//! still taken. An input the queue refuses is sent again a second later, with any that came
+//! after it; at most 8 wait, and past that the oldest `Purged` is dropped, never `Loaded`.
 //!
 //! Retention (section 2.15): once the database has opened and then every hour, events and
 //! approvals older than 30 days by the store's clock go, at most 1,000 of each per call on the
@@ -210,8 +210,13 @@ fn opened(path: &Path, redactor: Arc<Redactor>, session: SessionId) -> Done {
     let mut done = Done::new();
     match Database::open(path, redactor, session).and_then(|db| Ok((db.loaded()?, db))) {
         Ok((loaded, db)) => {
+            if loaded.newer > 0 {
+                let rows = loaded.newer;
+                tracing::warn!(rows, "jobs a newer Eileen saved are kept for it, not loaded");
+            }
             if loaded.unreadable > 0 {
-                tracing::warn!(rows = loaded.unreadable, "job rows in eileen.db did not parse");
+                let rows = loaded.unreadable;
+                tracing::warn!(rows, "job rows in eileen.db did not parse; they are kept");
             }
             let settings_version = loaded.settings_version;
             done.events.push(StoreEvent::Loaded { jobs: loaded.jobs, settings_version });

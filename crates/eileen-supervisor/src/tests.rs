@@ -12,16 +12,19 @@ use std::time::Duration;
 
 use eileen_trace::test_support::Captured;
 use eileen_trace::{names, test_support};
-use tokio::io::AsyncReadExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::time::timeout;
 
-use crate::{ChildSpec, MAX_STDERR_LINE, spawn};
+use crate::qos::is_opted_out;
+use crate::{ChildClass, ChildSpec, MAX_STDERR_LINE, spawn};
 
 mod callers;
 mod ipc;
 mod jobs;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 
 /// The longest a test waits for a helper that writes a megabyte to stderr to exit, far above
 /// what one whose stderr is drained needs.
@@ -59,7 +62,7 @@ fn lock_file(dir: &Path) -> File {
 }
 
 /// Holds `block.lock` so the blocking helpers stay alive until it is dropped.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn hold_block(dir: &Path) -> File {
     let file = lock_file(dir);
     file.try_lock().unwrap();
@@ -86,7 +89,7 @@ fn say_ready(text: &str) {
 /// Blocks until a supervised child writes its `ready ...` line, skipping the test harness's
 /// own lines, and returns the rest of it with the reader, which the test keeps while the child
 /// runs. A child that ends without one fails the test.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 async fn read_ready(
     child: &mut crate::Child,
 ) -> (String, tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>) {
@@ -163,6 +166,9 @@ fn helper_entry() {
             let guard = crate::spawn_detached(&helper("block", &dir)).unwrap();
             write_pids(&dir, &guard.pid.to_string());
         }
+        name @ ("in-place" | "in-place-program") => helper_in_place(name, &dir),
+        // Whether Windows may slow it down, which it asks first of all.
+        "opted-out" => say_ready(&is_opted_out(std::process::id()).unwrap().to_string()),
         #[cfg(target_os = "linux")]
         name @ ("session" | "parent" | "parent-exits" | "core" | "echo" | "nice" | "ioprio"
         | "tree" | "tree-below" | "tree-unreaped" | "tree-left-in-group" | "tree-forks"
@@ -192,10 +198,39 @@ fn helper_entry() {
             ipc::linux::helper_entry(name, &dir);
         }
         // The Linux caller checks' helpers: processes that leave their session or group, or are
-        // not dumpable, a job's child with such grandchildren, and a loopback client.
+        // not dumpable, a job's child with such grandchildren or an orphan, and a loopback client.
         #[cfg(target_os = "linux")]
-        name @ ("peer-undumpable" | "peer-own-session" | "peer-own-group" | "peer-parent"
-        | "peer-parent-exits" | "tcp-client-linux") => callers::linux::helper_entry(name, &dir),
+        name @ ("peer-undumpable"
+        | "peer-own-session"
+        | "peer-own-group"
+        | "peer-parent"
+        | "peer-parent-exits"
+        | "peer-orphans"
+        | "peer-parent-undumpable"
+        | "tcp-client-linux") => {
+            callers::linux::helper_entry(name, &dir);
+        }
+        // The macOS pipe tests' helpers: a client, a server whose accepts run out of descriptors,
+        // and both with the cache folder moved; and the caller checks', a client that runs
+        // another program and a process that waits.
+        #[cfg(target_os = "macos")]
+        name @ ("pipe-client" | "pipe-out-of-fds" | "pipe-moved") => {
+            ipc::macos::helper_entry(name, &dir);
+        }
+        #[cfg(target_os = "macos")]
+        name @ ("peer-execs" | "peer-waits" | "tcp-client-macos") => {
+            callers::macos::helper_entry(name, &dir);
+        }
+        // And its registry's: a job's child with descendants that leave its session or its tree,
+        // and runs of Eileen that leave their marks, with what one of them starts.
+        #[cfg(target_os = "macos")]
+        name @ ("job-parent" | "job-leaves" | "job-orphans" | "job-execs" | "run-starts"
+        | "run-session" | "run-judges" | "run-ends") => {
+            jobs::macos::helper_entry(name, &dir);
+        }
+        // The macOS session tests' helpers: one that says its session, one with a grandchild.
+        #[cfg(target_os = "macos")]
+        name @ ("mac-session" | "mac-parent") => macos::helper_entry(name, &dir),
         other => panic!("unknown helper {other}"),
     }
 }
@@ -389,7 +424,7 @@ fn raw_stderr_hands_the_caller_every_byte() {
     assert!(captured.events_named(names::CHILD_STDERR).is_empty(), "nothing forwarded it");
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_quiet_child_leaves_the_blocking_pool_free() {
     let dir = TempDir::new("stderr-quiet");
@@ -414,6 +449,83 @@ fn a_quiet_child_leaves_the_blocking_pool_free() {
         forwarded(child.forward_stderr().unwrap()).await;
     });
     drop(block);
+}
+
+/// Windows slows down what works in the background, a voice ten times.
+#[test]
+fn a_sidecar_is_opted_out_of_being_slowed_down_before_it_starts() {
+    // As the core is, which starts them.
+    crate::qos::opt_out_of_ecoqos().unwrap();
+    let dir = TempDir::new("opted-out");
+    let others = cfg!(not(windows));
+    current_thread().block_on(async {
+        for (class, opted_out) in [
+            (ChildClass::Sidecar, true),
+            (ChildClass::Tool, others),
+            (ChildClass::ClaudeSession, others),
+        ] {
+            let mut child = spawn(&helper("opted-out", &dir.0).class(class)).unwrap();
+            let (said, _stdout) = read_ready(&mut child).await;
+            assert_eq!(said, opted_out.to_string(), "{class:?}");
+            timeout(EXITS_WITHIN, child.wait()).await.expect("it exited").unwrap();
+        }
+    });
+}
+
+/// One whose place a program takes, and that program, which says what it was given and fails.
+fn helper_in_place(mode: &str, dir: &Path) {
+    if mode == "in-place" {
+        let program = helper("in-place-program", dir);
+        let spec = ChildSpec { cwd: Some(dir.into()), env_clear: cfg!(unix), ..program };
+        let ended = crate::run_in_place(&spec).unwrap();
+        // Only Windows comes back, and ends as the program did.
+        #[cfg(windows)]
+        crate::ffi::process::exit_now(ended.code().unwrap().try_into().unwrap());
+        #[cfg(not(windows))]
+        panic!("it came back: {ended}");
+    }
+    let mut typed = String::new();
+    std::io::stdin().read_line(&mut typed).unwrap();
+    let here = Path::new("here").exists();
+    let theirs = std::env::var_os("EILEEN_SV_THEIRS").is_some();
+    say_ready(&format!("{} {here} {theirs} {typed}", std::process::id()));
+    panic!("the program fails on purpose");
+}
+
+#[test]
+fn a_program_run_in_place_is_the_process_to_whoever_started_that() {
+    let dir = TempDir::new("in-place");
+    std::fs::write(dir.0.join("here"), "").unwrap();
+    current_thread().block_on(async {
+        let command = helper("in-place", &dir.0).envs([("EILEEN_SV_THEIRS", "set")]);
+        let mut child = spawn(&ChildSpec { raw_stderr: true, ..command }).unwrap();
+        let pid = child.id().unwrap();
+        child.take_stdin().unwrap().write_all(b"typed\n").await.unwrap();
+        let (ready, _stdout) = read_ready(&mut child).await;
+        let said: Vec<&str> = ready.split(' ').collect();
+        let [program, here, theirs, typed] = said[..] else { panic!("{ready}") };
+        assert_eq!(typed, "typed", "it has the input and the output");
+        assert_eq!(program == pid.to_string(), cfg!(unix), "and on Unix the id");
+        assert_eq!(here, "true", "it runs in the folder of its spec");
+        assert_eq!(theirs == "true", cfg!(windows), "and with the environment of that");
+
+        let mut errors = String::new();
+        let mut stderr = child.take_stderr().unwrap();
+        timeout(EXITS_WITHIN, stderr.read_to_string(&mut errors)).await.expect("it ends").unwrap();
+        assert!(errors.contains("the program fails on purpose"), "it has the errors: {errors}");
+        let status = timeout(EXITS_WITHIN, child.wait()).await.expect("it exited").unwrap();
+        assert_eq!(status.code(), Some(101), "and its end is the end of whoever it replaced");
+    });
+}
+
+#[test]
+fn a_program_that_cannot_run_in_place_says_so() {
+    let dir = TempDir::new("in-place-none");
+    let none = dir.0.join("none");
+    let ran = crate::run_in_place(&ChildSpec::new("test.none", &none));
+    let Err(crate::SupervisorError::Spawn { program, source }) = ran else { panic!("{ran:?}") };
+    assert_eq!(program, none.display().to_string(), "it names the program");
+    assert_eq!(source.kind(), std::io::ErrorKind::NotFound, "and says why");
 }
 
 #[test]
@@ -518,6 +630,7 @@ fn the_guard_spawn_outlives_its_parent() {
     let pids = std::fs::read_to_string(dir.0.join("pids")).unwrap();
     let guard: u32 = pids.trim().parse().unwrap();
     assert!(alive(guard), "the guard-style child outlived its parent");
+    assert_eq!(is_opted_out(guard), Ok(true), "Windows may not slow it down");
     let guard_handle = open_for_wait(guard).unwrap();
     assert!(terminate(guard), "killed at the end of the test");
     assert!(wait_exit(&guard_handle, Duration::from_secs(10)), "gone");

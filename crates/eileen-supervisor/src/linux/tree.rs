@@ -309,7 +309,7 @@ fn threads(pid: u32) -> io::Result<Vec<u32>> {
 
 /// The process ids the lists of children of `pid`'s threads hold, and whether it read them all,
 /// apart from those of a process or a thread that is gone.
-fn children(pid: u32, bound: &Bound) -> (Vec<u32>, bool) {
+pub(super) fn children(pid: u32, bound: &Bound) -> (Vec<u32>, bool) {
     let mut children = Vec::new();
     let threads = match threads(pid) {
         Ok(threads) => threads,
@@ -332,7 +332,7 @@ fn children(pid: u32, bound: &Bound) -> (Vec<u32>, bool) {
     (children, all)
 }
 
-fn read_stat(path: &str) -> io::Result<Stat> {
+pub(super) fn read_stat(path: &str) -> io::Result<Stat> {
     stat::parse(&read(path)?).ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 

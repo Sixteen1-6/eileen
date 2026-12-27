@@ -4,7 +4,12 @@
 
 use eileen_contracts::core_io::PathClass;
 
-use super::{Classified, Located, PathScope, classify, is_dotgit};
+use super::{Classified, Located, PathForm, PathScope, is_dotgit};
+
+pub(super) mod disk;
+#[cfg(unix)]
+pub(super) mod git;
+mod linux;
 
 const DATA: &str = r"C:\Users\u\AppData\Local\eileen";
 
@@ -18,11 +23,16 @@ fn scope() -> PathScope {
         job_temp: vec![r"C:\Users\u\AppData\Local\Temp\eileen-job1".to_owned()],
         git_dirs: vec![r"D:\repos\main.git".to_owned()],
         snapshot: Some(format!(r"{DATA}\run\ws1\plugin")),
-        data_dir: DATA.to_owned(),
+        data_dirs: vec![DATA.to_owned()],
         toolchains: vec![r"C:\Users\u\.cargo\registry".to_owned()],
         credentials: vec![r"C:\Users\u\.ssh".to_owned(), r"C:\Users\u\.netrc".to_owned()],
         browser_profiles: vec![r"C:\Users\u\AppData\Local\Browser\User Data".to_owned()],
     }
+}
+
+/// The class rule in Windows' form, which every path in this file is written in.
+fn classify(path: Located<'_>, scope: &PathScope) -> Classified {
+    super::classify(path, scope, PathForm::Windows)
 }
 
 /// The class of a path written as `written` whose final path is `final_path`.
@@ -35,8 +45,13 @@ fn same(path: &str) -> Classified {
 }
 
 const fn class(class: PathClass, git_component: bool) -> Classified {
-    Classified { class, git_component }
+    let program_settings = matches!(class, PathClass::ProgramSettings);
+    Classified { class, git_component, program_settings }
 }
+
+/// What a path `Elsewhere` is that has a name from which programs start.
+const SETTINGS_ELSEWHERE: Classified =
+    Classified { class: PathClass::Elsewhere, git_component: false, program_settings: true };
 
 #[test]
 fn every_spelling_that_reaches_dotgit_is_one_and_lookalikes_are_not() {
@@ -214,6 +229,79 @@ fn the_classes_go_in_section_2_12s_order_on_the_final_path() {
 }
 
 #[test]
+fn a_name_from_which_programs_start_sets_a_path_in_the_job_s_folders_apart() {
+    let settings = class(PathClass::ProgramSettings, false);
+    let job = class(PathClass::JobFolder, false);
+    for path in [
+        r"C:\work\job\.vscode\tasks.json",
+        r"C:\WORK\job\sub\.VSCode",
+        r"\\?\C:\work\job\.mcp.json",
+        r"C:\work\job\.envrc. .",
+        r"C:\work\job\.claude::$INDEX_ALLOCATION\settings.json",
+        // Each of the job's folders is one, and so is a temporary one.
+        &format!(r"{DATA}\worktrees\job1\.husky\pre-commit"),
+        &format!(r"{DATA}\run\ws1\cwd\.codex\config.toml"),
+        r"C:\Users\u\AppData\Local\Temp\eileen-job1\.idea\x.xml",
+    ] {
+        assert_eq!(same(path), settings, "{path}");
+    }
+    // A stricter class keeps such a path, and so does the class of one that is not the job's.
+    for (path, expected) in [
+        (r"C:\work\job\.vscode\.git\config", class(PathClass::GitInternals, true)),
+        (r"C:\work\job\.claude\worktrees\a\.git", class(PathClass::GitInternals, true)),
+        (r"D:\repos\main.git\.vscode\x", class(PathClass::GitInternals, false)),
+        (&format!(r"{DATA}\run\ws1\plugin\hooks.json"), class(PathClass::SkillSnapshot, false)),
+        (&format!(r"{DATA}\worktrees\job2\.vscode\x"), class(PathClass::EileenData, false)),
+        (r"C:\Users\u\.claude\settings.json", SETTINGS_ELSEWHERE),
+        (r"C:\work\job.\.vscode\x", SETTINGS_ELSEWHERE),
+        (r"\\?\C:\work\job\.vscode\..\x", class(PathClass::Unknown, false)),
+        (r"C:\work\job\src\vscode.rs", job),
+    ] {
+        assert_eq!(same(path), expected, "{path}");
+    }
+    // A link counts by its own name and by that of what it leads to, and only in the folder.
+    for (written, final_path, expected) in [
+        (r"C:\work\job\tasks\x.json", r"\\?\C:\work\job\.vscode\x.json", settings),
+        (r"C:\work\job\.vscode\x.json", r"\\?\C:\work\job\tasks\x.json", settings),
+        (r"C:\work\job\tasks\x.json", r"\\?\C:\work\job\src\x.json", job),
+        (r"C:\work\job\.vscode\x.json", r"\\?\D:\tasks\x.json", SETTINGS_ELSEWHERE),
+        (r"D:\.vscode\job\src\a.rs", r"\\?\C:\work\job\src\a.rs", job),
+    ] {
+        assert_eq!(class_of(written, final_path), expected, "{written} -> {final_path}");
+    }
+}
+
+#[test]
+fn a_name_from_which_programs_start_flags_a_path_elsewhere() {
+    let elsewhere = class(PathClass::Elsewhere, false);
+    for (path, expected) in [
+        (r"C:\Users\u\.gitconfig", SETTINGS_ELSEWHERE),
+        (r"C:\Users\u\AppData\Roaming\Code\User\tasks.json", SETTINGS_ELSEWHERE),
+        (r"C:\Users\u\Documents\PowerShell\Profile.ps1", SETTINGS_ELSEWHERE),
+        (r"D:\other\.vscode\tasks.json", SETTINGS_ELSEWHERE),
+        (r"\\wsl$\Ubuntu\home\u\.bashrc", SETTINGS_ELSEWHERE),
+        (r"\\nas\etc\cron.d\job", SETTINGS_ELSEWHERE),
+        (r"\\etc\files\cron.d\job", elsewhere),
+        (r"D:\other\src\a.rs", elsewhere),
+        (r"C:\Users\u\AppData\Local\Temp\a.txt", elsewhere),
+        // What git keeps for itself has a flag of its own, and these classes a rule of their own.
+        (r"D:\other\.git\config", class(PathClass::Elsewhere, true)),
+        (r"C:\Users\u\.ssh\config", class(PathClass::Credential, false)),
+        (r"C:\Users\u\.cargo\registry\src\.vscode\x", class(PathClass::Toolchain, false)),
+    ] {
+        assert_eq!(same(path), expected, "{path}");
+    }
+    // A link by its own name, as a start file has that the user keeps in a folder of dotfiles.
+    for (written, final_path, expected) in [
+        (r"C:\Users\u\.gitconfig", r"\\?\D:\dotfiles\git", SETTINGS_ELSEWHERE),
+        (r"C:\Users\u\git", r"\\?\C:\Users\u\.gitconfig", SETTINGS_ELSEWHERE),
+        (r"C:\work\job\notes\a", r"\\?\D:\notes\a", elsewhere),
+    ] {
+        assert_eq!(class_of(written, final_path), expected, "{written} -> {final_path}");
+    }
+}
+
+#[test]
 fn folders_compare_by_whole_component_ignoring_ascii_case_and_prefixes() {
     let job = class(PathClass::JobFolder, false);
     for path in [
@@ -321,7 +409,9 @@ fn a_doubtful_spelling_takes_the_stricter_class() {
 fn overlapping_folders_take_the_first_class_in_the_order() {
     let mut nested = scope();
     nested.job_folders.push(r"C:\Users\u\AppData\Local\Temp\eileen-job1\wt".to_owned());
+    nested.job_folders.push(r"C:\work\job\.idea\wt".to_owned());
     nested.job_temp.push(r"C:\work\job\target\tmp".to_owned());
+    nested.job_temp.push(r"C:\work\job\.idea\tmp".to_owned());
     nested.credentials.push(r"C:\work\job\secrets".to_owned());
     nested.credentials.push(format!(r"{DATA}\run\ws1\cwd\.netrc"));
     nested.git_dirs.push(format!(r"{DATA}\run\ws1\plugin\.git"));
@@ -344,6 +434,10 @@ fn overlapping_folders_take_the_first_class_in_the_order() {
             class(PathClass::JobTemp, false),
         ),
         (r"C:\work\job\target\tmp\.git".to_owned(), class(PathClass::GitInternals, true)),
+        // The folder that holds a path most closely says where its names begin to count.
+        (r"C:\work\job\.idea\wt\a.rs".to_owned(), class(PathClass::JobFolder, false)),
+        (r"C:\work\job\.idea\tmp\a.o".to_owned(), class(PathClass::JobTemp, false)),
+        (r"C:\work\job\.idea\a.rs".to_owned(), class(PathClass::ProgramSettings, false)),
         // A git directory or snapshot inside the job folder, matched only broadly, does not
         // fall through to the job folder around it.
         (r"C:\work\job\gitdir\hooks\pre-commit".to_owned(), class(PathClass::GitInternals, false)),
@@ -396,7 +490,7 @@ fn a_scope_entry_that_is_not_a_full_path_makes_every_path_unknown_below_tier_3()
     for (spoil, entry) in broken {
         let mut spoilt = scope();
         spoil(&mut spoilt);
-        assert_eq!(spoilt.problem(), Some(entry));
+        assert_eq!(spoilt.problem(PathForm::Windows), Some(entry));
         assert_eq!(class_in(&spoilt, r"C:\work\job\a.rs"), unknown, "{entry}");
         assert_eq!(class_in(&spoilt, r"D:\photos\a.jpg"), unknown, "{entry}");
         // A path in a tier 3 folder keeps its class whatever else is broken.
@@ -410,15 +504,15 @@ fn a_scope_entry_that_is_not_a_full_path_makes_every_path_unknown_below_tier_3()
     // A broken entry in a tier 3 list gives every path that list's class.
     let mut keys = scope();
     keys.credentials.push(r"%USERPROFILE%\.aws".to_owned());
-    assert_eq!(keys.problem(), Some(r"%USERPROFILE%\.aws"));
+    assert_eq!(keys.problem(PathForm::Windows), Some(r"%USERPROFILE%\.aws"));
     assert_eq!(class_in(&keys, r"C:\work\job\a.rs"), credential);
     let mut profiles = scope();
     profiles.browser_profiles.push(r"Browser\User Data".to_owned());
     assert_eq!(class_in(&profiles, r"D:\photos\a.jpg"), class(PathClass::BrowserProfile, false));
-    assert_eq!(PathScope::default().problem(), Some(""), "no data folder");
+    assert_eq!(PathScope::default().problem(PathForm::Windows), Some(""), "no data folder");
     assert_eq!(class_in(&PathScope::default(), r"C:\x"), class(PathClass::EileenData, false));
     let mut on_share = scope();
     on_share.credentials.push(r"\\nas\keys".to_owned());
-    assert_eq!(on_share.problem(), None, "a share is a full path");
+    assert_eq!(on_share.problem(PathForm::Windows), None, "a share is a full path");
     assert_eq!(class_in(&on_share, r"\\NAS\Keys\id"), credential);
 }

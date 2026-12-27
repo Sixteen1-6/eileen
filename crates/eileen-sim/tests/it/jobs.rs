@@ -4,13 +4,17 @@
 //! agents ends once after one of them moved to a stronger model, and each job ends in exactly
 //! one terminal state, with every invariant the world checks holding at each step. A worker
 //! slower than the simulator's job deadline shows invariant 4 catching a job left open. The
-//! two-speed answer has its own cases in `deep_answer`, and a core restart (invariants 5 and
-//! 12) in `restart`.
+//! two-speed answer has its own cases in `deep_answer`, a core restart (invariants 5 and 12) in
+//! `restart`, and jobs that get no answer from the model in `unserved`.
 
 #[cfg(test)]
 mod deep_answer;
 #[cfg(test)]
+mod paid;
+#[cfg(test)]
 mod restart;
+#[cfg(test)]
+mod unserved;
 
 use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
 use eileen_contracts::core_io::{Effect, Input, UserInput};
@@ -54,7 +58,10 @@ fn settle(world: &mut World, ms: u64) {
 /// The user speaks `text` as turn `n`: speech starts, 400 ms later the turn ends.
 fn say(world: &mut World, n: u64, text: &str) {
     let turn = TurnId::from_parts(world.now_ms(), u128::from(n));
-    step(world, Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    step(
+        world,
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }),
+    );
     settle(world, 400);
     finish_saying(world, turn, text);
 }
@@ -71,6 +78,7 @@ fn finish_saying(world: &mut World, turn: TurnId, text: &str) {
             reason: TurnEndReason::SmartTurn,
             source: 0,
             level_db: -28,
+            frame: 0,
         }),
     );
 }

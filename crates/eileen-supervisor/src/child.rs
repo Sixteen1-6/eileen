@@ -34,11 +34,19 @@
 //! and direct writes, and the writeback an fsync or sync does from the session, wait while
 //! another class has requests queued (mq-deadline serves one that has waited 10 s, its
 //! `prio_aging_expire`, from Linux 5.16; BFQ keeps the idle class a very thin share); buffered
-//! writes left to the kernel's writeback threads go out at their priority. On other Unix
-//! systems the child leads its own process group, which is killed when the [`Child`] drops and
-//! on [`Child::start_kill`] while the child is unreaped. Once [`Child::wait`] or
+//! writes left to the kernel's writeback threads go out at their priority. On macOS the child
+//! leads a session of its own too, made by a `setsid` between fork and exec: it has no
+//! controlling terminal, so it cannot inject keys into the terminal of the run that started it
+//! (`TIOCSTI`, which a console key of that run would read), and a prompt on `/dev/tty` fails at
+//! once. A session's leader also leads its own process group. That group, like the one a child
+//! leads on other Unix systems, is killed when the [`Child`] drops and on [`Child::start_kill`]
+//! while the child is unreaped. Every fork of a child now runs that `setsid`, so the spawn takes
+//! fork and exec where std could use `posix_spawn` before. Once [`Child::wait`] or
 //! [`Child::try_wait`] has seen it exit, nothing signals its id or group again, since the id is
-//! free for reuse once the group is empty, and what is left of the group runs on.
+//! free for reuse once the group is empty, and what is left of the group runs on. On macOS the
+//! child also enters its [`Jobs`] registry by the unique number the kernel gave it, which finds
+//! its descendants in a caller check even when they have left the group; nothing kills those yet
+//! (docs/MACOS.md section 5).
 //!
 //! On Linux a descendant leaves the group with `setsid` or `setpgid`, as each Bash command of
 //! the claude CLI does. So the drop and [`Child::start_kill`] of a child that still runs first
@@ -81,10 +89,12 @@ mod stderr;
 /// The longest stderr line forwarded; longer lines are cut.
 pub const MAX_STDERR_LINE: usize = 4 * 1024;
 
-/// What kind of child, which sets its priority.
+/// What kind of child, which sets its priority and, on Windows, whether it may be slowed down as a
+/// process in the background ([`crate::qos`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChildClass {
-    /// A sidecar (`eileen-speech`, `eileen-desktop`, `eileen-apps`, `eileen-hud`): normal priority.
+    /// A sidecar (`eileen-speech`, `eileen-desktop`, `eileen-apps`, `eileen-hud`): normal priority,
+    /// never slowed down.
     Sidecar,
     /// A Claude session (brain, spare, pooled or job worker, librarian): below normal on
     /// Windows; on Linux ten nice steps below the core, which orders it only within its CPU
@@ -259,7 +269,8 @@ pub struct Child {
     /// job's last handle, which kills what is left in it.
     #[cfg(windows)]
     job: job::ChildJob,
-    /// The child's place in the registry where the OS has no Job Objects: on Linux its session.
+    /// The child's place in the registry where the OS has no Job Objects: on Linux as the
+    /// leader of its job, on macOS by its unique number.
     #[cfg(not(windows))]
     _entry: Option<crate::ipc::JobEntry>,
 }
@@ -283,6 +294,13 @@ pub struct Child {
 /// catches the panic and this returns that error, elsewhere the panic reaches the caller. When
 /// the forwarding cannot start (on Windows, no thread for it) it returns that error too, and
 /// the child it started is killed.
+///
+/// On macOS children start one at a time, so none inherits what another start has half made. One
+/// that waits 2 s in all for its turn, since an earlier start hangs, is that error too
+/// ([`io::ErrorKind::TimedOut`]) and starts nothing, and so is one that finds four calls waiting
+/// or starting already ([`io::ErrorKind::ResourceBusy`]), at once. On a worker of a
+/// multi-thread tokio runtime the worker's other tasks move to a thread of the blocking pool
+/// while it waits and starts.
 pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
     let error =
         |source| SupervisorError::Spawn { program: spec.program.display().to_string(), source };
@@ -308,20 +326,27 @@ pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
     // kills the group there instead, and only while the child is unreaped.
     #[cfg(any(windows, target_os = "linux"))]
     wrap.wrap(process_wrap::tokio::KillOnDrop);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let spawned = wrap.spawn();
+    // Alone, so it inherits no socket that another thread has made and not marked yet.
+    #[cfg(target_os = "macos")]
+    let spawned = crate::ipc::macos::alone(|| wrap.spawn());
     #[cfg(target_os = "linux")]
     let spawned = crate::linux::spawn(wrap);
     let inner = spawned.map_err(error)?;
     // The child is still suspended: it is put in the job before any of its code runs.
     #[cfg(windows)]
     let (inner, job) = made.adopt(inner, spec).map_err(error)?;
-    // On Linux the child's job is the session it leads, entered with a pidfd of the child.
+    // On Linux the child's job is what descends from it, entered with a pidfd of the child.
     #[cfg(target_os = "linux")]
     let mut inner = inner;
     #[cfg(target_os = "linux")]
     let entry = crate::linux::enter(spec, inner.as_mut()).map_err(error)?;
-    #[cfg(all(unix, not(target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    let mut inner = inner;
+    #[cfg(target_os = "macos")]
+    let entry = enter(spec, inner.as_mut()).map_err(error)?;
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
     let entry = spec.jobs.as_ref().map(|jobs| jobs.enter(spec.job_key));
     let mut child = Child {
         name: spec.name,
@@ -340,6 +365,26 @@ pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
         child.stderr_forwarding = child.start_forwarding().map_err(error)?;
     }
     Ok(child)
+}
+
+/// Enters `inner`, just spawned and not yet reaped, in `spec`'s registry when it names one, as
+/// the leader of its job. The child already runs, so what it starts before it is entered is
+/// unknown to a caller check, not outside. When the kernel does not say which process it is,
+/// its group is killed.
+#[cfg(target_os = "macos")]
+fn enter(
+    spec: &ChildSpec,
+    inner: &mut dyn ChildWrapper,
+) -> io::Result<Option<crate::ipc::JobEntry>> {
+    let Some(jobs) = &spec.jobs else { return Ok(None) };
+    let id = inner.id().ok_or_else(|| io::Error::other("the child was reaped at once"));
+    match id.and_then(crate::ipc::macos::Leader::of) {
+        Ok(leader) => Ok(Some(jobs.enter(spec.job_key, leader))),
+        Err(error) => {
+            let _ignored = inner.start_kill();
+            Err(error)
+        }
+    }
 }
 
 /// An error unless a tokio runtime is entered here: without one, tokio's spawn of the
@@ -382,9 +427,48 @@ fn wrap_platform(wrap: &mut CommandWrap, class: ChildClass) {
     crate::ffi::own_session_killed_with_parent(wrap.command_mut().as_std_mut(), lowered);
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
+/// On macOS the child leads a session of its own, and so its own process group, with no
+/// controlling terminal; [`OwnSession`] kills that group as `ProcessGroup` would.
+#[cfg(target_os = "macos")]
+fn wrap_platform(wrap: &mut CommandWrap, _class: ChildClass) {
+    wrap.wrap(OwnSession);
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
 fn wrap_platform(wrap: &mut CommandWrap, _class: ChildClass) {
     wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
+}
+
+/// Starts the child in a session of its own with a `setsid` between fork and exec, in place of
+/// `ProcessGroup::leader`'s `setpgid`: std makes that call before the `setsid`, which then fails,
+/// since a group's leader cannot start a session. The child wrapper is `ProcessGroup`'s, which
+/// signals and reaps by the group whose id is the child's, as a session leader's group is.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy)]
+struct OwnSession;
+
+#[cfg(target_os = "macos")]
+impl process_wrap::tokio::CommandWrapper for OwnSession {
+    fn pre_spawn(
+        &mut self,
+        command: &mut tokio::process::Command,
+        _core: &CommandWrap,
+    ) -> io::Result<()> {
+        crate::ffi::own_session(command.as_std_mut());
+        Ok(())
+    }
+
+    fn wrap_child(
+        &mut self,
+        child: Box<dyn ChildWrapper>,
+        core: &CommandWrap,
+    ) -> io::Result<Box<dyn ChildWrapper>> {
+        process_wrap::tokio::CommandWrapper::wrap_child(
+            &mut process_wrap::tokio::ProcessGroup::leader(),
+            child,
+            core,
+        )
+    }
 }
 
 /// Kills what runs below the child and the whole group while the child is unreaped (tokio then

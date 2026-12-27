@@ -20,7 +20,8 @@
 
 use arbitrary::Unstructured;
 use eileen_contracts::core_io::{ActivityEvent, Input, KeyEdge, PlaybackEvent, UserInput};
-use eileen_contracts::ids::{Personal, SpeakId, TurnId};
+use eileen_contracts::hud::HudInput;
+use eileen_contracts::ids::{ApprovalId, Personal, SpeakId, TurnId};
 use eileen_contracts::speech::{TurnEndReason, VoiceEvent};
 use eileen_stdx::rng::CoreRng;
 
@@ -39,13 +40,19 @@ const PHRASES: &[&str] = &[
     "play the next one",
     "Eileen, what time is it?",
     "Eileen, tell me about rivers",
+    "Eileen, show me the rivers",
     "Eileen, create a file called hello dot txt",
     "mm-hm",
     "yeah",
     "want coffee?",
     "Eileen, stop",
     "cancel",
+    "Eileen",
+    "I lean toward the left one",
 ];
+
+/// What the user says to her question whether paid credits may go on.
+const ANSWERS: &[&str] = &["yes", "Eileen, yes", "yes, go ahead", "no", "no, thanks", "not now"];
 
 /// The kinds of input the generator draws, for the step log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +101,8 @@ pub struct Generator {
     barge_in_pct: u8,
     other_audio: bool,
     mic_elsewhere: bool,
+    /// Her question that the HUD shows, which the user can answer.
+    question: Option<ApprovalId>,
 }
 
 impl Default for Generator {
@@ -115,13 +124,26 @@ impl Generator {
             barge_in_pct,
             other_audio,
             mic_elsewhere: false,
+            question: None,
         }
+    }
+
+    /// The HUD shows `question`, or none: what is drawn next can answer it.
+    pub const fn sees(&mut self, question: Option<ApprovalId>) {
+        self.question = question;
     }
 
     /// The turn the next voice event belongs to, if one is open.
     #[must_use]
     pub const fn open_turn(&self) -> Option<TurnId> {
         self.turn
+    }
+
+    /// The open turn is over: what the user says next is a turn of its own.
+    pub const fn end_turn(&mut self) {
+        self.turn = None;
+        self.spoke = false;
+        self.over = None;
     }
 
     /// How long until the next barge-in window is due, ms, while the user speaks over Eileen:
@@ -174,7 +196,7 @@ impl Generator {
         let kind = pick_kind(bytes, mix)?;
         let input = match kind {
             InputKind::Voice => Some(self.voice(bytes, now_ms, rng, speaking)?),
-            InputKind::User => Some(user(bytes)?),
+            InputKind::User => Some(self.user(bytes)?),
             InputKind::Playback => Some(playback(bytes)?),
             InputKind::Timer => None,
             InputKind::Activity => Some(self.activity(bytes)?),
@@ -210,6 +232,7 @@ impl Generator {
                 turn,
                 source: 0,
                 replayed: false,
+                frame: 0,
             }));
         }
         let Some(turn) = self.turn else {
@@ -220,12 +243,13 @@ impl Generator {
                 turn,
                 source: 0,
                 replayed: false,
+                frame: 0,
             }));
         };
         let event = match bytes.int_in_range(0_u8..=3)? {
             0 if !self.spoke => {
                 self.spoke = true;
-                VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }
+                VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }
             }
             0 | 1 => VoiceEvent::Partial { turn, text: phrase(bytes)?, stable: bytes.arbitrary()? },
             2 if self.spoke => {
@@ -234,12 +258,12 @@ impl Generator {
                 VoiceEvent::SpeechEnded { turn }
             }
             _ => {
-                self.turn = None;
-                self.spoke = false;
-                self.over = None;
+                self.end_turn();
+                let answers = self.question.is_some() && bytes.ratio(1, 2)?;
+                let words = if answers { ANSWERS } else { PHRASES };
                 VoiceEvent::EndOfTurn {
                     turn,
-                    text: phrase(bytes)?,
+                    text: Personal::new((*bytes.choose(words)?).to_owned()),
                     smart_turn_pct: bytes.int_in_range(0..=100)?,
                     silence_ms: bytes.int_in_range(0..=2_000)?,
                     asr_confidence_pct: bytes.int_in_range(0..=100)?,
@@ -251,10 +275,28 @@ impl Generator {
                     ])?,
                     source: 0,
                     level_db: bytes.int_in_range(-60..=-10)?,
+                    frame: 0,
                 }
             }
         };
         Ok(Input::Voice(event))
+    }
+
+    /// What the user does with the keyboard and the mouse. While her question is on the HUD that
+    /// can be its answer, or a click that a program made up, which is none.
+    fn user(&self, bytes: &mut Unstructured<'_>) -> arbitrary::Result<Input> {
+        let Some(id) = self.question else { return user(bytes) };
+        if !bytes.ratio(1, 3)? {
+            return user(bytes);
+        }
+        let hud = |input, physical| UserInput::Hud { input, physical };
+        Ok(Input::User(match bytes.int_in_range(0_u8..=5)? {
+            0 => UserInput::Approve(id),
+            1 => UserInput::Deny(id),
+            2 | 3 => hud(HudInput::Approve(id), true),
+            4 => hud(HudInput::Deny(id), true),
+            _ => hud(HudInput::Approve(id), false),
+        }))
     }
 
     /// Other audio starts or stops, the user's hands touch the keyboard or mouse, or another
@@ -310,10 +352,11 @@ fn user(bytes: &mut Unstructured<'_>) -> arbitrary::Result<Input> {
 }
 
 /// A playback fault. The device's own reports (played, paused, stopped, drained) come from the
-/// world's device, which makes them true of the samples it handed.
+/// world's device, which makes them true of the samples it handed. One that is lost plays nothing
+/// until another comes, so few draws lose it: most of a run is heard.
 fn playback(bytes: &mut Unstructured<'_>) -> arbitrary::Result<Input> {
-    let event =
-        if bytes.arbitrary()? { PlaybackEvent::Stalled } else { PlaybackEvent::DeviceChanged };
+    let lost = bytes.int_in_range(0_u8..=7)? == 7;
+    let event = if lost { PlaybackEvent::Stalled } else { PlaybackEvent::DeviceChanged };
     Ok(Input::Playback(event))
 }
 
@@ -325,7 +368,7 @@ mod tests {
     use eileen_contracts::speech::VoiceEvent;
     use eileen_stdx::rng::CoreRng;
 
-    use super::{Generator, InputKind, MAX_WINDOWS};
+    use super::{Generator, InputKind, MAX_WINDOWS, PHRASES};
     use crate::invariants::WINDOW_MS;
     use crate::profile::InputMix;
 
@@ -365,8 +408,23 @@ mod tests {
                 | VoiceEvent::Embedding { .. }
                 | VoiceEvent::CheckResult { .. }
                 | VoiceEvent::SpeakerMatch { .. }
-                | VoiceEvent::Health { .. }) => panic!("the generator does not draw {other:?}"),
+                | VoiceEvent::Health { .. }
+                | VoiceEvent::VoiceLost { .. }
+                | VoiceEvent::Judge(_)
+                | VoiceEvent::Judged { .. }
+                | VoiceEvent::MicElsewhereAt { .. }) => {
+                    panic!("the generator does not draw {other:?}")
+                }
             }
+        }
+    }
+
+    /// The simulated brain and the resolver treat some words in their own way, which the random runs
+    /// check only when the user says them.
+    #[test]
+    fn the_user_says_the_words_that_the_parts_know() {
+        for known in ["show me", "tell me about", "file", "want coffee?", "play the next one"] {
+            assert!(PHRASES.iter().any(|phrase| phrase.contains(known)), "{known}");
         }
     }
 

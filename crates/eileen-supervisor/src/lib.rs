@@ -1,14 +1,15 @@
 //! How Eileen starts every child process (BUILD.md section 2.1): supervised in a kill-on-close
 //! Job Object with no console window and stderr into tracing ([`spawn`]), the guard's detached
-//! spawn ([`spawn_detached`]), deadlines, heartbeats and bounded restarts ([`watch`]), the
-//! scheduling opt-outs every process makes at start ([`qos`]), and the pipes ([`ipc`]).
+//! spawn ([`spawn_detached`]), deadlines, heartbeats and bounded restarts ([`watch`]), what keeps
+//! Windows from slowing Eileen down ([`qos`]), and the pipes ([`ipc`]).
 //!
 //! # Owns
 //!
 //! - The one `Command::new` for every child of the running product, and how it is wrapped (on
 //!   Linux, LINUX.md section 5: own session, parent-death signal, tree and group kills).
-//! - [`spawn_detached`] for `eileen-guard.exe`: `CREATE_BREAKAWAY_FROM_JOB`, null handles.
-//! - [`watch`] (deadlines, heartbeats, backoff), [`qos`] (`EcoQoS`, MMCSS), [`ipc`] (pipes).
+//! - [`spawn_detached`] for `eileen-guard.exe`: `CREATE_BREAKAWAY_FROM_JOB`, null handles; and
+//!   [`run_in_place`], for a command that is only another program's name.
+//! - [`watch`] (deadlines, heartbeats, backoff), [`qos`] (`EcoQoS`, MMCSS), [`files`], [`ipc`].
 //!
 //! # Does not own
 //!
@@ -23,26 +24,26 @@
 //!   child (`tests::a_chatty_child_exits_*`, `tests::a_quiet_child_leaves_the_blocking_pool_free`);
 //!   it survives bytes that are not UTF-8 and keeps at most [`MAX_STDERR_LINE`] bytes of a line
 //!   (`tests::hostile_stderr_keeps_forwarding_with_lines_cut`).
-//! - On Linux a child leads its own session, and its whole group dies before the reap: on drop,
-//!   on `wait`, on a `try_wait` that reaps (which forgets the pid), and with the process that
-//!   spawned it, from any thread; a drop or a kill ends first what runs below it in any session.
-//!   A Claude session runs ten nice steps down and in the idle I/O class (`tests::linux` for each).
+//! - On Linux and macOS a child leads its own session, with no terminal to type into, and its
+//!   group dies on a drop or kill while unreaped; on Linux before every reap, on `wait`, a reaping
+//!   `try_wait` and with its spawner, from any thread, ending first what runs below it in any
+//!   session. A Claude session runs ten nice steps down, idle I/O (`tests::linux`, `tests::macos`).
 //! - The detached spawn outlives its parent (on Windows) and is reaped once it exits (on Unix):
 //!   `tests::the_guard_spawn_outlives_its_parent` and `tests::linux::the_guard_spawn_is_reaped`.
 //! - A failing child restarts at most `max_restarts` times per window
 //!   (`watch::tests::restarts_back_off_and_give_up_inside_the_window`).
-//! - Unsafe code only in the private `ffi` module (on Linux `src/ffi/linux.rs`), one operation
-//!   per block (the `undocumented_unsafe_blocks` and `multiple_unsafe_ops_per_block` lints, and
-//!   check 10).
+//! - Unsafe code only in the private `ffi` module (`src/ffi/linux.rs` on Linux,
+//!   `src/ffi/macos.rs` on macOS), one operation per block (the `undocumented_unsafe_blocks` and
+//!   `multiple_unsafe_ops_per_block` lints, and check 10).
 //! - A child's stderr reaches the log files only as length and hash, in `pii.line` (test
 //!   `tests::stderr_lines_become_child_stderr_events`), and a [`ChildSpec`]'s `Debug` names its
 //!   environment without the values (`tests::a_spec_never_shows_its_environment_values_in_debug`).
 //!
 //! # Boundaries
 //!
-//! - Called by `eileen-runtime`, `eileen-harness`, `eileen-scenarios`, the sidecars.
+//! - Called by `eileen-runtime`, `eileen-harness`, `eileen-cli`, `eileen-scenarios`, the sidecars.
 //! - May depend on `eileen-contracts` (job keys), `eileen-rt`, `eileen-stdx`, `eileen-trace`,
-//!   `process-wrap`, `thiserror`, `tokio` (`net`), `tracing`; `windows`; `rustix`, `libc` on Linux.
+//!   `process-wrap`, `thiserror`, `tokio` (`net`), `tracing`; `windows`; `rustix`; `libc` on Linux.
 //! - Wire types: none; the protocols on the pipes belong to their crates.
 //!
 //! # Testing
@@ -50,7 +51,7 @@
 //! - Fast command: `cargo xtask test -p eileen-supervisor`.
 //! - Layers: unit and property tests for the watch logic and Linux's `/proc` parsers; process
 //!   tests that run the test binary again as a helper child (Job Objects on Windows, sessions,
-//!   groups and parent death on Linux, stderr on both, real pipes and sockets for `ipc`).
+//!   groups and parent death on Linux, stderr on every OS, real pipes and sockets for `ipc`).
 //! - A bug here starts as an orphaned process after Eileen exits, or a restart storm.
 //!
 //! # Traps
@@ -71,13 +72,12 @@
 //! # Logs and tracing
 //!
 //! - Emits `child.spawned`, `child.stderr` (the line in `pii.line`), `child.exited` and
-//!   `deadline.passed`; the restart span `supervisor.restart` belongs to the runtime that drives
-//!   [`watch::Restarts`].
+//!   `deadline.passed`; `supervisor.restart` is of the runtime, which drives [`watch::Restarts`].
 //!
 //! # Do not change without a decision record
 //!
-//! - The one `#[expect]`ed `Command::new` and the flags every child gets (on Linux its own
-//!   session, its parent-death signal and the fork thread); the breakaway rule.
+//! - The one `#[expect]`ed `Command::new` and the flags every child gets (its own session, on
+//!   Linux also its parent-death signal and the fork thread); the breakaway rule.
 
 mod child;
 mod detached;
@@ -91,9 +91,18 @@ mod ffi;
 )]
 #[path = "ffi/linux.rs"]
 mod ffi;
+#[cfg(target_os = "macos")]
+#[expect(
+    unsafe_code,
+    reason = "a macOS child's setsid between fork and exec, and the libSystem calls that say who is at a connection's end"
+)]
+#[path = "ffi/macos.rs"]
+mod ffi;
+pub mod files;
 #[cfg(target_os = "linux")]
 #[doc(hidden)]
 pub mod fuzz_entry;
+mod in_place;
 pub mod ipc;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -104,6 +113,7 @@ pub mod watch;
 
 pub use child::{Child, ChildClass, ChildSpec, MAX_STDERR_LINE, spawn};
 pub use detached::{Detached, spawn_detached};
+pub use in_place::run_in_place;
 
 /// Why a child could not be started.
 #[derive(Debug, thiserror::Error)]

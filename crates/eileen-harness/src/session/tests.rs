@@ -35,18 +35,20 @@ const HOOK_TOKEN: &str = "hook-token-c0ffee-0123456789";
 const SHIM_TOKEN: &str = "shim-token-decaf-9876543210";
 
 /// The variables Eileen sets in every session, whatever the user's environment held.
-pub(super) const SESSION_VARS: [&str; 12] = [
+pub(super) const SESSION_VARS: [&str; 14] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
     "CLAUDE_CODE_DISABLE_WORKFLOWS",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+    "CLAUDE_CODE_PLUGIN_DIR_WATCH",
     "MAX_MCP_OUTPUT_TOKENS",
     "EILEEN_SESSION_ID",
     "EILEEN_HOOK_TOKEN",
     "EILEEN_SHIM_TOKEN",
     "EILEEN_CORE_PID",
     "MCP_TOOL_TIMEOUT",
+    "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT",
     "TRACEPARENT",
 ];
 
@@ -59,7 +61,7 @@ fn base_spec(session: WorkerSessionId, kind: JobKind, toolsets: Vec<Toolset>) ->
         session,
         pool: None,
         kind,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "claude-sonnet-5-5".to_owned(),
         effort: None,
         cwd: format!("run/{session}/cwd"),
@@ -75,6 +77,7 @@ fn base_spec(session: WorkerSessionId, kind: JobKind, toolsets: Vec<Toolset>) ->
         snapshot: None,
         resume_session: None,
         chrome: false,
+        bypass: false,
         env: EnvPolicy::WorkerDenylist,
         build_slot: None,
         memory_limit_mb: None,
@@ -416,7 +419,6 @@ fn the_worker_environment_drops_the_denylist_and_keeps_the_pass_through_list() {
         for name in PASS_THROUGH {
             assert!(KEPT.contains(&name), "{name} is pinned as kept");
         }
-        assert_eq!(files.env.get("GIT_CONFIG_COUNT"), Some("2"), "git's fsmonitor and bare rules");
         assert_eq!(files.env.get("GIT_CONFIG_KEY_1"), Some("safe.bareRepository"), "bare rule");
         assert_eq!(files.env.get("EDITOR"), Some("notepad"), "the user's own variables stay");
     }
@@ -470,7 +472,7 @@ fn on_a_host_whose_names_keep_case_each_spelling_is_its_own_variable() {
     }
     assert_eq!(
         worker.env.get("PATH"),
-        Some(format!("/USR/BIN{separator}/usr/bin").as_str()),
+        Some(format!("/usr/bin{separator}/USR/BIN").as_str()),
         "a toolchain folder in another case is another folder"
     );
     assert_eq!(worker.env.get("ENABLE_CLAUDEAI_MCP_SERVERS"), Some("false"), "Eileen's own");
@@ -511,21 +513,6 @@ fn the_registry_path_and_the_brain_path_replace_the_users() {
 }
 
 #[test]
-fn a_coding_session_gets_missing_toolchain_folders_first() {
-    let separator = if cfg!(windows) { ';' } else { ':' };
-    let mut host = host();
-    host.toolchain_dirs = vec!["/home/someone/.cargo/bin".to_owned(), "/usr/bin".to_owned()];
-    let coding = session_files(&coding_worker(), &config(), &host).unwrap();
-    assert_eq!(
-        coding.env.get("PATH"),
-        Some(format!("/home/someone/.cargo/bin{separator}/usr/bin").as_str()),
-        "the missing folder goes first and a present one is not repeated"
-    );
-    let other = session_files(&computer_use_worker(), &config(), &host).unwrap();
-    assert_eq!(other.env.get("PATH"), Some("/usr/bin"), "only coding sessions get them");
-}
-
-#[test]
 fn mcp_tool_timeout_follows_the_hook_hold() {
     assert_eq!(mcp_tool_timeout_ms(120), 150_000, "the default hold of 120 s");
     assert_eq!(mcp_tool_timeout_ms(0), 30_000, "no hold leaves the 30 s margin");
@@ -536,6 +523,8 @@ fn mcp_tool_timeout_follows_the_hook_hold() {
         for (kind, spec) in all_three() {
             let files = session_files(&spec, &cfg, &host()).unwrap();
             assert_eq!(files.env.get("MCP_TOOL_TIMEOUT"), Some(expected), "{kind} at {hold} s");
+            let idle = files.env.get("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT");
+            assert_eq!(idle, Some("0"), "{kind}: no second limit of the CLI cuts a hold short");
         }
     }
     assert_eq!(HarnessConfig::default().hook_hold_s, 120, "approvals.hook_hold_s's default");
@@ -584,6 +573,14 @@ fn every_session_turns_vendor_memory_and_file_checkpointing_off() {
             Some(&Value::Bool(true)),
             "{kind}: no shell from a skill"
         );
+    }
+}
+
+#[test]
+fn no_session_takes_messages_from_the_users_other_sessions() {
+    for (kind, spec) in all_three() {
+        let inbound = files(&spec).settings.get("crossSessionInbound").cloned();
+        assert_eq!(inbound, Some(Value::from("refuse")), "{kind}");
     }
 }
 
@@ -794,5 +791,7 @@ fn the_denylist_matches_any_case_and_spares_the_pass_through_list() {
 }
 
 mod brain_env;
+mod bypass;
 mod grounds;
 mod off_switches;
+mod worker_path;

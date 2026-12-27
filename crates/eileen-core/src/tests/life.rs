@@ -3,12 +3,12 @@
 //! killed process's exit, the turn open when speech went down, and replies on the HUD while
 //! speech is down or the microphone is muted, with the HUD line's limit.
 
-use eileen_contracts::bus::BusEvent;
+use eileen_contracts::bus::{BusEvent, UserError, UserErrorKind};
 use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{Effect, Input, PlaybackEvent, TimerId, UserInput};
 use eileen_contracts::hud::{HudStateLine, MAX_LINE_BYTES, MicState};
 use eileen_contracts::ids::{MonoTime, TurnId};
-use eileen_contracts::speech::VoiceEvent;
+use eileen_contracts::speech::{EXIT_LIBRARY_MISSING, EXIT_MODELS_MISSING, VoiceEvent, VoiceLoss};
 
 use super::{
     Harness, ask_brain, brain_turn, delta, done, end_of_turn, events, ports, ready, speech, spoken,
@@ -23,7 +23,7 @@ const RESTART: Effect = Effect::Sidecar(SidecarId::Speech, SidecarCmd::Restart);
 const KILL: Effect = Effect::Sidecar(SidecarId::Speech, SidecarCmd::HangDumpThenKill);
 
 /// The timer set in `effects` for `at_ms` of virtual time.
-fn timer_at(effects: &[Effect], at_ms: u64) -> Option<TimerId> {
+pub(super) fn timer_at(effects: &[Effect], at_ms: u64) -> Option<TimerId> {
     effects.iter().find_map(|effect| {
         if let Effect::SetTimer { id, at } = effect
             && *at == MonoTime(at_ms * 1_000_000)
@@ -36,22 +36,45 @@ fn timer_at(effects: &[Effect], at_ms: u64) -> Option<TimerId> {
 }
 
 /// Lets time pass to `at_ms` and fires the timer `id`.
-fn fire(h: &mut Harness, id: TimerId, at_ms: u64) -> Vec<Effect> {
+pub(super) fn fire(h: &mut Harness, id: TimerId, at_ms: u64) -> Vec<Effect> {
     h.now_ms = at_ms;
     h.step(Input::Timer(id))
 }
 
-const fn exited() -> Input {
+/// Lets `limit_ms` pass from `since_ms`, when the core last heard of a process, with no word from
+/// it, and returns what the core does at the end. `effects` are those that set its timer.
+pub(super) fn silent(
+    h: &mut Harness,
+    effects: &[Effect],
+    since_ms: u64,
+    limit_ms: u64,
+) -> Vec<Effect> {
+    let (half, end) = (since_ms + limit_ms / 2, since_ms + limit_ms);
+    let first = timer_at(effects, half).expect("a look after half of the time");
+    let effects = fire(h, first, half);
+    let second = timer_at(&effects, end).expect("and one at the end");
+    assert_eq!(effects.len(), 1, "nothing else before that: {effects:?}");
+    fire(h, second, end)
+}
+
+pub(super) const fn exited() -> Input {
     speech(SidecarEvent::Exited { code: Some(1) })
 }
 
-/// A harness whose speech process went `Ready` at 1 s; returns the heartbeat check's timer.
-fn up() -> (Harness, TimerId) {
+/// A harness whose speech process went `Ready` at 1 s, and what the core did then.
+fn up() -> (Harness, Vec<Effect>) {
     let mut h = Harness::booting(CoreConfig::default(), Vec::new());
     h.step(Input::User(UserInput::SetMute(false)));
     let effects = h.step(speech(ready()));
-    let check = timer_at(&effects, 6_000).expect("the 5 s heartbeat check is set at `Ready`");
-    (h, check)
+    (h, effects)
+}
+
+/// The same, and then it hung: it is killed at 6 s, with the effects of that.
+fn hung() -> (Harness, Vec<Effect>) {
+    let (mut h, effects) = up();
+    let effects = silent(&mut h, &effects, 1_000, 5_000);
+    assert_eq!(effects.first(), Some(&KILL), "5 s with no heartbeat: {effects:?}");
+    (h, effects)
 }
 
 #[test]
@@ -59,7 +82,7 @@ fn the_first_step_starts_speech_and_the_hud_says_loading() {
     let mut h = Harness::booting(CoreConfig::default(), Vec::new());
     let effects = h.step(Input::User(UserInput::SetMute(false)));
     assert_eq!(effects.first(), Some(&START), "`Start` first, whatever the input: {effects:?}");
-    assert!(timer_at(&effects, 121_000).is_some(), "120 s to be ready: {effects:?}");
+    assert!(timer_at(&effects, 61_000).is_some(), "looked at after half of 120 s: {effects:?}");
     assert_eq!(h.mic(), Some(&MicState::LoadingSpeech), "the HUD says loading");
     let effects = h.step(typed("what time is it"));
     assert!(!effects.contains(&START), "started once");
@@ -75,8 +98,7 @@ fn the_first_step_starts_speech_and_the_hud_says_loading() {
 fn no_ready_within_120_s_dumps_kills_and_restarts_after_a_second() {
     let mut h = Harness::booting(CoreConfig::default(), Vec::new());
     let effects = h.step(Input::User(UserInput::SetMute(false)));
-    let deadline = timer_at(&effects, 121_000).unwrap();
-    let effects = fire(&mut h, deadline, 121_000);
+    let effects = silent(&mut h, &effects, 1_000, 120_000);
     assert_eq!(effects.first(), Some(&KILL), "hang-dumped and killed: {effects:?}");
     assert!(!effects.contains(&RESTART), "not restarted at once");
     let restart = timer_at(&effects, 122_000).expect("the first backoff step is 1 s");
@@ -93,22 +115,23 @@ fn no_ready_within_120_s_dumps_kills_and_restarts_after_a_second() {
         )),
         "{effects:?}"
     );
-    assert!(timer_at(&effects, 242_000).is_some(), "120 s again: {effects:?}");
+    let effects = silent(&mut h, &effects, 122_000, 120_000);
+    assert_eq!(effects.first(), Some(&KILL), "120 s again: {effects:?}");
 }
 
 #[test]
 fn a_heartbeat_five_seconds_late_dumps_kills_and_restarts() {
-    let (mut h, check) = up();
-    for second in 2..=4 {
+    let (mut h, effects) = up();
+    let look = timer_at(&effects, 3_500).expect("a look after half of the time");
+    for second in 2..=3 {
         h.now_ms = second * 1_000;
-        h.step(speech(SidecarEvent::Heartbeat));
+        let effects = h.step(speech(SidecarEvent::Heartbeat));
+        assert!(effects.is_empty(), "a heartbeat sets no timer: {effects:?}");
     }
-    let effects = fire(&mut h, check, 6_000);
-    assert!(!effects.contains(&KILL), "the last heartbeat was 2 s ago: {effects:?}");
-    let check = timer_at(&effects, 9_000).expect("checked again 5 s after the last heartbeat");
-    let effects = fire(&mut h, check, 9_000);
-    assert_eq!(effects.first(), Some(&KILL), "5 s with no heartbeat: {effects:?}");
-    assert!(timer_at(&effects, 10_000).is_some(), "restarted after 1 s: {effects:?}");
+    let effects = fire(&mut h, look, 3_500);
+    let effects = silent(&mut h, &effects, 3_000, 5_000);
+    assert_eq!(effects.first(), Some(&KILL), "5 s after the last heartbeat: {effects:?}");
+    assert!(timer_at(&effects, 9_000).is_some(), "restarted after 1 s: {effects:?}");
     assert_eq!(h.mic(), Some(&MicState::SpeechRestarting));
 }
 
@@ -123,6 +146,80 @@ fn an_exit_restarts_without_a_dump() {
     assert_eq!(effects.first(), Some(&RESTART), "{effects:?}");
     h.step(speech(ready()));
     assert_eq!(h.mic(), Some(&MicState::Listening), "back");
+}
+
+/// Code 4 is a missing model, 5 a missing ONNX Runtime. An unknown code and an end by a signal,
+/// which has none, say only that the process ended.
+#[test]
+fn a_speech_process_without_its_models_says_so_when_it_starts_again() {
+    for (code, why) in [
+        (Some(i32::from(EXIT_MODELS_MISSING)), "speech models missing"),
+        (Some(i32::from(EXIT_LIBRARY_MISSING)), "ONNX Runtime missing"),
+        (Some(1), "exited"),
+        (Some(256 + i32::from(EXIT_MODELS_MISSING)), "exited"),
+        (None, "exited"),
+    ] {
+        let mut h = Harness::booting(CoreConfig::default(), Vec::new());
+        h.step(Input::User(UserInput::SetMute(false)));
+        let effects = h.step(speech(SidecarEvent::Exited { code }));
+        let restart = timer_at(&effects, h.now_ms + 1_000).expect("restarted after 1 s");
+        let at = h.now_ms + 1_000;
+        let effects = fire(&mut h, restart, at);
+        let told: Vec<_> = events(&effects)
+            .into_iter()
+            .filter_map(|event| {
+                if let BusEvent::SidecarRestarted { which: SidecarId::Speech, reason } = event {
+                    Some(reason)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(told, [why], "{code:?}");
+    }
+}
+
+/// The sentences of the errors about the voice in `effects`.
+fn voice_errors(effects: &[Effect]) -> Vec<&str> {
+    fn of_the_voice(event: &BusEvent) -> Option<&str> {
+        let BusEvent::UserError(UserError { kind, sentence, fix }) = event else { return None };
+        assert_eq!(*fix, None, "the sentence names what to run");
+        (*kind == UserErrorKind::VoiceLost).then_some(sentence.as_str())
+    }
+    events(effects).into_iter().filter_map(of_the_voice).collect()
+}
+
+/// The speech process says it once in its life, so the core does too. The next process says it
+/// again if it has no voice either; of one that has its voice there is nothing to say.
+#[test]
+fn a_speech_process_without_its_voice_is_told_once_and_after_a_restart_only_if_it_says_so() {
+    for (why, says) in [
+        (VoiceLoss::FilesMissing, "run `eileen-speech setup`"),
+        (VoiceLoss::NotLoaded, "run `eileen-speech setup`"),
+        (VoiceLoss::Stopped, "I load it again by myself"),
+    ] {
+        let lost = || Input::Voice(VoiceEvent::VoiceLost { why });
+        let (mut h, _) = up();
+        let effects = h.step(lost());
+        let told = voice_errors(&effects);
+        assert!(told.len() == 1 && told[0].contains(says), "{why:?}: {told:?}");
+        assert!(!told[0].contains(['/', '\\']), "no path: {told:?}");
+        assert_eq!(h.mic(), Some(&MicState::Listening), "{why:?}: she hears as before");
+        let effects = h.step(typed("what time is it"));
+        assert_eq!(voice_errors(&effects), [""; 0], "{why:?}: not at a reply");
+
+        for again in [false, true] {
+            let effects = h.step(exited());
+            let at = h.now_ms + 1_000 * (1 + u64::from(again));
+            let restart = timer_at(&effects, at).expect("restarted after a backoff step");
+            let mut effects = fire(&mut h, restart, at);
+            effects.extend(h.step(speech(ready())));
+            assert_eq!(voice_errors(&effects), [""; 0], "{why:?}: the next one may have a voice");
+            if again {
+                assert_eq!(voice_errors(&h.step(lost())).len(), 1, "{why:?}: it has none either");
+            }
+        }
+    }
 }
 
 #[test]
@@ -217,7 +314,12 @@ fn what_speech_had_not_synthesized_goes_to_the_hud_and_the_open_turn_is_dropped(
     let (speak, _) = spoken(&effects).remove(0);
     h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 900 }));
     let open = TurnId::from_parts(5, 5);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn: open, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted {
+        turn: open,
+        source: 0,
+        replayed: false,
+        frame: 0,
+    }));
     let effects = h.step(exited());
     assert!(
         !events(&effects).iter().any(|e| matches!(e, BusEvent::SpeakingStopped { .. })),
@@ -265,9 +367,7 @@ fn a_reply_the_speech_process_made_no_clause_of_goes_to_the_hud() {
 
 #[test]
 fn an_exit_that_arrives_after_the_backoff_step_restarts_once() {
-    let (mut h, check) = up();
-    let effects = fire(&mut h, check, 6_000);
-    assert_eq!(effects.first(), Some(&KILL), "{effects:?}");
+    let (mut h, effects) = hung();
     let step = timer_at(&effects, 7_000).expect("the first backoff step is 1 s");
     // The hang dump outlasts the step: the killed process has not been reported gone.
     let effects = fire(&mut h, step, 7_000);
@@ -283,8 +383,7 @@ fn an_exit_that_arrives_after_the_backoff_step_restarts_once() {
 
 #[test]
 fn a_kill_whose_exit_never_comes_restarts_after_10_s() {
-    let (mut h, check) = up();
-    let effects = fire(&mut h, check, 6_000);
+    let (mut h, effects) = hung();
     let step = timer_at(&effects, 7_000).unwrap();
     let effects = fire(&mut h, step, 7_000);
     let wait = timer_at(&effects, 16_000).unwrap();
@@ -294,8 +393,7 @@ fn a_kill_whose_exit_never_comes_restarts_after_10_s() {
 
 #[test]
 fn an_exit_within_the_backoff_step_restarts_at_the_step() {
-    let (mut h, check) = up();
-    let effects = fire(&mut h, check, 6_000);
+    let (mut h, effects) = hung();
     let step = timer_at(&effects, 7_000).unwrap();
     h.now_ms = 6_050;
     let effects = h.step(exited());
@@ -311,9 +409,8 @@ fn loads_killed(kills: u32) -> (Harness, u64, Vec<Effect>) {
     let mut h = Harness::booting(CoreConfig::default(), Vec::new());
     let mut effects = h.step(Input::User(UserInput::SetMute(false)));
     for kill in 1..=kills {
-        let deadline_ms = h.now_ms + 120_000;
-        let deadline = timer_at(&effects, deadline_ms).expect("120 s to be ready");
-        effects = fire(&mut h, deadline, deadline_ms);
+        let started_ms = h.now_ms;
+        effects = silent(&mut h, &effects, started_ms, 120_000);
         assert_eq!(effects.first(), Some(&KILL), "kill {kill}: {effects:?}");
         if kill == kills {
             break;
@@ -356,10 +453,20 @@ fn a_kill_whose_exit_never_comes_restarts_at_10_s_after_a_4_s_step() {
 fn a_turn_open_when_speech_went_down_is_never_routed() {
     let (mut h, _) = up();
     let open = TurnId::from_parts(5, 5);
-    h.step(Input::Voice(VoiceEvent::SpeechStarted { turn: open, source: 0, replayed: false }));
+    h.step(Input::Voice(VoiceEvent::SpeechStarted {
+        turn: open,
+        source: 0,
+        replayed: false,
+        frame: 0,
+    }));
     h.step(exited());
     let late = [
-        Input::Voice(VoiceEvent::SpeechStarted { turn: open, source: 0, replayed: false }),
+        Input::Voice(VoiceEvent::SpeechStarted {
+            turn: open,
+            source: 0,
+            replayed: false,
+            frame: 0,
+        }),
         Input::Voice(end_of_turn(open, "Eileen, what time is it?")),
     ];
     for input in late {
@@ -421,7 +528,8 @@ fn a_reply_longer_than_the_hud_line_is_cut_and_sent_no_more_once_full() {
         let state = h.hud.clone().expect("a HUD state");
         let line = state.speaking.clone().unwrap_or_default();
         assert!(line.len() <= LINE_MAX_BYTES, "{} bytes after {streamed}", line.len());
-        let wire = serde_json::to_string(&HudStateLine { v: 1, state }).unwrap();
+        let wire =
+            serde_json::to_string(&HudStateLine { v: 1, seq: Some(u64::MAX), state }).unwrap();
         assert!(wire.len() < MAX_LINE_BYTES, "{} bytes on the wire", wire.len());
         if line.ends_with(" ...") && sent_when_full.is_none() {
             sent_when_full = Some(h.hud_sent);
@@ -499,4 +607,21 @@ fn muting_after_speech_went_down_keeps_what_was_lost_on_the_hud() {
         h.hud_line(),
         Some("Rivers carry water to the sea. They shape valleys. They feed lakes. And they end.")
     );
+}
+
+/// Asked before the device has reported where the mute cut her, "go on" is about words that are on
+/// the HUD by then, with the end that her speech process lost after them.
+#[test]
+fn go_on_right_after_a_mute_leaves_what_speech_lost_on_the_hud() {
+    let (mut h, _) = up();
+    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+    let effects = h.step(delta(turn, "Rivers carry water to the sea. They shape valleys. "));
+    let (speak, _) = spoken(&effects).remove(0);
+    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 20, samples: 900 }));
+    h.step(done(turn));
+    h.step(exited());
+    h.step(Input::User(UserInput::SetMute(true)));
+    h.step(typed("go on"));
+    h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 0 }));
+    assert_eq!(h.hud_line(), Some("Rivers carry water to the sea. They shape valleys."));
 }

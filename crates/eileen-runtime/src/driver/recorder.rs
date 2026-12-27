@@ -218,6 +218,7 @@ fn without_words(input: &Input) -> Input {
         reason,
         source,
         level_db,
+        frame,
         ..
     }) = *input
     {
@@ -230,6 +231,7 @@ fn without_words(input: &Input) -> Input {
             reason,
             source,
             level_db,
+            frame,
         });
     }
     input.clone()

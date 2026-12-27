@@ -1,0 +1,14 @@
+profile = "default"
+seed = "30000"
+found_at_commit = "922ae5e"
+inputs = [
+    '{"seq":1,"mono":2000000000,"at":1767225602000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"ready":{"manifest":{"id":"pc.speech","version":"0.1.0","runs":{"sidecar":{"binary":"eileen-speech"}},"platforms":["windows","linux"],"tools":[],"events":[],"checks":[],"senses_room":false,"requires_opt_in":false}}}]}}',
+    '{"seq":2,"mono":6164000000,"at":1767225606164000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"cli":{"text":"Eileen, what time is it?"}}}}',
+    '{"seq":3,"mono":6300000000,"at":1767225606300000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"move that window left"}}}}',
+    '{"seq":4,"mono":6400000000,"at":1767225606400000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"mute"}}}}',
+    '{"seq":5,"mono":7000000000,"at":1767225607000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"typed":{"text":"move that window left"}}}}',
+    '{"seq":6,"mono":7000000000,"at":1767225607000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"brain":{"service":{"instance":1,"turn":"turn_01KDVDNGTRYP9CFSW72HJY6WH5","failed":{"problem":"unreachable","retry_in_ms":500,"starts_over":false}}}}}',
+    '{"seq":7,"mono":7400000000,"at":1767225607400000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"cli":{"text":"go on"}}}}',
+]
+faults = []
+invariant = "questions_to_the_brain_end"

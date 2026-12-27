@@ -30,6 +30,7 @@ const MODULES: &[(&str, RegisterFn)] = &[
     ("tools/apps", crate::tools::apps::register),
     ("tools/learn", crate::tools::learn::register),
     ("tools/session", crate::tools::session::register),
+    ("tools/mesh", crate::tools::mesh::register),
     ("tools/dev", crate::tools::dev::register),
     ("intent", crate::intent::register),
     ("config", crate::config::register),
@@ -40,6 +41,7 @@ const MODULES: &[(&str, RegisterFn)] = &[
     ("fleet", crate::fleet::register),
     ("ports", crate::ports::register),
     ("machine", crate::machine::register),
+    ("mesh", crate::mesh::register),
 ];
 
 /// The names of every contract module, as `modules.toml` keys them.

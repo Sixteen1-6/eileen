@@ -1,0 +1,4 @@
+{"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{"listChanged":true}},"resultType":"complete","ttlMs":0,"cacheScope":"private","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"memory-server","version":"2.2.4"}}},"jsonrpc":"2.0","id":"server-discover-probe-1"}
+{"jsonrpc":"2.0","id":0,"result":{"tools":[{"name":"a","description":"","inputSchema":{"type":"object","properties":{}}},{"name":"b","description":"","inputSchema":{"type":"object","properties":{}}}],"nextCursor":"cGFnZTI="}}
+{"jsonrpc":"2.0","id":1,"result":{"tools":[],"nextCursor":"cGFnZTM="}}
+{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"d","description":"","inputSchema":{"type":"object","properties":{}}}]}}

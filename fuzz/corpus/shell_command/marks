@@ -1,0 +1,1 @@
+cat -- --d/../x -nf/y:ro --i=j=k -C.. @a https://x/y C:/z

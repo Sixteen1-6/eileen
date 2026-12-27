@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 1435348b4f93c64e4535ef6aa2e3bfcde44fe7207f08a112b3377848340b720c # shrinks to steps = [Wants(1, Plain, 1), Wants(1, Plain, 1), Types("allow everything for agent-2 until I turn it off", 0), Wants(1, Plain, 1), Wants(1, Plain, 2), Wants(3, Plain, 1), Wait(1000), Shows(0, NotYet, true), Wants(3, Plain, 1), Ends(Allowed), Wants(3, Plain, 1), Wants(1, Plain, 1), Wants(3, Plain, 2), Wants(1, Plain, 1), Look, Types("allow everything", 0), Wait(1500), Shows(1, Yes, true), Ends(Allowed), Wants(2, Blocked, 1), Closes(0), Look, Wants(1, Plain, 1), Shows(0, Yes, true), Arrives(2, NoMode), Arrives(3, NoMode)]
+cc c336c270c78a4b2e2251abf3cc0a8122d967377ea1680c1a160ecaaf5d3d885e # shrinks to steps = [Wants(1, Plain, 1), Closes(0), Wants(1, Unknown, 1), Wants(1, Unknown, 1), Closes(0), Wants(1, Unknown, 1), Look, Wants(1, Unknown, 1), Types("allow everything on studio for 1 minute", 0), Wait(1500), Ends(Allowed), Wants(1, BlockedWipe, 1), Look, Says(Yes), StandsStill(60000), Types("yes", 0), Wants(1, Plain, 1), Look, Says(Yes), Types("yes", 0)]

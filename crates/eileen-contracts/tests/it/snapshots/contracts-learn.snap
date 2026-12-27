@@ -3147,7 +3147,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ]
     },
     "RouteProposal": {
-      "description": "A worker's proposal of a better route to an app. `app` is a key of Eileen's app index,\nvalidated by the dispatcher; `registry_id`, `McpPackage.version` and `Publisher.namespace`\nhave validated formats (a registry id, an exact semantic version, a reverse-DNS or\n`io.github.<user>` namespace). For `AppMcp` every other field but `why` comes from the\nregistry entry the proposal matched; `why` is the worker's note.",
+      "description": "A worker's proposal of a better route to an app. `app` is a key of Eileen's app index,\nvalidated by the dispatcher; `registry_id`, `McpPackage.version` and `Publisher.namespace`\nhave validated formats (a registry id, an exact version in the form of its registry, semantic\non npm and PEP 440 on `PyPI`, a reverse-DNS or `io.github.<user>` namespace). For `AppMcp`\nevery other field but `why` comes from the registry entry the proposal matched; `why` is the\nworker's note.",
       "properties": {
         "app": {
           "description": "The app.",

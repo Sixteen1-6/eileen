@@ -100,7 +100,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "array"
         },
         "consent_own_voice": {
-          "description": "Whether the own-voice consent box is ticked.",
+          "description": "Whether the own-voice consent box is ticked. The core holds the one tick, set by\n[`HudInput::ConsentOwnVoice`] or by \"yes, use my voice\".",
           "type": "boolean"
         },
         "progress_pct": {
@@ -199,13 +199,111 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ],
       "type": "object"
     },
+    "HudBypass": {
+      "description": "The bypass mode while it is on (section 2.20): for what, for how long yet, and how many calls it\nlet through.",
+      "properties": {
+        "covers": {
+          "description": "Each thing that it is on for.",
+          "items": {
+            "$ref": "#/$defs/HudBypassCover"
+          },
+          "type": "array"
+        },
+        "let_through": {
+          "description": "How many calls it let through that would have asked or been refused, since it was last off\nfor everything.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "covers",
+        "let_through"
+      ],
+      "type": "object"
+    },
+    "HudBypassCover": {
+      "description": "One thing that the bypass mode is on for.",
+      "properties": {
+        "seconds_left": {
+          "description": "Seconds left, or `None` when it lasts until the user turns it off. It is no time of day,\nbecause the mode's clock counts sleep and no program can set it. The core sends the state\nagain as the time runs down.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "what": {
+          "description": "What, as it is said after \"for\": a task's name, \"everything on this computer\", or the name of\nanother computer or of an outside agent.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "what"
+      ],
+      "type": "object"
+    },
+    "HudBypassedCall": {
+      "description": "A call that the bypass mode let through, which without it would have asked or been refused.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/WallTime",
+          "description": "When it went through."
+        },
+        "by": {
+          "description": "Whose call it was: a job's name, or that of an outside agent.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "What it did, as `HudApproval::summary` would have said it.",
+          "type": "string"
+        },
+        "tier": {
+          "$ref": "#/$defs/Tier",
+          "description": "Its tier: the mode lets even one through that Eileen refuses without asking."
+        }
+      },
+      "required": [
+        "at",
+        "summary",
+        "tier",
+        "by"
+      ],
+      "type": "object"
+    },
     "HudInput": {
-      "description": "What a HUD click or text box sends. Every variant a click can send has a grammar entry or a\nhotkey; spoken first-run choices and consent are recognised by the core from the microphone,\nnever accepted from a HUD line. Unknown fields are refused.",
+      "description": "What a HUD click or text box sends. Every variant a click can send has a grammar entry or a\nhotkey, or still waits for one (`Reach::Gap` in `eileen_hud::access`); spoken first-run choices\nand consent are recognised by the core from the microphone, never accepted from a HUD line.\nUnknown fields are refused.",
       "oneOf": [
         {
-          "const": "toggle_mute",
-          "description": "Toggle mute.",
+          "const": "mute",
+          "description": "Mute the microphone. It is what the user asked for, not a flip: a click made to mute can\nreach the core after another mute, a spoken one say, and a flip would then open the\nmicrophone.",
           "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "End the mute the user saw and let the microphone listen again. The core ignores it once\nthat mute has ended, so it never ends one that came after the user aimed.",
+          "properties": {
+            "unmute": {
+              "additionalProperties": false,
+              "properties": {
+                "epoch": {
+                  "description": "The `MuteMark::epoch` of the mute the HUD showed.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "epoch"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "unmute"
+          ],
+          "type": "object"
         },
         {
           "additionalProperties": false,
@@ -257,9 +355,27 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         },
         {
-          "const": "save_scenario",
-          "description": "Save the last request as a scenario.",
-          "type": "string"
+          "additionalProperties": false,
+          "description": "Save a request as a scenario. It names the turn that the strip offered, so a click cannot\nsave a request that came in after the user aimed. The core ignores a turn that it has saved\nalready or can no longer save.",
+          "properties": {
+            "save_scenario": {
+              "additionalProperties": false,
+              "properties": {
+                "turn": {
+                  "$ref": "#/$defs/TurnId",
+                  "description": "The turn."
+                }
+              },
+              "required": [
+                "turn"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "save_scenario"
+          ],
+          "type": "object"
         },
         {
           "const": "dismiss_panel",
@@ -321,13 +437,13 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "Answer a confirm panel, a contact sheet, a clarifying question or a route proposal.",
+          "description": "Answer a confirm panel, a contact sheet, the voice picker or a clarifying question.",
           "properties": {
             "answer": {
               "additionalProperties": false,
               "properties": {
                 "id": {
-                  "description": "The question's id.",
+                  "description": "The question's id. The panels it answers take their ids from one counter, so an answer\nthat arrives after another of them opened is not taken for that one.",
                   "format": "uint64",
                   "minimum": 0,
                   "type": "integer"
@@ -349,6 +465,29 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           },
           "required": [
             "answer"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Accept a route proposal (BUILD.md section 2.5). A server and a link scheme become a Safety\nsettings change that asks for the user's approval; a link to an app's scripting interface\nis stored as an approved fact with no further question, so this click is the approval.",
+          "properties": {
+            "accept_route": {
+              "additionalProperties": false,
+              "properties": {
+                "proposal": {
+                  "$ref": "#/$defs/RouteProposalId",
+                  "description": "The proposal."
+                }
+              },
+              "required": [
+                "proposal"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "accept_route"
           ],
           "type": "object"
         },
@@ -405,6 +544,29 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
+          "description": "Tick the first run's own-voice consent box, or empty it. Only a tick needs the `physical`\nflag: taking consent back is no harder than giving it, also where no click has the flag.",
+          "properties": {
+            "consent_own_voice": {
+              "additionalProperties": false,
+              "properties": {
+                "ticked": {
+                  "description": "The value the user asked for, not a flip, so a line sent twice changes nothing more.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ticked"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "consent_own_voice"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "A first-run choice.",
           "properties": {
             "first_run": {
@@ -415,7 +577,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                   "description": "The choice."
                 },
                 "consent_own_voice": {
-                  "description": "Whether the own-voice consent box is ticked.",
+                  "description": "The own-voice consent box as the user saw it when choosing, false when none showed. It\nis consent only when the core's own tick agrees, so a choice that crosses a change of\nthe box records nobody.",
                   "type": "boolean"
                 }
               },
@@ -470,9 +632,65 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "object"
         },
         {
-          "const": "back",
-          "description": "Return the foreground.",
+          "additionalProperties": false,
+          "description": "Return the foreground to the window that had it before a `Show`. It names the `Show` that\nthe strip offered to go back from, so a click cannot take back a later one. The core ignores\nit once the window that call brought forward is no longer in front, so sent twice it changes\nnothing more.",
+          "properties": {
+            "back": {
+              "additionalProperties": false,
+              "properties": {
+                "show": {
+                  "$ref": "#/$defs/CallId",
+                  "description": "The call."
+                }
+              },
+              "required": [
+                "show"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "back"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "end_bypass",
+          "description": "Turn the bypass mode off, for everything that it is on for (section 2.20). Eileen then asks\nagain as it does without the mode, so this needs no physical click, and sent twice it changes\nnothing more.",
           "type": "string"
+        },
+        {
+          "const": "show_bypassed",
+          "description": "Open the list of what the bypass mode let through, `HudPanel::Bypassed`.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Which ways the pages of a long text on the HUD turn now, both false while nothing shows in\npages. No click sends it: the HUD does when it changes. While a page turns either way, \"next\npage\" and \"previous page\" are for the HUD, and Eileen says so when it is the last page or the\nfirst; else they are for the app in front (section 2.4). The core takes both as false when\nthe HUD starts.",
+          "properties": {
+            "pages": {
+              "additionalProperties": false,
+              "properties": {
+                "back": {
+                  "description": "Whether one turns to the page before.",
+                  "type": "boolean"
+                },
+                "next": {
+                  "description": "Whether one turns to the next page.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "back",
+                "next"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "pages"
+          ],
+          "type": "object"
         },
         {
           "additionalProperties": false,
@@ -501,14 +719,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ]
     },
     "HudInputLine": {
-      "description": "One HUD-to-core line.",
+      "description": "One HUD-to-core line with an input.",
       "properties": {
         "input": {
           "$ref": "#/$defs/HudInput",
-          "description": "What was clicked or typed."
+          "description": "What was clicked or typed, or which ways the pages turn."
         },
         "physical": {
-          "description": "Whether the click came with a Raw Input device handle.",
+          "description": "Whether the click passed the check of BUILD.md section 2.9 for the user's own hand. Always\nfalse on Linux and, for now, on macOS.",
           "type": "boolean"
         },
         "v": {
@@ -705,6 +923,19 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "object"
         }
       ]
+    },
+    "HudLine": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HudTookLine",
+          "description": "The HUD shows a state."
+        },
+        {
+          "$ref": "#/$defs/HudInputLine",
+          "description": "The user clicked or typed, or the pages turn another way."
+        }
+      ],
+      "description": "Any HUD-to-core line."
     },
     "HudPanel": {
       "description": "The HUD's open panel.",
@@ -932,6 +1163,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "object"
         },
         {
+          "const": "common_settings",
+          "description": "The common settings as clickable controls (BUILD.md section 1, E14): where the HUD sits,\nits size and opacity, and whether it shows what was heard, read from `HudState.layout`.\nEach control sends `HudInput::SetSetting` through the normal settings flow.",
+          "type": "string"
+        },
+        {
           "additionalProperties": false,
           "description": "A drafted skill held for review.",
           "properties": {
@@ -971,67 +1207,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "A route proposal, shown only from registry fields.",
+          "description": "A route proposal.",
           "properties": {
             "route_proposal": {
-              "properties": {
-                "app": {
-                  "description": "The app.",
-                  "type": "string"
-                },
-                "from_app_vendor": {
-                  "description": "The namespace is a domain listed for this app.",
-                  "type": "boolean"
-                },
-                "note": {
-                  "description": "The worker's note, fenced.",
-                  "type": "string",
-                  "x-eileen-text": "untrusted"
-                },
-                "package": {
-                  "description": "The package.",
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "x-eileen-text": "untrusted"
-                },
-                "proposal": {
-                  "$ref": "#/$defs/RouteProposalId",
-                  "description": "The proposal."
-                },
-                "publisher": {
-                  "description": "The verified namespace's display.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "server": {
-                  "description": "The server's name.",
-                  "type": "string",
-                  "x-eileen-text": "untrusted"
-                },
-                "source_url": {
-                  "description": "The source repository.",
-                  "type": "string",
-                  "x-eileen-text": "untrusted"
-                },
-                "verified": {
-                  "description": "Matched to a registry entry.",
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "proposal",
-                "app",
-                "server",
-                "from_app_vendor",
-                "verified",
-                "source_url",
-                "note"
-              ],
-              "type": "object"
+              "$ref": "#/$defs/RoutePanel"
             }
           },
           "required": [
@@ -1045,6 +1224,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "properties": {
             "voice_picker": {
               "properties": {
+                "id": {
+                  "description": "The picker's id, for the answer.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "samples": {
                   "description": "A sample of each.",
                   "items": {
@@ -1061,6 +1246,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 }
               },
               "required": [
+                "id",
                 "voices",
                 "samples"
               ],
@@ -1085,12 +1271,19 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                     "null"
                   ]
                 },
+                "id": {
+                  "description": "The error's id, which the Fix button sends back as `HudInput::Fix`.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "sentence": {
                   "description": "The sentence.",
                   "type": "string"
                 }
               },
               "required": [
+                "id",
                 "sentence"
               ],
               "type": "object"
@@ -1186,6 +1379,38 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "machine"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What the bypass mode let through since it was last off for everything, for \"what did you let\nthrough\" and `HudInput::ShowBypassed` (section 2.20). Once it has ended, what it let through\nuntil then.",
+          "properties": {
+            "bypassed": {
+              "properties": {
+                "calls": {
+                  "description": "The calls, the newest first, as many as the line has room for.",
+                  "items": {
+                    "$ref": "#/$defs/HudBypassedCall"
+                  },
+                  "type": "array"
+                },
+                "older": {
+                  "description": "How many older ones are left out.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "calls",
+                "older"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "bypassed"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1231,9 +1456,16 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           ],
           "description": "What was heard."
         },
+        "hint": {
+          "description": "One short line of Eileen's beside all else: what came of a lookup that nobody asked for, or\nwhy a click did nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "indicators": {
           "$ref": "#/$defs/Indicators",
-          "description": "The small indicators."
+          "description": "The small indicators, what the strip's Back and \"Save a test\" act on, and the bypass mode."
         },
         "input_lock": {
           "description": "The name of the job holding the mouse and keyboard.",
@@ -1279,6 +1511,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "$ref": "#/$defs/MicState",
           "description": "The microphone."
         },
+        "mute": {
+          "$ref": "#/$defs/MuteMark",
+          "default": {
+            "answers": null,
+            "epoch": 0
+          },
+          "description": "The mute's number and the last press taken."
+        },
         "panel": {
           "anyOf": [
             {
@@ -1298,7 +1538,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           ]
         },
         "suggestions": {
-          "description": "Suggestions, at most 3.",
+          "description": "What the user could say here, at most 3 of them.",
           "items": {
             "type": "string"
           },
@@ -1337,6 +1577,15 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "HudStateLine": {
       "description": "One core-to-HUD line.",
       "properties": {
+        "seq": {
+          "description": "The number of the effect that carried the state (`Envelope::seq`), with which the HUD\nanswers once it shows the state. A line without one gets no answer.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "state": {
           "$ref": "#/$defs/HudState",
           "description": "The full state."
@@ -1352,6 +1601,52 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "required": [
         "v",
         "state"
+      ],
+      "type": "object"
+    },
+    "HudTookLine": {
+      "description": "The HUD's answer to a state line with a number.",
+      "properties": {
+        "took": {
+          "description": "The [`HudStateLine::seq`] of the state that the HUD shows now, as far as it can show it:\nthe last one, of several that came at once. Everything else that the HUD has to say about\nthat state came before.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "v": {
+          "description": "The protocol version, [`PROTOCOL_VERSION`].",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v",
+        "took"
+      ],
+      "type": "object"
+    },
+    "HudTurned": {
+      "description": "A page that the user turned by voice.",
+      "properties": {
+        "next": {
+          "description": "Whether that was \"next page\", and not \"previous page\".",
+          "type": "boolean"
+        },
+        "said": {
+          "$ref": "#/$defs/WallTime",
+          "description": "When they began to say it. The HUD turns only the text that the words were for then, and to\nthe next page only when they could have read this one by then, so words for one text never\nturn another."
+        },
+        "turn": {
+          "$ref": "#/$defs/TurnId",
+          "description": "What they said."
+        }
+      },
+      "required": [
+        "turn",
+        "next",
+        "said"
       ],
       "type": "object"
     },
@@ -1375,15 +1670,37 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "Indicators": {
-      "description": "The small indicators.",
+      "description": "The small indicators, what the strip's Back and \"Save a test\" act on, the bypass mode, and the\npage that was turned by voice.",
       "properties": {
         "brain_warming": {
           "description": "The brain is warming up.",
           "type": "boolean"
         },
+        "bypass": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HudBypass"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The bypass mode while it is on, so the strip shows its bar, which stays when the rest of the\nHUD hides (section 2.20)."
+        },
         "desktop_jobs_paused": {
           "description": "Desktop jobs are paused.",
           "type": "boolean"
+        },
+        "go_back": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last `Show`, by its call, while the window it brought forward is still in front and the\none that had the front before is still open, so the strip offers Back (section 2.6, \"Showing\nthe user something\"). Once the user has moved to another window the offer ends, because going\nback would take them away from it."
         },
         "learning": {
           "description": "The learning loop is working.",
@@ -1399,6 +1716,17 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             }
           ],
           "description": "The machine chip, which replaces the low-memory flag (section 2.16)."
+        },
+        "name_needed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/JudgeGap"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the name is needed even in quiet; `None` while it is not (section 2.8). A call and other\naudio, beside which it always is, are no reason here."
         },
         "off_the_record": {
           "description": "Off the record.",
@@ -1421,6 +1749,28 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "rendering_voice": {
           "description": "A voice is rendering.",
           "type": "boolean"
+        },
+        "save_test": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last request, while \"save that as a test\" can save it, so the strip offers \"Save a\ntest\" for it (section 1, E15). The offer ends once it is saved."
+        },
+        "turned": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HudTurned"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last \"next page\" or \"previous page\" that was for the HUD (section 2.4). The HUD turns\none page for it, however many states carry it, as at the user's own click. So the core sends\nit only for words that it takes for the user's: a click can agree to what the pages say."
         }
       },
       "required": [
@@ -1432,6 +1782,46 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "desktop_jobs_paused"
       ],
       "type": "object"
+    },
+    "JudgeGap": {
+      "description": "Why the judge of unnamed speech is not asked.",
+      "oneOf": [
+        {
+          "const": "turned_off",
+          "description": "`conversation.unnamed` leaves it out, as the user set it.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "The speech process has not said whether it has one: it may still load.",
+          "type": "string"
+        },
+        {
+          "const": "files_missing",
+          "description": "Files of its model are missing.",
+          "type": "string"
+        },
+        {
+          "const": "not_loaded",
+          "description": "Its model did not load.",
+          "type": "string"
+        },
+        {
+          "const": "no_room",
+          "description": "The computer has no memory to spare for its model.",
+          "type": "string"
+        },
+        {
+          "const": "late",
+          "description": "It answered too late too often, and gets a minute's rest.",
+          "type": "string"
+        },
+        {
+          "const": "credits",
+          "description": "The brain waits for the user's yes to paid credits, so nothing goes on without the name.",
+          "type": "string"
+        }
+      ]
     },
     "MachineChip": {
       "description": "The machine chip (section 2.16): the plan's class, what the live re-check let go and why,\nand battery saver, with the chip's words from Eileen's own templates (\"tight memory\", \"spare\npaused: Resolve, 6 GB\", \"battery saver: idle work waits\").",
@@ -1603,6 +1993,118 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         }
       ]
+    },
+    "MuteMark": {
+      "description": "The core's mute as a press can name it.",
+      "properties": {
+        "answers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PressId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last `UserInput::MutePress` the core has taken from the shell, whether or not it\nchanged the mute. Only the shell's presses: a HUD press, when there is one, gets its own\nfield, since the HUD is another process with its own numbering."
+        },
+        "epoch": {
+          "description": "How many times the core's mute has changed. Unique within one life of the core; it is\nkept in the snapshot's counters (`mute_epoch`), but a core resumed from a snapshot older\nthan its last change gives that change's number again, so the shell forgets what it saw\nwhen the core starts again. At `u64::MAX` it stays there and no press unmutes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "epoch"
+      ],
+      "type": "object"
+    },
+    "MuteSeen": {
+      "description": "What a press saw: the mute the tray had shown for `REACTION` and the number of that mute.",
+      "properties": {
+        "epoch": {
+          "description": "The `MuteMark::epoch` of that mute.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "muted": {
+          "description": "Whether the tray showed the core as muted.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "muted",
+        "epoch"
+      ],
+      "type": "object"
+    },
+    "RoutePanel": {
+      "description": "A route proposal on the HUD. A server's fields come from its registry entry alone. No registry\nvouches for the other kinds, so `verified` is false and Claude suggested them.",
+      "properties": {
+        "app": {
+          "description": "The app.",
+          "type": "string"
+        },
+        "from_app_vendor": {
+          "description": "The namespace is a domain listed for this app.",
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/RouteKind",
+          "description": "The kind of route, which decides what accepting it does ([`HudInput::AcceptRoute`])."
+        },
+        "note": {
+          "description": "The worker's note, fenced.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "package": {
+          "description": "What accepting a server installs: the package's name, its exact version and where it comes\nfrom, as in `@bmd/resolve-mcp@1.2.0 (npm)`. A server without one cannot be accepted.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-eileen-text": "untrusted"
+        },
+        "proposal": {
+          "$ref": "#/$defs/RouteProposalId",
+          "description": "The proposal."
+        },
+        "publisher": {
+          "description": "The verified namespace's display.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "server": {
+          "description": "The server's name; for links to the app the scheme they start with, with its colon\n(`obsidian:`); for its scripting interface what the guide is called.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "source_url": {
+          "description": "The server's source repository, or the guide's link. The core sends none with a user name\nbefore its site, as in `https://example.com@other.example`, which reads as the wrong site.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "verified": {
+          "description": "Matched to a registry entry.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "proposal",
+        "app",
+        "kind",
+        "server",
+        "from_app_vendor",
+        "verified",
+        "source_url",
+        "note"
+      ],
+      "type": "object"
     },
     "SettingsPanel": {
       "description": "A settings proposal on the HUD.",

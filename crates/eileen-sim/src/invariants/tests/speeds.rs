@@ -5,7 +5,6 @@
 use eileen_contracts::bus::{BusEvent, SpeakCause};
 use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input};
-use eileen_contracts::hud::{Corner, HudLayout, HudPanel, HudState, Indicators, MicState};
 use eileen_contracts::ids::{
     Envelope, JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime,
 };
@@ -13,7 +12,7 @@ use eileen_contracts::jobs::{Job, JobKind, JobStatus};
 use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
 
 use super::jobs::{report, saved};
-use super::{in_job, in_turn, job, speak, turn};
+use super::{hud, in_job, in_turn, job, speak, turn};
 use crate::invariants::{SpeedsWatch, Violation};
 
 const ANSWER: &str = "The noodle bar is open. It is five minutes away. The cafe is closed.";
@@ -41,31 +40,7 @@ fn landed(id: JobId, text: &str) -> Envelope<Effect> {
 }
 
 fn panel(text: Option<&str>) -> Envelope<Effect> {
-    let state = HudState {
-        v: 1,
-        layout: HudLayout {
-            corner: Corner::TopRight,
-            scale_pct: 100,
-            opacity_pct: 90,
-            show_transcript: true,
-            high_contrast: false,
-        },
-        mic: MicState::Muted,
-        conversation: None,
-        heard: None,
-        speaking: None,
-        jobs: Vec::new(),
-        approvals: Vec::new(),
-        intent: None,
-        input_lock: None,
-        lease: None,
-        watch: None,
-        panel: text.map(|text| HudPanel::Markdown(Untrusted::new(text.to_owned()))),
-        suggestions: Vec::new(),
-        first_run: None,
-        indicators: Indicators::default(),
-    };
-    at(TraceCtx::default(), Effect::Hud(Box::new(state)))
+    at(TraceCtx::default(), hud(None, text))
 }
 
 /// What a deep answer's arrival does when the core keeps the invariant: the panel shows it.
@@ -87,7 +62,7 @@ fn brief(j: JobId) -> Envelope<Effect> {
 }
 
 fn user_starts(watch: &mut SpeedsWatch) {
-    let started = VoiceEvent::SpeechStarted { turn: turn(2), source: 0, replayed: false };
+    let started = VoiceEvent::SpeechStarted { turn: turn(2), source: 0, replayed: false, frame: 0 };
     watch.input(&Input::Voice(started));
 }
 
@@ -216,6 +191,7 @@ fn ended(n: u64) -> Input {
         reason: TurnEndReason::SmartTurn,
         source: 0,
         level_db: -30,
+        frame: 0,
     })
 }
 
@@ -284,7 +260,7 @@ fn a_late_start_for_a_closed_turn_is_not_the_user_talking() {
     assert_eq!(said_after(watch, vec![]), Ok(()), "its events came while capture was off");
     let mut watch = SpeedsWatch::default();
     user_starts(&mut watch);
-    let newer = VoiceEvent::SpeechStarted { turn: turn(3), source: 0, replayed: false };
+    let newer = VoiceEvent::SpeechStarted { turn: turn(3), source: 0, replayed: false, frame: 0 };
     watch.input(&Input::Voice(newer));
     watch.input(&ended(3));
     user_starts(&mut watch);
@@ -331,8 +307,13 @@ fn only_an_answer_the_user_asked_for_is_followed() {
     child.spec.parent = Some(job(9));
     let mut general = lookup();
     general.spec.kind = JobKind::General;
-    let cases = [(blank, " \n"), (anticipated, ANSWER), (child, ANSWER), (general, ANSWER)];
-    for (row, text) in cases {
+    for (row, text) in [
+        (blank.clone(), " \n"),
+        (blank, "..."),
+        (anticipated, ANSWER),
+        (child, ANSWER),
+        (general, ANSWER),
+    ] {
         let mut watch = SpeedsWatch::default();
         let steps =
             vec![vec![accepted(&row)], vec![landed(row.id, text)], vec![fast_reply(turn(1))]];

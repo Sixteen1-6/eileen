@@ -375,6 +375,9 @@ pub enum ApprovalSource {
         /// `None` when the speaker check is not enrolled.
         speaker_match: Option<bool>,
     },
+    /// The system's own check of the person: Touch ID or the Mac's password, Windows Hello,
+    /// polkit (decision D108).
+    PersonCheck,
     /// Declined when `approvals.deadline_min` passed.
     Deadline,
     /// The job was cancelled or failed while the question was open.
@@ -417,13 +420,22 @@ pub struct UserError {
     pub fix: Option<FixAction>,
 }
 
-/// The stable kinds of user error. The plan names one kind; WP1 owns the rest and adds each
-/// with its sentence and fix (section 2.13).
+/// The stable kinds of user error, by which code tells one error from another, never by its
+/// sentence or its fix. WP1 owns them and adds each with its sentence and fix (section 2.13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum UserErrorKind {
     /// A job kind v0.1 does not run (`ml_project`, section 2.5).
     JobKindUnavailable,
+    /// The brain's process ended by itself or could not start, and the core starts it again. The
+    /// sentence and the fix come from the reason its exit gave.
+    BrainStopped,
+    /// The speech process has no voice, so replies are only shown. The sentence comes from the
+    /// reason it gave.
+    VoiceLost,
+    /// A question ended because the model gave no answer, or not all of it, though the brain runs.
+    /// The sentence and the fix come from the `ServiceProblem`.
+    NoAnswer,
     /// An unexpected failure with no template: the sentence says what failed and offers
     /// "explain that" (section 2.13).
     Unexpected,

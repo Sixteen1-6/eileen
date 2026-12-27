@@ -14,17 +14,23 @@
 //!   redacted with the [`Redactor`] before anything else sees it, each string, key and number on
 //!   its own raw text until the redactor finds nothing more, and only then serialized and capped
 //!   at [`MAX_TOOL_INPUT_BYTES`]; a `Skill` call becomes [`Block::SkillInvoked`].
-//! - Assistant text is split into text and narration: each line that starts with
-//!   [`NARRATION_PREFIX`] is one narration line.
+//! - A worker's text is split into text and narration: each line that starts with
+//!   [`NARRATION_PREFIX`] is one narration line. A brain's comes word by word, and `streamed`
+//!   adds what the words leave out: the end of each text, and an answer that did not stream.
 //! - Denials come from the stream, because the CLI's denial hooks never fired (section 2.5):
 //!   [`Line::denials`] reads the errored `tool_result`, `result.permission_denials` and
 //!   `system/permission_denied`, and counts an `approve` call that errored, timed out or lost its
 //!   server as a denial, though the CLI reports it as a tool error, for a call the guard asked
 //!   about.
-//! - `system/api_retry` is [`Line::ApiRetry`] (the `retry` module), with no event of its own yet.
-//! - A `rate_limit_event` reports one window of the plan; [`PlanWindows`] keeps both and gives
-//!   the contract's [`PlanUsage`], so the mappings give no event for it.
-//! - A failed sign-in is read from the `result` event, never from the exit code.
+//! - `system/api_retry` is [`Line::ApiRetry`]. An `assistant` message in which the CLI itself says
+//!   that a call to the model failed is [`Line::CallFailed`], and no word of the model's (the
+//!   `retry` module). The driver tells from both why a call got no answer (the `service` module).
+//! - `system/compact_boundary` is [`Line::Compacted`], and `system/init` keeps the plugins and MCP
+//!   servers the CLI did not load (the `notices` module). The driver logs both.
+//! - A `rate_limit_event` reports one window of the plan; [`PlanWindows`] keeps each and gives
+//!   the contract's `PlanUsage`, so the mappings give no event for it.
+//! - A failed sign-in is read from the `result` event and the CLI's message before it (the
+//!   `sign_in` module), never from the exit code.
 //! - The drivers check every turn's `system/init`. Only the worker passes on its first `Init`.
 //!   The brain gets ready through the control protocol before the first turn.
 //! - The stdio control protocol's lines (`control_request`, `control_response`,
@@ -32,17 +38,25 @@
 //!   [`control`].
 
 pub mod control;
+mod notices;
+mod plan;
 mod retry;
+pub(crate) mod service;
+mod sign_in;
+mod streamed;
 
 use std::borrow::Cow;
 
 use eileen_contracts::harness::{BrainEvent, BrainSlot, WorkerEvent};
-use eileen_contracts::ids::{Personal, TurnId, Untrusted, WallTime};
-use eileen_contracts::jobs::{Cost, PlanUsage};
+use eileen_contracts::ids::{Personal, TurnId, Untrusted};
+use eileen_contracts::jobs::Cost;
 use eileen_trace::Redactor;
 use serde_json::Value;
 
-pub use retry::{ApiRetry, RetryCause};
+pub use notices::{Compaction, CompactionTrigger, LoadError, MAX_LOAD_ERRORS};
+pub use plan::{Plan, PlanWindow, PlanWindows, RateLimit};
+pub use retry::{ApiRetry, CallFailed, RetryCause};
+pub(crate) use streamed::Streamed;
 
 /// The longest line parsed. A longer one is [`Line::Malformed`] unread. It is large because a
 /// tool result can carry a screenshot as a base64 image block.
@@ -73,12 +87,6 @@ const MAX_REDACT_PASSES: usize = 8;
 /// What a string the [`Redactor`] was still changing after [`MAX_REDACT_PASSES`] becomes.
 const UNSETTLED_MARK: &str = "[redacted:unsettled]";
 
-/// Texts of a failed sign-in in an errored `result`, as the subscription-harnesses report saw them
-/// change by CLI version ("Not logged in" on 2.1.175, "Failed to authenticate" on 2.1.294), with
-/// the API's own error type. An errored result with HTTP status 401 is one too.
-const AUTH_FAILURE_TEXTS: [&str; 4] =
-    ["Not logged in", "Failed to authenticate", "Please run /login", "authentication_error"];
-
 /// One stream-json line, typed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Line {
@@ -86,13 +94,20 @@ pub enum Line {
     Init(Box<Init>),
     /// An `assistant` message's blocks, in order.
     Assistant(Vec<Block>),
+    /// An `assistant` message of the CLI's own: a call to the model failed, and why.
+    CallFailed(CallFailed),
     /// The tool results a `user` line carries.
     ToolResults(Vec<ToolResult>),
     /// Text from a partial message (`stream_event`, a `content_block_delta` of `text_delta`).
     TextDelta(Untrusted<String>),
-    /// Any other partial message: message and block starts and stops, tool input and thinking.
+    /// A message of the model's begins to come in partial messages (`message_start`).
+    MessageStart,
+    /// Any other part of a partial message: the start of a block, tool input or thinking.
     Partial,
-    /// A `rate_limit_event` for the five-hour or the seven-day window of the plan.
+    /// The end of a partial message or of a block of one, which the CLI writes for one that was cut
+    /// off too ("Handle a stream that's cut off" in the Agent SDK's documentation).
+    PartialEnd,
+    /// A `rate_limit_event` for a window of the plan.
     RateLimit(RateLimit),
     /// `system/hook_started`.
     HookStarted(Hook),
@@ -102,6 +117,8 @@ pub enum Line {
     PermissionDenied(Denial),
     /// `system/api_retry`: the CLI is retrying a failed model call.
     ApiRetry(ApiRetry),
+    /// `system/compact_boundary`: the CLI replaced the conversation so far with a summary.
+    Compacted(Compaction),
     /// The `result` that ends a turn.
     Result(Box<TurnResult>),
     /// A line of the stdio control protocol.
@@ -143,6 +160,8 @@ pub struct Init {
     pub memory_path: Option<Personal<String>>,
     /// The CLI's version.
     pub cli_version: Option<String>,
+    /// The plugins and MCP servers the CLI did not load.
+    pub load_errors: Vec<LoadError>,
 }
 
 impl Init {
@@ -172,10 +191,10 @@ pub struct McpServer {
 /// One block of an assistant message.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Block {
-    /// Text that is not narration, its lines kept together.
+    /// Text, as the model wrote it.
     Text(Untrusted<String>),
-    /// One narration line, without its prefix.
-    Narration(Untrusted<String>),
+    /// Text that the CLI wrote itself, under its own name in place of a model's.
+    Own(Untrusted<String>),
     /// A tool call.
     ToolUse(ToolUse),
     /// A `Skill` call.
@@ -277,63 +296,11 @@ pub struct TurnResult {
     pub text: Untrusted<String>,
     /// The calls listed in `permission_denials`.
     pub denials: Vec<Denial>,
-    /// Whether the turn failed because the CLI is not signed in.
+    /// The HTTP status of the call that failed the turn, if it got a response.
+    pub error_status: Option<u16>,
+    /// Whether the turn failed because the CLI is not signed in, or its sign-in does not work:
+    /// by the status and the CLI's words, until the driver adds its message before this one.
     pub auth_failed: bool,
-}
-
-/// A window of the plan that a `rate_limit_event` reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlanWindow {
-    /// `five_hour`.
-    FiveHour,
-    /// `seven_day`, the whole plan's. The per-model seven-day windows (`seven_day_opus`,
-    /// `seven_day_sonnet`) are another quantity, which [`PlanUsage`] has no field for.
-    SevenDay,
-}
-
-/// One `rate_limit_event`: one window's use and reset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RateLimit {
-    /// The window.
-    pub window: PlanWindow,
-    /// How much of it is used, in percent; 100 when the CLI says the plan refused a request.
-    pub pct: Option<u8>,
-    /// When it resets.
-    pub resets_at: Option<WallTime>,
-}
-
-/// The plan's windows as the rate-limit events last reported them. Each event reports one
-/// window, and the contract's [`PlanUsage`] holds both with the nearer reset, so the driver keeps
-/// one of these for the account and sends what [`PlanWindows::update`] gives.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PlanWindows {
-    five_hour: Option<RateLimit>,
-    seven_day: Option<RateLimit>,
-}
-
-impl PlanWindows {
-    /// Takes in one event and gives the plan's usage at `now`: each window's last percent and
-    /// the nearer of their resets. A window whose reset is not after `now` has started again,
-    /// so its old percent and reset are left out until an event reports it again.
-    pub fn update(&mut self, limit: RateLimit, now: WallTime) -> PlanUsage {
-        match limit.window {
-            PlanWindow::FiveHour => self.five_hour = Some(limit),
-            PlanWindow::SevenDay => self.seven_day = Some(limit),
-        }
-        let current = |window: Option<RateLimit>| {
-            window.filter(|window| window.resets_at.is_none_or(|resets_at| resets_at > now))
-        };
-        let five_hour = current(self.five_hour);
-        let seven_day = current(self.seven_day);
-        PlanUsage {
-            five_hour_pct: five_hour.and_then(|window| window.pct),
-            seven_day_pct: seven_day.and_then(|window| window.pct),
-            resets_at: [five_hour, seven_day]
-                .into_iter()
-                .filter_map(|window| window?.resets_at)
-                .min(),
-        }
-    }
 }
 
 impl Line {
@@ -363,12 +330,16 @@ impl Line {
             Self::Result(result) => result.denials.clone(),
             Self::Init(_)
             | Self::Assistant(_)
+            | Self::CallFailed(_)
             | Self::TextDelta(_)
+            | Self::MessageStart
             | Self::Partial
+            | Self::PartialEnd
             | Self::RateLimit(_)
             | Self::HookStarted(_)
             | Self::HookResponse(..)
             | Self::ApiRetry(_)
+            | Self::Compacted(_)
             | Self::Control(_)
             | Self::Unknown { .. }
             | Self::Malformed { .. } => Vec::new(),
@@ -394,7 +365,7 @@ pub fn parse(line: &[u8], redactor: &Redactor) -> Line {
         "assistant" => assistant(&value, redactor),
         "user" => user(&value),
         "stream_event" => Ok(partial(&value)),
-        "rate_limit_event" => rate_limit(&value),
+        "rate_limit_event" => plan::rate_limit(&value),
         "result" => result(&value),
         "control_request" | "control_response" | "control_cancel_request" => {
             control::from_value(&value, redactor).map(Line::Control)
@@ -420,7 +391,7 @@ pub fn worker_events(line: Line) -> Vec<WorkerEvent> {
                 .collect();
             vec![WorkerEvent::Init { session_id, model, tools, mcp_servers, plugins, capabilities }]
         }
-        Line::Assistant(blocks) => blocks.into_iter().map(worker_event).collect(),
+        Line::Assistant(blocks) => blocks.into_iter().flat_map(worker_block).collect(),
         Line::ToolResults(results) => results
             .into_iter()
             .map(|result| WorkerEvent::ToolResult {
@@ -439,28 +410,64 @@ pub fn worker_events(line: Line) -> Vec<WorkerEvent> {
             events
         }
         Line::Malformed { line_len, .. } => vec![WorkerEvent::Malformed { line_len }],
-        Line::TextDelta(_)
+        Line::CallFailed(_)
+        | Line::TextDelta(_)
+        | Line::MessageStart
         | Line::Partial
+        | Line::PartialEnd
         | Line::RateLimit(_)
         | Line::HookStarted(_)
         | Line::HookResponse(..)
         | Line::PermissionDenied(_)
         | Line::ApiRetry(_)
+        | Line::Compacted(_)
         | Line::Control(_)
         | Line::Unknown { .. } => Vec::new(),
     }
 }
 
-/// One assistant block as a worker event.
-fn worker_event(block: Block) -> WorkerEvent {
+/// One assistant block as worker events: none for a text of nothing but white space, and more than
+/// one for a text with narration.
+fn worker_block(block: Block) -> Vec<WorkerEvent> {
     match block {
-        Block::Text(delta) => WorkerEvent::Text { delta },
-        Block::Narration(line) => WorkerEvent::Narration { line },
+        Block::Text(text) | Block::Own(text) => split_narration(text.get()),
         Block::ToolUse(ToolUse { id, name, input }) => {
-            WorkerEvent::ToolUse { tool_use_id: id, name, input }
+            vec![WorkerEvent::ToolUse { tool_use_id: id, name, input }]
         }
-        Block::SkillInvoked { name, args } => WorkerEvent::SkillInvoked { name, args },
+        Block::SkillInvoked { name, args } => vec![WorkerEvent::SkillInvoked { name, args }],
     }
+}
+
+/// Splits a text into narration lines, without their prefix, and what stands between them, its
+/// lines kept together, in order. A narration line with nothing after its prefix is dropped.
+fn split_narration(text: &str) -> Vec<WorkerEvent> {
+    let mut events = Vec::new();
+    let mut plain = String::new();
+    for line in text.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if let Some(said) = line.strip_prefix(NARRATION_PREFIX) {
+            let said = said.trim();
+            if !said.is_empty() {
+                flush_text(&mut plain, &mut events);
+                events.push(WorkerEvent::Narration { line: Untrusted::new(said.to_owned()) });
+            }
+        } else {
+            if !plain.is_empty() {
+                plain.push('\n');
+            }
+            plain.push_str(line);
+        }
+    }
+    flush_text(&mut plain, &mut events);
+    events
+}
+
+/// Moves the text gathered so far into an event, unless it is only white space.
+fn flush_text(plain: &mut String, events: &mut Vec<WorkerEvent>) {
+    if !plain.trim().is_empty() {
+        events.push(WorkerEvent::Text { delta: Untrusted::new(std::mem::take(plain)) });
+    }
+    plain.clear();
 }
 
 /// Which brain process a line came from, and the turn it last sent that process.
@@ -475,8 +482,9 @@ pub struct BrainAt {
 }
 
 /// The brain events a line gives. The brain speaks from partial messages, so text comes only
-/// from [`Line::TextDelta`]; a delta or a result with no turn in progress gives nothing, and a
-/// rate-limit line goes through [`PlanWindows`] first.
+/// from [`Line::TextDelta`], and what the other lines add to it is for the turn's `Streamed` to
+/// say; a delta or a result with no turn in progress gives nothing, and a rate-limit line goes
+/// through [`PlanWindows`] first.
 #[must_use]
 pub fn brain_events(line: Line, at: BrainAt) -> Vec<BrainEvent> {
     let BrainAt { instance, turn, .. } = at;
@@ -496,13 +504,17 @@ pub fn brain_events(line: Line, at: BrainAt) -> Vec<BrainEvent> {
             .collect(),
         Line::Init(_)
         | Line::Assistant(_)
+        | Line::CallFailed(_)
         | Line::RateLimit(_)
         | Line::ToolResults(_)
+        | Line::MessageStart
         | Line::Partial
+        | Line::PartialEnd
         | Line::HookStarted(_)
         | Line::HookResponse(..)
         | Line::PermissionDenied(_)
         | Line::ApiRetry(_)
+        | Line::Compacted(_)
         | Line::Control(_)
         | Line::Unknown { .. }
         | Line::Malformed { .. } => Vec::new(),
@@ -526,6 +538,7 @@ fn system(value: &Value) -> Result<Line, &'static str> {
             Ok(Line::PermissionDenied(denial(value, kind)))
         }
         "api_retry" => retry::api_retry(value),
+        "compact_boundary" => Ok(notices::compact_boundary(value)),
         other => Ok(Line::Unknown { kind: format!("system/{}", cut(other, MAX_KIND_BYTES)) }),
     }
 }
@@ -557,6 +570,7 @@ fn init(value: &Value) -> Result<Init, &'static str> {
             .and_then(Value::as_str)
             .map(|path| Personal::new(path.to_owned())),
         cli_version: text(value, "claude_code_version"),
+        load_errors: notices::load_errors(value),
     })
 }
 
@@ -566,13 +580,16 @@ fn assistant(value: &Value, redactor: &Redactor) -> Result<Line, &'static str> {
         .pointer("/message/content")
         .and_then(Value::as_array)
         .ok_or("an assistant line without a content list")?;
+    if let Some(failed) = retry::call_failed(value, content) {
+        return Ok(Line::CallFailed(failed));
+    }
+    let own = retry::written_by_the_cli(value);
     let mut blocks = Vec::new();
     for block in content {
         match str_at(block, "type") {
             "text" => {
-                let text =
-                    block.get("text").and_then(Value::as_str).ok_or("a text block without text")?;
-                split_narration(text, &mut blocks);
+                let text = Untrusted::new(text(block, "text").ok_or("a text block without text")?);
+                blocks.push(if own { Block::Own(text) } else { Block::Text(text) });
             }
             "tool_use" => blocks.push(tool_use(block, redactor)?),
             // Thinking, redacted thinking and server-side tool blocks carry nothing for Eileen.
@@ -580,36 +597,6 @@ fn assistant(value: &Value, redactor: &Redactor) -> Result<Line, &'static str> {
         }
     }
     Ok(Line::Assistant(blocks))
-}
-
-/// Splits assistant text into text and narration blocks, in order. A narration line with
-/// nothing after its prefix is dropped.
-fn split_narration(text: &str, blocks: &mut Vec<Block>) {
-    let mut plain = String::new();
-    for line in text.split('\n') {
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        if let Some(said) = line.strip_prefix(NARRATION_PREFIX) {
-            let said = said.trim();
-            if !said.is_empty() {
-                flush_text(&mut plain, blocks);
-                blocks.push(Block::Narration(Untrusted::new(said.to_owned())));
-            }
-        } else {
-            if !plain.is_empty() {
-                plain.push('\n');
-            }
-            plain.push_str(line);
-        }
-    }
-    flush_text(&mut plain, blocks);
-}
-
-/// Moves the text gathered so far into a block, unless it is only white space.
-fn flush_text(plain: &mut String, blocks: &mut Vec<Block>) {
-    if !plain.trim().is_empty() {
-        blocks.push(Block::Text(Untrusted::new(std::mem::take(plain))));
-    }
-    plain.clear();
 }
 
 /// A `tool_use` block.
@@ -765,42 +752,11 @@ fn partial(value: &Value) -> Line {
     {
         return Line::TextDelta(Untrusted::new(text.to_owned()));
     }
-    Line::Partial
-}
-
-/// A `rate_limit_event`: `rate_limit_info` with `status`, `rateLimitType`, `utilization` (a
-/// fraction) and `resetsAt` (Unix seconds), as the Agent SDK's parser reads it. A window other
-/// than `five_hour` and `seven_day` is [`Line::Unknown`].
-fn rate_limit(value: &Value) -> Result<Line, &'static str> {
-    let info = value.get("rate_limit_info").ok_or("a rate_limit_event without rate_limit_info")?;
-    let window = match str_at(info, "rateLimitType") {
-        "five_hour" => PlanWindow::FiveHour,
-        "seven_day" => PlanWindow::SevenDay,
-        other => {
-            let kind = format!("rate_limit_event/{}", cut(other, MAX_KIND_BYTES));
-            return Ok(Line::Unknown { kind });
-        }
-    };
-    let pct = info
-        .get("utilization")
-        .and_then(Value::as_f64)
-        .and_then(percent)
-        .or_else(|| (str_at(info, "status") == "rejected").then_some(100));
-    let resets_at = info
-        .get("resetsAt")
-        .and_then(Value::as_i64)
-        .and_then(|seconds| seconds.checked_mul(1_000_000))
-        .map(WallTime);
-    Ok(Line::RateLimit(RateLimit { window, pct, resets_at }))
-}
-
-/// A fraction of the plan as a whole percent, rounded half up and held to 0 to 100.
-fn percent(fraction: f64) -> Option<u8> {
-    if !fraction.is_finite() {
-        return None;
+    match value.pointer("/event/type").and_then(Value::as_str) {
+        Some("message_start") => Line::MessageStart,
+        Some("content_block_stop" | "message_delta" | "message_stop") => Line::PartialEnd,
+        _ => Line::Partial,
     }
-    let pct = fraction * 100.0;
-    Some((0..=100_u8).find(|&whole| f64::from(whole) + 0.5 > pct).unwrap_or(100))
 }
 
 /// A `result` line.
@@ -817,13 +773,14 @@ fn result(value: &Value) -> Result<Line, &'static str> {
         tokens_out: count(usage, "output_tokens"),
         tokens_cache_read: count(usage, "cache_read_input_tokens"),
     };
-    let text = match value.get("result").and_then(Value::as_str) {
-        Some(text) => text.to_owned(),
-        None => names(value.get("errors")).join("; "),
-    };
-    let unauthorised = value.get("api_error_status").and_then(Value::as_u64) == Some(401);
-    let auth_failed =
-        is_error && (unauthorised || AUTH_FAILURE_TEXTS.iter().any(|sign| text.contains(sign)));
+    let own = value.get("result").and_then(Value::as_str);
+    let text = own.map_or_else(|| names(value.get("errors")).join("; "), str::to_owned);
+    let error_status = value
+        .get("api_error_status")
+        .and_then(Value::as_u64)
+        .and_then(|status| u16::try_from(status).ok());
+    // The CLI's words only: its `errors` can quote a program that wants a sign-in of its own.
+    let auth_failed = is_error && sign_in::missing(None, error_status, own.unwrap_or_default());
     let denials =
         value.get("permission_denials").and_then(Value::as_array).map_or_else(Vec::new, |list| {
             list.iter().map(|entry| denial(entry, DenialKind::Listed)).collect()
@@ -834,6 +791,7 @@ fn result(value: &Value) -> Result<Line, &'static str> {
         context_tokens: context_tokens(usage),
         text: Untrusted::new(text),
         denials,
+        error_status,
         auth_failed,
     })))
 }
@@ -903,7 +861,7 @@ fn names(list: Option<&Value>) -> Vec<String> {
 }
 
 /// The longest start of `text` that is at most `max` bytes and ends on a character boundary.
-fn cut(text: &str, max: usize) -> &str {
+pub(crate) fn cut(text: &str, max: usize) -> &str {
     let mut end = max.min(text.len());
     while !text.is_char_boundary(end) {
         end -= 1;

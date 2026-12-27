@@ -1,18 +1,22 @@
 //! The wire forms BUILD.md writes out, checked against the types: the dispatcher's rebuilt
-//! tool arguments and the shim's pipe lines (section 3.3.9), the `approve` call and reply as
-//! the real CLI sent and accepted them and its `PermissionRequest` hook body (2.5), the HUD's
-//! lines (3.3.6), a speech command frame (3.3.7), an enveloped input and a worker's readiness
-//! and refusal events (3.3.3) and a recording line (3.3.16).
+//! tool arguments, the shim's pipe lines and its session file (section 3.3.9), the `approve` call
+//! and reply as the real CLI sent and accepted them and its `PermissionRequest` hook body (2.5),
+//! the HUD's lines (3.3.6), a speech command frame (3.3.7), an enveloped input, a worker's
+//! readiness, refusal and bypass events, why a brain ended, why a call to the model got no answer
+//! and the plan's usage (3.3.3), and a recording line (3.3.16).
+
+mod hud;
 
 use eileen_contracts::core_io::{Content, Input, ShimRole, UserInput};
 use eileen_contracts::desktop::{
     DesktopChange, DesktopDelta, DesktopState, PresentationState, Rect, WindowInfo,
 };
 use eileen_contracts::harness::{
-    HookDecision, HookReply, HookRequest, SessionToken, WorkerEvent, WorkerRefusal,
+    AccountProblem, BrainEvent, BrainExit, BrainSlot, FailedCall, HookDecision, HookReply,
+    HookRequest, ServiceProblem, SessionSpec, SessionToken, WorkerCmd, WorkerEvent, WorkerRefusal,
 };
-use eileen_contracts::hud::{HudInput, HudInputLine, MAX_LINE_BYTES, PROTOCOL_VERSION};
 use eileen_contracts::ids::{Envelope, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime};
+use eileen_contracts::jobs::{PaidCredits, PlanUsage};
 use eileen_contracts::record::{HookAnswerRecord, RecordLine};
 use eileen_contracts::speech::{SpeechCmd, SpeechCommandFrame, VoiceEvent};
 use eileen_contracts::tools::apps::{AppsMedia, AppsResolve, MediaAction, ResolveOp};
@@ -22,12 +26,13 @@ use eileen_contracts::tools::desktop::{
 };
 use eileen_contracts::tools::worker::{Approve, ApproveReply, PendingAsk};
 use eileen_contracts::tools::{
-    CallLine, CallMeta, DISPATCH_VERSION, DispatcherLine, ResultLine, ShimHello, ShimLine, Welcome,
+    CallLine, CallMeta, DISPATCH_VERSION, DispatcherLine, ResultLine, SESSION_FILE_FORMAT,
+    SessionFile, ShimHello, ShimLine, Welcome,
 };
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
-fn round_trip<T>(value: &T, expected: &Value)
+pub(crate) fn round_trip<T>(value: &T, expected: &Value)
 where
     T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
 {
@@ -55,9 +60,132 @@ fn worker_readiness_carries_the_pid_and_refusals_carry_only_a_reason() {
     for (reason, name) in [
         (WorkerRefusal::EileenNotConnected, "eileen_not_connected"),
         (WorkerRefusal::MemoryPathReported, "memory_path_reported"),
+        (WorkerRefusal::CliNotFound, "cli_not_found"),
+        (WorkerRefusal::CliTooOld, "cli_too_old"),
+        (WorkerRefusal::TimedOut, "timed_out"),
+        (WorkerRefusal::PermissionMode, "permission_mode"),
     ] {
         round_trip(&WorkerEvent::Refused { reason }, &json!({ "refused": { "reason": name } }));
     }
+    for (problem, name) in ACCOUNT_PROBLEMS {
+        let reason = WorkerRefusal::Account(problem);
+        let account = json!({ "refused": { "reason": { "account": name } } });
+        round_trip(&WorkerEvent::Refused { reason }, &account);
+    }
+}
+
+#[test]
+fn a_worker_hears_of_the_bypass_mode_and_says_what_came_of_it() {
+    for on in [true, false] {
+        round_trip(&WorkerCmd::SetBypass { on }, &json!({ "set_bypass": { "on": on } }));
+        round_trip(&WorkerEvent::Bypass { on }, &json!({ "bypass": { "on": on } }));
+    }
+}
+
+/// A recording may hold a spec that was written before the mode was there.
+#[test]
+fn a_session_spec_that_does_not_name_the_bypass_mode_starts_without_it() {
+    let mut spec = json!({
+        "session": "ws_01M3250V000000000000000001", "pool": null, "kind": "coding",
+        "route": "claude", "model": "mid", "effort": null, "cwd": "run/s/cwd", "worktree": null,
+        "snapshot_ref": null, "append_system_prompt": "", "toolsets": ["worker"],
+        "allowed_tools": [], "extra_mcp_servers": [], "builtin_tools": [],
+        "disallowed_tools": [], "plugin_dirs": [], "snapshot": null, "resume_session": null,
+        "chrome": false, "env": "worker_denylist", "build_slot": null, "memory_limit_mb": null,
+        "trace": { "turn": null, "job": null, "call": null },
+        "hook_endpoint": { "port": 9, "path": "hooks", "token": "" },
+        "shim": { "pipe": "p", "token": "" },
+    });
+    let read = |spec: &Value| serde_json::from_value::<SessionSpec>(spec.clone()).unwrap();
+    assert!(!read(&spec).bypass, "a spec from before the mode");
+    spec["bypass"] = json!(true);
+    assert!(read(&spec).bypass, "one that names it");
+}
+
+/// Every problem with an account, in a worker's refusal and in a brain's exit alike.
+const ACCOUNT_PROBLEMS: [(AccountProblem, &str); 4] = [
+    (AccountProblem::Unpaid, "unpaid"),
+    (AccountProblem::OnHold, "on_hold"),
+    (AccountProblem::Unverified, "unverified"),
+    (AccountProblem::SubscriptionOff, "subscription_off"),
+];
+
+#[test]
+fn a_brain_s_exit_says_why_and_one_from_before_reasons_still_reads() {
+    let exited = |reason| BrainEvent::Exited {
+        which: BrainSlot::Primary,
+        instance: 7,
+        code: Some(1),
+        reason,
+    };
+    let plain = [
+        (BrainExit::Ordered, "ordered"),
+        (BrainExit::CliNotFound, "cli_not_found"),
+        (BrainExit::CliTooOld, "cli_too_old"),
+        (BrainExit::SignedOut, "signed_out"),
+        (BrainExit::TimedOut, "timed_out"),
+        (BrainExit::BadSetting, "bad_setting"),
+        (BrainExit::Other, "other"),
+    ]
+    .map(|(reason, name)| (reason, json!(name)));
+    let account = ACCOUNT_PROBLEMS
+        .map(|(problem, name)| (BrainExit::Account(problem), json!({ "account": name })));
+    for (reason, form) in plain.into_iter().chain(account) {
+        round_trip(
+            &exited(reason),
+            &json!({ "exited": {
+                "which": "primary", "instance": 7, "code": 1, "reason": form
+            } }),
+        );
+    }
+    let before = json!({ "exited": { "which": "primary", "instance": 7, "code": 1 } });
+    assert_eq!(serde_json::from_value::<BrainEvent>(before).unwrap(), exited(BrainExit::Other));
+}
+
+#[test]
+fn a_failed_call_says_its_problem_and_when_it_is_tried_again() {
+    let limit = |model_only, resets_at| ServiceProblem::LimitReached { model_only, resets_at };
+    let turn = TurnId::from_parts(1, 2);
+    for (problem, retry_in_ms, form) in [
+        (
+            limit(false, Some(WallTime(5))),
+            None,
+            json!({ "limit_reached": { "model_only": false, "resets_at": 5 } }),
+        ),
+        (
+            limit(true, None),
+            None,
+            json!({ "limit_reached": { "model_only": true, "resets_at": null } }),
+        ),
+        (ServiceProblem::Unreachable, Some(500), json!("unreachable")),
+        (ServiceProblem::Busy, Some(32_000), json!("busy")),
+    ] {
+        let starts_over = retry_in_ms.is_some();
+        let failed = Some(FailedCall { problem, retry_in_ms, starts_over });
+        let form =
+            json!({ "problem": form, "retry_in_ms": retry_in_ms, "starts_over": starts_over });
+        round_trip(&WorkerEvent::Service { failed }, &json!({ "service": { "failed": form } }));
+        round_trip(
+            &BrainEvent::Service { instance: 7, turn, failed },
+            &json!({ "service": { "instance": 7, "turn": turn, "failed": form } }),
+        );
+    }
+    round_trip(&WorkerEvent::Service { failed: None }, &json!({ "service": { "failed": null } }));
+}
+
+#[test]
+fn plan_usage_from_before_credits_were_known_still_reads() {
+    let paid = PaidCredits { model_only: true, resets_at: Some(WallTime(5)) };
+    let usage =
+        PlanUsage { five_hour_pct: Some(100), on_credits: Some(paid), ..PlanUsage::default() };
+    let form = json!({
+        "five_hour_pct": 100, "seven_day_pct": null, "resets_at": null,
+        "on_credits": { "model_only": true, "resets_at": 5 }
+    });
+    round_trip(&usage, &form);
+    let before = json!({ "five_hour_pct": 100, "seven_day_pct": null, "resets_at": null });
+    let read = serde_json::from_value::<PlanUsage>(before).unwrap();
+    assert_eq!(read, PlanUsage { on_credits: None, ..usage });
 }
 
 #[test]
@@ -71,8 +199,8 @@ fn tool_arguments_have_the_dispatcher_s_wire_form() {
         &json!({ "hwnd": 4523, "action": "focus" }),
     );
     round_trip(
-        &AppsResolve { op: ResolveOp::Goto { offset_s: 930.0 } },
-        &json!({ "op": { "goto": { "offset_s": 930.0 } } }),
+        &AppsResolve { op: ResolveOp::Goto { offset_s: 930.0, as_shown: true } },
+        &json!({ "op": { "goto": { "offset_s": 930.0, "as_shown": true } } }),
     );
 }
 
@@ -136,7 +264,9 @@ fn desktop_results_clear_only_private_window_hosts() {
     );
     assert_eq!(json!(WindowsOutput { windows })["windows"], expected, "window list");
     for (window, shown) in [(private, hidden), (public.clone(), public)] {
-        let wait = WaitForOutput { matched: Some(WaitMatch::Window(window)) };
+        let matched = Some(WaitMatch::Window(window));
+        let wait =
+            WaitForOutput { matched, condition: Some(0), snapshot_id: None, truncated: false };
         assert_eq!(json!(wait)["matched"]["window"], json!(shown), "wait match");
     }
     let cached = result.state.unwrap();
@@ -209,18 +339,6 @@ fn desktop_volume_checks_percentages_on_write() {
 }
 
 #[test]
-fn a_hud_input_line_has_the_documented_shape() {
-    let job = "job_01K8ZQ3V2X4Y5Z6A7B8C9D0E1F".parse().unwrap();
-    let line =
-        HudInputLine { v: PROTOCOL_VERSION, input: HudInput::CancelJob(job), physical: true };
-    round_trip(
-        &line,
-        &json!({ "v": 1, "input": { "cancel_job": "job_01K8ZQ3V2X4Y5Z6A7B8C9D0E1F" }, "physical": true }),
-    );
-    assert!(serde_json::to_vec(&line).unwrap().len() < MAX_LINE_BYTES, "within a line");
-}
-
-#[test]
 fn a_speech_command_frame_carries_its_context_and_span() {
     let speak = "speak_01K8ZQ3V2X4Y5Z6A7B8C9D0E1F".parse().unwrap();
     let frame =
@@ -265,7 +383,7 @@ fn a_hook_answer_line_names_the_input_it_answers() {
         mono: MonoTime(5),
         reply: HookReply::PreToolUse {
             request: 3,
-            decision: HookDecision::Ask { reason: "tier 2".to_owned() },
+            decision: HookDecision::Ask { reason: "tier 2".to_owned(), words: None },
         },
     });
     round_trip(
@@ -274,9 +392,39 @@ fn a_hook_answer_line_names_the_input_it_answers() {
             "hook_answer": {
                 "input": 12,
                 "mono": 5,
-                "reply": { "pre_tool_use": { "request": 3, "decision": { "ask": { "reason": "tier 2" } } } }
+                "reply": { "pre_tool_use": { "request": 3, "decision": { "ask": { "reason": "tier 2", "words": null } } } }
             }
         }),
+    );
+}
+
+/// A record from before an `ask` could bring words reads as one without any.
+#[test]
+fn a_decision_brings_its_words_beside_it() {
+    round_trip(
+        &HookDecision::Tell { words: "for you".to_owned() },
+        &json!({ "tell": { "words": "for you" } }),
+    );
+    let ask = |words| HookDecision::Ask { reason: "tier 2".to_owned(), words };
+    round_trip(
+        &ask(Some("for you".to_owned())),
+        &json!({ "ask": { "reason": "tier 2", "words": "for you" } }),
+    );
+    let old = json!({ "ask": { "reason": "tier 2" } });
+    assert_eq!(serde_json::from_value::<HookDecision>(old).unwrap(), ask(None));
+}
+
+/// The session file of section 3.3.9, as the plan writes it.
+#[test]
+fn the_session_file_has_the_plan_s_shape() {
+    round_trip(
+        &SessionFile {
+            format: SESSION_FILE_FORMAT,
+            pipe: "eileen-dispatch-owner".to_owned(),
+            pid: 4242,
+            token: SessionToken::new("9f86d081884c7d65".to_owned()),
+        },
+        &json!({ "format": 1, "pipe": "eileen-dispatch-owner", "pid": 4242, "token": "9f86d081884c7d65" }),
     );
 }
 

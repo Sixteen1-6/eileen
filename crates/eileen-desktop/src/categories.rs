@@ -2,20 +2,25 @@
 //! terminals, system tools, recorders or browsers, from `app-categories.toml`, the data file
 //! compiled into this crate.
 //!
-//! A window matches an `[[app]]` entry when its process name, its package family (an AUMID's
-//! part before `!`) or its window class is listed, all compared without regard to ASCII case and
-//! process names with or without `.exe`; an entry with `titles` also needs the window's whole
-//! title to be one of them. The first matching entry gives the category.
+//! A window matches an `[[app]]` entry when its process name, its window class or the name that its
+//! system knows the app by is listed. That name is a package family on Windows (an AUMID's part
+//! before `!`). On macOS it is a bundle identifier, and one that is listed covers those that go on
+//! from it after a dot too: a beta of the app, or a web page that a browser installed as an app of
+//! its own, which is that browser's page. All are compared without regard to ASCII case and process
+//! names with or without `.exe`; an entry with `titles` also needs the window's whole title to be
+//! one of them. The first matching entry gives the category.
 //!
-//! A browser window's category is its page's: the host from the address bar when it could be
-//! read, matched against each `[[site]]`'s hosts and their subdomains; only when the host is
-//! unknown or empty, the names the page put in its title. A title is split into segments at the
+//! A browser window's category is its page's: the site whose hosts, or their subdomains, hold
+//! the host from the address bar; when the host is unknown or on no listed site, the site the
+//! page names in its title. A title is split into segments at the
 //! separators sites and browsers use (` - `, ` | `, ` / `, ` · `, ` • ` and the dashes), an
 //! unread count such as `(3) ` or `• `, and Edge's ` and 3 more pages` for a window of several
 //! tabs, are dropped from each, and the rightmost segment that names a site
 //! wins, so the browser's own name at the end never matches and an e-mail subject earlier in a
 //! Gmail title does not either. A page of no listed site is [`Category::Browser`]. A title can
-//! name a site the page is not on, which only makes the page's input stricter, never looser.
+//! name a site the page is not on, which only makes the page's input stricter, never looser. It
+//! counts beside a known host because an edit the user leaves in the address bar reads as a host
+//! too: Chromium and Firefox keep it after the bar loses focus, and the page is still the site.
 //!
 //! The Settings app's window is always titled "Settings", so its security pages are found by the
 //! headings of the page's breadcrumb, which the caller reads over UI Automation: a page below a
@@ -24,8 +29,10 @@
 //! package, since its top-level window belongs to `ApplicationFrameHost.exe`
 //! ([`AppCategories::is_settings`]).
 
-use eileen_contracts::desktop::WindowInfo;
+use eileen_contracts::desktop::{WindowInfo, sanitize};
 use serde::Deserialize;
+
+use crate::selection::is_visible;
 
 /// The data file, as compiled in.
 const BUILTIN: &str = include_str!("../app-categories.toml");
@@ -48,7 +55,9 @@ pub enum Category {
     Social,
     /// A terminal or console.
     Terminal,
-    /// The Run dialog, the registry editor, Task Manager or Windows Security.
+    /// The Run dialog, the registry editor, Task Manager or Windows Security. On macOS, a tool that
+    /// can change the system, run a script or show the user's passwords, or the system's question
+    /// whether an app may do something.
     System,
     /// A screen recorder.
     Recorder,
@@ -86,8 +95,9 @@ pub enum CategoriesError {
 pub struct WindowFacts<'a> {
     /// The process name, such as `OUTLOOK.EXE`.
     pub process: &'a str,
-    /// The app's AUMID, for a packaged app.
-    pub aumid: Option<&'a str>,
+    /// What its system knows the app by, when it does: the AUMID of a packaged app on Windows, a
+    /// bundle identifier on macOS.
+    pub app_id: Option<&'a str>,
     /// The window class.
     pub class: &'a str,
     /// The window title.
@@ -97,12 +107,12 @@ pub struct WindowFacts<'a> {
 }
 
 impl<'a> WindowFacts<'a> {
-    /// The facts of a window from `DesktopState`, with its AUMID when the app is packaged.
+    /// The facts of a window from `DesktopState`, with what its system knows the app by.
     #[must_use]
-    pub fn of(window: &'a WindowInfo, aumid: Option<&'a str>) -> Self {
+    pub fn of(window: &'a WindowInfo, app_id: Option<&'a str>) -> Self {
         Self {
             process: &window.process,
-            aumid,
+            app_id,
             class: &window.class,
             title: window.title.get(),
             url_host: window.url_host.as_ref().map(|host| host.get().as_str()),
@@ -232,19 +242,29 @@ impl AppCategories {
     /// The category of a window, or `None` for an app the file does not list.
     #[must_use]
     pub fn classify(&self, window: &WindowFacts<'_>) -> Option<Category> {
-        let process = process_key(window.process);
-        let package = package_key(window.aumid);
-        let class = window.class.to_ascii_lowercase();
-        let app = self.apps.iter().find(|app| {
-            let named = app.processes.contains(&process)
-                || package.as_ref().is_some_and(|package| app.packages.contains(package))
-                || app.classes.contains(&class);
-            named && (app.titles.is_empty() || app.titles.iter().any(|t| t == window.title))
-        })?;
+        let app = self.app(window)?;
         if app.category != Category::Browser {
             return Some(app.category);
         }
         Some(self.site_category(window).unwrap_or(Category::Browser))
+    }
+
+    /// Whether the window is a browser's, whatever page it shows.
+    #[must_use]
+    pub fn is_browser(&self, window: &WindowFacts<'_>) -> bool {
+        self.app(window).is_some_and(|app| app.category == Category::Browser)
+    }
+
+    fn app(&self, window: &WindowFacts<'_>) -> Option<&AppEntry> {
+        let process = process_key(window.process);
+        let package = package_key(window.app_id);
+        let class = window.class.to_ascii_lowercase();
+        self.apps.iter().find(|app| {
+            let named = app.processes.contains(&process)
+                || package.as_ref().is_some_and(|package| names(&app.packages, package))
+                || app.classes.contains(&class);
+            named && (app.titles.is_empty() || app.titles.iter().any(|t| t == window.title))
+        })
     }
 
     /// Whether a process of the recorder category runs under this name.
@@ -260,8 +280,8 @@ impl AppCategories {
     #[must_use]
     pub fn is_settings(&self, window: &WindowFacts<'_>) -> bool {
         self.settings.processes.contains(&process_key(window.process))
-            || package_key(window.aumid)
-                .is_some_and(|package| self.settings.packages.contains(&package))
+            || package_key(window.app_id)
+                .is_some_and(|package| names(&self.settings.packages, &package))
     }
 
     /// Whether a Settings page is a security page or below one: any heading of its breadcrumb,
@@ -276,36 +296,53 @@ impl AppCategories {
             .any(|heading| self.settings.security_pages.contains(&heading.trim().to_lowercase()))
     }
 
-    /// A browser page's site category, by host when the host is known, else by title.
+    /// A browser page's site category: by host when the host is on a listed site, else by
+    /// title.
     fn site_category(&self, window: &WindowFacts<'_>) -> Option<Category> {
         let host =
             window.url_host.map(|host| host.trim().trim_end_matches('.').to_ascii_lowercase());
-        if let Some(host) = host.filter(|host| !host.is_empty()) {
-            return self
-                .sites
+        let by_host = host.filter(|host| !host.is_empty()).and_then(|host| {
+            self.sites
                 .iter()
                 .find(|site| site.hosts.iter().any(|listed| covers(listed, &host)))
-                .map(|site| site.category);
-        }
-        segments(window.title).into_iter().rev().find_map(|segment| {
-            let segment = drop_decorations(segment).to_lowercase();
-            self.sites.iter().find(|site| site.titles.contains(&segment)).map(|site| site.category)
+                .map(|site| site.category)
+        });
+        by_host.or_else(|| {
+            segments(window.title).into_iter().rev().find_map(|segment| {
+                let segment = drop_decorations(segment).to_lowercase();
+                self.sites
+                    .iter()
+                    .find(|site| site.titles.contains(&segment))
+                    .map(|site| site.category)
+            })
         })
     }
 }
 
-/// A process name as the file and the matcher compare it: lower case, without `.exe`.
-fn process_key(process: &str) -> String {
-    let lower = process.trim().to_ascii_lowercase();
+/// A process name as the file and the matcher compare it: lower case, without `.exe`, and without
+/// what nobody sees, so that two names that read the same are the same.
+pub(crate) fn process_key(process: &str) -> String {
+    let shown = |c: char| if c.is_whitespace() { Some(' ') } else { is_visible(c).then_some(c) };
+    let name = sanitize(process, usize::MAX).get().chars().filter_map(shown).collect::<String>();
+    let lower = name.trim().to_lowercase();
     if let Some(stem) = lower.strip_suffix(".exe") {
         return stem.to_owned();
     }
     lower
 }
 
-/// The package family of an AUMID (its part before `!`), folded.
-fn package_key(aumid: Option<&str>) -> Option<String> {
-    aumid.and_then(|aumid| aumid.split('!').next()).map(|family| family.trim().to_ascii_lowercase())
+/// What a list of `packages` has of an app, folded: the package family of an AUMID (its part before
+/// `!`), or a whole bundle identifier.
+pub(crate) fn package_key(app_id: Option<&str>) -> Option<String> {
+    app_id.and_then(|id| id.split('!').next()).map(|name| name.trim().to_ascii_lowercase())
+}
+
+/// Whether one of the listed packages is this one, or a bundle identifier that this one goes on from
+/// after a dot. No package family has a dot after the publisher's part at its end.
+fn names(packages: &[String], package: &str) -> bool {
+    packages.iter().any(|listed| {
+        package.strip_prefix(listed).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    })
 }
 
 /// A listed process name, folded, or `None` when it is empty or a path.
@@ -336,7 +373,7 @@ fn covers(listed: &str, host: &str) -> bool {
 }
 
 /// A title's segments, left to right, split at every separator in one pass.
-fn segments(title: &str) -> Vec<&str> {
+pub(crate) fn segments(title: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let (mut start, mut index) = (0, 0);
     while let Some(tail) = title.get(index..).filter(|tail| !tail.is_empty()) {
@@ -354,7 +391,7 @@ fn segments(title: &str) -> Vec<&str> {
 
 /// A segment without its decorations: a leading unread count such as `(3) ` or a bullet, and
 /// the ` and 3 more pages` Edge appends for a window of several tabs.
-fn drop_decorations(segment: &str) -> &str {
+pub(crate) fn drop_decorations(segment: &str) -> &str {
     let mut segment = segment.trim_start_matches(['\u{2022}', '\u{25cf}', '*', ' ']);
     if let Some(inner) = segment.strip_prefix('(')
         && let Some((count, rest)) = inner.split_once(')')

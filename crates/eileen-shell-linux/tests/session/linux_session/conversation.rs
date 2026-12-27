@@ -16,8 +16,9 @@
 //!   run is refused at its start: the test says so, and skips, except in the lane, where it fails.
 //! - **The shell.** The run has the Linux shell (`eileen-cli`'s `wiring`, #457), on the session
 //!   bus whose address the test gives, and the test expects a connection of the run's process
-//!   there, as `run` does of its helper's. It does not mute the run: the session has neither a tray
-//!   watcher nor a `GlobalShortcuts` portal, which `run_stop::e2e` plays on its own bus.
+//!   there, as `run` does of its helper's. It neither mutes nor unmutes the run: the session has
+//!   neither a tray watcher nor a `GlobalShortcuts` portal, which `run_stop::e2e` plays on its own
+//!   bus.
 
 use std::env::var_os;
 
@@ -62,7 +63,9 @@ async fn eileen_answers_the_time_and_the_brain_in_the_session_from_run_user() {
     for brain in &brains {
         brain.refuses_an_outsiders_hook(&folder).await;
     }
+    run.reaps_orphans(&folder).await;
     run.stops().await;
+    folder.knew_outsiders(brains.len());
     sockets.none_left();
     for process in speech {
         process.is_gone();

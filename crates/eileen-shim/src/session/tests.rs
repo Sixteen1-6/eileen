@@ -3,8 +3,10 @@
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-use eileen_contracts::ids::Untrusted;
-use eileen_contracts::tools::{DispatcherLine, ShimLine, Welcome};
+use eileen_contracts::core_io::Rung;
+use eileen_contracts::ids::{ConnectorId, ToolName, Untrusted};
+use eileen_contracts::jobs::Toolset;
+use eileen_contracts::tools::{DispatcherLine, ResultBudget, ShimLine, ToolSpec, Welcome};
 use eileen_mcp::bridge::{Bridge, Limits};
 use eileen_rt::channel::{Receiver, Sender, bounded};
 use serde_json::{Value, json};
@@ -12,7 +14,9 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
 
 use super::{TOO_LARGE, run};
+use crate::pipe::Pipe;
 use crate::pipe::tests::{Pipes, result};
+use crate::session_file::tests::Folder;
 
 const PATIENCE: Duration = Duration::from_secs(120);
 
@@ -22,15 +26,25 @@ struct Cli {
     session: JoinHandle<()>,
 }
 
+/// A session the core started.
 fn start(pipes: &Pipes) -> Cli {
+    start_on(pipes.pipe())
+}
+
+fn start_on(pipe: Pipe) -> Cli {
     let queued = NonZeroUsize::new(4).unwrap();
     let (lines, taken) = bounded("test.lines", queued);
     let (given, replies) = bounded("test.replies", queued);
-    let session = run(Bridge::new(Limits::default()), pipes.pipe(), taken, given);
+    let session = run(Bridge::new(Limits::default()), pipe, taken, given);
     Cli { lines, replies, session: eileen_rt::task::spawn("test.session", session) }
 }
 
 impl Cli {
+    async fn ask(&self, id: u64, method: &str) {
+        let ask = json!({"jsonrpc": "2.0", "id": id, "method": method});
+        self.lines.send(ask.to_string()).await.unwrap();
+    }
+
     async fn call(&self, id: u64, args: &Value) {
         let params = json!({"name": "jobs_status", "arguments": args});
         let call = json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params});
@@ -142,4 +156,45 @@ async fn the_session_ends_with_the_cli() {
     drop(replies);
     lines.send("not json".to_owned()).await.unwrap();
     timeout(PATIENCE, session).await.unwrap().unwrap();
+}
+
+/// The user's own session starts while Eileen is off: it is not held up, is told so in plain
+/// words, and has the tools once Eileen runs.
+#[tokio::test(start_paused = true)]
+async fn a_session_the_user_started_first_gets_its_tools_once_eileen_runs() {
+    let (folder, pipes) = (Folder::new("session"), Pipes::default());
+    let mut cli = start_on(pipes.pipe_by(&folder));
+    let since = Instant::now();
+    cli.ask(1, "initialize").await;
+    assert_eq!(cli.next().await["result"]["serverInfo"]["name"], "eileen");
+    cli.ask(2, "tools/list").await;
+    assert_eq!(cli.next().await["result"]["tools"], json!([]));
+    assert_eq!(since.elapsed(), Duration::ZERO, "both at once");
+    cli.call(3, &json!({})).await;
+    let said = "Eileen is not running, so this call was not made.";
+    assert_eq!(cli.called().await, (3, true, said.to_owned()));
+    assert_eq!(since.elapsed(), Limits::default().call_within, "it may be starting");
+
+    folder.says("one", 42, "a-token");
+    let mut far = pipes.serve();
+    let _hello = far.greet(Welcome { tools: vec![tool("session_status")] }).await;
+    assert_eq!(cli.next().await["method"], "notifications/tools/list_changed");
+    cli.ask(4, "tools/list").await;
+    assert_eq!(cli.next().await["result"]["tools"][0]["name"], "session_status");
+}
+
+fn tool(name: &str) -> ToolSpec {
+    ToolSpec {
+        name: ToolName::new(name).unwrap(),
+        connector: ConnectorId::new("eileen").unwrap(),
+        toolset: Toolset::Session,
+        description: format!("{name}, for a test"),
+        ops: Vec::new(),
+        selector: None,
+        timeout_ms: 1_000,
+        budget: ResultBudget::MAX,
+        input_schema: json!({"type": "object"}),
+        schema_hash: String::new(),
+        rung: Rung::AppApi,
+    }
 }

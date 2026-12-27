@@ -18,6 +18,11 @@
 //! a brain session starts with, exits 0, so the CLI finds the user's sign-in with nothing but
 //! the list (`USERPROFILE` on Windows, `HOME` on Linux). It runs no model turn, and reads only
 //! the exit code, as `eileen doctor claude` does.
+//!
+//! `bypass` has the sessions that start under the user's bypass mode, which do run model turns.
+
+#[cfg(unix)]
+mod bypass;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -50,7 +55,7 @@ fn spec(session: WorkerSessionId, model: String) -> SessionSpec {
         session,
         pool: None,
         kind: JobKind::Coding,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model,
         effort: None,
         cwd: format!("run/{session}/cwd"),
@@ -66,6 +71,7 @@ fn spec(session: WorkerSessionId, model: String) -> SessionSpec {
         snapshot: None,
         resume_session: None,
         chrome: false,
+        bypass: false,
         env: EnvPolicy::WorkerDenylist,
         build_slot: None,
         memory_limit_mb: None,
@@ -82,7 +88,8 @@ fn spec(session: WorkerSessionId, model: String) -> SessionSpec {
     }
 }
 
-/// Where this PC's claude CLI is found: the test's own `PATH`, `%APPDATA%` and home folder.
+/// Where this PC's claude CLI is found: the test's own `PATH`, `%APPDATA%`, home folder, npm
+/// prefix and nvm folder.
 fn locate_env() -> LocateEnv {
     LocateEnv {
         path_dirs: std::env::var_os("PATH")
@@ -91,6 +98,8 @@ fn locate_env() -> LocateEnv {
         appdata: std::env::var_os("APPDATA").map(PathBuf::from),
         home: std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
             .map(PathBuf::from),
+        npm_prefix: std::env::var_os("NPM_CONFIG_PREFIX").map(PathBuf::from),
+        nvm_dir: std::env::var_os("NVM_DIR").map(PathBuf::from),
         windows: cfg!(windows),
     }
 }

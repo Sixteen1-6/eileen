@@ -11,7 +11,7 @@ use tokio::time::{Instant, sleep, timeout};
 
 use super::{
     Act, Driver, Limits, MODELS, Machine, PATIENCE, Probes, REST, RunError, Shutdown, VOICE,
-    envelope, lines, nz, on_paused_time, recorded, scripted, setup, steps_of, toggle,
+    envelope, lines, nz, on_paused_time, on_user, recorded, scripted, setup, steps_of, toggle,
 };
 
 /// The error a failing probe ends the run with.
@@ -88,7 +88,7 @@ fn a_component_that_returns_early_leaves_its_families_unserved() {
         let (feeder, sink) = probes.feeder("feeder", &[]);
         let components = vec![feeder, probes.boxed("voice", VOICE, Act::ReturnEarly)];
         let (driver, steps) =
-            scripted(Limits::default(), |_| vec![Effect::Audio(AudioCmd::Unduck)]);
+            scripted(Limits::default(), on_user(|| vec![Effect::Audio(AudioCmd::Unduck)]));
         let shutdown = Shutdown::new();
         let run = eileen_rt::task::spawn("test.driver", driver.run(components, shutdown.clone()));
         let sink = sink.await.unwrap();
@@ -100,7 +100,7 @@ fn a_component_that_returns_early_leaves_its_families_unserved() {
         (run.await.unwrap(), steps_of(&steps).len())
     });
     assert_eq!(outcome, Ok(()), "a component that returned does not end the run");
-    assert_eq!(steps, 2, "and the core is still stepped");
+    assert_eq!(steps, 3, "and the core is still stepped");
     assert_eq!(
         lines(&captured, names::COMPONENT_ENDED, "component", "outcome"),
         [("voice", "returned")],
@@ -120,14 +120,15 @@ async fn shutdown_unblocks_a_driver_waiting_on_a_full_component_queue() {
     let components = vec![feeder, probes.boxed("stubborn", VOICE, Act::Stubborn)];
     let limits =
         Limits { effects: nz(1), stop_within: Duration::from_secs(2), ..Limits::default() };
-    let (driver, steps) = scripted(limits, |_| vec![Effect::Audio(AudioCmd::Unduck); 3]);
+    let (driver, steps) = scripted(limits, on_user(|| vec![Effect::Audio(AudioCmd::Unduck); 3]));
     let shutdown = Shutdown::new();
     let run = eileen_rt::task::spawn("test.driver", driver.run(components, shutdown.clone()));
     let sink = sink.await.unwrap();
     sink.send(envelope(toggle())).unwrap();
     sink.send(envelope(toggle())).unwrap();
     sleep(Duration::from_secs(1)).await;
-    assert_eq!(steps_of(&steps).len(), 1, "the second effect waits for room, and the core with it");
+    let taken = steps_of(&steps).len() - 1;
+    assert_eq!(taken, 1, "the second effect waits for room, and the core with it");
 
     let asked = Instant::now();
     shutdown.trigger();
@@ -147,7 +148,7 @@ async fn a_component_failure_ends_a_run_blocked_on_a_full_queue() {
     ];
     let limits =
         Limits { effects: nz(1), stop_within: Duration::from_secs(2), ..Limits::default() };
-    let (driver, _steps) = scripted(limits, |_| vec![Effect::Audio(AudioCmd::Unduck); 3]);
+    let (driver, _steps) = scripted(limits, on_user(|| vec![Effect::Audio(AudioCmd::Unduck); 3]));
     let shutdown = Shutdown::new();
     let start = Instant::now();
     let run = eileen_rt::task::spawn("test.driver", driver.run(components, shutdown.clone()));
@@ -163,12 +164,12 @@ async fn a_component_failure_ends_a_run_blocked_on_a_full_queue() {
     assert!(shutdown.is_triggered(), "the others were told to stop");
 }
 
-/// A stand-in core that panics on its first step.
-struct Breaks;
+/// A stand-in core that panics on this input.
+pub(super) struct Breaks(pub(super) Input);
 
 impl Machine for Breaks {
-    fn step(&mut self, _: MonoTime, _: Envelope<Input>, _: &mut Vec<Envelope<Effect>>) {
-        panic!("the stand-in core broke");
+    fn step(&mut self, _: MonoTime, input: Envelope<Input>, _: &mut Vec<Envelope<Effect>>) {
+        assert_ne!(input.body, self.0, "the stand-in core broke");
     }
 }
 
@@ -177,8 +178,8 @@ async fn a_core_panic_still_stops_every_component() {
     let (probes, _seen) = Probes::new();
     let (feeder, sink) = probes.feeder("feeder", &[]);
     let components = vec![feeder, probes.boxed("stubborn", VOICE, Act::Stubborn)];
-    let mut driver = Driver::with_machine(Box::new(Breaks), setup(Limits::default()));
-    let lane = driver.record_inputs(nz(1));
+    let mut driver = Driver::with_machine(Box::new(Breaks(toggle())), setup(Limits::default()));
+    let lane = driver.record_inputs(nz(2));
     let shutdown = Shutdown::new();
     let run = eileen_rt::task::spawn("test.driver", driver.run(components, shutdown.clone()));
     sink.await.unwrap().send(envelope(toggle())).unwrap();
@@ -186,8 +187,8 @@ async fn a_core_panic_still_stops_every_component() {
     let joined = timeout(PATIENCE, run).await.expect("the driver's task ends");
     assert!(joined.is_err_and(|error| error.is_panic()), "the core's panic ends it");
     let inputs = recorded(&lane);
-    assert_eq!(inputs.len(), 1, "the step that panicked was recorded");
-    assert_eq!(inputs[0].input.body, toggle(), "the input that caused the panic");
+    assert_eq!(inputs.len(), 2, "the step that panicked was recorded");
+    assert_eq!(inputs[1].input.body, toggle(), "the input that caused the panic");
     // An aborted task ends the next time the runtime turns to it.
     sleep(Duration::from_millis(1)).await;
     assert!(shutdown.is_triggered(), "the components were told to stop");

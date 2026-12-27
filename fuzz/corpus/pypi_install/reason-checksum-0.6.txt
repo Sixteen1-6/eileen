@@ -1,0 +1,14 @@
+mcp-server-time==2026.12.18
+Using Python 3.13.18 environment at: env
+Resolved 31 packages in 411ms
+Downloading cryptography (4.7MiB)
+Downloading pydantic-core (2.2MiB)
+  × Failed to download `annotated-types==0.8.0`
+  ╰─▶ Hash mismatch for `annotated-types==0.8.0`
+
+      Expected:
+        sha256:23b2beaad985e05e2d6407ee4c4f35590b11f8d693a258a561055cac8f64cab7
+        sha256:e072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
+
+      Computed:
+        sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0

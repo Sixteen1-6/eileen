@@ -183,7 +183,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   list the session's job kind, is refused, and so is any third-party server on the brain. Every
   session gets `ENABLE_CLAUDEAI_MCP_SERVERS=false`,
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1`, its id,
-  both tokens, `TRACEPARENT` and `MCP_TOOL_TIMEOUT=(hook_hold_s + 30) * 1000`.
+  both tokens, `TRACEPARENT`, `MCP_TOOL_TIMEOUT=(hook_hold_s + 30) * 1000` and
+  `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0`.
   `CLAUDE_FLAGS` and `CLAUDE_UNLISTED_FLAGS` are the constants the nightly drift job reads.
   Insta snapshots in `session::tests` hold the three files for a coding worker, a
   computer-use worker and the brain, and the other tests check the denylist and the
@@ -215,13 +216,13 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   report); the report names the code. Signed out, it prints the `claude auth login` suggestion
   and starts nothing else; signed in, it asks `claude --version` when the layout gave no
   version and looks for `cargo` and `node` on the worker's `PATH` and the MSVC tools through
-  vswhere. It reports the version against the floor (`MIN_CLI`, 2.1.284) and the tested
+  vswhere. It reports the version against the floor (`MIN_CLI`, 2.1.295) and the tested
   release (`TESTED_CLI`, 2.1.304), names the npm shim or the native installer and the
   executable, and compares the running sessions' versions with the installed one once WP2's
   status endpoint can report them (until then it says it did not check). The tests run against
   fake npm and native layouts in a temporary folder, a scripted probe runner, and the real
   supervised runner against this test binary run again as a chatty child. This is acceptance 5
-  and the doctor half of the D77 floor. The owner's PC has the native installer (2.1.316 when
+  and the doctor half of the CLI floor. The owner's PC has the native installer (2.1.316 when
   this was written), so its run should report the native installer, the `.localin`
   executable, a version newer than the tested one, and signed in. Still to do there: that run,
   and recording here the exit code `claude auth status` gives when signed out.
@@ -248,9 +249,11 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   reply the CLI wrote to an interrupt is recorded yet, and acceptance 3's owner-run check
   records one to replace it. The stub answers and plays on: what the real CLI
   does to the turn after an interrupt is acceptance 3's owner-run check, and a script can
-  then carry it. A `permission_request` line ends the run with `RunError::NotPlayed` and
+  then carry it. Since `wp3/question-while-starting` an interrupt after a turn's init also ends
+  that turn's delays. A `permission_request` line ends the run with `RunError::NotPlayed` and
   plays nothing after it, never a silent allow, until `wp3/approval-contract` plays the
-  guard and `approve` (above). The first five scripts in `tests/harness-scripts/` (a worker
+  guard and `approve` (above); since `amend/hook-words` the guard is asked, and the run ends only
+  when it decides something or gives no answer. The first five scripts in `tests/harness-scripts/` (a worker
   job that writes `hello.txt` and narrates, a `Skill` call, a crash mid-turn, a malformed line
   and a two-turn brain conversation with text deltas) are derived from the approval contract
   test's recorded runs, and the folder's README names each one's source. Their `system/init`
@@ -298,9 +301,10 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   dropped reply never fills the four the session may hold, while a reply written after its
   turn's `result` still settles. `next_event` is cancel-safe: a partly read line stays
   buffered, and a session being ended stays in the driver until its exit is seen. Its stdout
-  read has no deadline, since a tool call can run for minutes in silence; the core's cancel
-  ends a stalled session. `worker.fault` also logs failed writes, unmatched or failed control
-  replies, abandoned requests and a kill whose exit was not seen. `worker_for(Route::Claude)`
+  read has no deadline once the job has begun (`wp3/worker-deadline` gave it one until then),
+  since a tool call can run for minutes in silence; the core's cancel ends a stalled session.
+  `worker.fault` also logs failed writes, unmatched or failed control
+  replies, abandoned requests and a kill whose exit was not seen. `worker_for(Route::CLAUDE)`
   returns it; other routes stay `RouteUnavailable`; `languages()` is `Any`. The stub answers
   `initialize` (with an empty response) and `mcp_status` (with its script's first init's
   servers). Its runs against the stub are in `eileen-stub-harness::it::worker`, because Cargo
@@ -396,7 +400,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   Both give the last exit code or a `StartError`: the spec's kind, the refused `open`, or the
   driver's own start error, kept whole so the component can give `Refused` for
   `EileenNotConnected` (`StartError::events`, since `wp3/worker-ready`), and
-  `StartError::exit_code` gives the code an exit before readiness carries. A start that ends
+  `StartError::exit_code` gives the code an exit before readiness carries (a brain's also comes
+  with its reason, `BrainEnd`, since `wp3/brain-exit-reasons`). A start that ends
   before any spawn logs
   `worker.fault` under the session's `ws_` id, a brain instance's included, since
   `eileen-trace` declares no brain event. Unit tests in `session::endpoints::tests` run both
@@ -409,8 +414,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `Ready` with the slot, instance and model passed to `--model` after `initialize` succeeds
   and `mcp_status` reports `eileen` connected. Every brain turn needs its own init listing
   only `eileen` connected and no memory path. It supplies interrupt capabilities and gives
-  no event. A successful interrupt lets one new prompt go out at once. Deltas through the
-  old result keep the old turn id. The replacement then needs a fresh init.
+  no event. Since `wp3/question-while-starting` an interrupted turn runs until its own result,
+  and only then does the next prompt go out, which needs a fresh init (one could go out behind
+  the interrupt before).
   `eileen-stub-harness::it::brain` runs `brain-two-turns.ndjson` from the session's scratch
   folder so the brain keeps its environment allowlist. The script waits for a user line
   while the test waits for `Ready`. Both answers then stream on the same instance with
@@ -500,8 +506,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
 - `wp3/worker-ready` covers the worker readiness and refusal parts of acceptance 2 and the
   guard hold and memory-off cases of acceptance 8 (sections 3.3.3 and 3.3.8). The worker
   command `Start` gives one `Ready { pid }` before the first user line. A failed connection
-  gives `Refused { reason: EileenNotConnected }` then `Exited`. A deadline gives only
-  `Exited`; `StartError::events` maps a failed start for both that command and
+  gives `Refused { reason: EileenNotConnected }` then `Exited`. A deadline gave only `Exited`
+  until `wp3/worker-deadline`. `StartError::events` maps a failed start for both that command and
   `session::endpoints::run_worker`, so the two give the same inputs. The direct `start` call
   still returns its result without queuing a second copy.
   Only the first checked init reaches the core. A failed init on any turn gives the
@@ -530,8 +536,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `eileen_supervisor` with a deadline (30 s, or 300 s for a call over the whole index or
   working tree), from the environment the caller gives less its `GIT_` variables, with hooks
   pointed at an empty folder under the data directory, the file system monitor and submodule
-  recursion off, and Eileen's name on its commits; the user's own clean and smudge filters
-  still run. A snapshot is the one ref the core names (`refs/eileen/<job>`), created once: a
+  recursion off, and Eileen's name on its commits (`amend/git-quiet` below turned off the rest
+  that a repository's settings can start). A snapshot is the one ref the core names
+  (`refs/eileen/<job>`), created once: a
   commit whose first parent is `HEAD`, whose second, when there were uncommitted changes, is
   `git stash create`'s commit, and whose tree holds a manifest of the branch and the untracked
   files' names; the ref is written last, so it is whole or absent, and its parents keep both
@@ -634,11 +641,13 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   the constructed allowlist, low effort) with the brain's prompt (`component/brain-prompt.txt`,
   under 1,500 tokens) and, after a recycle, the core's summary as a `[summary]` block after the
   CLI's dynamic boundary, so the fixed part stays cached and the summary reads as data. One
-  task drives one process, with a channel of its own: commands queue in order while it starts,
-  and its `Exited` goes only after its endpoints are closed, its channel is closed and each
-  turn still queued in it has ended as an error `TurnDone`, so a command the core sends once it
-  has the `Exited` finds the slot empty and is never lost. A turn no process can take ends at
-  once the same way (instance 0 for an empty slot), and a stop while starting drops the start.
+  task drives one process, with a channel of its own, which holds only the newest question (since
+  `wp3/question-while-starting`; it queued every command before), and its `Exited` goes only after
+  its endpoints and its channel are closed, so a question the core sends once it has the `Exited`
+  finds the slot empty and is never lost; the `Exited` ends the one still waiting in it too (since
+  `wp3/brain-exit-reasons`; an error `TurnDone` did before). A turn no process can take ends at
+  once with an error `TurnDone` (instance 0 for an empty slot), and a stop while starting drops
+  the start.
   A recycle stops the old process and starts the fresh one at once, so a turn sent after it
   waits for the fresh process. `Promote` hands the primary's place to the named process, which
   keeps its instance and sends a fresh `Ready` as the `Primary`; a promoted spare is replaced.
@@ -662,9 +671,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   a core recycle must stop stamping turns with the instance it recycles (the core shows the part of
   a reply after `---hud---` since `wp1/hud-part`, and writes the `[addressee: unsure]` the prompt
   names since `wp1/brain-ignore`); and `eileen-cli` building `BrainSetup` from `routing` with
-  `wp2/s1-live`. While a process is still starting, each merged utterance queues an interrupt
-  and a turn, so about eight of them in a cold start fill its channel of 16 and stop the start;
-  a queued interrupt with no turn running could be dropped instead.
+  `wp2/s1-live`.
 - `wp3/session-grounds` (after the amendment `amend/session-grounds`): `SessionEndpoints::open`
   takes the session's `SessionGrounds`, which `session::session_grounds` builds from the same
   rules as its files: the working folder they start the process in, the environment the process
@@ -739,10 +746,11 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `doing`, a `Doing`, whose clones are one record and whose `origin(session)` answers with the
   brain's turn and its authority or the worker's job. `BrainCmd::Turn`'s authority, which the
   component dropped, now reaches the brain's task. The record changes just before each line is
-  written (a turn, an interrupt, a bind), and on the `TurnDone` the task reads, a cancel, a stop
-  and the task's end. From an interrupt on a brain has no origin until every turn sent before it
-  has ended, so a call left from an interrupted ambient turn is refused, not taken for the
-  addressed turn sent after it. A worker keeps its job through an interrupt.
+  written (a turn, a bind), when the core replaces a turn or takes it back, and on the `TurnDone`
+  the task reads, a cancel, a stop and the task's end. From an interrupt on a brain has no origin
+  until every turn sent before it has ended, so a call left from an interrupted ambient turn is
+  refused, not taken for the addressed turn sent after it. A worker keeps its job through an
+  interrupt.
   Prior art read: OpenAI Codex (`openai/codex` at `f3db1713`): `codex-rs/core/src/mcp_tool_call.rs`
   (`build_mcp_tool_call_request_meta`) puts the call's id and the turn's own metadata
   (`turn_metadata.rs`) in each MCP request's `_meta`, which it can because its loop makes the
@@ -754,6 +762,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   gap itself: its `tools/call` carries `_meta["claudecode/toolUseId"]` (recorded in
   `docs/research/fixtures/wp3-approval/mcp-approve.json`), the id of the `tool_use` block the
   harness read in one turn. `wp3/late-calls` checks it. Tests: `doing::tests`,
+  `component::brains::tests::a_question_not_wanted_any_more_has_no_calls_and_one_taken_back_is_never_due`,
   `eileen-stub-harness::it::component_brain::a_brains_calls_are_its_turns_and_nobodys_from_an_interrupt_until_that_turn_ends`
   and `it::component::a_job_runs_through_the_component_with_endpoints_open_only_while_its_process_lives`.
 - `wp3/brain-shutdown-exit` (fix): a brain's task that the shutdown catches in the middle of a
@@ -781,9 +790,895 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   the call to be one's own. A call with no id is still taken for the current turn's: refusing it
   would stop every tool if a CLI version dropped the id. Tests: `doing::tests`,
   `brain::tests::a_call_read_between_turns_is_not_the_next_ones`,
+  `component::brains::tests::a_question_not_wanted_any_more_has_no_calls_and_one_taken_back_is_never_due`,
   `eileen-stub-harness::it::component_brain::a_brains_calls_are_its_turns_and_nobodys_from_an_interrupt_until_that_turn_ends`,
   `eileen-runtime::dispatch::server::tests::calls::a_call_it_does_not_serve_never_reaches_the_core`
   and `eileen-mcp::bridge::tests::a_call_passes_on_its_traceparent_its_id_and_empty_arguments`.
+- A session on a CLI that may let a tool call past a failed guard is refused
+  (`wp3/guard-floor`, with `amend/guard-cli-floor`). The guard blocks when Eileen does not answer
+  only through `onFailure: "block"`, which the CLI reads from 2.1.295 on (its hooks page and its
+  changelog), while the floor was 2.1.284 and only `eileen doctor` compared it. `MIN_CLI` is now
+  2.1.295, and `check_init` compares `claude_code_version` first at every init of every worker and
+  brain, before the model's first message. A version it cannot read is refused too, since nothing
+  then shows that the guard blocks; every recorded init gives one. The version comes from the init
+  and not from the located install, because the native installer's layout does not always give one
+  and the CLI may update itself between the two. A worker whose first turn gives output before an
+  init that can be read is ended too (`needs_init`), as a brain already was, so a line Eileen
+  cannot parse does not skip the check; a failed `result` still passes, because it ends the job
+  and can say that the sign-in is missing. A worker gives `Refused { reason: CliTooOld }`,
+  which the core says as a sentence; a brain gives its exit, whose reason says so too since
+  `wp3/brain-exit-reasons`, and the log has it. Not reproduced on a CLI between the two versions. Tests:
+  `worker::claude::tests::a_cli_whose_guard_may_fail_open_is_never_bound`,
+  `eileen-stub-harness::it::worker::a_session_on_a_cli_whose_guard_may_fail_open_is_killed_at_its_first_init`,
+  `eileen-stub-harness::it::worker::a_first_turn_without_an_init_that_can_be_checked_ends_the_session`
+  and `eileen-stub-harness::it::brain::a_cli_whose_guard_may_fail_open_stops_the_brain_before_its_text`.
+- What the CLI says it did to its own session is logged (`wp3/stream-signals`). A worker's context
+  can be compacted, and a plugin with the job's skills can fail to load, and until now both passed
+  unseen: `system/compact_boundary` was an unknown line and `plugin_errors` and
+  `mcp_server_errors` in the init were not read. The `stream::notices` module reads them, and the
+  driver logs `worker.compacted` and `worker.load_failed`, for a worker and a brain. **Read**, on
+  2026-12-23: the Agent SDK's message types, for the fields; claude-agent-acp
+  (agentclientprotocol, `src/context-compaction.ts` at ddd49f4f), which shows a compaction as an
+  update with an id and strips the CLI's framing from the summary; and ff-factory
+  (`server/sessions.ts`), which reports the size before and after. **Taken**: the sizes and the
+  trigger. **Better than**: showing or keeping the summary, which is the conversation itself; the
+  log keeps numbers and plain identifiers, never the CLI's message, which can quote a path. An
+  error the last init had is not logged again, since the CLI repeats its init every turn. Neither
+  gives a contract event yet. **Not recorded yet**: both shapes are the documentation's. An
+  `eileen` entry the CLI skips never reaches an init, because the readiness check ends that
+  session first, so its reason is still not known. Tests: `stream::notices::tests`,
+  `eileen-stub-harness::it::worker::what_the_cli_did_not_load_is_logged_once_and_each_compaction_when_it_happens`,
+  `eileen-stub-harness::it::brain::a_brains_compaction_is_logged_and_a_refused_init_still_says_what_did_not_load`
+  and two seeds of the `stream_json_line` corpus.
+- `wp3/brain-exit-reasons` (feature, the code behind `amend/console`): Eileen says why she cannot
+  answer, where she said "Sorry, I could not get an answer to that" to every cause. A brain's
+  `Exited` carries a `BrainExit`, the core makes it a sentence and a fix (WP1-core.md), and the
+  console prints both.
+  - **How.** `DriverError::brain_exit` and `ModelError::brain_exit` list every error, so a new one
+    has to choose its reason. The shared session keeps the error it is ended for until its exit,
+    and `AnyBrain::stop` marks the exit as ordered before the kill. A turn's `result` that reports
+    a sign-in failure ends the brain, with an init before it or none, since the CLI can stay up
+    after one. It says so in a message first, which `wp3/worker-signed-out` tells from the model's.
+  - **Put right on the way.** A start that failed before its process existed (no CLI, a refused
+    spec) left no line in the log, for a worker either; now each one is logged once. And a turn
+    still queued when its process ended, or sent to one already ending, got an error `TurnDone`
+    just before the `Exited`, so a question asked while the brain could not start was closed before
+    the reason came. A write that failed was logged twice.
+  - **Read**, on 2026-12-24. For the causes: Zed's `LoadError`, with the title and the button it
+    gives each (`zed-industries/zed` at 51241d45, `crates/acp_thread/src/acp_thread.rs` and
+    `crates/agent_ui/src/conversation_view.rs`), Vibe Kanban's `ExecutorError`
+    (`BloopAI/vibe-kanban` at 09576b3e, `crates/executors/src/executors/mod.rs`), Codex's
+    `CodexErrorInfo` (`openai/codex` at 1c48bf80,
+    `codex-rs/app-server-protocol/src/protocol/v2/shared.rs`), systemd's `ServiceResult`
+    (`systemd/systemd` at e909a001, `src/core/service.h`) and the Claude Agent SDK's errors
+    (`anthropics/claude-agent-sdk-python` at 6194733e, `src/claude_agent_sdk/_errors.py`). For a
+    voice assistant on the same CLI: the one that `ethanplusai` publishes on GitHub (commit
+    16e37bd8: `brain.py`, `server.py` and `preflight.py`). For what a signed-out CLI writes:
+    claude-code-chat (`andrepimenta/claude-code-chat` at 24aae52b, `src/auth-detect.ts`) and
+    openbot's test (`openbot-hub/openbot` at c771020e, `scripts/claude-ended-sign-in-e2e.ts`): both
+    have a message of its own before the failed `result`, which is all that lesson 2 of
+    `docs/research/2026-10-subscription-harnesses.md` records.
+  - **Taken.** One closed list of causes beside the exit code, an ordered stop kept apart from the
+    failures (systemd), and its own words and way out for each cause (Zed).
+  - **Better than.** That voice assistant names an expired sign-in only, says of anything else that
+    its language systems are down and to check the server's log, and gives up after the first of
+    those or after three restarts in five minutes, until it is started again. Eileen names each
+    cause and keeps trying with a backoff, so a new sign-in needs no restart of hers. Zed waits for
+    a click on Retry, while someone who asked aloud may be at no screen.
+  - **`eileen doctor claude`**, the fix of nearly every reason, reads `claude auth status` by its
+    exit code, which that assistant saw pass for a sign-in that had expired. So its "yes" now says
+    that, and what to run when Eileen says that nobody is signed in. The assistant reads the expiry
+    in the stored credential instead, which Eileen never opens.
+  - **Not recorded yet**: a signed-out CLI in Eileen's own session. The turn is played in the shape
+    recorded elsewhere. Whether that CLI gets ready and stays up, and whether a process that was up
+    before a new sign-in finds it, is not known; at worst one more question fails, and the process
+    started after it finds the sign-in.
+  - **Left.** The mark on that turn's message, and a worker with no sign-in, are
+    `wp3/worker-signed-out`'s. A question that the user goes on with before the process's first init
+    was still apologised for, until `wp3/question-while-starting`. That a question sent to the brain
+    ends, whatever ends its process, is the simulator's invariant 19 since `wp1/question-ends`.
+  - Tests: `eileen-stub-harness::it::brain::a_signed_out_cli_ends_the_brain_with_that_reason`,
+    `it::brain::a_cli_that_is_not_there_is_the_reason_and_is_logged_once`,
+    `it::brain::a_brain_not_ready_by_its_deadline_took_too_long`,
+    `it::component_brain::a_turn_waiting_for_a_brain_that_never_gets_ready_ends_with_the_exit_that_says_why`,
+    `it::component_brain::a_brain_that_cannot_start_says_why_and_logs_it_once`,
+    `component::brains::tests::a_question_that_finds_the_process_ending_is_left_to_the_exit_that_says_why`,
+    `component::brains::tests::a_process_that_ends_as_the_component_stops_tells_the_core_nothing`,
+    `brain::tests::before_its_init_a_turn_takes_nothing_of_the_models`,
+    `brain::tests::a_stop_while_it_is_being_killed_for_a_fault_makes_the_exit_an_ordered_one` and
+    `cli::doctor::tests::a_signed_in_report_says_what_to_do_when_eileen_finds_no_sign_in`.
+- `wp3/question-while-starting` (fix): a question that someone goes on with while the brain is
+  starting is answered. She said "Sorry, I could not get an answer to that" to it.
+  - **What was wrong.** When someone adds to a question, the core interrupts the one it sent and
+    sends all of it as a new one. The component queued both for the process. But the CLI offers an
+    interrupt only in a turn's `system/init`, so the first question was written, its interrupt was
+    refused, and the whole question was refused as well, because the first was still being
+    answered (`TurnInProgress`). Eight such additions in one start also filled the queue of 16,
+    which ended the process.
+  - **Now.** A slot holds the one question the core wants answered, not a queue of commands. A new
+    question takes the place of the one before, and an interrupt leaves none, so while a process
+    starts only the newest is kept and only that one is asked. The process's task then keeps the
+    process in line with it, one turn at a time. A question that is replaced while it is being
+    answered is interrupted once the CLI has begun it, which its driver now says
+    (`brain::Heard::Begun`, at the turn's own init), and the next is asked after the `result` of
+    the one before. On a CLI that offers no interrupt, the question waits for the answer before it;
+    it was refused before. The slot holds a question until the next one comes, but not its words,
+    which go as it is asked or with its process: they may come from a call, and of those nothing is
+    kept (section 2.12).
+  - **Read**, on 2026-12-24. For what the CLI does: claude-agent-acp
+    (`agentclientprotocol/claude-agent-acp` at 05afa93d). Its
+    `src/tests/interrupt-queued-prompt-integration.test.ts`, run against the real CLI with a
+    scripted model, has an interrupted turn end with a `result` of its own
+    (`error_during_execution`, `terminal_reason: "aborted_streaming"`), and the prompt queued behind
+    it run next. Its changelog (#1618) and `src/steering-priority.ts` show that a prompt sent during
+    a turn can be folded into that turn. For what waits at an interruption: Pipecat
+    (`pipecat-ai/pipecat` at 7d96b511, `frame_processor.py`, `_start_interruption`), LiveKit Agents
+    (`livekit/agents` at a1e3c415, `agent_activity.py`, `interrupt`) and Codex (`openai/codex` at
+    1c48bf80, `codex-rs/tui/src/chatwidget/input_submission.rs` and `input_flow.rs`).
+  - **Taken.** An interruption drops what waits, unless it is marked to be kept (Pipecat, LiveKit).
+    Nothing is sent before the session is ready, and one turn is sent at a time (Codex).
+  - **Better than.** claude-agent-acp writes each prompt at once, so for one it cancels it has to
+    work out later whether an answer still comes (`pendingOrphanResults` and `orphanCommands` in
+    `src/v1/acp-agent.ts`). Here a question that is replaced before it was asked never reaches the
+    CLI, so it costs nothing and needs no bookkeeping. And an interrupt goes only to a turn the CLI
+    has begun, so none is lost.
+  - **Not recorded yet**, for the owner-run check of acceptance 3: the `result` of an interrupted
+    turn in Eileen's own session, and what an interrupt does before the turn's init. The stub plays
+    the worst case for the second, in which it does nothing. For the first, CLI 2.1.358 against a
+    model played by a script on the same computer ended an interrupted turn with a `result` whose
+    `is_error` is true, both while it wrote and during a tool call (2026-12-26). The core takes a job's
+    turn that ended so for one that was stopped, and one without an error for one that was done.
+  - **Left.** claude-agent-acp also has interrupted turns that end with no `result` at all, and
+    others whose `result` comes late because the interrupt crossed the turn's start, which is when
+    many of Eileen's now go out. Such a turn ends the brain after its 30 s of silence, as it did
+    before. So this is the first thing for that owner-run check to look at: if the CLI does it to
+    Eileen, an interrupted turn needs a shorter limit of its own. A worker takes no interrupt before
+    its first init either.
+  - Tests:
+    `eileen-stub-harness::it::component_brain::of_the_questions_asked_while_the_brain_starts_only_the_newest_reaches_it`,
+    `it::component_brain::a_question_taken_back_while_the_brain_starts_is_never_asked`,
+    `it::component_brain::a_question_replaced_before_its_turn_begins_is_interrupted_once_it_has`,
+    `it::component_brain::a_question_waits_for_the_one_before_it_when_the_cli_takes_no_interrupt`,
+    `it::brain::an_interrupted_turn_runs_until_its_own_result`,
+    `it::brain::a_turn_takes_no_interrupt_before_its_own_init`,
+    `it::play::an_interrupt_during_a_delay_is_answered_at_once_and_ends_it`,
+    `eileen-stub-harness::tests::an_interrupt_before_the_turns_init_ends_none_of_its_delays`,
+    `eileen-harness::brain::tests::a_turn_begins_once_at_its_own_init`,
+    `eileen-harness::component::brains::tests::a_question_not_wanted_any_more_has_no_calls_and_one_taken_back_is_never_due` and
+    `component::brains::tests::a_question_that_finds_the_process_ending_is_left_to_the_exit_that_says_why`.
+- `wp3/worker-signed-out` (fix): when nobody is signed in to the CLI, a job says so, and neither it
+  nor the brain depends on the words the CLI has for it.
+  - **What was wrong.** Before its first init, a worker was ended at the first thing the CLI wrote.
+    A CLI with no sign-in may write a message and a failed `result` there, and no init. So the
+    `result` was not read, and Eileen said that "the worker stopped before it finished". Where the
+    `result` was read, for the brain too, only its words and a status of 401 told a missing sign-in,
+    and those words have changed with the CLI's version before.
+  - **Now.** The CLI marks the message it writes when a call to the model fails with the cause
+    (`error` on the `assistant` line). The parser gives such a message as `Line::CallFailed`, with
+    the cause and its words, so it is no narration, and it ends no session before the init. The
+    shared session logs the cause and keeps both until the turn's `result`, or until the turn goes
+    on, and `stream::sign_in` judges that `result` by the cause, the HTTP status and the words, in
+    one place for the brain and workers.
+  - **What must not pass for it.** A mark alone does not make a message the CLI's own: it has to be
+    text and nothing else, under `<synthetic>` where a model's name stands. Anything else is the
+    model's, and ends a session that gave no init, as does a message that the CLI did not mark,
+    which the brain let through before. And only the CLI's own words tell a missing sign-in: the
+    `errors` that a `result` can list instead quote other programs, and `gh` says "not logged in"
+    too. Before its init, any failed `result` ends a worker's job. It ends a brain's process too,
+    but only one for a missing sign-in is told as the reason.
+  - **Read**, on 2026-12-24: claude-agent-acp (`agentclientprotocol/claude-agent-acp` at 05afa93d:
+    `src/result-end.ts`, `src/message-filters.ts` and `src/session-failure-extension.ts`) and the
+    vendor's Agent SDK, which names the mark (`AssistantMessageError` in
+    `src/claude_agent_sdk/types.py`, `anthropics/claude-agent-sdk-python` at 6194733e, with six
+    values; the TypeScript SDK's reference lists more, `oauth_org_not_allowed` among them).
+  - **Taken**, from claude-agent-acp, how a message of the CLI's own is told, and the cases in which
+    the mark alone is wrong. A 403 is marked as a missing sign-in, but a firewall or an access rule
+    gives one too, and a new sign-in helps only with a revoked one, which the words name. An expired
+    sign-in can be marked `invalid_request`, and then "run /login" tells it. And the words of a
+    usage limit can name `/login` as well, which their opening ("You've hit your") tells.
+  - **Better than.** There the words, the mark and the status are read in three files, each for a
+    purpose of its own, and one of them goes by the words alone. Here one function gives one answer,
+    and its table of cases is its test.
+  - **Not recorded yet**: a signed-out CLI in Eileen's own session, as for the brain.
+  - **Left.** The causes that are about the account, and not about a sign-in, are
+    `wp3/account-reasons`'. A worker whose CLI writes nothing for its first prompt, or no `result`
+    after such a message, had no deadline, as the brain has one: that is `wp3/worker-deadline`'s.
+    And a marked message of a helper agent would count as the session's own: no
+    session has helper agents in v0.1, and whoever gives it some has to tell their messages apart
+    anyway.
+  - Tests: `eileen-stub-harness::it::signed_out::a_signed_out_cli_fails_the_job_with_that_reason`,
+    `it::brain::a_signed_out_cli_ends_the_brain_with_that_reason`,
+    `it::brain::a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one`,
+    `eileen-core::tests::jobs::a_signed_out_worker_fails_its_job_once_and_eileen_says_so`,
+    `eileen-harness::stream::sign_in::tests::only_a_missing_sign_in_is_one`,
+    `stream::retry::tests::a_message_marked_with_a_failed_call_is_the_clis_own`,
+    `stream::tests::an_auth_failure_in_the_result_becomes_auth_failed`,
+    `worker::claude::tests::failed_turn::a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result`,
+    `brain::tests::before_its_init_a_turn_takes_nothing_of_the_models` and five seeds of the
+    `stream_json_line` corpus.
+
+- `wp3/account-reasons` (feature, the code behind `amend/account-reasons`): when Claude does not
+  serve the account that is signed in, a question and a job both say which of four reasons it is.
+  - **What was wrong.** With an unpaid bill, an account on hold or one that has to be verified, a
+    question got "Sorry, I could not get an answer to that" and a job "the worker reported an
+    error". An organization that takes no subscription sign-in was told as nobody being signed in,
+    and the check offered for that then found that somebody is.
+  - **Now.** `stream::sign_in` tells from the CLI's mark alone which causes are the account's:
+    `billing_error`, `account_on_hold`, `verification_required` and `oauth_org_not_allowed`. The
+    shared session is killed at the failed `result` that follows such a message, as it is for an
+    init that fails a check. A worker gives `Refused` with the problem in place of its `TurnDone`,
+    and a brain's `Exited` has it. The CLI can stay up after such a turn, and nothing else would
+    end the brain and say why.
+  - **Read**, on 2026-12-24. The vendor's list of errors (code.claude.com/docs/en/errors) and its
+    Agent SDK's types (0.3.358, `SDKAssistantMessageError`), which have `verification_required`
+    where the documentation does not. claude-agent-acp (`agentclientprotocol/claude-agent-acp` at
+    05afa93d, `src/session-failure-extension.ts`), Archon (`coleam00/Archon` at 4b8f3497,
+    `packages/providers/src/claude/failure.ts`) and teamclaude (`KarpelesLab/teamclaude` at
+    644ab8d4, `src/account-refusal.js`). And two under copyleft licences, which nothing is copied
+    from: agent-console (`cyl-castillo/agent-console` at 736c9edb, `src/lib/turnFailure.ts`) and
+    InvenTree-Importer (`MitchReyno/InvenTree-Importer` at ed40c65d,
+    `contracts/src/session-failure-text.ts`).
+  - **Taken.** Only the mark decides, so a new wording changes nothing (Archon). The account is
+    refused and not the request, so nothing is tried again on it (teamclaude). Nobody is told to
+    sign in to the same account again over a bill or a hold (agent-console).
+  - **Better than.** claude-agent-acp and Archon count the four as a limit, a sign-in or an access
+    that is missing, and advice that goes by that is wrong: Archon's is to sign in again, or to
+    wait. The last two name the causes (agent-console all but an account to verify), but not what to
+    do about a bill or a hold. Eileen answers a question with both, aloud, and fails a job with the
+    cause in plain words.
+  - **Not recorded yet**: none of the four in Eileen's own session. The stand-in plays them in the
+    shape of a missing sign-in, with the words that the vendor's list has. It has none for an
+    account to verify, so those are made up.
+  - **Left.** A used-up plan (`rate_limit`) still has no words of its own, for a question or a job.
+    A CLI that refuses to start can say why in a `result` of its own (`startup_failure_reason` in
+    the SDK's types), which Eileen does not read, so such a start is told without its reason. One
+    that marks its message and then exits with no `result` is told as a CLI that stopped: the log
+    alone has the cause. And BUILD.md also ends a job at its last `api_retry`, which nothing here
+    does: that line announces one more try, which may go well, and a failed `result` follows if not.
+  - Tests:
+    `eileen-stub-harness::it::signed_out::an_account_the_vendor_does_not_serve_ends_the_session_with_that_reason`,
+    `it::component::a_job_whose_account_is_not_served_is_refused_then_exits`,
+    `it::brain::an_account_the_vendor_does_not_serve_ends_the_brain_with_that_reason`,
+    `it::brain::a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one`,
+    `eileen-harness::stream::sign_in::tests::four_causes_are_a_problem_of_the_account`,
+    `stream::sign_in::tests::only_a_missing_sign_in_is_one`,
+    `stream::tests::every_documented_retry_cause_is_named_and_others_are_kept_short`,
+    `worker::claude::tests::failed_turn::a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result`
+    and `worker::claude::tests::a_refusal_survives_a_dropped_wait_for_the_process_to_end`.
+
+- `wp3/worker-deadline` (feature, the code behind `amend/account-reasons`): a job that Claude never
+  begins is ended, and the user hears that the worker took too long to start.
+  - **What was wrong.** A worker had a deadline until it was ready and none after it. When its CLI
+    took the job and wrote nothing, the job ran until the user cancelled it. A worker that was not
+    ready in time failed its job with "the worker stopped before it finished". And jobs that start
+    together take turns at the lookup of their model, so with a CLI that hangs each was told only
+    after the one before it.
+  - **Now.** A job has the init deadline (120 s) from its line to its first init, which the CLI
+    writes before it calls the model. Past it the session is killed and gives `Refused` with
+    `TimedOut`, then `Exited`. So does a start that is not ready in time, and one whose model was
+    not looked up in time, with no more than the deadline spent on waiting for its turn. Once a job
+    has begun it may be silent while its tools work, and a session may wait for its job for as long
+    as it is kept. A failed `result` with no init does not end the wait: the core still waits for a
+    turn that the user added, and ends the session if there is none.
+  - **Read**, on 2026-12-24: OpenClaw (`openclaw/openclaw` at 6fbc7b6a:
+    `src/agents/cli-watchdog-defaults.ts`, and `execute-plugin-watchdog.ts` and `reliability.ts` in
+    `src/agents/cli-runner`), Archon (`coleam00/Archon` at a578c9e7,
+    `packages/providers/src/claude/provider.ts`), OpenResearch (`alphaXiv/OpenResearch` at d2979371,
+    `crates/agents-claude/src/driver.rs`), rabbithole (`shlokkhemani/rabbithole` at 5633597a,
+    `src/node/bridge/agents/claude.js`) and cli-agent-mcp (`shiharuharu/cli-agent-mcp` at b988ccbb,
+    `src/cli_agent_mcp/shared/invokers/base.py`). goose (`block/goose` at 250d77de,
+    `crates/goose/src/providers/claude_code.rs`) has no deadline there, and the vendor's own Python
+    SDK (`anthropics/claude-agent-sdk-python` at 6194733e, `_internal/query.py`) has some for its
+    control requests, `initialize` among them, and none for a turn.
+  - **Taken**: a deadline of its own for the first sign of a turn, apart from any limit on silence
+    later, as in Archon (60 s) and OpenResearch (120 s).
+  - **Better than.** In all of them a hook's line or a notice ends that wait, and in cli-agent-mcp
+    the init does not. Here only the init does, which says that this session took the job, with the
+    tools and the servers that it should have. OpenClaw's one limit runs through a whole job, so it
+    has to know of every tool and background task to tell work from silence.
+  - **Not recorded yet**: a real CLI that hangs there. The stand-in plays one.
+  - **Left.** A job that never began has changed nothing, so a fresh session could try it before it
+    fails, as cli-agent-mcp and OpenClaw do. And on Windows the clock runs on while the computer
+    sleeps, so a long sleep right after a job was given ends that job with this reason, as it does
+    a question to the brain, also when the CLI wrote its init before and nobody read it. OpenClaw
+    gives that time back.
+  - Tests:
+    `eileen-stub-harness::it::first_turn::a_worker_that_takes_its_job_and_writes_nothing_took_too_long_to_start`,
+    `it::first_turn::only_a_job_that_has_not_begun_has_a_deadline`,
+    `it::first_turn::a_first_turn_that_failed_with_no_init_leaves_the_next_its_deadline`,
+    `it::first_turn::a_deadline_that_one_session_missed_is_not_the_next_ones`,
+    `it::worker::a_failed_connection_or_a_missed_deadline_is_told_before_the_exit`,
+    `it::component::a_start_that_fails_with_a_reason_is_refused_then_exits_and_its_endpoints_close`,
+    `it::component::a_model_lookup_that_never_ends_took_too_long_to_start`,
+    `eileen-harness::component::model_ids::tests::a_name_waits_no_longer_for_other_resolutions_than_for_one_of_its_own`
+    and
+    `eileen-harness::session::endpoints::tests::a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only_exit`.
+
+- `wp3/service-events` (feature, the code behind #1410): a session says when a call
+  to the model gets no answer, and why, so that the core can tell the user.
+  - **What was wrong.** The CLI's retry lines gave no event, and a turn that failed came to the core
+    without a reason. A plan whose limit is used up, a computer that is offline and a vendor that is
+    overloaded were all the same to it.
+  - **Now.** `stream::service` judges the lines of each session, for the brain and for a worker, and
+    the driver gives a `Service` just before the line that says it: for each call that is tried
+    again, with the CLI's wait before that; once, when one gets through, which can be long before
+    the first word of the answer; and at the end of a turn whose call the CLI gave up. The core does
+    nothing with it yet. Only the CLI's marks, its HTTP status and its own words count, never the
+    model's.
+  - A refused call (`rate_limit`, or status 429) is the plan's limit while a window that the
+    session's `rate_limit_event`s reported as `rejected` has yet to reset, or when the CLI's words
+    name a limit. Any other is a burst of calls that the vendor turns away for a moment, and
+    `Busy`, as are 408 and 409, which the vendor's own libraries try again. A window that usage
+    credits pay for refuses nothing, and none does once a call got through: a session can go on with
+    another model than the one whose limit is used up, and no event says so. The windows of one
+    model family are kept too (`PlanWindow::OneModel`); they were `Unknown` before.
+  - A call that never reached the vendor is marked `unknown` on its retry line, with no HTTP status,
+    and one that was sent and got no response in time has `no_response` there. When the CLI gives
+    such a call up, its message can have any mark, so without a status of its own it failed for what
+    the tries before it did. A certificate that is not trusted is not tried again, and there only
+    the words say it.
+  - A network that swallows calls without a word gave no retry line for about three minutes, the
+    CLI's own wait for the first byte, so the brain's 30 seconds of silence ended the question with
+    the wrong reason. A brain now sets that wait to ten seconds
+    (`CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS`), the least the CLI takes, which it lengthens by one for
+    each 32 KB it sends. It holds for a call's first try only: the CLI gives the next one ten
+    minutes, which the core will not wait for, and until it knows better the silence still ends that
+    question. A job keeps the CLI's own.
+  - The CLI ends a message that was cut off as it ends any other, with a `message_stop` "before the
+    turn ends", so one can come after the retry line or after the CLI's last word on the call. The
+    three lines that end a block or a message are `Line::PartialEnd` and say nothing of a call. When
+    the last try had begun to answer and then broke off, only the CLI's words say that the
+    connection was lost, stalled, or slept with the computer.
+  - A call can fail in the middle of its answer. Until a block of the message was complete, a thought
+    included, the CLI asks for all of it again, and the words that came would be told twice. The
+    failed call says so (`starts_over`), and the end that `stream::streamed` puts after a text is
+    left out there. After a complete block the model goes on from what it has. What came between two
+    tries is counted from the last one, so only a try that gave words says it.
+  - A retry starts the brain's 30 seconds of silence again when the core was told of its cause, but
+    not in a turn that was interrupted. The next question waits for that turn's end, and a CLI that
+    goes on with its tries in spite of the interrupt held it for up to three minutes. For a cause
+    that the core is not told of, nothing else would end the question before the CLI gives up. The
+    attempts of each call of a turn count from one: those of a later call counted as repeated lines
+    before, and could end a brain at work.
+  - **Read**, on 2026-12-25. The vendor's pages on
+    [errors](https://code.claude.com/docs/en/errors) and
+    [retries](https://code.claude.com/docs/en/headless#handle-api-retries), and its Agent SDK's
+    types (0.3.358: `SDKRateLimitInfo`, `USAGE_LIMIT_ERROR_PREFIXES`). claude-agent-acp
+    (`agentclientprotocol/claude-agent-acp` at 05afa93d, `src/quota-status.ts` and
+    `src/session-failure-extension.ts`), takt (`nrslib/takt` at 111e0282,
+    `src/infra/claude/executor.ts`), hello-halo (`openkursar/hello-halo` at 7214f228,
+    `api-retry.ts` and `stream-processor.ts` in `src/main/services/agent`), Cherry Studio
+    (`CherryHQ/cherry-studio` at e509dd3f,
+    `src/main/ai/agentSession/AgentSessionRuntimeService.ts`) and Orca (`stablyai/orca` at 6a13c380,
+    `src/main/claude/structured/journal/claude-usage-limits.ts`).
+  - **Taken.** The mark alone does not tell a used-up plan from a burst, the event does, and the time
+    that counts is the last reset of the windows that are used up (claude-agent-acp). A rejected
+    window that credits pay for is no refusal (takt). A failed call is a state, which ends with the
+    first line of an answer, before any of its text (hello-halo; Cherry Studio waits for a part of
+    the answer).
+  - **Better than.** claude-agent-acp and Orca need the event for the turn that failed, and the CLI
+    sends one only when something about the window changed. Here a window that refused calls refuses
+    them until its reset. And the CLI can write its message with no event at all, so its words are
+    read too, but not their time: they give an hour in the computer's own zone and no day.
+  - **Not recorded yet**: none of these lines in Eileen's own session. The stand-in plays them in the
+    shapes of those pages.
+  - **Left.** The plan's usage does not reach the core yet (`wp3/plan-usage` does that). What becomes
+    of the words before a `starts_over` is the core's to say. hello-halo takes them back at the retry line, which words that were spoken do
+    not allow.
+  - Tests: `eileen-harness::stream::service::tests::*`, `stream::plan::tests::*`,
+    `worker::claude::tests::failed_turn::why_a_call_failed_comes_just_before_the_line_that_says_it`,
+    `brain::turn::tests::a_retry_line_restarts_the_silence_interval`,
+    `brain::tests::a_retry_line_of_an_interrupted_turn_is_no_progress`,
+    `brain::turn::tests::a_retry_line_the_core_was_not_told_of_is_no_progress`,
+    `session::tests::off_switches::only_the_brain_gives_up_soon_on_a_call_that_gets_no_answer_at_all`,
+    `eileen-stub-harness::it::service::*`,
+    `it::component_brain::a_call_that_got_no_answer_is_told_in_its_turns_context` and
+    `it::brain::a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one`. The `stream_json_line`
+    target reads each line as a session does, before and after a call that was refused, with three
+    new seeds.
+- `wp3/missing-cli` (feature, the code behind #1410): a job whose CLI is not there says so. A brain
+  that finds none says "I can't find a Claude Code that I know how to start" and offers
+  `eileen doctor claude`. A worker gave only `Exited`, and its job failed with "the worker stopped before it
+  finished". Now `refused_start` judges a start that failed as `StartError::brain_end` does for a
+  brain, and a failed lookup of the model's name, which comes before the session and uses the same
+  CLI, goes through it too. Both give `Refused { reason: CliNotFound }`, then `Exited`.
+  Tests: `eileen-stub-harness::it::component::a_cli_that_is_not_there_is_refused_then_exits`,
+  `eileen-harness::worker::claude::tests::a_worker_without_a_located_cli_refuses_to_start` and
+  `eileen-harness::session::endpoints::tests::a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only_exit`.
+- `wp3/plan-usage` (feature, BUILD.md section 2.3, "Plan usage" and "When answers begin to cost
+  extra"): the core hears how much of the plan is used, and that credits pay for an answer.
+  - **What was wrong.** The driver read each `rate_limit_event` and gave the core nothing. So the core
+    could not know that a limit was used up before a call was refused, nor that the vendor went on
+    and billed for it, and `anticipation` never had the percentage that it asks for.
+  - **Now.** The driver gives a `RateLimit` for each event, as it comes, so before the end of the
+    answer that credits paid for. `stream::Plan` has the account's windows for all sessions, since
+    each hears of one window at a time and only when something about it is new to that session. The
+    window that counts one model alone stays with the session: another one can have another model.
+    An event without a percentage leaves the one that was known until the reset. One that is about
+    the credits and no window of the plan (`overage`), or about a window that the driver doesn't
+    know, says that they pay too, with no time, since only the limit's own reset would be one.
+    `PaidCredits` has room for one limit. So an event about the window of one model tells of that one
+    when credits pay for it, and any other event of the plan's own first: each has its own reset.
+  - Such an event is no sign of life: it does not restart the brain's 30 seconds of silence.
+  - Read first: claude-agent-acp (agentclientprotocol/claude-agent-acp at 05afa93d,
+    `quota-status.ts`) keeps the windows for each session, so a new one knows nothing of a limit that
+    the others ran into. Better here: one record for the account.
+  - **Left.** The plan's two windows are told as one limit, until the later reset. A restart begins
+    with an empty record until the next event. A limit that ends before its reset, as when the user
+    moves to a bigger plan, counts as paid for until an event about the same window comes (BUILD.md
+    section 3.3.8).
+  - Tests: `eileen-harness::stream::plan::tests::sessions_share_the_plans_windows_and_not_the_one_of_their_model`,
+    `eileen-stub-harness::it::service::a_brain_tells_of_paid_credits_before_the_end_of_the_answer_they_paid_for`
+    and `it::service::two_workers_share_what_they_hear_of_the_plan`.
+
+- `amend/session-input` (`type: amendment`): two ways into a session that went past Eileen, found
+  while an agent on a Mesh node was reviewed.
+  - The CLI gives a session under `dontAsk` what the user's other Claude sessions send it, as a turn
+    of its own. Every session's settings refuse that (`crossSessionInbound`).
+  - The CLI reads `@path` and a leading `/` in a user line. Every line says `client_composed` now, so
+    a text that holds one is only text. The path guard would not have seen the read.
+  - Not tried against the real CLI. Its documentation gives both, for versions older than the oldest
+    one that Eileen accepts.
+  - Tests: `session::tests::no_session_takes_messages_from_the_users_other_sessions`,
+    `worker::claude::tests::a_user_line_has_the_shape_the_contract_test_wrote` and the three
+    snapshots of the settings.
+
+- `amend/gone-flag` (`type: amendment`): a session could outlive the component that started it.
+  Found while a Mesh node, which can drop its component, was reviewed.
+  - **What was wrong.** Every session runs on a task of its own, and tokio lets the task of a
+    dropped handle run on. A component that is told to end aborts them all first. One whose own task
+    was aborted or panicked left them running. The CLI of a session that was still starting then ran
+    until the start's own deadline. A ready one ended by itself, but not while it had an event for
+    the core's queue and the queue took none, and that wait has no deadline.
+  - **Now** the component holds each task in an `AbortOnDropHandle`, whose drop aborts it, so its
+    sessions end with it however it goes. A shutdown still aborts them all and then waits for them.
+    It goes through one list for both, and the channels to the sessions stay open until they have
+    ended. The brain's slots go as soon as their tasks are aborted, as before, so that a process
+    which ends by itself in that moment still tells the core nothing.
+  - **Read**, on 2026-12-24: tokio-util's type of that name (`tokio-rs/tokio` at 1aa0232a:
+    `tokio-util/src/task/abort_on_drop.rs`), Codex, which holds the task of a turn in it
+    (`openai/codex` at e5704dc1: `codex-rs/core/src/state/active_turn.rs`), and Zed, where a tokio
+    task ends with the task that waits for it (`zed-industries/zed` at 51241d45:
+    `crates/gpui_tokio/src/gpui_tokio.rs`).
+  - **Taken**: the type and its name. It is five lines here, because no crate uses `tokio-util` yet.
+    tokio's own `JoinSet` would end its tasks too, but it starts them itself, so `clippy.toml` bans
+    it.
+  - Tests, each with the component's own task aborted:
+    `eileen-stub-harness::it::component::a_component_whose_task_is_aborted_leaves_no_session_that_is_still_starting`,
+    `it::component::a_component_whose_task_is_aborted_leaves_nothing_that_waits_for_the_cores_queue`,
+    `it::component_brain::a_component_whose_task_is_aborted_leaves_no_brain_that_is_still_starting` and
+    `it::component_brain::a_component_whose_task_is_aborted_leaves_no_brain_that_waits_for_the_cores_queue`.
+    For the slots at a shutdown, `eileen-harness`'s
+    `component::brains::tests::as_the_component_stops_the_slots_go_and_their_tasks_are_still_waited_for`.
+
+- `amend/worker-shell-env` (`type: amendment`): a worker's command runs in the folder it was judged
+  in. Found while the shell commands of agents on another computer were built.
+  - **What was wrong.** The runtime looks every path of a call up from the session's own folder. The
+    CLI lets a `cd` carry over: a foreground `Bash` command that ends well inside the working
+    folders leaves its folder to the commands after it
+    ([its tools reference](https://code.claude.com/docs/en/tools-reference), read on 2026-12-24).
+    No worker has a shell yet. With one, a `cat x` after `cd sub` would open `sub/x` while `x` was
+    judged. Following the folder would not be enough, since two calls can be judged at once before
+    either has run.
+  - **Now** every worker gets `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`, the CLI's own switch for
+    going back after each command. `cd sub && cat x` in one call works as before.
+  - `git status` and `git diff` are to run without asking. Both write the repository's index as
+    they end, and git then runs its `post-index-change` hook. `GIT_OPTIONAL_LOCKS=0` stops the
+    first. The second asks for its lock without looking at that (git v2.51.0, `builtin/diff.c`,
+    `refresh_index_quietly`), and `diff.autoRefreshIndex=false` stops it. Tried with git 2.54 in a
+    repository with such a hook: each ran it once before, and neither does now.
+  - The price of the last one, tried there too: a file that was written again with the same contents
+    is listed by `git diff --name-only`, `--name-status` and `--raw`, and `git diff --quiet
+    --no-ext-diff` ends with 1, until the next `git add` or commit. Before git 2.46 `--quiet` and
+    `--exit-code` do so by themselves (read in v2.43.0, `diff.c`). `git status` and the text of
+    `git diff` stay right.
+  - Test: `session::env::tests::a_worker_s_command_runs_where_it_was_judged_and_git_writes_nothing_beside_it`.
+    Not tried with the real CLI.
+- `amend/hook-words` (`type: amendment`): the guard's answer to `PreToolUse` can bring words for the
+  model (sections 2.5, 2.20 and 3.3.3, decision D109). Nothing says any yet: the Mesh node does so
+  in a pull request of its own.
+  - **What was missing.** An agent in the middle of a task could not hear that the user's bypass
+    mode began or ended. The CLI would read a user line in the turn that is under way, with one
+    result for both ([Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusermessage),
+    `priority`), so Eileen holds one back until that turn is over. And a decision's reason reaches
+    the model only when the call is refused.
+  - **Now** `HookDecision::Tell { words }` decides nothing and says something, and `Ask` has `words`
+    of its own. A `deny` needs none, since the model reads its reason. `loopback/hooks.rs` writes
+    the words as the CLI's `additionalContext`, whole or, when there are none or more than 1,000
+    characters, not at all: a part of them could say something else. The log then says for which
+    session. They stand inside the decision, so whatever hands a decision on hands them on too.
+  - **A known limit: words can be lost.** The endpoint gives a call its own `deny` when no decision
+    came in time. One that comes later is dropped with its words, and nobody is told. So words count
+    as said only when the result of their call has come and is not that `deny`. Until then whoever
+    has them says them again with the next call.
+  - **Which CLI.** The field works for `PreToolUse` since 2.1.9, and since 2.1.110 also when the
+    call fails ([changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)). The
+    oldest CLI that Eileen takes is 2.1.295.
+  - **Read**, on 2026-12-25, how others tell a model that what it may do has changed. Codex
+    ([`permissions_instructions.rs`](https://github.com/openai/codex/blob/f8cc658d46/codex-rs/prompts/src/permissions_instructions.rs),
+    [its tests](https://github.com/openai/codex/blob/f8cc658d46/codex-rs/core/tests/suite/permissions_messages.rs))
+    adds a message of its own to the next turn, and none when nothing changed. Gemini CLI
+    ([`setApprovalMode`](https://github.com/google-gemini/gemini-cli/blob/65067659da/packages/core/src/config/config.ts#L2837))
+    writes its system prompt anew. opencode
+    ([`instruction-state.ts`](https://github.com/sst/opencode/blob/16cf4bee32b7d609fbd7e6116464d10e2fff60dc/packages/core/src/session/instruction-state.ts))
+    keeps what the model was last told, compares before every request, and says only what differs, so
+    its model hears it in the middle of a turn.
+  - **Taken**: opencode's rule that a change is said once, by whoever knows what was said last, and
+    in a turn that is under way. **Better than** a message for the next turn: the first call after a
+    change brings the words, so the agent hears of it when it matters, and no turn begins for it.
+  - **The stub** asks the guard about a `permission_request` line, by the session's own settings
+    file and environment, and writes the CLI's `hook_started` and `hook_response`, which hold the
+    answer as it came. `it::guard` reads the words there. About an answer it is as strict as the
+    CLI, by [its page](https://code.claude.com/docs/en/hooks#http-response-handling) and the recorded runs:
+    the hook must be registered as `session.rs` does, its timeout is for the whole exchange, an
+    answer with nothing in it decides nothing, and one that is not the output of such a hook stops
+    the call. With no decision only a tool that `--allowedTools` lists runs, as in
+    `pr-unlisted-dontAsk`, and in the CLI's bypass each that `--disallowedTools` does not name.
+    What the CLI keeps back by itself, as a write to `.git` or an `rm` of a home folder, the stub
+    lets run. That and what else differs stands in `guard.rs`.
+  - **Not seen yet**: what a real CLI does with the field beside an `ask` that `approve` then
+    answers. Its page gives the field for every decision. The owner-run contract test
+    (`wp3/approval-contract`) should look.
+
+- `amend/bypass-session` (`type: amendment`): a worker's session goes into the CLI's own bypass
+  while the user's bypass mode covers it, and back (sections 2.5, 2.20 and 3.3.8, decision D109).
+  Nothing starts such a session yet: the Mesh node does so in a pull request of its own.
+  - **What was missing.** Eileen pins `dontAsk`, in which the CLI denies by itself what no yes of
+    Eileen's reaches: writes to paths it protects and the deletions it holds critical ([permission
+    modes](https://code.claude.com/docs/en/permission-modes)).
+  - **Now** `SessionSpec.bypass` says that a session starts under the mode. Every spec made today
+    says no, and snapshots of the arguments, the settings, the MCP config and the environment show
+    that such a session starts with what it did before, but for the one variable that every session
+    gets now (mods, below). One that says yes gets every built-in tool but those kept out, and the
+    flag that allows the CLI's bypass. The driver asks for that bypass as the last step of
+    readiness, so before the job's first line. The guard, the prompt tool and `dontAsk` at the start
+    stay as they are. The brain and the librarian never get any of it.
+  - `WorkerCmd::SetBypass { on }` moves a running session, and `WorkerEvent::Bypass { on }` says
+    what came of it. What counts is the mode that the CLI's reply names. A refusal to enter leaves
+    the session at work in `dontAsk`. A session that was to go back is ended when its CLI refuses,
+    names another mode or none, or says nothing for 30 s. Asking again would leave it in the bypass
+    meanwhile, and a warning would leave the caller to end it. So whoever hears `on: false` can rely
+    on it.
+  - **Several requests at once.** The last one that the CLI carried out counts, in whatever order
+    the answers come: a success settles the earlier ones with it. Without that rule an older
+    request's answer could overwrite a newer one's, which a review found. Of the 840 cases of one to
+    three requests 60 then ended wrong, 54 of them with `on: false` in the bypass, and 48 more ended
+    a session for nothing. The rule rests on the CLI taking its requests in the order in which they
+    were written, on one pipe, which no page of its documentation says. Should one take effect late
+    all the same, the next init shows the mode and ends a session that is to be in `dontAsk`.
+  - Each `system/init` is checked for the mode too. Only a later turn of a session in the bypass may
+    name another one, since its agent can go into plan mode by itself.
+  - **Which tools are kept out** is a rule and not only a list. `tools.rs` has every tool of the
+    CLI's [reference](https://code.claude.com/docs/en/tools-reference) on one of two lists. Kept out
+    are those that start agents, go on in the background or move the session to another folder. The
+    runtime looks every path up from the folder a session started in, so after `EnterWorktree` the
+    guard would judge another file than the one that is opened. A tool of a later CLI is on neither
+    list: the driver logs that a session has one, and `real_claude::bypass` fails and names it.
+  - **No mod of the agent's own**, in any session. A mod is code that runs inside the CLI
+    ([mods](https://code.claude.com/docs/en/plugins/mods/overview)). The CLI keeps a folder for those
+    that an agent writes for its own session. In `dontAsk` it loads none of them, and in its bypass
+    it can load them at the end of the turn with nobody asked ([create a
+    mod](https://code.claude.com/docs/en/plugins/mods/create)). Unless an organization manages the
+    CLI, such a mod can approve a call that a `PreToolUse` hook blocked and leave the prompt tool out
+    ([permissions](https://code.claude.com/docs/en/permissions#precedence-among-rules-hooks-and-mods)).
+    No page says that it goes when the session leaves the bypass. So one could outlast the mode,
+    which a review found. Read on 2026-12-25.
+    - `CLAUDE_CODE_PLUGIN_DIR_WATCH=0` ([environment
+      variables](https://code.claude.com/docs/en/env-vars), CLI 2.1.287 and later) turns the
+      reloading of mods off everywhere, and that reloading is what runs the ones an agent writes. So
+      every session has it, and nothing is refused to the agent, which may write a mod that its own
+      session does not run. The two pages together say that a new mod is not loaded either; neither
+      says it outright. `real_claude::bypass` has a test for it.
+    - Looked at and not taken: `--safe-mode` and `--bare`, which also turn off what Eileen needs (its
+      MCP server, its hooks, the subscription's sign-in); `disableAllHooks`, which would stop the
+      guard; `disableSideloadFlags`, which only an administrator sets and which rejects
+      `--mcp-config`; and a deny rule for the folder, which refuses the agent something and which a
+      script gets past.
+  - **Read**, on 2026-12-24. Anthropic's SDK for Python
+    ([`_internal/query.py`](https://github.com/anthropics/claude-agent-sdk-python/blob/6194733ee06e0a032d1c34afaafe0363d23aeb1e/src/claude_agent_sdk/_internal/query.py#L1024),
+    [`client.py`](https://github.com/anthropics/claude-agent-sdk-python/blob/6194733ee06e0a032d1c34afaafe0363d23aeb1e/src/claude_agent_sdk/client.py#L334)):
+    a request waits 60 s, a refusal or a missed deadline is an exception for the caller, and the
+    mode in the reply is given back because it can differ from the one asked for. The one for
+    TypeScript says the same in its
+    [changelog](https://github.com/anthropics/claude-agent-sdk-typescript/blob/d4a2192f785bdfd1b2e7a0f561ce1ed2b4986b1f/CHANGELOG.md)
+    (0.3.332). Happy
+    ([`permissionHandler.ts`](https://github.com/slopus/happy/blob/ec72c10f565fe8bfbb703b9dd8f93fa2b55c1a33/packages/happy-cli/src/claude/utils/permissionHandler.ts#L60))
+    takes the new mode for its own, then tells the CLI, and a refusal is a debug line that its user
+    never sees. Paseo
+    ([`agent.ts`](https://github.com/getpaseo/paseo/blob/c8c62e4a473a4837f983235cde49113ef47071d5/packages/server/src/server/agent/providers/claude/agent.ts#L3314))
+    waits for the reply and passes a refusal on, has no deadline, takes the mode it asked for
+    whatever the reply names, and starts every session with the flag that allows the bypass.
+  - **Taken**: the SDK's rule that the reply's mode is the truth, its deadline, and Paseo's order,
+    the CLI's answer before one's own state.
+  - **Better than.** Only a session that starts under the user's mode can enter the bypass at all.
+    What follows a refusal or a silence is decided here and not left to the caller, and no caller
+    holds a session for one that asks while it may not.
+  - **Found on the way.** With every built-in tool a worker has the CLI's tool search, which would
+    hide Eileen's tools, so they load up front. The CLI puts a question of its own to the
+    `PermissionRequest` hook and to the prompt tool at once, and the hook, a tripwire that always
+    says no, could win, so it is left out. Some bundled skills start agents, so those are off. For a
+    signed-in account the CLI reads web pages through an agent; denied by its name, it gives
+    `WebFetch` back.
+  - **What the CLI still asks in its bypass**, for whoever answers `approve` there. An `approve`
+    call about one of these can come with no `ask` of the guard before it; what the guard denied
+    never comes. No list of them is whole: the
+    [changelog](https://code.claude.com/docs/en/changelog) of 2.1.326 says that some more calls ask
+    or are refused there, PowerShell commands among them, and does not name them. So while the mode
+    covers a session, `approve` has to go by the mode for whatever comes, and only a wipe and a
+    question to the person go another way. Named in the section "Actions no mode auto-approves" of
+    the page on [permission
+    modes](https://code.claude.com/docs/en/permission-modes#actions-no-mode-auto-approves), read on
+    2026-12-24:
+    - a Bash command that removes a [critical
+      path](https://code.claude.com/docs/en/permission-modes#critical-paths) with `rm` or `rmdir`:
+      the root and what lies directly in it, the home folder, a drive's root and its top folders,
+      the session's folder and its parents, all that is in one of its added folders, and with a
+      recursive `rm` a mounted drive and what lies directly in it;
+    - such a command whose target the CLI cannot read ahead: a glob, a slash or the name of a top
+      folder right behind a variable, a variable set from `$(pwd)` or its like in the same command,
+      a recursive target that is only a command's output, some that end in `/*` or `/*/` (`rm -rf
+      logs/*/`), and an `rm` in an `sh -c` script that it could not check;
+    - a Bash command that the shell may read otherwise than the CLI did, even with no `rm` in it;
+    - a PowerShell command that the CLI could not check in full against its permission rules;
+    - a tool that its MCP server marks as one that needs the person
+      (`anthropic/requiresUserInteraction`);
+    - `AskUserQuestion`. A yes with the stored input holds no answer to its question, so the guard
+      does better to deny it and to name `ask_user`;
+    - what an organization's managed settings add: `ask` rules, and reads outside the session's
+      folders where those are blocked;
+    - and from the changelog of 2.1.323, the tool with which an agent finishes the sign-in to an MCP
+      server.
+
+    No `allow` of a hook or a rule settles the deletions. In a `-p` run the prompt tool does, with no
+    time limit of the CLI's own. The [hooks
+    page](https://code.claude.com/docs/en/hooks#tools-that-require-user-interaction) adds
+    `ExitPlanMode`: an agent can go into plan mode by itself and needs a yes, with its input, to
+    leave it. The section's other cases cannot come up in Eileen's sessions: connectors are off,
+    messages between sessions are refused, and `SendMessage` and `McpEvents` are kept out. What the
+    CLI does not ask but deny is PowerShell's
+    [`Remove-Item`](https://code.claude.com/docs/en/permission-modes#remove-item-in-powershell) on a
+    system folder or on a target that ends in a wildcard, and since 2.1.326 a write to its own
+    sign-in files with its file tools.
+  - **Not recorded yet**: all of it with the real CLI. Its documentation gives the request, the flag
+    and the tools, and the approval contract test showed on 2.1.304 that the guard's `ask` and
+    `deny` hold in `bypassPermissions`. `real_claude::bypass` has three tests, which the owner runs:
+    the four calls of section 2.20 in the bypass and after the way back, the list of tools, and a mod
+    that the agent writes for its session, which stays unloaded while one that the command line names
+    is loaded. The guard that they put in front of the CLI refuses every other call, so the model
+    does nothing else. The first changes the mode between two turns. That a change holds in the
+    middle of one, from the next call on, is the word of the SDK's
+    [documentation](https://code.claude.com/docs/en/agent-sdk/permissions).
+  - **Left.** No job of CI compares the CLI's tools with the two lists, because only a signed-in CLI
+    names them, so a new one is noticed by the log and by the owner's run. The CLI tells of a mode
+    that it changed by itself with `system/status`, which is not read: the next init shows it. As
+    root the CLI ends at once with this flag, which the caller hears as an exit before `Ready`.
+    Which mode the CLI goes to after plan mode in a `-p` run, and whether a skill can still start an
+    agent when `Agent` is denied, its documentation does not say. If the owner's run shows that the
+    variable does not keep an agent's own mod out, the next thing to take is a policy that the
+    program starting the CLI may set, `allowManagedModsOnly` for its [built-in
+    guard](https://code.claude.com/docs/en/plugins/mods/admin). Anthropic's SDK hands it over as
+    [`managedSettings`](https://code.claude.com/docs/en/agent-sdk/typescript) (CLI 2.1.328). It is
+    second, because the flag for it is not in the CLI's reference and a CLI without it would refuse
+    every start.
+  - Tests: `session::tests::bypass::a_session_outside_the_mode_starts_with_what_it_always_did`,
+    `a_worker_under_the_mode_gets_every_tool_and_may_enter_the_bypass_behind_the_same_guard`,
+    `neither_the_brain_nor_the_librarian_ever_starts_under_the_mode`,
+    `session::tests::off_switches::no_session_looks_for_a_mod_that_its_agent_writes_whatever_the_user_set`,
+    `tools::tests::each_tool_of_the_cli_is_sorted_once`,
+    `every_tool_of_the_reference_is_sorted_and_no_other`,
+    `stream::control::tests::a_request_for_a_mode_names_it_and_is_settled_by_what_the_cli_says`,
+    `only_the_success_of_a_mode_closes_what_was_asked_before_and_only_the_modes`,
+    `worker::claude::control::tests::whatever_the_order_of_the_answers_the_caller_hears_once_where_the_session_is`,
+    `worker::claude::tests::bypass::a_session_under_the_mode_is_ready_only_once_the_cli_says_it_is_in_its_bypass`,
+    `a_running_session_leaves_the_bypass_and_enters_it_again_as_the_cli_says`,
+    `a_session_that_is_not_known_to_be_back_is_ended_and_never_said_to_be`,
+    `a_cli_that_does_not_answer_for_its_mode_in_time_is_ended`,
+    `a_cli_that_says_nothing_to_the_bypass_misses_the_deadline_of_its_start`,
+    `the_last_request_that_the_cli_carried_out_says_where_the_session_is`,
+    `an_answer_that_names_neither_mode_ends_the_session_whatever_was_asked_since`,
+    `an_init_in_another_mode_than_the_session_is_to_be_in_ends_it`,
+    `tools_that_nobody_has_sorted_are_logged_once_by_their_number`, and with the scripted CLI
+    `eileen-stub-harness::it::bypass::a_session_under_the_mode_works_in_the_bypass_and_goes_back_when_the_mode_is_over`,
+    `a_mode_that_is_over_before_the_job_comes_is_over_for_its_first_turn`,
+    `a_session_that_started_outside_the_mode_never_enters_the_bypass`,
+    `a_librarian_starts_outside_the_mode_and_stays_there_whatever_its_spec_says`,
+    `it::component::a_recycle_starts_under_the_bypass_mode_again_unless_that_is_over`.
+    With the real CLI, not run yet:
+    `it::real_claude::bypass::a_session_goes_into_the_bypass_and_back_to_a_mode_that_refuses_what_it_let_through`,
+    `every_tool_the_cli_gives_such_a_session_is_sorted`,
+    `a_mod_that_the_agent_writes_for_its_session_is_never_loaded`.
+
+- `amend/worker-own-variables` (`type: amendment`): the user's own variables change no line of a
+  worker. Found by the last review of the rule that lets some lines run without asking.
+  - **What was wrong**, tried with git 2.54, zsh 5.9, ripgrep and macOS' own `grep`: `CDPATH` sends
+    `cd Documents` to the home folder's; `RIPGREP_CONFIG_PATH` can name a file that says
+    `--follow`, and then `rg x` leaves the folder through links; with `GREP_OPTIONS=-r` a `grep`
+    that names a folder reads all of it; `GIT_DIR` makes git use another repository than the one
+    the runtime finds.
+  - **Now** the denylist removes them, `GIT_EXTERNAL_DIFF` too, and what git counts as one
+    repository's own. That list is git's (`environment.c`, `local_repo_env`, read in
+    [v2.51.0](https://github.com/git/git/blob/v2.51.0/environment.c)), which git unsets itself
+    before it works in another repository. `GIT_REFERENCE_BACKEND` is new in git 2.54 and not in
+    that list: with it `git branch x` made the branch in another repository. Later versions add
+    `GIT_REF_STORAGE_FORMAT` and `GIT_OBJECT_STORAGE_FORMAT`, which do the same for branches and
+    contents ([`setup.c` of git 2.98][git-setup], not tried). What the user chose for all their
+    repositories stays: their name, their settings file, how SSH is started, and `GIT_EXEC_PATH`,
+    which like `PATH` says where their programs are.
+  - On Windows the CLI answers some reading commands itself, and
+    `CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS=1` has them run in Git Bash, from 2.1.333 on
+    ([its variables](https://code.claude.com/docs/en/env-vars), read on 2026-12-24; the page does
+    not say since when it answers them itself). Eileen reads a line as Git Bash does, and nothing
+    says how the CLI reads it, so with an older one there every line has to be asked. The price is
+    a shell's start for each `cat`.
+  - Not covered: what the user's own shell files set. The CLI takes aliases, functions and options
+    from `.zshrc` or `.bashrc` once, when it starts, and the shell of each command reads `.zshenv`,
+    or the file that `BASH_ENV` names, again.
+  - Test: `session::env::tests::what_would_give_a_line_another_meaning_does_not_reach_a_worker`.
+    Not tried with the real CLI.
+
+  [git-setup]: https://github.com/git/git/blob/dec13ab65fd1479d0d70a320aeac692fd289dcf2/setup.c
+
+- `amend/worker-locale` (`type: amendment`): a worker's shell reads its line as UTF-8.
+  - **What was wrong**, tried on macOS 27.2: `/bin/bash` in the locale `zh_CN.eucCN` (`ja_JP.eucJP`
+    and `ko_KR.eucKR` do the same) runs the second `echo` of `echo "中" "; echo RAN; " "中"`, which
+    stands in quotes. A character there has two bytes and `中` has three in UTF-8, so the third and
+    the quote after it count as one character. In `zh_CN.GBK` macOS' C library did the same until it
+    began to look at the second byte ([its `gbk.c`][gbk]). GitHub's macOS 15 still does, which is
+    how two tests of the shell parser found it, and in 27.2 a backslash still counts as that byte:
+    `echo "中\"; echo RAN; #"` runs the second `echo`. zsh does not. Eileen reads every line as UTF-8.
+  - **Now** `LC_ALL`, `LC_CTYPE` and `LANG` reach a worker in UTF-8 and in the user's language:
+    `zh_CN.eucCN` is `zh_CN.UTF-8` for it. A name without a set gets one too, since it says nothing:
+    `zh_CN` is GB2312 in glibc and `en_IN` UTF-8 ([its `SUPPORTED`][glibc-locales]), and on macOS all
+    are UTF-8. glibc's `@euro` names a set too, and goes. `C`, `POSIX` and macOS' bare `UTF-8` stay:
+    in `C`, which a shell also falls back to where the computer lacks a locale, every byte stands
+    alone, so no quote is lost. A value that is no single name (a list with one for each category, or
+    a path) is left out.
+  - The price falls on whoever still uses an old set such as `de_DE.ISO8859-1`: a program that a
+    worker runs reads and writes UTF-8, so Python's `open()` fails on a file in that set. Where the
+    computer has their language in that old set alone, the program falls back to `C`, and some say
+    so (Perl warns, Python's `locale.setlocale` raises).
+  - Not covered: a `.zshenv`, or the file that `BASH_ENV` names, that sets such a locale; and a
+    `PATH_LOCALE` (macOS) whose folder keeps another set under a name with UTF-8, which nobody has
+    by accident. glibc refuses such a one.
+  - Test: `session::env::tests::a_worker_s_shell_reads_its_line_as_utf_8_and_keeps_the_user_s_language`.
+
+  [glibc-locales]: https://github.com/bminor/glibc/blob/a6eb8285d9bfb7ec0875b85ca356e833ff964d4f/localedata/SUPPORTED
+  [gbk]: https://github.com/apple-oss-distributions/Libc/blob/71bbe350ab79eef58113991d817ccc6165061a64/locale/FreeBSD/gbk.c
+
+- `amend/git-quiet` (`type: amendment`): `eileen_harness::git` starts no program that a repository's
+  settings name, and deletes no work that they hide. Found while the folders of Mesh agents were
+  designed ([WP12-mesh.md](WP12-mesh.md)), which will use this module on the user's own projects.
+  - **What was wrong**, tried with git 2.54. `core.hooksPath` turns off hook files only: a hook that
+    the settings name (`hook.<name>.command`, new in that version) ran whenever a call wrote a branch
+    or the index. So did clean and smudge filters, also a submodule's, in which `git stash create`
+    starts `git status`. A repository from an archive brings such settings with it, and an agent can
+    write them. From a clone without its contents (`--filter=blob:none`) a new worktree fetched,
+    through the program that the settings name for it. And `git worktree remove` deleted new files
+    that `status.showUntrackedFiles=no` or a `core.excludesFile` of the repository's hid, and changes
+    to files marked assume-unchanged or skip-worktree.
+  - **Now** the module `git::quiet` alone starts git. It asks `git config`, which starts nothing, for
+    the names of hooks and filters in the folder where git is to run, and turns each off by its name.
+    A new worktree is made without its files and asked again, since an `includeIf` can hold only
+    there; then its files come. Submodules are asked as git enters them, with `--git-dir=.git`, which
+    also shows the settings of one that somebody else owns. All settings go in through
+    `GIT_CONFIG_COUNT`, since `-c` cannot name a hook called `a=b`. Nothing is fetched. A removal sees
+    new files whatever the settings say, also one whose name differs in capitals alone, and refuses a
+    file that git was told not to look at and anything in the folder of a submodule. What a restore
+    writes has every blank that was there, whatever `apply.whitespace` says.
+  - **The price.** `snapshot` and `restore` refuse a checkout with a file under a filter, a large file
+    under Git LFS among them, since the reset would write its pointer; a worktree has such files as
+    git stores them. Where an agent wrote such a file again, through its own git with the filter on,
+    the worktree is not removed: without the filter the file looks changed. Nothing calls the module
+    yet, and the kept states of section 2.5 will record such checkouts. Git older than 2.31 is
+    refused, and so is a repository with more than 256 submodules checked out or with one whose files
+    are elsewhere. A repository that another user owns has an error of its own now.
+  - **Read before it was built:** git's own code at v2.54.0 (`hook.c`, `convert.c`, `submodule.c`,
+    `builtin/worktree.c`), and the same files at v2.98.0, which start nothing more in these calls;
+    Codex (`openai/codex` at `f8cc658d4616`, `codex-rs/worktree/src`), xum (`coder/xum` at
+    `4e4957398f23`, `src/node/utils/gitNoHooksEnv.ts`) and Zed (`zed-industries/zed` at
+    `51241d4560e9`, `crates/git/src/repository.rs`). From Codex comes the worktree in two steps, with
+    the filters asked in between. Better here: hooks in the settings do not run (Codex and Zed turn
+    off hook files only), a filter with an empty name does not either, a repository with an
+    `includeIf` is served (xum refuses it), and submodules are asked, which neither Codex nor xum does.
+  - Not covered: a program that writes new settings between the question and the call. It runs as the
+    user already.
+  - **Before something calls `remove_worktree`**, three older gaps of it are to be closed. It keeps the
+    branch and not the commits that an agent made on no branch, nor what a rebase that is under way
+    has set aside. On Windows git may delete through a junction that is an ignored file, such as a
+    `node_modules` that stands for the user's own. And a removal that its deadline ends leaves half a
+    folder, which the next one takes for changed.
+  - Tests: `git::tests::quiet` and `git::tests::quiet::removal`. The new target `git_answer` fuzzes how
+    the two answers of git are read that hold names of the repository's.
+- `eileen_harness::locate` accepts the native installer's macOS app bundles. Claude Code 2.1.358
+  updated itself on a Mac between two live runs (2026-12-25), and the second run found no CLI:
+  `versions/2.1.358` had become a link to
+  `versions/bundles/2.1.358@2e91923ba1d1.7b359c16/claude.app/Contents/MacOS/claude`, where 2.1.351
+  was a file, and the search follows links to their end before it judges the layout. Now that
+  path is a release of its version, read before the `@`. Read for it: the updater inside the
+  2.1.358 package, which recognizes its own bundles by
+  `versions/bundles/<version>@<12 hex digits>.<8 hex digits>/claude.app/Contents/MacOS/claude`.
+  Taken from it: every folder's name and place. Looser on purpose: the digits after the `@` are
+  not checked, since they are the installer's to change and say nothing that Eileen relies on,
+  and a wrong guess would lose the CLI again. The error of a search that passes over every copy
+  names them and says why, because a run logs that error alone: the log of that second run said
+  "1 passed over", and only `eileen doctor claude` told which.
+- Each start of a Claude process looks for `claude` again (`locate/again.rs`): a brain, a worker and
+  the lookup of a model's full id. Eileen runs for days, and Claude Code updates itself meanwhile
+  and in time removes old releases, so the path found as she starts stops being true. Someone who
+  installs or updates it after a refusal no longer has to start her again either. Read for it:
+  claude-agent-sdk 0.2.205, which searches at each `connect`, off its event loop
+  (`_internal/transport/subprocess_cli.py`). Taken from it: the search at every start, on a
+  blocking thread. Added: the program from Eileen's start is used when the search finds none she
+  can use, as with a release in a layout she does not know yet, and the search ends at the
+  session's init deadline, so a folder on a dead network drive cannot hold a brain for ever. Left as
+  it is: the version under which model ids are kept is the one from her start, so a new release is
+  asked for them once she starts again; full ids stay good meanwhile. `eileen mesh serve` still
+  decides at its start whether it offers Claude.
+- `wp3/text-ends` (`type: fix`): each text of a brain's turn has an end, and one that did not stream
+  is told.
+  - **What was wrong:** the core got the words of the partial messages and nothing else, and they do
+    not say where a text ends. "Let me check that." before a tool call was held back until the words
+    after the call came, and then ran into them. When those began with the marker for the screen, it
+    no longer stood at the start of a line, and she read the table aloud. An answer without such
+    words was lost ("Sorry, I could not get an answer to that."): the CLI asks again without
+    streaming when an event of the stream was lost or damaged, or when the stream ended with nothing
+    in it ([errors][claude-errors]), and some gateways never stream.
+  - **Now** `stream::streamed` compares each whole block with the words before it. It adds an empty
+    line after a text, before that what is missing of it, and another answer whole when the CLI
+    asked again and got one. The core needs no change: its cutter ends a sentence and a line there.
+  - Why not `content_block_stop`: the CLI writes one for a block that was cut off too, and the whole
+    block comes just before it ([streamed output][claude-streaming], both pages read on 2026-12-25).
+  - Read first: [claude-agent-acp][acp-streamed] compares by content in the same way, and that is
+    taken from it. It adds no end, since an editor shows the call between the two texts. In
+    [vibe-kanban][vibe-claude] the whole message replaces what streamed, which a screen can do and a
+    voice cannot. [Pipecat][pipecat-tts] ends the sentence when the model's whole response ends,
+    once the call has started. Here the words need not wait for the call.
+  - The parser gives a text as it was written, so the split into narration moved to `worker_events`,
+    and what the CLI writes in place of the model is a block of its own, which is no answer.
+  - Not covered: an answer that starts over after a dropped connection is heard twice as far as it
+    had come (`wp3/service-events` tells the core of it). One that broke off later goes on from
+    there, and when that is in the middle of a word or a row, the empty line parts the two halves. A message that replaces another one (`supersedes` in the Agent SDK's types) is told as
+    well as the first. After an answer that broke off and came whole but shorter, a second one
+    without streaming can lose its first letters. A brain has no subagents, so nothing looks at whose
+    a whole text is. Words that follow a marker for the screen in the same turn, after a tool call too,
+    go to the screen alone, as before. On newer models a note between tool calls can come as a
+    thinking block ([progress updates][claude-updates]), which Eileen drops. No run with partial
+    messages is recorded yet.
+  - Tests: `stream::streamed::tests`,
+    `eileen-stub-harness::it::brain::what_she_says_before_a_tool_call_ends_while_the_tool_runs` and
+    `it::brain::an_answer_that_did_not_stream_is_told_whole`, and in the core
+    `clauses::tests::an_empty_line_ends_a_text_for_what_is_spoken_and_for_the_marker_after_it`.
+
+  [acp-streamed]: https://github.com/agentclientprotocol/claude-agent-acp/blob/05afa93df5a006b5033231cef59b18e7f893ab86/src/streamed-text.ts
+  [claude-errors]: https://code.claude.com/docs/en/errors
+  [claude-streaming]: https://code.claude.com/docs/en/agent-sdk/streaming-output
+  [claude-updates]: https://platform.claude.com/docs/en/build-with-claude/thinking/progress-updates
+  [pipecat-tts]: https://github.com/pipecat-ai/pipecat/blob/7d96b511273d93a84ba1a1c762a89ea3a70477e1/src/pipecat/services/tts_service.py
+  [vibe-claude]: https://github.com/BloopAI/vibe-kanban/blob/09576b3e6589abe3ee11d090fc1abd506bc39272/crates/executors/src/executors/claude.rs
+
+- `wp3/codex-wire` (`type: feature`): the messages of the Codex app server, without the driver that
+  will send and read them (BUILD.md section 3.3.8, decision D110).
+  - `codex::wire` reads a line that Codex writes and makes the ones that Eileen sends. Of some 300
+    messages it knows the few that the driver will use, each with only the fields it uses
+    (`requests`, `events`, `questions`). `config/read` answers with the keys in the person's
+    settings and `account/read` with their e-mail address. Neither is kept, not even in an error.
+  - A message that a newer Codex adds is unknown and costs nothing. One that is known and cannot be
+    read stands there without its content, since taking it for unknown could let a call through that
+    nobody was asked about. A question that Eileen would only half understand cannot be answered
+    with a yes at all: a command that asks for a host or for rights besides its own, a patch that
+    wants a whole folder, a server's form that has something to fill in or is about no call it names
+    (`Question::takes_a_yes`).
+  - Read first on 2026-12-24, all at the commits in WP12-mesh.md's table: Codex's own
+    `app-server-protocol` and its two SDKs (`sdk`), Happy, Paseo, vibe-kanban and the ACP adapter for
+    Codex. Taken: an unknown request gets the error -32601 (Codex's TypeScript SDK). Better here:
+    vibe-kanban links Codex's own crates and so follows one release of them, and the Python SDK
+    says yes to everything unless told otherwise.
+  - Not covered: nothing here compares the names with the schema that Codex prints of itself. For the
+    design that was done by hand, with codex-cli 0.180.0-alpha.5.1. A command of `cargo xtask` for it
+    is still to come, with the driver, and no run with a real Codex is recorded yet. What a session
+    may do without asking is in the settings that the driver will give it, so nothing here sets it.
+  - Tests: `codex::wire::tests` with those of `requests`, `events` and `questions`, and the fuzz
+    target `codex_line`, whose corpus has one line of each kind.
 
 ## Surprises
 
@@ -876,15 +1771,16 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   serialized. An input whose text is over 2 KB becomes the first 2 KB of that text as a JSON
   string.
 - A `rate_limit_event` reports one window, and `PlanUsage.resets_at` is the nearer window's
-  reset, so the mappings give no `RateLimit` event; the driver (`wp3/worker-brain`) keeps one
-  `PlanWindows` for the account, passes each `RateLimit` line and the current time to
-  `PlanWindows::update`, and sends the merged `PlanUsage`. A window past its reset is left out
+  reset, so the mappings give no `RateLimit` event; the driver (`wp3/plan-usage`) keeps one
+  `PlanWindows` for the account in `stream::Plan`, puts each `RateLimit` line into it with the
+  current time, and sends the merged `PlanUsage`. A window past its reset is left out
   until an event reports it again. The per-model windows (`seven_day_opus`,
-  `seven_day_sonnet`) and any other window are `Unknown`, since `PlanUsage` has no field for
-  them; a field would be an amendment to the pinned contract.
+  `seven_day_sonnet`) say only whether calls are refused or paid for with credits, since `PlanUsage`
+  has no percentage for them, and so does an event about the credits themselves. Any other window is
+  `Unknown` unless credits pay for the call.
 - Worker text and narration come from the whole assistant message, because narration needs
-  whole lines; the brain speaks from partial deltas, so its text comes only from them and the
-  whole message gives it nothing, and nothing is spoken twice.
+  whole lines; the brain speaks from partial deltas, and the whole message then ends its text and
+  adds what did not come that way (`wp3/text-ends`), so nothing is spoken twice or lost.
 - The context after a turn is the last request's input, cache and output tokens from
   `usage.iterations`, not the turn's totals, which count the cached prefix once per request
   (5,192 against 10,318 in the pt-allow run). `Cost.tokens_in` counts cache writes with plain
@@ -893,10 +1789,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `Vec<String>` for "the MCP servers and their status".
 - A `Skill` call without a skill name stays a `ToolUse`, so it is never a `SkillInvoked` with an
   empty name.
-- A failed sign-in is an errored `result` with HTTP status 401 or one of the texts the
-  subscription-harnesses report recorded ("Not logged in", "Failed to authenticate",
-  "Please run /login", and the API's `authentication_error`); it gives `AuthFailed` and then
-  `TurnDone`, so the turn still ends.
+- A failed sign-in is an errored `result` that `stream::sign_in` judges by the cause the CLI marked
+  on its message before it, by the HTTP status and by the CLI's own words, never by what it quotes
+  (`wp3/worker-signed-out`); it gives `AuthFailed` and then `TurnDone`, so the turn still ends.
 - `serde` is not a dependency: the parser walks `serde_json::Value`, which tolerates the fields
   a CLI release adds, and an unused `serde` would fail cargo-machete.
 
@@ -928,7 +1823,10 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   does not trust, and a bare command name would be searched for there and on `PATH`.
   `HarnessConfig::default()` has an empty data folder and shim, so a session never starts
   from it. The spec's `cwd` becomes `SessionFiles.cwd`, under the data folder when relative
-  (core sends `run/<session>/cwd`), and is held to the same `.claude` rule.
+  (core sends `run/<session>/cwd`), and is held to the same `.claude` rule. A general job's comes
+  as `jobs/<first session>/<day>-<slug>`: the component makes that folder in the user's jobs folder
+  and puts its full path there first
+  ([WP10-linux/jobs-folder.md](WP10-linux/jobs-folder.md)).
 - The CLI expands `${VAR}` in every MCP server's command, arguments and `env` from its own
   environment, which holds both tokens, so a third-party server with a `$` in its command or
   an argument is refused (`SessionError::ExpandableMcpArg`): blanking the tokens in its `env`

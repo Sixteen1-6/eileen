@@ -6,7 +6,9 @@ use eileen_contracts::core_io::Effect;
 use eileen_contracts::ids::{Envelope, JobId, TraceCtx};
 use tokio::time::timeout;
 
-use super::{Limits, PATIENCE, Probes, Shutdown, envelope, nz, scripted, steps_of, toggle};
+use super::{
+    Limits, PATIENCE, Probes, Shutdown, envelope, nz, on_user, scripted, steps_of, toggle,
+};
 use crate::bus;
 
 #[tokio::test(start_paused = true)]
@@ -17,12 +19,13 @@ async fn a_subscriber_that_never_reads_never_holds_the_core() {
     let (bus, handle) = bus::bounded(nz(4));
     // A component queue this small fills at once if the bus ever waits for a subscriber.
     let limits = Limits { effects: nz(2), ..Limits::default() };
-    let (driver, steps) = scripted(limits, |_| {
+    let effects = on_user(|| {
         vec![
             Effect::Emit(BusEvent::MuteChanged { muted: true }),
             Effect::Emit(BusEvent::MuteChanged { muted: false }),
         ]
     });
+    let (driver, steps) = scripted(limits, effects);
     let mut stalled = handle.subscribe();
     let mut reader = handle.subscribe();
     let shutdown = Shutdown::new();
@@ -49,7 +52,7 @@ async fn a_subscriber_that_never_reads_never_holds_the_core() {
         }
     }
     let stepped = u64::try_from(steps_of(&steps).len()).unwrap();
-    assert_eq!(stepped, INPUTS, "the core took every input");
+    assert_eq!(stepped, 1 + INPUTS, "the core took every input after its first step");
 
     let notice = timeout(PATIENCE, stalled.recv()).await.unwrap().expect("the bus is running");
     assert_eq!(

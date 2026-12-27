@@ -1,0 +1,4 @@
+cat <<EOF > x
+a
+EOF
+cat <<< b <(c)

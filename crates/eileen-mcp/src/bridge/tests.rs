@@ -8,11 +8,13 @@ use eileen_contracts::core_io::{Content, Rung};
 use eileen_contracts::ids::{ConnectorId, MonoTime, ToolName, Untrusted};
 use eileen_contracts::jobs::{Tier, Toolset};
 use eileen_contracts::tools::{
-    CallLine, ObservesRule, OpSpec, ResultBudget, ResultLine, ShimLine, TierRule, ToolSpec, Welcome,
+    CallLine, ObservesRule, OpSpec, ResultBudget, ResultLine, ShimLine, TierRule, ToolSpec,
+    Welcome, input_schemas, toolset_members,
 };
 use serde_json::{Value, json};
 
-use super::{Bridge, LATE, LOST, Limits, NOT_MADE, Out};
+use super::{Bridge, LATE, LOST, Limits, NOT_MADE, NOT_RUNNING, Out};
+use crate::handshake::USER_SESSION;
 
 const LIMITS: Limits = Limits {
     list_within: Duration::from_secs(10),
@@ -154,6 +156,24 @@ fn the_handshake_needs_no_pipe() {
 }
 
 #[test]
+fn only_a_session_the_user_started_is_told_when_to_look_for_the_tools() {
+    let start = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"});
+    let mut rig = Rig::new();
+    rig.client(at(0), &start);
+    assert_eq!(rig.client_got()[0]["result"].get("instructions"), None, "Eileen's prompt does");
+
+    rig.bridge = Bridge::new(LIMITS).instructed(USER_SESSION);
+    rig.client(at(0), &start);
+    assert_eq!(rig.client_got()[0]["result"]["instructions"], USER_SESSION);
+    assert!(USER_SESSION.len() < 512, "short enough to be in every session");
+    // All that Codex shows its model until it looks for the tools.
+    let first = USER_SESSION.lines().next().unwrap();
+    assert!(first.chars().count() <= 250 && first.contains("mesh_list"), "{first}");
+    let second = USER_SESSION.lines().nth(1).unwrap();
+    assert!(second.contains("eileen mesh serve"), "what to do when there are none: {second}");
+}
+
+#[test]
 fn a_tool_is_shown_with_its_schema_and_whether_it_only_reads() {
     let mut rig = Rig::new();
     let tools = vec![tool("jobs_status", true), tool("jobs_dispatch", false)];
@@ -165,6 +185,95 @@ fn a_tool_is_shown_with_its_schema_and_whether_it_only_reads() {
     };
     let tools = json!([shown("jobs_status", true), shown("jobs_dispatch", false)]);
     assert_eq!(rig.client_got(), [json!({"jsonrpc": "2.0", "id": 1, "result": {"tools": tools}})]);
+}
+
+/// The entries a `tools/list` gives for `tools`, as the client reads them.
+fn served(tools: Vec<ToolSpec>) -> Vec<Value> {
+    let mut rig = Rig::new();
+    rig.bridge.welcomed(at(0), Welcome { tools }, &mut rig.out);
+    rig.list(at(0), 1);
+    let [reply] = <[Value; 1]>::try_from(rig.client_got()).unwrap();
+    reply["result"]["tools"].as_array().unwrap().clone()
+}
+
+#[test]
+fn a_tool_is_served_without_what_only_eileen_reads() {
+    let mut spec = tool("apps_open_path", false);
+    spec.input_schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AppsOpenPath",
+        "description": "`apps_open_path`: what the contract's reader is told. Tier 1.",
+        "type": "object",
+        "properties": {
+            "path": {"description": "The file.", "type": "string", "x-eileen-path": true},
+            "title": {"$ref": "#/$defs/Words", "x-eileen-match": true},
+        },
+        "required": ["path"],
+        "$defs": {
+            "Words": {"description": "Some words.", "type": "string", "x-eileen-text": "personal",
+                "default": {"x-eileen-kept": "a value, not a schema"}},
+        },
+    });
+    let [entry] = <[Value; 1]>::try_from(served(vec![spec])).unwrap();
+    assert_eq!(
+        entry["inputSchema"],
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {"description": "The file.", "type": "string"},
+                "title": {"$ref": "#/$defs/Words"},
+            },
+            "required": ["path"],
+            "$defs": {
+                "Words": {"description": "Some words.", "type": "string",
+                    "default": {"x-eileen-kept": "a value, not a schema"}},
+            },
+        }),
+    );
+    assert_eq!(entry["description"], "apps_open_path, for a test", "the tool's own words stay");
+}
+
+/// The most bytes of compact JSON a toolset's `tools/list` entries may take (section 2.6), set a
+/// little above what they take now so that growth is a decision. The connectors write the tools'
+/// descriptions, up to 600 characters each, in crates this one cannot depend on, so the entries
+/// here have none and a served list is that much longer.
+const SERVED_CEILINGS: [(Toolset, usize); 9] = [
+    // FIXME(#257): the target is about 15 KB; its desktop descriptions are shortened once WP5's
+    // tool-specs work lands.
+    (Toolset::Brain, 17_400),
+    // FIXME(#257): the target is about 15 KB; its desktop descriptions are shortened once WP5's
+    // tool-specs work lands.
+    (Toolset::Act, 20_000),
+    (Toolset::Worker, 4_300),
+    // FIXME(#257): the target is about 15 KB; the desktop descriptions are shortened once WP5's
+    // tool-specs work lands.
+    (Toolset::Desktop, 26_200),
+    // FIXME(#257): the target is about 15 KB; the apps descriptions are shortened with the
+    // desktop ones, once WP5's tool-specs work lands.
+    (Toolset::Apps, 21_100),
+    (Toolset::Learn, 11_700),
+    (Toolset::Session, 1_600),
+    (Toolset::Mesh, 5_400),
+    (Toolset::Dev, 2_600),
+];
+
+#[test]
+fn each_toolset_is_served_within_its_ceiling() {
+    let inputs = input_schemas();
+    let mut over = Vec::new();
+    for (toolset, ceiling) in SERVED_CEILINGS {
+        let specs = toolset_members(toolset).iter().map(|name| {
+            let mut spec = tool(name, false);
+            spec.description = String::new();
+            spec.input_schema = inputs[name].schema.clone();
+            spec
+        });
+        let bytes = serde_json::to_string(&served(specs.collect())).unwrap().len();
+        if bytes > ceiling {
+            over.push(format!("{toolset:?}: {bytes} bytes, ceiling {ceiling}"));
+        }
+    }
+    assert!(over.is_empty(), "{over:#?}");
 }
 
 #[test]
@@ -209,6 +318,64 @@ fn a_new_pipe_says_the_list_changed_only_when_it_did() {
         rig.list(at(2), 3);
         assert_eq!(listed(&rig.client_got(), 3), names);
     }
+}
+
+/// A session the user starts while Eileen is off is not held up, and is told in plain words.
+#[test]
+fn with_no_eileen_running_a_list_waits_for_nothing_and_a_call_is_told_so() {
+    let mut rig = Rig::new();
+    rig.list(at(0), 1);
+    rig.call(at(0), "a", "jobs_status");
+    assert!(rig.out.is_empty(), "held until the shim knows");
+    rig.bridge.absent(at(1), &mut rig.out);
+    assert_eq!(listed(&rig.client_got(), 1), Vec::<&str>::new(), "the list that waited");
+    rig.list(at(1), 2);
+    assert_eq!(listed(&rig.client_got(), 2), Vec::<&str>::new(), "and the next one");
+    assert_eq!(rig.bridge.deadline(), Some(at(5)), "the call waits: Eileen may be starting");
+    rig.bridge.expire(at(5), &mut rig.out);
+    assert_eq!(rig.client_got(), [refused("a", NOT_RUNNING)]);
+
+    rig.bridge.welcomed(at(6), welcome(&["jobs_status"]), &mut rig.out);
+    let changed = json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"});
+    assert_eq!(rig.client_got(), [changed], "and the tools come once Eileen does");
+}
+
+#[test]
+fn a_later_word_on_the_pipe_takes_back_that_no_eileen_is_running() {
+    let mut rig = Rig::new();
+    rig.bridge.absent(at(0), &mut rig.out);
+    rig.bridge.lost(&mut rig.out);
+    rig.list(at(0), 1);
+    rig.call(at(0), "a", "jobs_status");
+    assert!(rig.out.is_empty(), "something is there, so both wait again");
+    rig.bridge.expire(at(5), &mut rig.out);
+    assert_eq!(rig.client_got(), [refused("a", NOT_MADE)]);
+
+    let mut rig = Rig::new();
+    rig.bridge.absent(at(0), &mut rig.out);
+    rig.bridge.welcomed(at(0), welcome(&["jobs_status"]), &mut rig.out);
+    for id in ["a", "b", "c"] {
+        rig.call(at(0), id, "jobs_status");
+    }
+    assert_eq!(rig.dispatcher_got().len(), 2, "sent, as on any pipe");
+    rig.bridge.expire(at(5), &mut rig.out);
+    assert_eq!(rig.client_got(), [refused("c", NOT_MADE)], "Eileen is running, and busy");
+}
+
+#[test]
+fn an_eileen_that_ends_answers_its_calls_and_the_next_one_gets_those_held() {
+    let mut rig = Rig::up(&["jobs_status"]);
+    rig.call(at(0), "a", "jobs_status");
+    let _sent = rig.dispatcher_got();
+    rig.bridge.absent(at(0), &mut rig.out);
+    assert_eq!(rig.client_got(), [refused("a", LOST)], "it may have run");
+    rig.call(at(1), "b", "jobs_status");
+    rig.bridge.absent(at(2), &mut rig.out);
+    assert!(rig.out.is_empty(), "held through the tries that find nobody");
+    rig.bridge.welcomed(at(3), welcome(&["jobs_status"]), &mut rig.out);
+    let calls = rig.dispatcher_got();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].args, Untrusted::new(json!({"of": "b"})));
 }
 
 #[test]
@@ -256,19 +423,44 @@ fn a_call_passes_on_its_traceparent_its_id_and_empty_arguments() {
     assert_eq!(call.args, Untrusted::new(json!({})));
 }
 
+/// The id that goes along with a call whose request has `meta`.
+fn passed_on(meta: &Value) -> Option<String> {
+    let mut rig = Rig::up(&["jobs_status"]);
+    rig.client(
+        at(0),
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "jobs_status", "_meta": meta}}),
+    );
+    let [call] = &rig.dispatcher_got()[..] else { panic!("not one call") };
+    call.meta.tool_use_id.clone()
+}
+
 #[test]
-fn an_overlong_tool_use_id_is_not_passed_on() {
-    let passed_on = |bytes: usize| {
-        let mut rig = Rig::up(&["jobs_status"]);
-        rig.client(
-            at(0),
-            &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
-                "name": "jobs_status", "_meta": {"claudecode/toolUseId": "t".repeat(bytes)}}}),
-        );
-        let [call] = &rig.dispatcher_got()[..] else { panic!("not one call") };
-        call.meta.tool_use_id.as_ref().map(String::len)
-    };
-    assert_eq!((passed_on(128), passed_on(129)), (Some(128), None));
+fn a_call_that_a_codex_s_model_makes_passes_on_its_id_and_its_hook_s_has_none() {
+    let model = json!({"callId": "call_1", "threadId": "t", "progressToken": 3});
+    assert_eq!(passed_on(&model).as_deref(), Some("call_1"));
+    assert_eq!(passed_on(&json!({"threadId": "t", "progressToken": 3})), None);
+}
+
+#[test]
+fn an_overlong_tool_use_id_is_cut_and_never_dropped() {
+    let long = |name: &str, bytes: usize| passed_on(&json!({name: "t".repeat(bytes)}));
+    for name in ["claudecode/toolUseId", "callId"] {
+        assert_eq!(long(name, 128), Some("t".repeat(128)), "{name}");
+        assert_eq!(long(name, 129), Some("t".repeat(128)), "{name}");
+    }
+    let split = passed_on(&json!({"callId": format!("{}\u{e9}", "t".repeat(127))}));
+    assert_eq!(split, Some("t".repeat(127)), "between two characters");
+}
+
+#[test]
+fn the_guard_is_in_no_list_and_a_call_of_it_passes() {
+    let mut rig = Rig::up(&["report", "guard"]);
+    rig.list(at(0), 1);
+    assert_eq!(listed(&rig.client_got(), 1), ["report"]);
+    rig.call(at(0), "hook", "guard");
+    let [call] = &rig.dispatcher_got()[..] else { panic!("not one call") };
+    assert_eq!(call.tool.as_str(), "guard");
 }
 
 #[test]

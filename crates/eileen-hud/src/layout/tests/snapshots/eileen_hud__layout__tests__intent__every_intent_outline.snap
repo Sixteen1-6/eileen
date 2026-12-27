@@ -1,0 +1,371 @@
+---
+source: crates/eileen-hud/src/layout/tests/intent.rs
+expression: "frames(cases.iter().map(|(name, frame)| ((*name).to_owned(), frame)))"
+---
+# a button mid-screen
+overlay 894,20 1010x514 opacity 90%
+  fill 1584,96 320x26 r10 #18181cff
+  icon 1592,100 18x18 Machine #ffb020ff
+  text 1616,100 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
+  fill 1584,58 320x32 r10 #18181cff
+  text 1592,66 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
+  fill 1584,20 320x32 r10 #18181cff
+  text 1592,28 304x16 12px #f2f2f2ff lines 1 "Also looked up lunch prices."
+  stroke 894,494 92x40 r4 w2 #000000ff
+  stroke 896,496 88x36 r2 w2 #ffffffff
+  fill 894,464 37x24 r4 #000000ff
+  text 898,464 29x24 12px bold #ffffffff lines 1 "Save"
+strip 1584,128 320x896 opacity 90%
+  fill 1584,128 320x896 r10 #18181cff
+  fill 1592,984 32x32 r16 #3a3a44ff
+  stroke 1592,984 32x32 r16 w2 #4ea1ffff
+  icon 1598,990 20x20 Mic #f2f2f2ff
+  hit 1592,984 32x32 "mute"
+  text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  fill 1592,922 3x56 r1 #ffb020ff
+  fill 1601,946 64x32 r6 #4ea1ffff
+  text 1601,946 64x32 12px bold centre #101014ff lines 1 "Allow"
+  hit 1601,946 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
+  fill 1671,946 64x32 r6 #3a3a44ff
+  text 1671,946 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
+  hit 1671,946 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
+  text 1601,922 295x18 14px bold #f2f2f2ff lines 1 "Send the email to Sam"
+  text 1741,946 155x16 12px #b4b4bcff lines 1 "Say \"send\" (12 s)"
+  text 1741,962 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  fill 1592,860 3x56 r1 #ffb020ff
+  fill 1601,884 64x32 r6 #4ea1ffff
+  text 1601,884 64x32 12px bold centre #101014ff lines 1 "Allow"
+  hit 1601,884 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
+  fill 1671,884 64x32 r6 #3a3a44ff
+  text 1671,884 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
+  hit 1671,884 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
+  text 1601,860 295x18 14px bold #f2f2f2ff lines 1 "Send the email to Sam"
+  text 1741,884 155x16 12px #b4b4bcff lines 1 "Say \"send\" (12 s)"
+  text 1741,900 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  fill 1592,798 3x56 r1 #ffb020ff
+  fill 1601,822 64x32 r6 #4ea1ffff
+  text 1601,822 64x32 12px bold centre #101014ff lines 1 "Allow"
+  hit 1601,822 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E03"}
+  fill 1671,822 64x32 r6 #3a3a44ff
+  text 1671,822 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
+  hit 1671,822 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E03"}
+  text 1601,798 295x18 14px bold #f2f2f2ff lines 1 "Send the email to Sam"
+  text 1741,822 155x16 12px #b4b4bcff lines 1 "Say \"send\" (12 s)"
+  text 1741,838 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  text 1592,776 304x16 12px #b4b4bcff lines 1 "1 more approval waiting"
+  text 1592,738 218x16 12px bold #f2f2f2ff lines 1 "You took over, I stopped"
+  text 1592,754 218x16 12px #b4b4bcff lines 1 "a job is paused"
+  fill 1816,738 80x32 r6 #4ea1ffff
+  text 1816,738 80x32 12px bold centre #101014ff lines 1 "Continue"
+  hit 1816,738 80x32 "continue_desktop_jobs"
+  text 1592,700 194x32 12px #f2f2f2ff lines 1 "a job is waiting"
+  fill 1792,700 104x32 r6 #3a3a44ff
+  text 1792,700 104x32 12px bold centre #f2f2f2ff lines 1 "Start anyway"
+  hit 1792,700 104x32 {"start_anyway":"job_01K8ZQ3V2X4Y5Z6A7B8C9D0E04"}
+  text 1592,662 194x32 12px #f2f2f2ff lines 1 "a job is waiting"
+  fill 1792,662 104x32 r6 #3a3a44ff
+  text 1792,662 104x32 12px bold centre #f2f2f2ff lines 1 "Start anyway"
+  hit 1792,662 104x32 {"start_anyway":"job_01K8ZQ3V2X4Y5Z6A7B8C9D0E08"}
+  text 1592,136 234x32 14px bold #f2f2f2ff lines 1 "This PC: tight on memory"
+  fill 1832,136 64x32 r6 #3a3a44ff
+  text 1832,136 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,136 64x32 "dismiss_panel"
+  text 1592,174 304x72 14px #f2f2f2ff lines 4 "This PC usually has 1.8 GB free, so Eileen keeps no spare brain and starts the deep session only when memory allows."
+  text 1592,252 304x16 12px bold #b4b4bcff lines 1 "The plan"
+  text 1592,274 304x18 14px bold #f2f2f2ff lines 1 "speech.asr: nemotron"
+  text 1592,292 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers it."
+  text 1592,314 304x18 14px bold #f2f2f2ff lines 1 "speech.tts_precision: fp32"
+  text 1592,332 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers fp32."
+  text 1592,354 304x18 14px bold #f2f2f2ff lines 1 "memory.pool_deep: 1"
+  text 1592,372 304x16 12px #b4b4bcff lines 1 "Automatic. Starts only when memory allows."
+  fill 1592,466 128x32 r6 #3a3a44ff
+  text 1592,466 128x32 12px bold centre #f2f2f2ff lines 1 "Back to automatic"
+  hit 1592,466 128x32 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}
+  text 1592,394 304x18 14px bold #ffb020ff lines 1 "routing.hot_spare: on"
+  text 1592,412 304x48 12px #b4b4bcff lines 3 "Your choice, over the budget. You kept a spare; it uses about 500 MB here, so jobs queue more often."
+  text 1592,504 304x18 14px bold #f2f2f2ff lines 1 "speech.threads: 4"
+  text 1592,522 304x16 12px #b4b4bcff lines 1 "Automatic. 4 threads measured fastest."
+  text 1592,544 304x18 14px bold #f2f2f2ff lines 1 "memory.max_workers: 6"
+  text 1592,562 304x16 12px #b4b4bcff lines 1 "Automatic. This PC runs six at once."
+  text 1592,584 304x18 14px bold #f2f2f2ff lines 1 "recording.max_mb: 2 GB"
+  text 1592,602 304x16 12px #b4b4bcff lines 1 "Automatic. The default."
+  fill 1832,624 64x32 r6 #3a3a44ff
+  text 1832,624 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
+  turn 1832,624 64x32 next to block 14 line 0
+  text 1656,624 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 2"
+
+# at the top edge, the label below
+overlay 0,0 1904x122 opacity 90%
+  fill 1584,96 320x26 r10 #18181cff
+  icon 1592,100 18x18 Machine #ffb020ff
+  text 1616,100 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
+  fill 1584,58 320x32 r10 #18181cff
+  text 1592,66 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
+  fill 1584,20 320x32 r10 #18181cff
+  text 1592,28 304x16 12px #f2f2f2ff lines 1 "Also looked up lunch prices."
+  stroke 0,0 52x36 r4 w2 #000000ff
+  stroke 2,2 48x32 r2 w2 #ffffffff
+  fill 0,42 37x24 r4 #000000ff
+  text 4,42 29x24 12px bold #ffffffff lines 1 "File"
+strip 1584,128 320x896 opacity 90%
+  fill 1584,128 320x896 r10 #18181cff
+  fill 1592,984 32x32 r16 #3a3a44ff
+  stroke 1592,984 32x32 r16 w2 #4ea1ffff
+  icon 1598,990 20x20 Mic #f2f2f2ff
+  hit 1592,984 32x32 "mute"
+  text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  fill 1592,922 3x56 r1 #ffb020ff
+  fill 1601,946 64x32 r6 #4ea1ffff
+  text 1601,946 64x32 12px bold centre #101014ff lines 1 "Allow"
+  hit 1601,946 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
+  fill 1671,946 64x32 r6 #3a3a44ff
+  text 1671,946 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
+  hit 1671,946 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
+  text 1601,922 295x18 14px bold #f2f2f2ff lines 1 "Send the email to Sam"
+  text 1741,946 155x16 12px #b4b4bcff lines 1 "Say \"send\" (12 s)"
+  text 1741,962 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  fill 1592,860 3x56 r1 #ffb020ff
+  fill 1601,884 64x32 r6 #4ea1ffff
+  text 1601,884 64x32 12px bold centre #101014ff lines 1 "Allow"
+  hit 1601,884 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
+  fill 1671,884 64x32 r6 #3a3a44ff
+  text 1671,884 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
+  hit 1671,884 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
+  text 1601,860 295x18 14px bold #f2f2f2ff lines 1 "Send the email to Sam"
+  text 1741,884 155x16 12px #b4b4bcff lines 1 "Say \"send\" (12 s)"
+  text 1741,900 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  fill 1592,798 3x56 r1 #ffb020ff
+  fill 1601,822 64x32 r6 #4ea1ffff
+  text 1601,822 64x32 12px bold centre #101014ff lines 1 "Allow"
+  hit 1601,822 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E03"}
+  fill 1671,822 64x32 r6 #3a3a44ff
+  text 1671,822 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
+  hit 1671,822 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E03"}
+  text 1601,798 295x18 14px bold #f2f2f2ff lines 1 "Send the email to Sam"
+  text 1741,822 155x16 12px #b4b4bcff lines 1 "Say \"send\" (12 s)"
+  text 1741,838 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  text 1592,776 304x16 12px #b4b4bcff lines 1 "1 more approval waiting"
+  text 1592,738 218x16 12px bold #f2f2f2ff lines 1 "You took over, I stopped"
+  text 1592,754 218x16 12px #b4b4bcff lines 1 "a job is paused"
+  fill 1816,738 80x32 r6 #4ea1ffff
+  text 1816,738 80x32 12px bold centre #101014ff lines 1 "Continue"
+  hit 1816,738 80x32 "continue_desktop_jobs"
+  text 1592,700 194x32 12px #f2f2f2ff lines 1 "a job is waiting"
+  fill 1792,700 104x32 r6 #3a3a44ff
+  text 1792,700 104x32 12px bold centre #f2f2f2ff lines 1 "Start anyway"
+  hit 1792,700 104x32 {"start_anyway":"job_01K8ZQ3V2X4Y5Z6A7B8C9D0E04"}
+  text 1592,662 194x32 12px #f2f2f2ff lines 1 "a job is waiting"
+  fill 1792,662 104x32 r6 #3a3a44ff
+  text 1792,662 104x32 12px bold centre #f2f2f2ff lines 1 "Start anyway"
+  hit 1792,662 104x32 {"start_anyway":"job_01K8ZQ3V2X4Y5Z6A7B8C9D0E08"}
+  text 1592,136 234x32 14px bold #f2f2f2ff lines 1 "This PC: tight on memory"
+  fill 1832,136 64x32 r6 #3a3a44ff
+  text 1832,136 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,136 64x32 "dismiss_panel"
+  text 1592,174 304x72 14px #f2f2f2ff lines 4 "This PC usually has 1.8 GB free, so Eileen keeps no spare brain and starts the deep session only when memory allows."
+  text 1592,252 304x16 12px bold #b4b4bcff lines 1 "The plan"
+  text 1592,274 304x18 14px bold #f2f2f2ff lines 1 "speech.asr: nemotron"
+  text 1592,292 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers it."
+  text 1592,314 304x18 14px bold #f2f2f2ff lines 1 "speech.tts_precision: fp32"
+  text 1592,332 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers fp32."
+  text 1592,354 304x18 14px bold #f2f2f2ff lines 1 "memory.pool_deep: 1"
+  text 1592,372 304x16 12px #b4b4bcff lines 1 "Automatic. Starts only when memory allows."
+  fill 1592,466 128x32 r6 #3a3a44ff
+  text 1592,466 128x32 12px bold centre #f2f2f2ff lines 1 "Back to automatic"
+  hit 1592,466 128x32 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}
+  text 1592,394 304x18 14px bold #ffb020ff lines 1 "routing.hot_spare: on"
+  text 1592,412 304x48 12px #b4b4bcff lines 3 "Your choice, over the budget. You kept a spare; it uses about 500 MB here, so jobs queue more often."
+  text 1592,504 304x18 14px bold #f2f2f2ff lines 1 "speech.threads: 4"
+  text 1592,522 304x16 12px #b4b4bcff lines 1 "Automatic. 4 threads measured fastest."
+  text 1592,544 304x18 14px bold #f2f2f2ff lines 1 "memory.max_workers: 6"
+  text 1592,562 304x16 12px #b4b4bcff lines 1 "Automatic. This PC runs six at once."
+  text 1592,584 304x18 14px bold #f2f2f2ff lines 1 "recording.max_mb: 2 GB"
+  text 1592,602 304x16 12px #b4b4bcff lines 1 "Automatic. The default."
+  fill 1832,624 64x32 r6 #3a3a44ff
+  text 1832,624 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
+  turn 1832,624 64x32 next to block 14 line 0
+  text 1656,624 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 2"
+
+# at the right edge, the label kept on screen
+overlay 16,20 1904x410 opacity 90%
+  fill 16,96 320x26 r10 #18181cff
+  icon 24,100 18x18 Machine #ffb020ff
+  text 48,100 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
+  fill 16,58 320x32 r10 #18181cff
+  text 24,66 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
+  fill 16,20 320x32 r10 #18181cff
+  text 24,28 304x16 12px #f2f2f2ff lines 1 "Also looked up lunch prices."
+  stroke 1874,394 46x36 r4 w2 #000000ff
+  stroke 1876,396 42x32 r2 w2 #ffffffff
+  fill 1847,364 73x24 r4 #000000ff
+  text 1851,364 65x24 12px bold #ffffffff lines 1 "Close tab"
+strip 16,128 320x896 opacity 90%
+  fill 16,128 320x896 r10 #18181cff
+  fill 24,984 32x32 r16 #3a3a44ff
+  stroke 24,984 32x32 r16 w2 #4ea1ffff
+  icon 30,990 20x20 Mic #f2f2f2ff
+  hit 24,984 32x32 "mute"
+  text 62,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  fill 24,922 3x56 r1 #ffb020ff
+  fill 33,946 64x32 r6 #4ea1ffff
+  text 33,946 64x32 12px bold centre #101014ff lines 1 "Allow"
+  hit 33,946 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
+  fill 103,946 64x32 r6 #3a3a44ff
+  text 103,946 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
+  hit 103,946 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
+  text 33,922 295x18 14px bold #f2f2f2ff lines 1 "Send the email to Sam"
+  text 173,946 155x16 12px #b4b4bcff lines 1 "Say \"send\" (12 s)"
+  text 173,962 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  fill 24,860 3x56 r1 #ffb020ff
+  fill 33,884 64x32 r6 #4ea1ffff
+  text 33,884 64x32 12px bold centre #101014ff lines 1 "Allow"
+  hit 33,884 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
+  fill 103,884 64x32 r6 #3a3a44ff
+  text 103,884 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
+  hit 103,884 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
+  text 33,860 295x18 14px bold #f2f2f2ff lines 1 "Send the email to Sam"
+  text 173,884 155x16 12px #b4b4bcff lines 1 "Say \"send\" (12 s)"
+  text 173,900 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  fill 24,798 3x56 r1 #ffb020ff
+  fill 33,822 64x32 r6 #4ea1ffff
+  text 33,822 64x32 12px bold centre #101014ff lines 1 "Allow"
+  hit 33,822 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E03"}
+  fill 103,822 64x32 r6 #3a3a44ff
+  text 103,822 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
+  hit 103,822 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E03"}
+  text 33,798 295x18 14px bold #f2f2f2ff lines 1 "Send the email to Sam"
+  text 173,822 155x16 12px #b4b4bcff lines 1 "Say \"send\" (12 s)"
+  text 173,838 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  text 24,776 304x16 12px #b4b4bcff lines 1 "1 more approval waiting"
+  text 24,738 218x16 12px bold #f2f2f2ff lines 1 "You took over, I stopped"
+  text 24,754 218x16 12px #b4b4bcff lines 1 "a job is paused"
+  fill 248,738 80x32 r6 #4ea1ffff
+  text 248,738 80x32 12px bold centre #101014ff lines 1 "Continue"
+  hit 248,738 80x32 "continue_desktop_jobs"
+  text 24,700 194x32 12px #f2f2f2ff lines 1 "a job is waiting"
+  fill 224,700 104x32 r6 #3a3a44ff
+  text 224,700 104x32 12px bold centre #f2f2f2ff lines 1 "Start anyway"
+  hit 224,700 104x32 {"start_anyway":"job_01K8ZQ3V2X4Y5Z6A7B8C9D0E04"}
+  text 24,662 194x32 12px #f2f2f2ff lines 1 "a job is waiting"
+  fill 224,662 104x32 r6 #3a3a44ff
+  text 224,662 104x32 12px bold centre #f2f2f2ff lines 1 "Start anyway"
+  hit 224,662 104x32 {"start_anyway":"job_01K8ZQ3V2X4Y5Z6A7B8C9D0E08"}
+  text 24,136 234x32 14px bold #f2f2f2ff lines 1 "This PC: tight on memory"
+  fill 264,136 64x32 r6 #3a3a44ff
+  text 264,136 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 264,136 64x32 "dismiss_panel"
+  text 24,174 304x72 14px #f2f2f2ff lines 4 "This PC usually has 1.8 GB free, so Eileen keeps no spare brain and starts the deep session only when memory allows."
+  text 24,252 304x16 12px bold #b4b4bcff lines 1 "The plan"
+  text 24,274 304x18 14px bold #f2f2f2ff lines 1 "speech.asr: nemotron"
+  text 24,292 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers it."
+  text 24,314 304x18 14px bold #f2f2f2ff lines 1 "speech.tts_precision: fp32"
+  text 24,332 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers fp32."
+  text 24,354 304x18 14px bold #f2f2f2ff lines 1 "memory.pool_deep: 1"
+  text 24,372 304x16 12px #b4b4bcff lines 1 "Automatic. Starts only when memory allows."
+  fill 24,466 128x32 r6 #3a3a44ff
+  text 24,466 128x32 12px bold centre #f2f2f2ff lines 1 "Back to automatic"
+  hit 24,466 128x32 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}
+  text 24,394 304x18 14px bold #ffb020ff lines 1 "routing.hot_spare: on"
+  text 24,412 304x48 12px #b4b4bcff lines 3 "Your choice, over the budget. You kept a spare; it uses about 500 MB here, so jobs queue more often."
+  text 24,504 304x18 14px bold #f2f2f2ff lines 1 "speech.threads: 4"
+  text 24,522 304x16 12px #b4b4bcff lines 1 "Automatic. 4 threads measured fastest."
+  text 24,544 304x18 14px bold #f2f2f2ff lines 1 "memory.max_workers: 6"
+  text 24,562 304x16 12px #b4b4bcff lines 1 "Automatic. This PC runs six at once."
+  text 24,584 304x18 14px bold #f2f2f2ff lines 1 "recording.max_mb: 2 GB"
+  text 24,602 304x16 12px #b4b4bcff lines 1 "Automatic. The default."
+  fill 264,624 64x32 r6 #3a3a44ff
+  text 264,624 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
+  turn 264,624 64x32 next to block 14 line 0
+  text 88,624 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 2"
+
+# a long label, capped
+overlay 16,464 1190x556 opacity 90%
+  fill 16,918 320x26 r10 #18181cff
+  icon 24,922 18x18 Machine #ffb020ff
+  text 48,922 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
+  fill 16,950 320x32 r10 #18181cff
+  text 24,958 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
+  fill 16,988 320x32 r10 #18181cff
+  text 24,996 304x16 12px #f2f2f2ff lines 1 "Also looked up lunch prices."
+  stroke 894,494 92x40 r4 w2 #000000ff
+  stroke 896,496 88x36 r2 w2 #ffffffff
+  fill 894,464 312x24 r4 #000000ff
+  text 898,464 304x24 12px bold #ffffffff lines 1 "Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item "
+strip 16,16 320x896 opacity 90%
+  fill 16,16 320x896 r10 #18181cff
+  fill 24,24 32x32 r16 #3a3a44ff
+  stroke 24,24 32x32 r16 w2 #4ea1ffff
+  icon 30,30 20x20 Mic #f2f2f2ff
+  hit 24,24 32x32 "mute"
+  text 62,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  fill 24,62 3x56 r1 #ffb020ff
+  fill 33,86 64x32 r6 #4ea1ffff
+  text 33,86 64x32 12px bold centre #101014ff lines 1 "Allow"
+  hit 33,86 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
+  fill 103,86 64x32 r6 #3a3a44ff
+  text 103,86 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
+  hit 103,86 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
+  text 33,62 295x18 14px bold #f2f2f2ff lines 1 "Send the email to Sam"
+  text 173,86 155x16 12px #b4b4bcff lines 1 "Say \"send\" (12 s)"
+  text 173,102 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  fill 24,124 3x56 r1 #ffb020ff
+  fill 33,148 64x32 r6 #4ea1ffff
+  text 33,148 64x32 12px bold centre #101014ff lines 1 "Allow"
+  hit 33,148 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
+  fill 103,148 64x32 r6 #3a3a44ff
+  text 103,148 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
+  hit 103,148 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
+  text 33,124 295x18 14px bold #f2f2f2ff lines 1 "Send the email to Sam"
+  text 173,148 155x16 12px #b4b4bcff lines 1 "Say \"send\" (12 s)"
+  text 173,164 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  fill 24,186 3x56 r1 #ffb020ff
+  fill 33,210 64x32 r6 #4ea1ffff
+  text 33,210 64x32 12px bold centre #101014ff lines 1 "Allow"
+  hit 33,210 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E03"}
+  fill 103,210 64x32 r6 #3a3a44ff
+  text 103,210 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
+  hit 103,210 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E03"}
+  text 33,186 295x18 14px bold #f2f2f2ff lines 1 "Send the email to Sam"
+  text 173,210 155x16 12px #b4b4bcff lines 1 "Say \"send\" (12 s)"
+  text 173,226 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  text 24,248 304x16 12px #b4b4bcff lines 1 "1 more approval waiting"
+  text 24,270 218x16 12px bold #f2f2f2ff lines 1 "You took over, I stopped"
+  text 24,286 218x16 12px #b4b4bcff lines 1 "a job is paused"
+  fill 248,270 80x32 r6 #4ea1ffff
+  text 248,270 80x32 12px bold centre #101014ff lines 1 "Continue"
+  hit 248,270 80x32 "continue_desktop_jobs"
+  text 24,308 194x32 12px #f2f2f2ff lines 1 "a job is waiting"
+  fill 224,308 104x32 r6 #3a3a44ff
+  text 224,308 104x32 12px bold centre #f2f2f2ff lines 1 "Start anyway"
+  hit 224,308 104x32 {"start_anyway":"job_01K8ZQ3V2X4Y5Z6A7B8C9D0E04"}
+  text 24,346 194x32 12px #f2f2f2ff lines 1 "a job is waiting"
+  fill 224,346 104x32 r6 #3a3a44ff
+  text 224,346 104x32 12px bold centre #f2f2f2ff lines 1 "Start anyway"
+  hit 224,346 104x32 {"start_anyway":"job_01K8ZQ3V2X4Y5Z6A7B8C9D0E08"}
+  text 24,384 234x32 14px bold #f2f2f2ff lines 1 "This PC: tight on memory"
+  fill 264,384 64x32 r6 #3a3a44ff
+  text 264,384 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 264,384 64x32 "dismiss_panel"
+  text 24,422 304x72 14px #f2f2f2ff lines 4 "This PC usually has 1.8 GB free, so Eileen keeps no spare brain and starts the deep session only when memory allows."
+  text 24,500 304x16 12px bold #b4b4bcff lines 1 "The plan"
+  text 24,522 304x18 14px bold #f2f2f2ff lines 1 "speech.asr: nemotron"
+  text 24,540 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers it."
+  text 24,562 304x18 14px bold #f2f2f2ff lines 1 "speech.tts_precision: fp32"
+  text 24,580 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers fp32."
+  text 24,602 304x18 14px bold #f2f2f2ff lines 1 "memory.pool_deep: 1"
+  text 24,620 304x16 12px #b4b4bcff lines 1 "Automatic. Starts only when memory allows."
+  fill 24,714 128x32 r6 #3a3a44ff
+  text 24,714 128x32 12px bold centre #f2f2f2ff lines 1 "Back to automatic"
+  hit 24,714 128x32 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}
+  text 24,642 304x18 14px bold #ffb020ff lines 1 "routing.hot_spare: on"
+  text 24,660 304x48 12px #b4b4bcff lines 3 "Your choice, over the budget. You kept a spare; it uses about 500 MB here, so jobs queue more often."
+  text 24,752 304x18 14px bold #f2f2f2ff lines 1 "speech.threads: 4"
+  text 24,770 304x16 12px #b4b4bcff lines 1 "Automatic. 4 threads measured fastest."
+  text 24,792 304x18 14px bold #f2f2f2ff lines 1 "memory.max_workers: 6"
+  text 24,810 304x16 12px #b4b4bcff lines 1 "Automatic. This PC runs six at once."
+  text 24,832 304x18 14px bold #f2f2f2ff lines 1 "recording.max_mb: 2 GB"
+  text 24,850 304x16 12px #b4b4bcff lines 1 "Automatic. The default."
+  fill 264,872 64x32 r6 #3a3a44ff
+  text 264,872 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
+  turn 264,872 64x32 next to block 14 line 0
+  text 88,872 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 2"

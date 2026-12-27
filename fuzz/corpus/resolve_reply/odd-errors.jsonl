@@ -1,0 +1,3 @@
+{"id":1,"error":{"code":"no_project","message":null}}
+{"id":2,"error":"bridge.lua:88: attempt to index a nil value"}
+{"id":3,"error":[],"result":{}}

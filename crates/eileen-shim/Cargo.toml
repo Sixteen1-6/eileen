@@ -22,7 +22,7 @@ doc = false
 eileen-contracts.workspace = true
 eileen-mcp.workspace = true
 eileen-rt.workspace = true
-# Only its `ipc` module: the pipe, and who serves it.
+# Only its `ipc` module (the pipe, and who serves it) and its `qos` module, as the process starts.
 eileen-supervisor.workspace = true
 eileen-trace.workspace = true
 thiserror.workspace = true

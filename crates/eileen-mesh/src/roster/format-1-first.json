@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "keys": [
+    {
+      "secret": "0101010101010101010101010101010101010101010101010101010101010101",
+      "type": "x25519"
+    }
+  ],
+  "machine": "01010101010101010101010101010101",
+  "paired": [
+    {
+      "keys": [
+        {
+          "public": "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59",
+          "type": "x25519"
+        }
+      ],
+      "label": "Desk PC",
+      "machine": "02020202020202020202020202020202"
+    },
+    {
+      "keys": [
+        {
+          "public": "5dfedd3b6bd47f6fa28ee15d969d5bb0ea53774d488bdaf9df1c6e0124b3ef22",
+          "type": "x25519"
+        }
+      ],
+      "label": "Laptop",
+      "machine": null
+    }
+  ]
+}

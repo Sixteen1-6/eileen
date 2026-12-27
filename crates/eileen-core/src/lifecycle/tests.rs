@@ -8,7 +8,7 @@ use eileen_contracts::jobs::{
 };
 use eileen_contracts::tools::brain::JobRef;
 
-use super::pick::{kind_named, plain_words, route_named};
+use super::pick::{kind_named, names_route, plain_words};
 use super::{Pick, Registry, Step, absolute, fnv1a, legal, name_of, repo_key, slug_of};
 
 const ALL: [JobStatus; 8] = [
@@ -122,7 +122,7 @@ fn job(registry: &Registry, n: u64, hint: &str, kind: JobKind, parent: Option<Jo
         ordinal: naming.ordinal,
         spec,
         status: JobStatus::Queued,
-        route: Route::Claude,
+        route: Route::CLAUDE,
         model: "mid".to_owned(),
         session: None,
         created: at,
@@ -328,5 +328,10 @@ fn plain_words_drop_articles_filler_and_possessives() {
     assert_eq!(plain_words("Claude\u{2019}s task"), ["claude"], "a curly apostrophe");
     assert_eq!(kind_named(&plain_words("the deep answer")), Some(JobKind::DeepAnswer), "two");
     assert_eq!(kind_named(&plain_words("the hello file")), None, "not a kind word");
-    assert_eq!(route_named(&plain_words("the local model")), Some(Route::Local), "a route");
+    assert!(names_route(&plain_words("the local model"), Route::LOCAL), "a route");
+    assert!(names_route(&plain_words("the local job"), Route::LOCAL), "by its own name");
+    assert!(!names_route(&plain_words("the local model"), Route::CLAUDE), "not another");
+    let copilot = Route::new("github-copilot").unwrap();
+    assert!(names_route(&plain_words("GitHub Copilot's job"), copilot), "one with no proper name");
+    assert!(!names_route(&plain_words("GitHub"), copilot), "not by half its name");
 }

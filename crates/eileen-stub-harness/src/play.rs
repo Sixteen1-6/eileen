@@ -1,6 +1,7 @@
 //! Playing a script: stream-json on stdout as the claude CLI writes it, user and control lines
 //! read from stdin on a thread of their own, and the control requests the driver sends
-//! (`initialize`, `mcp_status` and the interrupt) answered whenever they arrive.
+//! (`initialize`, `mcp_status`, `set_permission_mode` and the interrupt) answered whenever they
+//! arrive.
 
 use std::io::{self, BufRead, Read as _, Write};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError};
@@ -10,6 +11,7 @@ use eileen_contracts::record::StubScriptLine;
 use eileen_stdx::clock::{self, Clock as _};
 use serde_json::{Value, json};
 
+use crate::guard::{Call, DONT_ASK, Guard};
 use crate::{RunError, Script};
 
 /// The longest stdin line read, the same cap the harness puts on the CLI's stdout lines; a
@@ -23,8 +25,22 @@ pub(crate) const MAX_REQUEST_ID_BYTES: usize = 128;
 const NARRATION_PREFIX: &str = "> ";
 
 /// The text of the error the stub answers a control request it does not know with.
-const NOT_ANSWERED: &str =
-    "the stub harness answers only the initialize, mcp_status and interrupt control requests";
+const NOT_ANSWERED: &str = "the stub harness answers only the initialize, mcp_status, \
+                            set_permission_mode and interrupt control requests";
+
+/// The CLI's own bypass, which a session enters only when it was started so that it may.
+const BYPASS: &str = "bypassPermissions";
+
+/// The CLI's permission modes (<https://code.claude.com/docs/en/permission-modes>).
+const MODES: [&str; 6] = ["default", "acceptEdits", "plan", "auto", DONT_ASK, BYPASS];
+
+/// The text of the error the stub refuses a permission mode with. The CLI's own words for it are
+/// not recorded, so no driver may read them.
+const MODE_REFUSED: &str = "the stub harness does not enter that permission mode";
+
+/// Why no guard is asked in the modes that Eileen puts no session into.
+const OTHER_MODE: &str = "the stub plays a call only in the permission mode dontAsk or the CLI's \
+                          own bypass";
 
 /// How a played script ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +80,8 @@ pub(crate) enum Request {
     Initialize,
     /// `mcp_status`, which the driver asks until `eileen` is connected.
     McpStatus,
+    /// `set_permission_mode`, with the mode it names when the CLI has it.
+    SetMode(Option<&'static str>),
     /// Any other subtype.
     Other,
 }
@@ -106,6 +124,10 @@ pub(crate) fn classify(line: &[u8]) -> Option<Input> {
                     Some("interrupt") => Request::Interrupt,
                     Some("initialize") => Request::Initialize,
                     Some("mcp_status") => Request::McpStatus,
+                    Some("set_permission_mode") => {
+                        let mode = value.pointer("/request/mode").and_then(Value::as_str);
+                        Request::SetMode(MODES.into_iter().find(|known| Some(*known) == mode))
+                    }
                     Some(_) | None => Request::Other,
                 },
             },
@@ -149,10 +171,15 @@ pub(crate) fn read_input(mut reader: impl BufRead, queue: &SyncSender<Input>) {
 }
 
 /// Plays `script` to `out`, serving `input` as it plays: an interrupt is answered between any
-/// two lines and during a delay or a wait, and a user line is kept for the next `AwaitUser`.
+/// two lines and during a delay or a wait, and ends the delays of a turn that has begun
+/// ([`Turn`]), and a user line is kept for the next `AwaitUser`. `may_bypass` says whether the
+/// session was started so that it may enter the CLI's own bypass. The `guard` is asked about each
+/// `PermissionRequest`, or the run ends there with why there is none.
 pub(crate) fn play(
     script: &Script,
+    may_bypass: bool,
     input: &Receiver<Input>,
+    guard: Result<&Guard, &'static str>,
     out: &mut impl Write,
 ) -> Result<Ending, RunError> {
     let servers = script
@@ -165,7 +192,18 @@ pub(crate) fn play(
         .find(|event| is_init(event))
         .and_then(|init| init.get("mcp_servers").cloned())
         .unwrap_or_else(|| json!([]));
-    let mut player = Player { input, out, users: 0, closed: false, session_id: None, servers };
+    let mut player = Player {
+        input,
+        out,
+        users: 0,
+        closed: false,
+        turn: Turn::Waiting,
+        session_id: None,
+        servers,
+        may_bypass,
+        mode: None,
+        guard,
+    };
     for (line, step, event) in script.steps() {
         player.drain()?;
         match step {
@@ -173,9 +211,10 @@ pub(crate) fn play(
                 player.note_session(json);
                 // `load` keeps every event's text, so this writes the script's own bytes; the
                 // serialised value is only a fallback.
-                match event {
-                    Some(text) => player.write(text.as_bytes())?,
-                    None => player.write(json.to_string().as_bytes())?,
+                match (player.init_in_its_mode(json), event) {
+                    (Some(init), _) => player.write(init.to_string().as_bytes())?,
+                    (None, Some(text)) => player.write(text.as_bytes())?,
+                    (None, None) => player.write(json.to_string().as_bytes())?,
                 }
             }
             StubScriptLine::Delay { ms } => player.delay(*ms)?,
@@ -190,8 +229,8 @@ pub(crate) fn play(
                     return Ok(Ending::InputClosed);
                 }
             }
-            StubScriptLine::PermissionRequest { .. } => {
-                return Err(RunError::NotPlayed { line });
+            StubScriptLine::PermissionRequest { tool_name, tool_input } => {
+                player.asks(line, tool_name, tool_input)?;
             }
         }
     }
@@ -199,20 +238,40 @@ pub(crate) fn play(
     Ok(Ending::Played)
 }
 
+/// How far the turn has come, which says what an interrupt does to it. The real CLI ends a
+/// running turn at an interrupt. What it does with one that comes before the turn's `system/init`
+/// is not recorded, so here that one changes nothing and a driver cannot come to count on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    /// Its init has not been written.
+    Waiting,
+    /// Its init has been written.
+    Begun,
+    /// It was interrupted after its init, so none of its delays is waited for.
+    Interrupted,
+}
+
 /// The player's state between lines.
 struct Player<'a, W> {
     input: &'a Receiver<Input>,
     out: &'a mut W,
-    /// User lines read and not yet taken by an `AwaitUser`: the CLI queues a message sent
-    /// during a turn for the next one.
+    /// User lines read and not yet taken by an `AwaitUser`. The CLI reads one that comes during a
+    /// turn in that turn or in the next. Here it always waits.
     users: usize,
     /// Whether stdin has closed.
     closed: bool,
+    turn: Turn,
     /// The session id of the last `system/init` played, for the narration lines.
     session_id: Option<String>,
     /// The `mcp_servers` of the script's first `system/init`, which `mcp_status` reports
     /// before that init is played, as the CLI reports its servers before its first turn.
     servers: Value,
+    /// Whether the session may enter [`BYPASS`].
+    may_bypass: bool,
+    /// The permission mode a control request put the session into, once one did.
+    mode: Option<&'static str>,
+    /// Whom the session's settings have the CLI ask before a tool runs, or why nobody is.
+    guard: Result<&'a Guard, &'static str>,
 }
 
 /// Whether `event` is a `system/init`.
@@ -231,11 +290,21 @@ impl<W: Write> Player<'_, W> {
             .map_err(RunError::Output)
     }
 
-    /// Keeps the session id of a `system/init` event.
+    /// Keeps the session id of a `system/init` event, which begins the turn.
     fn note_session(&mut self, event: &Value) {
         if is_init(event) {
+            self.turn = Turn::Begun;
             self.session_id = event.get("session_id").and_then(Value::as_str).map(str::to_owned);
         }
+    }
+
+    /// The `system/init` in `event`, naming the mode a control request put the session into. A
+    /// script's own says the mode every session starts in, and is written as it stands until then.
+    fn init_in_its_mode(&self, event: &Value) -> Option<Value> {
+        let mode = self.mode.filter(|_| is_init(event))?;
+        let mut init = event.clone();
+        init.as_object_mut()?.insert("permissionMode".to_owned(), mode.into());
+        Some(init)
     }
 
     /// Writes a narration line as the CLI carries one: an assistant message whose text starts
@@ -259,20 +328,53 @@ impl<W: Write> Player<'_, W> {
         self.write(event.to_string().as_bytes())
     }
 
+    /// Asks the guard about a call before it runs. The script goes on only when that decides
+    /// nothing and the CLI's own rules let the call run. The next lines then say what it did.
+    fn asks(&mut self, line: usize, tool: &str, input: &Value) -> Result<(), RunError> {
+        let guard = self.guard.map_err(|why| RunError::NoGuard { line, why })?;
+        let mode = self.mode.unwrap_or(DONT_ASK);
+        if ![DONT_ASK, BYPASS].contains(&mode) {
+            return Err(RunError::NoGuard { line, why: OTHER_MODE });
+        }
+        let session = self.session_id.clone();
+        let call = Call { line, session: session.as_deref(), mode, tool, input };
+        if guard.seen {
+            self.write(call.started().to_string().as_bytes())?;
+        }
+        let answer = guard
+            .asks(&call, clock::system())
+            .map_err(|source| RunError::Guard { line, source })?;
+        if guard.seen {
+            self.write(call.response(&answer).to_string().as_bytes())?;
+        }
+        match answer.decision {
+            Some(decision) => Err(RunError::NotPlayed { line, decision }),
+            None if guard.leaves(tool, mode == BYPASS) => Ok(()),
+            None => Err(RunError::NotListed { line, tool: tool.to_owned() }),
+        }
+    }
+
     /// Acts on one stdin line. Each reply is the `control_response` envelope Eileen sends the
     /// CLI (`docs/research/fixtures/wp3-approval/stdio-control.json`, `sent_to_cli`): the
     /// interrupt's without an inner `response` object, as no reply the CLI wrote to an
     /// interrupt has been recorded yet; `initialize`'s with an empty one, since the CLI's
     /// holds account details no test needs; `mcp_status`'s with `{"mcpServers": [...]}`, the
-    /// servers of the script's first init.
+    /// servers of the script's first init; `set_permission_mode`'s with `{"mode": "..."}`, the
+    /// mode the session is in then, as the Agent SDK declares it.
     // FIXME(#5): WP3 acceptance 3's owner-run check records the CLI's own replies to an
-    // interrupt and to `mcp_status`; that recording replaces these shapes.
+    // interrupt, to `mcp_status` and to `set_permission_mode`; that recording replaces these
+    // shapes.
     fn serve(&mut self, input: Input) -> Result<(), RunError> {
         match input {
             Input::User => self.users = self.users.saturating_add(1),
             Input::Control { request_id, request } => {
                 let response = match request {
-                    Request::Interrupt => json!({ "subtype": "success", "request_id": request_id }),
+                    Request::Interrupt => {
+                        if self.turn == Turn::Begun {
+                            self.turn = Turn::Interrupted;
+                        }
+                        json!({ "subtype": "success", "request_id": request_id })
+                    }
                     Request::Initialize => {
                         json!({ "subtype": "success", "request_id": request_id, "response": {} })
                     }
@@ -281,6 +383,17 @@ impl<W: Write> Player<'_, W> {
                         "request_id": request_id,
                         "response": { "mcpServers": self.servers },
                     }),
+                    Request::SetMode(Some(mode)) if mode != BYPASS || self.may_bypass => {
+                        self.mode = Some(mode);
+                        json!({
+                            "subtype": "success",
+                            "request_id": request_id,
+                            "response": { "mode": mode },
+                        })
+                    }
+                    Request::SetMode(_) => {
+                        json!({ "subtype": "error", "request_id": request_id, "error": MODE_REFUSED })
+                    }
                     Request::Other => {
                         json!({ "subtype": "error", "request_id": request_id, "error": NOT_ANSWERED })
                     }
@@ -311,6 +424,7 @@ impl<W: Write> Player<'_, W> {
         loop {
             if self.users > 0 {
                 self.users -= 1;
+                self.turn = Turn::Waiting;
                 return Ok(true);
             }
             if self.closed {
@@ -323,12 +437,12 @@ impl<W: Write> Player<'_, W> {
         }
     }
 
-    /// Waits `ms`, serving stdin meanwhile.
+    /// Waits `ms`, or until the turn is interrupted, serving stdin meanwhile.
     fn delay(&mut self, ms: u32) -> Result<(), RunError> {
         let clock = clock::system();
         let wait = Duration::from_millis(u64::from(ms));
         let start = clock.mono();
-        loop {
+        while self.turn != Turn::Interrupted {
             let elapsed = Duration::from_nanos(clock.mono().0.saturating_sub(start.0));
             let Some(left) = wait.checked_sub(elapsed).filter(|left| !left.is_zero()) else {
                 return Ok(());
@@ -343,6 +457,7 @@ impl<W: Write> Player<'_, W> {
                 Err(RecvTimeoutError::Disconnected) => self.closed = true,
             }
         }
+        Ok(())
     }
 
     /// After the last line: serves stdin until it closes, as the CLI waits for its next turn.

@@ -5,9 +5,9 @@
 //! are announced. A deep answer goes to the HUD with a brief reply only when the conversation
 //! allows it (section 2.3). States, names, slugs, ordinals and the focus job come from
 //! [`crate::lifecycle`]; a kind v0.1 does not run is refused with a `UserError` before anything
-//! else is decided. Every job works in its session's own folder until the harness records an
-//! in-place snapshot and creates worktrees. Steering, rerouting and cancelling by name are in
-//! `control`, the render a Resolve bridge reports in `app_task`.
+//! else is decided. A job works where [`crate::work_folder`] says, a coding job there too until
+//! the harness records an in-place snapshot and creates worktrees. Steering, rerouting and
+//! cancelling by name are in `control`, the render a Resolve bridge reports in `app_task`.
 //!
 //! Only the brain's own shim may dispatch, only for the brain turn in flight, and the job takes
 //! the authority the core sent that turn with, never the authority the request claims (section
@@ -16,29 +16,32 @@
 //!
 //! A fan-out is a parent job with no session and one child per worker, "agent one" to "agent
 //! eight" in accept order. The parent runs once a child runs and ends once every child has
-//! ended: completed when any child completed, with one announcement for the whole fan-out.
+//! ended (`end`): completed when any child completed, with one announcement for the whole
+//! fan-out. A child that fails for a cause outside it says nothing until then, since the others may
+//! be about to fail for the same: the parent's announcement names a cause that all of these share.
 
 use std::collections::{BTreeMap, VecDeque};
 
-use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
-use eileen_contracts::core_io::{
-    Caller, Content, Effect, Record, ShimRole, ToolCallRequest, ToolResult,
-};
-use eileen_contracts::harness::WorkerCmd;
-use eileen_contracts::ids::{
-    CallId, JobId, Personal, TraceCtx, TurnId, Untrusted, WallTime, WorkerSessionId,
-};
+use eileen_contracts::bus::BusEvent;
+use eileen_contracts::core_io::{Caller, Effect, Record, ShimRole, ToolCallRequest, ToolResult};
+use eileen_contracts::harness::{FailedCall, WorkerCmd};
+use eileen_contracts::ids::{CallId, JobId, Personal, TraceCtx, TurnId, WallTime, WorkerSessionId};
 use eileen_contracts::jobs::{
     CallOrigin, Cost, FanoutMode, Job, JobKind, JobSpec, JobStatus, Taint, TurnAuthority,
 };
 use eileen_contracts::tools::brain::{DispatchedJob, JobsDispatch, JobsDispatchOutput};
 
-use crate::announce::{self, Announcement, Outcome};
-use crate::lifecycle::{self, Naming, Registry, Step};
+use crate::lifecycle::{self, Naming, Registry};
 use crate::router::{Ask, Routed};
-use crate::speech::Owner;
-use crate::worker::session_spec;
+use crate::tool_answer::{Did, Done, WAITS, ready_to_start, refusal, text_result, what_starts};
+use crate::work_folder::WorkFolder;
+use crate::worker_policy::{Worker, session_spec};
 use crate::{Core, Cx, job_ctx, user_error};
+
+mod end;
+
+pub(crate) use self::end::End;
+use self::end::Tally;
 
 /// Why a `jobs_dispatch` or `jobs_control` call that did not come from the brain's own shim,
 /// for a brain turn, was refused.
@@ -100,101 +103,45 @@ impl Jobs {
     }
 }
 
+/// How far a job's worker session has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Stage {
+    /// It is not started: the job came when it would have cost extra.
+    Unstarted,
+    Started,
+    /// Ready for a job that waits.
+    Ready,
+    Bound,
+    /// The first turn's init passed the harness checks, so the guard can answer hooks.
+    Checked,
+}
+
 /// A job's live worker session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Live {
     pub(crate) kind: JobKind,
     pub(crate) session: WorkerSessionId,
-    /// The session whose folder the job works in: its own, or that of the job it was
-    /// rerouted from, so a reroute keeps the working folder (section 2.5).
-    pub(crate) folder: WorkerSessionId,
-    pub(crate) bound: bool,
-    /// The first turn's init passed the harness checks, so the guard can answer hooks.
-    pub(crate) initialized: bool,
+    /// The folder the job works in: one of its own, or that of the job it was rerouted from, so
+    /// a reroute keeps the working folder (section 2.5).
+    pub(crate) folder: WorkFolder,
+    pub(crate) stage: Stage,
+    /// Its calls to the model would cost extra, so it waits (`credits::jobs`).
+    pub(crate) held: bool,
+    /// Its last turn ended by itself before it was interrupted for that, so what the user added
+    /// meanwhile is all that there is to go on with.
+    pub(crate) rests: bool,
     /// The worker turns still to end: the bound task's and one per steer since. The job ends
-    /// with the last; the turn a steer interrupted ends first.
+    /// with the last; the turn a steer interrupted ends first. None while it waits and the turn
+    /// that was interrupted for that has ended.
     pub(crate) owed: u8,
-    /// What the user added before the session was ready, given with the task at the bind.
+    /// What the user added before the session was ready or while the job waits, given with the task
+    /// at the bind or when it goes on.
     pub(crate) steer: Option<String>,
+    /// The last call to the model of the turn in progress, if it got no answer.
+    pub(crate) failed_call: Option<FailedCall>,
     /// Everything the user has told this worker, at most [`STEER_CHARS`] with the newest
     /// kept, which a job that replaces it (a reroute) is given with the task.
     pub(crate) told: String,
-}
-
-/// How a fan-out's children have ended so far, kept beside the registry, so a finished child
-/// dropped to make room still counts when the last one ends.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Tally {
-    /// The children accepted, a rerouted agent's successor included.
-    accepted: usize,
-    completed: usize,
-    cancelled: usize,
-    /// The children that ended any other way.
-    failed: usize,
-    /// The source that cancelled the last child cancelled.
-    last_cancel: Option<CancelSource>,
-}
-
-impl Tally {
-    /// How many children have ended.
-    const fn ended(&self) -> usize {
-        self.completed.saturating_add(self.cancelled).saturating_add(self.failed)
-    }
-}
-
-/// Only announcements can wait for a pause. A reply belongs to the current conversation.
-/// During a call every outcome the user would hear about waits as a count for one summary.
-enum Delivery {
-    Announce(Outcome, String),
-    Reply(String),
-    /// Nothing to say beyond the panel, which already shows it; a call still counts it.
-    Count(Outcome),
-    Silent,
-}
-
-/// How a job ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum End {
-    /// Its worker, or its app, finished.
-    Completed {
-        summary: Untrusted<String>,
-    },
-    /// Every child of a fan-out ended, and `finished` of its `total` workers completed.
-    Gathered {
-        finished: usize,
-        total: usize,
-    },
-    Failed {
-        why: String,
-    },
-    /// Eileen can no longer follow it: an app task whose app's bridge stopped.
-    Lost {
-        why: String,
-    },
-    Cancelled {
-        by: CancelSource,
-    },
-}
-
-/// A tool result holding one sentence.
-pub(crate) fn text_result(
-    text: String,
-    is_error: bool,
-    output: Option<serde_json::Value>,
-) -> ToolResult {
-    ToolResult {
-        content: vec![Content::Text(Untrusted::new(text))],
-        is_error,
-        verification: None,
-        output: output.map(Untrusted::new),
-        duration_ms: 0,
-        rung: None,
-    }
-}
-
-/// A refusal holding one sentence.
-pub(crate) fn refusal(text: &str) -> ToolResult {
-    text_result(text.to_owned(), true, None)
 }
 
 /// Whether the brain may dispatch a job of `kind`: the core's own kinds (act, app task,
@@ -216,13 +163,13 @@ pub(crate) fn cut(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
-/// A job a worker is to run: what it asks for, its name, the session whose folder it works in
-/// when not its own (a reroute's), and whether it takes the focus.
+/// A job a worker is to run: what it asks for, its name, the folder it works in when not one of
+/// its own (a reroute's), and whether it takes the focus.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NewWorker {
     pub(crate) spec: JobSpec,
     pub(crate) naming: Naming,
-    pub(crate) folder: Option<WorkerSessionId>,
+    pub(crate) folder: Option<WorkFolder>,
     pub(crate) focus: bool,
     /// What the user told the job it replaces, given with the task at the bind.
     pub(crate) told: Option<String>,
@@ -239,16 +186,10 @@ impl NewWorker {
 }
 
 /// The result of a dispatch that accepted `jobs`, the first being the one job or the fan-out's
-/// parent: a sentence, and the structured output with the ack the brain says.
-fn started(jobs: &[Job]) -> Option<ToolResult> {
+/// parent: a sentence, and the structured output with the ack the brain says. `waits` tells which of
+/// them wait for the user's yes to paid credits.
+fn started(jobs: &[Job], waits: impl Fn(JobId) -> bool) -> Option<Done> {
     let first = jobs.first()?;
-    let ack = if first.spec.fanout > 1 {
-        let count = lifecycle::ORDINALS.get(usize::from(first.spec.fanout).saturating_sub(1));
-        let count = count.copied().unwrap_or("several");
-        format!("Starting {count} {} workers on {}.", first.route.display_name(), first.name)
-    } else {
-        format!("Starting {}.", first.name)
-    };
     let output = JobsDispatchOutput {
         jobs: jobs
             .iter()
@@ -256,13 +197,22 @@ fn started(jobs: &[Job]) -> Option<ToolResult> {
                 job: job.id,
                 name: job.name.clone(),
                 ordinal: job.ordinal,
-                queued: false,
+                queued: waits(job.id),
             })
             .collect(),
-        ack,
+        ack: if waits(first.id) {
+            ready_to_start(first)
+        } else {
+            format!("Starting {}.", what_starts(first))
+        },
     };
-    let text = format!("Started {} ({}).", first.name, first.id);
-    Some(text_result(text, false, serde_json::to_value(output).ok()))
+    let text = if waits(first.id) {
+        format!("{} is kept ({}). {WAITS}", first.name, first.id)
+    } else {
+        format!("Started {} ({}).", first.name, first.id)
+    };
+    let result = text_result(text, false, serde_json::to_value(output).ok());
+    Some(Done { result, did: (!first.spec.anticipated).then_some(Did::Started(first.id)) })
 }
 
 /// A new job's row, `queued` and not yet the focus.
@@ -313,13 +263,20 @@ impl Core {
             | CallOrigin::Session
             | CallOrigin::Core => None,
         };
+        if let CallOrigin::Brain { turn, .. } = &request.origin {
+            self.brain_called(cx, *turn);
+        }
         let outcome = match request.tool.as_str() {
             "jobs_dispatch" => self.dispatch(cx, &request, call),
             "jobs_control" => self.control(cx, &request),
             tool => Err(text_result(format!("{tool} is not available yet."), true, None)),
         };
         let result = match outcome {
-            Ok(result) | Err(result) => result,
+            Ok(Done { result, did }) => {
+                self.brain.did(did);
+                result
+            }
+            Err(result) => result,
         };
         let reply_ctx = TraceCtx { turn, job: None, call: Some(call) };
         let caller: Caller = request.caller;
@@ -352,10 +309,12 @@ impl Core {
         Ok(turn)
     }
 
-    /// Only an opted-in follow-up with known room in the current plan window may run.
+    /// Only an opted-in follow-up with known room in the current plan window may run, and none that
+    /// would cost extra.
     fn can_anticipate(&self, at: WallTime) -> bool {
         let policy = self.config.config.anticipation;
         policy.enabled
+            && !self.credits.pay()
             && self.jobs.follow_up_available
             && self.plan_usage.five_hour_pct.is_some_and(|pct| pct < policy.max_plan_pct)
             && self.plan_usage.resets_at.is_none_or(|reset| reset > at)
@@ -371,7 +330,7 @@ impl Core {
         cx: &mut Cx<'_>,
         request: &ToolCallRequest,
         call: CallId,
-    ) -> Result<ToolResult, ToolResult> {
+    ) -> Result<Done, ToolResult> {
         let turn =
             self.acting_turn(request, "A job can only start from something the user asked.")?;
         let args: JobsDispatch = serde_json::from_value(request.args.get().clone())
@@ -449,9 +408,10 @@ impl Core {
                 })
                 .map(|job| vec![job])
         };
-        let result = jobs.as_deref().and_then(started).ok_or_else(|| refusal(FULL))?;
+        let done = jobs.and_then(|jobs| started(&jobs, |id| self.job_waits(id)));
+        let done = done.ok_or_else(|| refusal(FULL))?;
         self.jobs.follow_up_available &= !args.anticipated;
-        Ok(result)
+        Ok(done)
     }
 
     /// A fan-out: its parent, which takes the focus, then one child per worker, each with its
@@ -500,24 +460,46 @@ impl Core {
         let mut job = new_job(id, naming, spec, routed, Some(session), cx.at);
         job.taint = taint;
         let job = self.admit(cx, job, Some(turn), &routed.reason, focus)?;
-        let folder = folder.unwrap_or(session);
-        self.spans.open_session(id, job.route);
-        let spec = session_spec(session, &job, folder);
-        cx.push(job_ctx(id), Effect::Worker(session, WorkerCmd::Start(Box::new(spec))));
-        let kind = job.spec.kind;
-        let said = told.clone().unwrap_or_default();
+        let own = || WorkFolder::of(&job, session, &self.config.local_time);
         let live = Live {
-            kind,
+            kind: job.spec.kind,
             session,
-            folder,
-            bound: false,
-            initialized: false,
+            folder: folder.unwrap_or_else(own),
+            stage: Stage::Unstarted,
+            held: false,
+            rests: false,
             owed: 0,
+            told: told.clone().unwrap_or_default(),
             steer: told,
-            told: said,
+            failed_call: None,
         };
         self.jobs.live.insert(id, live);
+        if self.model_waits(&job.model) {
+            self.hold_job(cx, id);
+            self.ask_again(cx, id);
+        } else {
+            self.start_session(cx, id);
+        }
         Some(job)
+    }
+
+    /// Starts the session of a job that has none yet.
+    pub(crate) fn start_session(&mut self, cx: &mut Cx<'_>, id: JobId) {
+        let (Some(job), Some(live)) = (self.jobs.registry.get(id), self.jobs.live.get_mut(&id))
+        else {
+            return;
+        };
+        live.stage = Stage::Started;
+        self.spans.open_session(id, job.route);
+        let spec = session_spec(Worker {
+            session: live.session,
+            folder: &live.folder,
+            kind: job.spec.kind,
+            route: job.route,
+            model: &job.model,
+            trace: job_ctx(id),
+        });
+        cx.push(job_ctx(id), Effect::Worker(live.session, WorkerCmd::Start(Box::new(spec))));
     }
 
     /// Keeps a new job, gives it the focus when `focus` says so, and announces it on the bus
@@ -577,201 +559,6 @@ impl Core {
     pub(crate) fn refocus(&mut self, cx: &mut Cx<'_>) {
         let moved = self.jobs.registry.refocus(cx.at);
         self.persist_rows(cx, moved);
-    }
-}
-
-impl Core {
-    /// The job reaches its terminal state, once (`finish`), then its fan-out's parent ends when
-    /// it was the last child running, and the focus moves on.
-    pub(crate) fn end_job(&mut self, cx: &mut Cx<'_>, id: JobId, end: End) {
-        let Some(job) = self.finish(cx, id, end) else { return };
-        if let Some(parent) = job.spec.parent {
-            self.settle_parent(cx, parent);
-        }
-        self.refocus(cx);
-    }
-
-    /// A fan-out speaks through its parent. A deep answer belongs to the conversation at
-    /// arrival. Only a brief notice about its panel may wait for a pause.
-    fn completion(&mut self, cx: &mut Cx<'_>, job: &Job, summary: &str) -> Delivery {
-        if job.spec.parent.is_some() {
-            return Delivery::Silent;
-        }
-        if job.spec.kind != JobKind::DeepAnswer {
-            return Delivery::Announce(
-                Outcome::Completed,
-                announce::completed(&job.name, job.route.display_name(), summary),
-            );
-        }
-        let found = !summary.trim().is_empty();
-        if job.spec.anticipated || !found {
-            self.hud.lookup_hint(&job.name, found);
-            return Delivery::Silent;
-        }
-        self.jobs.follow_up_available = true;
-        self.hud.show_answer(summary);
-        // Retire the stale promise to check before testing quiet. A user who started
-        // talking while the brain was thinking still holds the floor.
-        if self.brain.pending_reply(job.spec.authorized_by) {
-            // It started this job, so it is not unsure.
-            drop(self.interrupt_brain(cx));
-        }
-        if self.turns.mic_in_use_elsewhere() {
-            // Nothing is said during a call, not even the notice. The panel holds the answer,
-            // and the summary after release counts it (sections 2.5 and 2.8).
-            self.announcements.panel_notice(None);
-            return Delivery::Count(Outcome::Completed);
-        }
-        let relevant = self.hud.relevant(job, cx.now);
-        let brief = if relevant && self.turns.quiet() && self.can_speak() {
-            announce::better_answer(summary)
-        } else {
-            None
-        };
-        // An answer shown but not spoken gets a short line at the next pause. A user already
-        // talking while the request is current keeps the floor, and the answer stays on the HUD
-        // alone (acceptance 7).
-        let talking = relevant && self.turns.hearing().is_some();
-        let notice = brief.is_none() && !talking && self.can_speak();
-        self.announcements.panel_notice(notice.then_some(job.id));
-        brief.map_or(Delivery::Silent, Delivery::Reply)
-    }
-
-    /// The job reaches its terminal state once, with its event, row, session's end, message
-    /// and fan-out tally. Returns nothing when it cannot take that step from where it is.
-    fn finish(&mut self, cx: &mut Cx<'_>, id: JobId, end: End) -> Option<Job> {
-        let step = match &end {
-            End::Completed { .. } | End::Gathered { .. } => Step::Complete,
-            End::Failed { .. } | End::Lost { .. } => Step::Fail,
-            End::Cancelled { .. } => Step::Cancel,
-        };
-        let taken = self.jobs.registry.step(id, step, cx.at).ok().cloned();
-        // A job that cannot take this step from where it is stays live, so a later event of its
-        // session still ends it; one already finished is live no longer.
-        let finished = self.jobs.registry.get(id).is_none_or(|job| job.status.is_terminal());
-        let live = if finished { self.jobs.live.remove(&id) } else { None };
-        let job = taken?;
-        if let Some(parent) = job.spec.parent {
-            let tally = self.jobs.fanouts.entry(parent).or_default();
-            match &end {
-                End::Completed { .. } | End::Gathered { .. } => {
-                    tally.completed = tally.completed.saturating_add(1);
-                }
-                End::Cancelled { by } => {
-                    tally.cancelled = tally.cancelled.saturating_add(1);
-                    tally.last_cancel = Some(*by);
-                }
-                End::Failed { .. } | End::Lost { .. } => {
-                    tally.failed = tally.failed.saturating_add(1);
-                }
-            }
-        }
-        self.jobs.fanouts.remove(&id);
-        let (event, delivery) = match end {
-            End::Completed { summary } => {
-                let delivery = self.completion(cx, &job, summary.get());
-                (BusEvent::JobCompleted { job: id, summary, artifacts: Vec::new() }, delivery)
-            }
-            End::Gathered { finished, total } => {
-                let summary = Untrusted::new(format!("{finished} of {total} agents finished."));
-                let spoken = announce::gathered(&job.name, finished, total);
-                (
-                    BusEvent::JobCompleted { job: id, summary, artifacts: Vec::new() },
-                    Delivery::Announce(Outcome::Completed, spoken),
-                )
-            }
-            End::Failed { why } => {
-                let delivery = if job.spec.anticipated {
-                    self.hud.lookup_hint(&job.name, false);
-                    Delivery::Silent
-                } else {
-                    Delivery::Announce(Outcome::Failed, announce::failed(&job.name, &why))
-                };
-                (BusEvent::JobFailed { job: id, error: why }, delivery)
-            }
-            End::Lost { why } => {
-                let spoken = announce::lost(&job.name, &why);
-                (
-                    BusEvent::JobFailed { job: id, error: why },
-                    Delivery::Announce(Outcome::Lost, spoken),
-                )
-            }
-            End::Cancelled { by } => (BusEvent::JobCancelled { job: id, by }, Delivery::Silent),
-        };
-        let ctx = job_ctx(id);
-        cx.emit(ctx, event);
-        cx.push(ctx, Effect::Persist(Record::JobUpsert(Box::new(job.clone()))));
-        if let Some(live) = live {
-            cx.push(ctx, Effect::Worker(live.session, WorkerCmd::Cancel));
-        }
-        self.spans.close_job(id);
-        match delivery {
-            Delivery::Announce(outcome, text) => {
-                if self.turns.mic_in_use_elsewhere() {
-                    self.hud.job_notice(&job, &text);
-                    self.announcements.hold(outcome);
-                } else {
-                    self.announcements.push(Announcement { job: id, text });
-                }
-            }
-            Delivery::Count(outcome) => self.announcements.hold(outcome),
-            Delivery::Reply(text) => {
-                self.say(cx, Owner::job(id), SpeakCause::Reply, &text);
-            }
-            Delivery::Silent => {}
-        }
-        Some(job)
-    }
-
-    /// A fan-out ends once every child it accepted has, counted from its tally rather than
-    /// from the children still kept: completed when any child completed, cancelled when the
-    /// user cancelled every child (by the source that cancelled the last), and failed
-    /// otherwise.
-    fn settle_parent(&mut self, cx: &mut Cx<'_>, parent: JobId) {
-        let Some(of) = self.jobs.registry.get(parent).filter(|job| !job.status.is_terminal())
-        else {
-            return;
-        };
-        let total = usize::from(of.spec.fanout);
-        let Some(tally) = self.jobs.fanouts.get(&parent).copied() else { return };
-        if tally.ended() < tally.accepted {
-            return;
-        }
-        let end = if tally.completed > 0 {
-            End::Gathered { finished: tally.completed.min(total), total }
-        } else if tally.cancelled == tally.ended() {
-            End::Cancelled { by: tally.last_cancel.unwrap_or(CancelSource::Voice) }
-        } else {
-            End::Failed { why: "no agent finished".to_owned() }
-        };
-        self.end_job(cx, parent, end);
-    }
-
-    /// Cancels the job `id` by `by`. A fan-out's unfinished children are cancelled first, by
-    /// their parent, and the parent then ends once, after its last child.
-    pub(crate) fn cancel(&mut self, cx: &mut Cx<'_>, id: JobId, by: CancelSource) {
-        let children: Vec<JobId> = self
-            .jobs
-            .all()
-            .iter()
-            .filter(|job| job.spec.parent == Some(id) && !job.status.is_terminal())
-            .map(|job| job.id)
-            .collect();
-        for child in children {
-            self.finish(cx, child, End::Cancelled { by: CancelSource::Parent });
-        }
-        self.end_job(cx, id, End::Cancelled { by });
-    }
-
-    /// The first step after a restart: every job the snapshot held unfinished is interrupted,
-    /// with its event and its row (invariant 12).
-    pub(crate) fn interrupt_unfinished(&mut self, cx: &mut Cx<'_>) {
-        for id in self.jobs.registry.restart(cx.at) {
-            let Some(job) = self.jobs.registry.get(id) else { continue };
-            let row = Record::JobUpsert(Box::new(job.clone()));
-            cx.emit(job_ctx(id), BusEvent::JobInterrupted { job: id });
-            cx.push(job_ctx(id), Effect::Persist(row));
-        }
     }
 }
 

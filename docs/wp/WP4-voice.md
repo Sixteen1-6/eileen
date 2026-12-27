@@ -6,10 +6,11 @@ dictation, voices and the first-run recording. The agent doing the work keeps it
 ## Goal
 
 Audio capture, render and loopback with echo cancellation; the speech process (VAD, Nemotron,
-end of turn, Kokoro with its espeak-free front end, barge-in windows); the cloning voices (Pocket
-TTS and Chatterbox); tier-0 dictation cleanup; consent enrollment and the speaker check; the
-first-run calibration; the embedding model; the machine profile's speech part; and `models.toml`
-with the speech part of `eileen setup`.
+end of turn, the voice, barge-in windows), where the voice is Phonon 31M through its maker's
+pure-Rust crate `ptts` (decision D101); the cloning voices (Pocket TTS and Chatterbox); tier-0
+dictation cleanup; consent enrollment and the speaker check; the first-run calibration; the
+embedding model; the machine profile's speech part; and `models.toml` with the speech part of
+`eileen setup`.
 
 Its first work is slice S1's and comes before everything else, as two series of small pull
 requests (BUILD.md section 6.6), each part under section 6.1's size and merged in order. The last
@@ -19,8 +20,8 @@ part of each series is the branch named here:
   buffer, playback accounting, the energy barge-in fallback and the core end of the speech pipe
   (decision D81).
 - `wp4/s1-speech` (parts `wp4/s1-speech-<part>`): the speech process's end of the pipe, VAD,
-  Nemotron, end of turn, Kokoro with its front end, barge-in windows and the transcript-injection
-  stub.
+  Nemotron, end of turn, the voice (Phonon through `ptts`), barge-in windows and the
+  transcript-injection stub.
 
 ## Branch, dependencies and files
 
@@ -47,8 +48,9 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
    1.25 GB resident, recorded with the machine state.
 4. End of turn: half-finished sentences do not end early on the synthetic set, nor on the
    owner's consented recordings once they exist.
-5. Speech timings measured with the exclusive slot: Kokoro, int8 against fp32, Parakeet against
-   Nemotron, the embedding round trip and the first command after 30 idle minutes.
+5. Speech timings measured with the exclusive slot: Phonon through `ptts`, quiet and under load,
+   on Windows as on macOS, Parakeet against Nemotron, the embedding round trip and the first
+   command after 30 idle minutes.
 6. The owner's head-to-head of Pocket TTS, Chatterbox-Nano and Chatterbox-Turbo, and the engine
    per voice through the settings flow with the `VoiceRealtime` check.
 7. Enrollment refuses another speaker's consent clip and an unconsented dropped clip, and
@@ -362,6 +364,10 @@ The audio series after the amendment:
    which cpal does not offer; a break flag for the gap a change of device leaves in capture; a HUD
    notice for a microphone that is gone, which no contract carries; and resting the render stream
    (decisions below).
+   Since 2026-12-21 WP13 runs the same layer on macOS over Core Audio (`device/coreaudio.rs`,
+   [WP13](WP13-macos.md)), which has no loopback yet. For it `StreamHealth` gained `refused` and
+   `blank`, which serve every OS, and capture a 24 kHz conversion, `up` 2 and `down` 3, offered
+   on macOS alone, as BUILD.md section 2.8 lists it since #873.
 
 The speech series has not opened yet. When it does, `tts.synth` cannot take its remote `speak`
 parent from the command frame, since the audio component sends `span` 0 until the plan settles
@@ -557,7 +563,7 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
 - `wp4/s1-speech-vad` (the voice activity engine): Silero VAD v6.2 behind `listen::VoiceActivity`,
   crate-private in `eileen-speech` until the run has every engine. `silero::Silero` holds one
   source's 64 samples of context and its memory, and is tested without a model through the
-  `silero::Network` trait; `silero::session` is that trait on `ort`, Windows only, one session
+  `silero::Network` trait; `silero::session` is that trait on `ort` (Windows only then), one session
   shared by every source. `models.toml` opens with the Silero entry of section 4.2, and
   `models::Model::read` hands an engine a file's bytes only when their number and SHA-256 are the
   listed ones (`sha2` 0.11.1 and `toml`, both pinned in section 4.1). Evidence: `silero::tests` and
@@ -577,7 +583,9 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   of its own or `--accept-license <name>`; none in the list has them yet. The exit code is 0 when
   every model is in place, 1 when something failed, 2 for a wrong command line and 3 when only the
   user's yes is missing, as it is when the question or the answer would not be on a terminal. The
-  data folder is `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen`.
+  data folder is `EILEEN_DATA_DIR`, else `%LOCALAPPDATA%\eileen`, and on Linux, since
+  `wp10/speech-setup-data-dir`, `eileen run`'s own: `$XDG_DATA_HOME/eileen`, else
+  `~/.local/share/eileen`.
   `setup::fetch` holds the rules over a small `Transport` trait and `setup::curl` is the OS's own
   `curl` behind it, so there is no new dependency. The entries gained `redirects` and `terms`.
   Evidence: `setup::fetch::tests` (scripted answers on paused time), `setup::curl::tests` (the real
@@ -589,8 +597,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   elsewhere gets a refusal that names the host, which then goes on the list. On Windows and Linux only the tests
   have run, in CI. Still to come: the other models' entries, unpacking an archive, choosing models
   by the machine's plan, the self-test and the timing of voice cloning, and `eileen setup` starting
-  this command, which has to hand it `EILEEN_DATA_DIR` outside Windows: there setup has no folder
-  of its own accord, while `eileen run` falls back to one.
+  this command, which has to hand it `EILEEN_DATA_DIR` on macOS: there setup has no folder of its
+  own accord, while `eileen run` falls back to one.
 
 - `wp4/s1-speech-transducer` (the recognizer's search): `transducer::Transducer` turns log-mel
   frames into words and a confidence over the three networks of Nemotron speech streaming 0.6B,
@@ -601,8 +609,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   a toy network whose words are written into its mel frames. No real model has run in it:
   Nemotron's files wait for the owner's yes. Still to come: the three sessions on `ort`, which
   also have to check the graphs' own input shapes, and the word error rate of the whole recognizer.
-  `MAX_TOKENS` counts on a turn of at most 120 s, which `listen` does not enforce yet: it has to end
-  a longer one with `MaxLength` before the engine that uses this loop, or a long turn is lost.
+  `MAX_TOKENS` counts on a turn of at most 120 s, which `turn::Turn` holds it to since
+  `wp4/s1-speech-outbox`.
 
 - `wp4/s1-speech-nemo-mel` (the recognizer's log-mel): what Nemotron reads, made from the
   microphone's windows as they come, crate-private in `eileen-speech` (`nemo_mel`) until its engine
@@ -623,8 +631,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   `smart_turn::SmartTurn` puts each question to a thread of its own, which makes the log-mel and
   runs the model; `TurnDetector::vote` now returns a `turn::Ballot`, a vote or the place it will
   come to, and `turn::Turn` looks there at each quiet window. The rules around the vote are as
-  they were. `smart_turn::session` is the model on `ort`, Windows only. What the two ONNX engines
-  share (the environment with telemetry off, sleeping threads, the check of input and output
+  they were. `smart_turn::session` is the model on `ort` (Windows only then). What the two ONNX
+  engines share (the environment with telemetry off, sleeping threads, the check of input and output
   names, the read of an output) moved from `silero::session` to `onnx`; Silero does what it did.
   `models.toml` has the entry of section 4.2, with a download address that names a commit.
   - **Evidence.** `smart_turn::tests`, three new tests in `turn::tests`, and
@@ -643,6 +651,10 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **Still to come.** The run that loads it, the `turn.detect` span, votes that keep up with a
     replay (decision below), and acceptance 4, on the synthetic set and on real sentences. `tests/fixtures/smart-turn.txt`, the reference the real-model test reads, is
     committed with the first run of the model; until then that test fails by saying so.
+- `wp2/first-step` (WP2's, two of this package's files): the audio component takes a mute that
+  already waits for it before it opens the microphone, so a run that starts muted does not open it
+  until the user unmutes
+  (`it::speech_pipe::a_mute_waiting_at_the_start_keeps_the_microphone_closed_until_it_is_lifted`).
 
 - `wp4/s1-speech-seams` (how slow engines meet the pipe): the joints the recognizer's and the
   voice's threads will use, with no engine behind them yet, so the core sees what it saw before.
@@ -659,8 +671,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     are given and what they drive, `Decoder` and `Synth`, with the `Stop` that takes a clause back
     and the `Pieces` it answers through, which always have a place left for the clause's end.
   - **Listening.** `listen::Recognizer` answers with a `Partial`, which says whether it covers every
-    window heard, and with a `Final`, the words or the place they will come to. Until the outbox
-    part, an end whose words are not there goes out without them; no recognizer does that yet.
+    window heard, and with a `Final`, the words or the place they will come to. What happens to an
+    end whose words are not there is the outbox part's.
   - **Voice activity that keeps failing** now ends the connection: 30 windows in a row, about a
     second, that could not be scored. The next process hears what the core's ring still holds, so
     until then nothing may tell the core that such audio is done with. A replay can bring all of it
@@ -680,11 +692,756 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     tests in `listen::tests`, `stages::tests` and `silero::tests`. The stub's tests are unchanged
     but for a check, made as it compiles, that its script can move to another thread.
   - **Still to come.** The engines' threads themselves; the pipe leaving a replay unread while a
-    question asked on it is open (Smart Turn's decision below); `Listening::open_turn` naming the
-    oldest open turn over all sources, not the first source's (the outbox part), which matters once
-    the core sends more than one. And a smaller hole: when voice activity breaks while no turn is
-    open, a `Pong` or the end of a turn already in its pause can still free the windows that failed
-    before the 30th, under a second of audio, with the start of a sentence if one began just then.
+    question asked on it is open (Smart Turn's decision below). And a smaller hole: when voice
+    activity breaks while no turn is open, a `Pong` or the end of a turn already in its pause can
+    still free the windows that failed before the 30th, under a second of audio, with the start of a
+    sentence if one began just then.
+
+- `wp4/s1-speech-outbox` (the order of the listening events): a turn can now be over before its
+  words are there. `outbox::Outbox`, crate-private in `eileen-speech`, holds what cannot go yet.
+  - **The rules.** Nothing passes an end of its own source that waits for its words; other sources go
+    on. An event carries the number of the audio frame that caused it, so a late end frees only its
+    own turn's audio from the core's ring. A turn is open until its end is sent, and
+    `Listening::open_turn` names the oldest over all sources, by the frame its ID was minted at. A
+    break in capture takes back what is unsent of the turn it broke, and leaves the ends. At most
+    1,024 events wait; when more would, the oldest waiting end goes out without its words.
+  - **An end nobody answers.** When the place for the words closes empty, `outbox` asks the engines
+    whether they are well, after it saw it closed. If they are, the turn has no words and its end
+    says so. If not, the end stays and so does its turn's audio, for the next process.
+    `pipe::serve` asks the same before anything leaves, and ends the connection when an engine keeps
+    failing.
+  - **The turn.** `turn::Turn` is told whether the partial covers all the audio (`current`). The
+    words it has choose the silence cap either way, but a vote ends no turn before they are all
+    there. A turn ends at 120 s with `MaxLength`; the speech that goes on opens a new turn at its next
+    speech window, with no run of 8 to wait for, at the threshold of one who speaks, and with a
+    `REPLAYED` mark of its own.
+  - **Evidence.** `outbox::tests`; `stages::tests::core`, where the stages sit behind the real pipe
+    with `eileen-audio`'s component and ring and `eileen-core`'s turns at the other end, and both of
+    two commands are routed once and in order, with the first one's words up to 5 s late, the process
+    dying at any of 11 moments around them, or the recognizer gone, and where speech held behind a
+    late end through a call is routed to nobody; and new tests in `listen::tests`, `stages::tests` and
+    `turn::tests`. The test on the core's code is a unit test, since the stages are not public. It
+    needs `eileen-audio`, `eileen-core`, `eileen-config`, `eileen-dictation` and `eileen-skills` as
+    dev-dependencies, the last three only as ports the core asks for.
+  - **Not verified.** No recognizer answers late yet: the thread that will is `asr`'s part, and all
+    of the above counts on it being unfit before it drops the places it owes words to. The two live
+    streams a slow PC would send are only in unit tests; the core does not send a second one.
+
+- `wp4/s1-speech-phonon` (2026-12-23): Phonon 31M behind `Synth` (`phonon`), the owner's voice
+  of 2026-12-23 (decision D101, whose amendment this waits for), through `ptts` =0.8.2, with `xn`
+  held at 0.2.15 in the lock until 2026-12-28, on the CPU in pure Rust.
+  - **Files.** The four files it reads (config, tokenizer, default voice, q8 GGUF) are checked
+    against their `models.toml` rows at Hugging Face revision a924866d (each `file` under the
+    models folder, `tts/phonon-31m-en/...`), by `Model::check_file`, which hashes as it streams
+    and returns the path `ptts` opens; no hub, no network. Since `wp4/one-model-list` `phonon`
+    keeps only the rows' names: #1002 put the rows in `models.toml`, and `eileen-speech setup`
+    fetches them.
+  - **Streaming.** One `ptts` session per voice, kept; each item `ptts` yields (one 80 ms frame,
+    or up to 16 when its decoder finds several queued) one `Beat::call`, with `Stop` read before
+    each item and each piece. Pieces grow from one frame less 10 ms to one second however the
+    sound comes, so the first sound leaves after one frame and a clause of about 28 s fits the 32
+    runs; the held 10 ms makes the last piece always non-empty and marked `last`. The stream is
+    dropped inside a `Beat::call` however the clause ends, since that joins `ptts`'s workers.
+    24 kHz is the contract's rate and playback's `SYNTH_RATE`, so nothing is resampled. English
+    with `Rules::DEFAULT`, normalized once, by `ptts` inside the stream; text with nothing left
+    to say is silence.
+  - **Threads.** `xn`'s pool is started through `xn::threadpool::start_pool_with` on threads of
+    the engine's own, before the model's first operation; `xn::set_num_threads` is never called,
+    since it writes `RAYON_NUM_THREADS` while other threads may read the environment. Two threads
+    by default, as the brief asked; the D101 amendment says four (`speech.threads`), which the
+    owner settles.
+  - **Measured** on this Mac (release build, the sentence in `phonon::tests::owner_pc`, 5 runs,
+    median): 2 threads, first piece 9.5 ms, real-time factor 0.044, warm-up 101 ms; 4 threads,
+    6.4 ms, 0.030, 67 ms. The debug profile is about twice as slow. Peak resident memory of the
+    test process at 2 threads, model loaded and 5 sentences said: 350 MB (not yet broken down).
+  - **Prior art.** gradium-ai/xn-ptts `ptts-ws-server/src/tts.rs` at 3b4ddd91 (a primed session
+    per voice, text that normalizes to nothing is silence); kyutai-labs/pocket-tts
+    `pocket_tts/models/tts_model.py` at 796abfa0 (a stop read between frames). Both hand out one
+    frame at a time; growing pieces and the held tail are what a capped run count needed.
+  - **Evidence.** `phonon::tests` (scripted frames: order, the last piece, stop, a sink that wants
+    no more, a failure part way, the beat, batches of 16 frames cut to one second, no empty piece
+    however many went before, the stream dropped inside the beat, text with nothing to say, the
+    pool and the environment, 25 s within 32 runs, the pins and the file check) and
+    `phonon::tests::owner_pc` (the real model, with `EILEEN_PHONON_MODELS` naming a models folder
+    that holds `tts/phonon-31m-en`; no piece over a second and 10 ms).
+  - **Still to come.** `engines.rs` opens it on the data folder's `models` and gives it to the
+    voice's thread; the pool's width holds for the life of the process.
+  - **The default voice** (`wp4/voice-hadley`, 2026-12-23) is Hadley, `voices/bXwrkHhURL1VFJdG`
+    in `gradium/phonon-voices` at revision 6eb68203 (Apache-2.0), which the owner took from
+    samples of all 42 English voices and may still change. The model's own `default-voice` is that
+    catalogue's Reuben, byte for byte. A models folder needs `hadley.safetensors` beside the rest.
+
+- `wp4/s1-speech-nemotron` (2026-12-23): Nemotron speech streaming EN 0.6B at 560 ms, int8, as
+  the recognizer's `Decoder` (`nemotron`), joining `nemo_mel`, `transducer` and the three graphs
+  on `ort` (`nemotron::session`), crate-private until the recognizer's thread and the join part
+  load it.
+  - **Files.** The four files of section 4.2 are the `models.toml` rows `nemotron-*` (under
+    `asr/nemotron-speech-streaming-en-0.6b-560ms`), with `tokens.txt`'s SHA-256 taken from the
+    file, `dc0b4584...88ff`. #1002 put them there; since `wp4/one-model-list` `nemotron` keeps
+    only their names and no copy of its own. The encoder is hashed as a stream and opened by path
+    (`onnx::open_file`); the decoder and the joiner, a few megabytes, are handed over as the bytes
+    that were hashed.
+  - **Checked at load.** Every input and output of the three graphs, by name, order, element type
+    and each size (one the graph leaves open, or the same), against what the code gives and reads,
+    sized from the encoder's metadata and the token list. A graph that differs is refused with its
+    path and the first difference, for example `.../joiner.int8.onnx is not the graph the
+    recognizer runs: its output is `outputs` of F32 [-1, -1, -1, 1025], not `outputs` of F32
+    [1, 1, 1, 1024]`. The search then checks every run's sizes and scores. A run that fails
+    names its graph's file (`encoder.int8.onnx: ...`), so a graph that loads and then fails its
+    warm-up is named too, and a token list that does not read gives its path.
+  - **Streaming and settling.** Windows go in as they come; the encoder runs every 56 mel frames
+    with its caches and attention length carried in the turn's state, which is plain values, so a
+    settle runs on a copy. A flush pads the log-mel with 201 samples (the last frame centred on the
+    last sample, as NeMo counts a clip's frames), then two runs of silence, then the search's own
+    end. Those two runs are measured: the model wrote a lone "Pause" in the fourth run after its
+    sound, and without them 10 of the 12 short commands were heard, with them all 12. A settle
+    therefore costs four encoder runs, five when the padding's frames start a window of their
+    own: the run that holds the last sound and the three of silence alone that the late words
+    need (`a_settle_runs_the_encoder_four_or_five_times` counts them). The search's own end runs
+    both of its runs, since the late runs leave its frames where they were, so stopping it at
+    its first quiet run would save nothing that the late words do not need. A turn of digital
+    silence, every sample 0, settles without a run.
+  - **Measured** on an Apple silicon Mac in the debug test build (ONNX Runtime itself is a release
+    build), one test at a time with the exclusive slot, while other worktrees built: on BUILD.md's
+    corpus (the ten Kokoro commands of the research, 85 words) the word error rate is 2.35
+    percent, the same 2 edits as sherpa-onnx 1.13.8 gave ("DaVinci" heard as "Da Vinci"); at -60
+    dBFS of RMS 3.53 percent (a lone "Stop." lost) and at -70 dBFS 40 percent. sherpa-onnx's
+    transducer gave 8.92 and 54.04 percent on LibriSpeech before its quiet-speech fix (#4283) and
+    5.39 and 25.26 after it, on another corpus and its 80 ms models: the test holds -60 dBFS to
+    the fixed 5.39 and -70 dBFS only to the broken 54.04, and that gap at -70 dBFS is open.
+    12 of 12 one and two word commands spoken by Phonon (synthetic too, written to WAV files only,
+    never played). With the encoder unpacked, as shipped there, one 560 ms chunk takes 56 to 75 ms,
+    0.09 to 0.13 s of compute per second of sound; a settle 210 to 290 ms at p50. Resident memory
+    after load and warm-up: 0.99 to 1.01 GB.
+  - **Bars the owner's tests hold.** A chunk under its own 560 ms; a settle at p50 under 304 ms,
+    section 2.8's final words about 0.4 s after speech ends less the 96 ms after which the settle
+    starts (360 ms on Linux, where WSL2 does not always reach that); memory after load under 814 MB
+    on Windows (section 2.8's 740 MB and a tenth, inside the 1.25 GB of the whole process), read as
+    the working set through PowerShell, and elsewhere a tenth over the reading, a guard against a
+    change, not a budget: 1.1 GB on macOS, 850 MB on Linux.
+  - **Memory.** ONNX Runtime packs a second copy of the encoder's weights for its matrix kernels;
+    that made 1.95 GB. `onnx::open_file` turns that off (`session.disable_prepacking`), for chunks
+    about a third slower (57 ms against 41 ms with it packed, on a quiet Mac), but on Linux, where
+    the first copy is freed instead ([settle-sooner-linux.md](WP10-linux/settle-sooner-linux.md)).
+    Through sherpa-onnx on the owner's Windows PC the research read about 740 MB, so the 0.99 to
+    1.01 GB here has to be measured there too, which the memory test does against 814 MB: with
+    Phonon and the other engines the process is close to the 1.25 GB BUILD.md gives the speech
+    process.
+  - **Prior art.** sherpa-onnx at bf08db5e: `online-transducer-nemo-model.cc` and
+    `online-transducer-greedy-search-nemo-decoder.cc` (Apache-2.0), whose export made the graphs;
+    NeMo at 8e1deee6: `modules/conformer_encoder.py`, its cache-aware step and
+    `streaming_post_process` (Apache-2.0); sherpa-onnx's pull request #4283. Ideas only, no code
+    copied. Taken: the inputs and their order, caches starting at zero with an attention length of
+    0 that the graph grows and clamps, the LSTM's two states carried by position, the joiner over
+    one encoder frame at a time. Done better: sherpa-onnx reads only names and metadata, so a graph
+    of other sizes fails at its first run and its error ends the process; here sizes and types are
+    refused at load, with the file named. Its stream moves tensors and cannot be copied, so it
+    settles by padding the live stream once by 0.3 to 1 s; here a copy is settled, by padding
+    measured on this model. Tried and dropped: starting each turn from caches that runs of silence
+    had warmed, which helped one quiet "Stop." and lost more words at -70 dBFS.
+  - **Evidence.** `nemotron::tests` (a scripted network that writes a word for each loud encoder
+    frame, optionally runs late: window by window equals the whole clip, a settle on a copy,
+    the last sound and the last 100 samples, a word three runs late, a flush with nothing heard,
+    the encoder runs of a settle, a turn of digital silence, a flush told to stop, a failing network, the cost of one chunk, the pins, and the ports of the
+    exported graphs against changed ones) and `nemotron::tests::owner_pc` (the real model, with
+    `EILEEN_NEMOTRON_MODELS` naming a models folder that holds the four files, the corpus folder in
+    `EILEEN_NEMOTRON_CORPUS` and Phonon's in `EILEEN_PHONON_MODELS`).
+  - **Still to come.** The recognizer's thread and the join part load it on the data folder and
+    report `measured_cost`; the `models.toml` rows; the same measures on the owner's Windows PC,
+    where the encoder's cost decides how many live streams it carries; the owner's consented
+    recordings. Quiet speech is the weak point: 40 percent at -70 dBFS against the fixed
+    sherpa-onnx's 25.26, and a lone "Stop." lost at -60; an input gain before the recognizer
+    (the model normalises nothing) is worth measuring.
+
+- `wp4/s1-speech-native` (one ONNX Runtime on Windows, macOS and Linux x64, and no sherpa-onnx):
+  decisions D98 and D100 in the build. It merges `main` after #820 and #771, which gave Linux x64
+  its loader and its `fetch-native` arm, and makes the two one for all three systems.
+  - **No sherpa-onnx.** The dependency is gone, and with it 77 packages of `Cargo.lock`, the eleven
+    advisory ignores of `deny.toml`, the bans that kept those crates on one path and the license
+    exception for `webpki-roots`. One crate came in: `libloading` 0.9.1 (ISC, 2026-11-13), which
+    `ort`'s `load-dynamic` uses. `zstd` 0.14.3, `zstd-safe` 8.2.0 and `zstd-sys` 2.1.2 stay for
+    `eileen-record`, each at the release that patched its advisory. `eileen-speech` has one target
+    table for `ort`, as section 4.1 has it.
+  - **Opened, never linked: `main`'s loader on every system.** `onnx::library` (from #820) opens the
+    library by its full path beside the program, once, keeps the answer, checks that its build
+    text names the commit of v1.28.2, and makes the environment with its reports off; `session`
+    and `open_file` ask it first. This branch widened it from Linux to Windows and macOS (the file
+    name of each, and the doc of what the loader searches there), and added a test that holds the
+    line that keeps a release from reading `ORT_DYLIB_PATH`.
+  - **Large models (this branch).** `Model::check` hashes a file as a stream and `onnx::open_file`
+    has ONNX Runtime read it by its path. `CheckedFile` says what that leaves open.
+  - **`cargo xtask fetch-native`: `main`'s Linux arm on every system.** `machine::native::Library`
+    (from #820) keeps one file of the archive, through tar's standard output, and checks its size;
+    it now has a pin for Windows (the DLL of sherpa-onnx's archive, `--bzip2`) and for macOS
+    (`libonnxruntime.dylib`, a plain file of 39,332,040 bytes, measured here; section 4.1's row
+    gives no size yet). From this branch: a fetch holds `fetch-native.lock` in the shared native
+    folder, so a second one stops with exit code 75; every file step names its file; `test`,
+    `pre-push` and `ci` say when the library tests did nothing; `setup` fetches on Windows only;
+    `windows-test` and `logic-macos` fetch before their tests, and no other job fetches.
+  - **Where `main` and this branch chose differently.** Kept `main`'s all six times, to extend
+    his code rather than undo it. (1) An `onnx::Runtime` token that only `start(path)` made, against
+    `library::open()` inside `session`: kept `main`'s, which needs no type threaded through the
+    engines and cannot be asked for a second path. (2) A missing file not remembered, against
+    every failure remembered: kept `main`'s, since a process that started without the library
+    has no use for it later. (3) A commit check by prefix of the full hash, against a text search
+    for `git-commit-id=33ca962`: kept `main`'s, less code, and another commit that starts with
+    those seven digits is not a real risk. (4) Unpacking the whole archive and taking its folder,
+    against one file through standard output: kept `main`'s, so no name or link in an archive
+    decides what is written; the message "the archive holds no folder" of this branch went with
+    it, and "does not hold `<file>`" says the same. (5) Broad prefixes for older pins, against one
+    prefix per pin: kept `main`'s. (6) This branch's `xtask::native` module, against `main`'s
+    `machine::native`: kept `main`'s place, and `xtask::native` is gone.
+  - **Evidence.** `onnx::tests`, `onnx::library::tests`, `models::tests`, and in xtask
+    `machine::native::tests` (Linux), `machine::native::tests_everywhere` and
+    `workflows::tests::native`. Three of `onnx::tests` open the pinned library: eight threads that
+    open it at once, a model it refuses, and a graph of one node, written by hand, that runs from
+    its bytes and from its file. Where nobody fetched the library they pass at once and the run
+    says so; under CI's Windows and macOS jobs they fail. Two of `onnx::library::tests` make a
+    process's first load through `session` and through `open_file`, and check that it asked the
+    loader first, with the library and without; two hold source lines no test can see run: a
+    release reads no variable, and the environment is made with its reports off.
+  - **Seen on the Mac, 2026-12-23.** With `ORT_DYLIB_PATH` pointed at the library taken from the
+    pinned macOS archive (its SHA256 checked), all tests of `onnx::` passed (thirteen after the
+    second check), and the macOS file's build text was read for the first time: `ORT Build Info:
+    git-branch=HEAD, git-commit-id=33ca962823, fp8-kv-cache=1, build type=Release`, the same as
+    the Linux file's.
+  - **Not verified.** The Windows code was read, not compiled: the DLL through bsdtar's standard
+    output, and its size, have not been seen. The Linux build text was read in #820; the Windows
+    one has never been read. `cargo deny` is not on this Mac.
+  - **Until this merges, on Windows.** Every worktree of a computer shares the native folder. Once
+    this branch's `fetch-native` has unpacked the Windows archive, its folder's `lib/` holds only
+    `onnxruntime.dll`, under the `.verified` marker `main` writes too. `main` takes that marker for
+    its own whole unpack and links `ort` against `lib/`, where `onnxruntime.lib` is now missing, so
+    a worktree on `main` fails to link there. The way back until this branch merges: remove that
+    folder and run `fetch-native` from a worktree on `main`. Its whole unpack serves both, since
+    this branch accepts a folder whose `lib/` holds the DLL as it is; a computer that fetched with
+    `main` first is in that state already.
+  - **Still to come.** The process opens the library once its engines are wired (`engines`), and
+    exits with the error (acceptance 9). `eileen-apps` moves `ort` to the same target table with
+    its first tool that uses it. The release lane copies the library beside the binaries.
+    Section 4.1's macOS row should give the library's size by an amendment.
+
+- `wp4/linux-ci-onnx` (the pinned ONNX Runtime in Linux CI): `logic-linux` runs `cargo xtask
+  fetch-native` after its clippy steps and before its tests, as `logic-macos` and `windows-test`
+  do since `wp4/s1-speech-native`, which this follows. The archive, size and SHA256 are section
+  4.1's, unchanged. So the tests that open the library run on Linux too, and fail under CI on
+  every system where it is missing. The library is the only thing fetched: no job has a speech
+  model, so the tests of a real model still run only where a person has one.
+  - **Evidence.** `workflows::tests::native::the_jobs_that_open_onnx_runtime_fetch_the_pinned_one_first`
+    names the three jobs, and failed before the step was there.
+  - **Given up.** No CI test job is without the library now, so the half of
+    `onnx::library::tests::opened_first` for a missing one runs only on a computer that has not
+    fetched it. `without_the_variable_only_the_file_beside_the_program_is_opened` still refuses a
+    missing file in CI.
+  - **Still to come.** #264 runs the Linux tests on `ubuntu-24.04` in a job of its own, which needs
+    the same step once both are on `main`.
+
+- `wp4/s1-speech-speaking` (what Eileen says next): the rules of her speech and the thread her voice
+  runs on, with no voice behind them yet, so `eileen-speech` does what it did before.
+  - **Speaking.** `speaking::Speaking` takes `Speak`, `Cancel` and `Resume` on the connection's task
+    and owes the core an answer to every clause, in order: its sound, then `ClauseReady`, and a
+    `SpeakDone` after each `Speak`. Clauses are numbered on over the commands of one reply, as the
+    stub does (a test compares the two). At most 256 clauses wait; one more is ready at once with no
+    samples, and the core shows its words; a `Speak` none of whose clauses waits is done at once, so
+    each `SpeakDone` that waits comes after its own clauses. Sound goes in frames of at most 1 s, at
+    most 15 s ahead of playback, and only while there is room for it.
+  - **The end of a clause leaves with its `ClauseReady`**, 0.1 s or more of it, or silence when the
+    voice stopped short (decision below).
+  - **The thread.** `voice::Voice::start` runs any `Synth` on `eileen-voice`, one clause at a time.
+    The thread never waits for room, and a clause that is taken back is stopped and read to its end
+    before the next one goes. Dropping `Speaking` stops the clause and closes the queue, and
+    `VoiceThread::join_by` (since the join, `lane::EngineThread::join_by`) waits for the thread
+    until a time that all engines' threads share.
+  - **A voice that does not work** costs its sound and nothing else. A run gets 6 times what its
+    length took on a quiet PC, between 10 and 20 s. One that takes longer is stopped, and until it
+    comes back each clause is only shown. After three failures in a row the voice is not asked any
+    more. `Speaking::fit` then ends the process so that the next one loads it again: after 10 s in
+    which nobody said anything and no answer was owed, and not before `repair_from`, which the run
+    sets.
+  - **One suite for every voice.** `voice::conformance::check` goes through what `Synth` promises,
+    for an engine that runs its model once a run of ids with a hook on the stop as well as for one
+    that streams frames in short calls (Phonon's shape). A run is a call of the sink, not of the
+    beat. It checks about 24 kHz mono; the order of the runs, by where the sound's two longest
+    pauses fall (the clause's two sentence ends, one early and one late, each within a tenth of
+    the sound); that model calls go through the beat and no run reaches the sink before the first
+    or inside one (and, for an engine that keeps the limit, a call for each run at least); that a
+    stop as any call of the clause begins ends it within 0.75 s with nothing after it; words that
+    make no sound; and which run is called the last. The limit of a run in ids is checked only for
+    an engine that says it keeps it (`conformance::Ids::Kept`). It passes on the scripted voice and
+    on a streaming one (`scripted::Streamed`, Phonon's shape: short calls, no hook, model time on
+    the clock for each frame and for letting go), and names the broken promise for each of 22 ways
+    to break one on the scripted voice and 2 on the streaming one: letting go that takes a second,
+    and a last piece sent though the stop landed on the call that ended the stream. It cannot tell
+    a near rate (22.05 kHz passed on as 24 kHz) from the pace of speech, nor time a stop in the
+    middle of a long call, so a real voice calls it with its model and also asserts its model's
+    rate and times such a stop.
+  - **Phonon held to the suite.** `phonon::tests::owner_pc::the_real_model_keeps_every_promise_of_the_voice_suite`
+    runs it with the model when `EILEEN_PHONON_MODELS` names a models folder, and skips with a
+    note otherwise. On this Mac at two threads Phonon broke three rules at first. Two were its own
+    faults, fixed in `phonon.rs`: punctuation alone ("...", "?!", ",") came out as 1.1 to 3.4 s of
+    quiet breath, since `ptts` passes it to the model, so text with no letter or digit is now
+    silence; and the last piece went out though a stop came in the call that ended the stream. The
+    third was the rule: a stop had to end the clause within 0.3 s, a guess, and Phonon took up to
+    0.50 s (the call the stop finds waits for its decode, about 0.23 s for 16 frames, and dropping
+    the stream joins `ptts`'s workers after one more). `ptts` cannot break into either, decision
+    D101 accepts that wait, and playback pauses on barge-in whatever the voice's thread does, so
+    the stop only frees the thread for the next clause. The limit is now 0.75 s, the measured
+    worst and half again. `PAUSE_OFF` stays a tenth: Phonon's two longest pauses fell 1 and 74
+    thousandths from the sentence ends (the closing "All good." takes more than its share), the
+    same in five runs. The clause took 12 model calls for 8.0 s of sound, a pace of 17 characters
+    a second.
+  - **For the parts that follow.** The run starts the voice, gives `speak`, `cancel` and `resume`
+    their commands, joins `ready`, `pump` and `fit` with listening's, drops `Speaking`, and then
+    waits for the threads. `Speaking::fit` is told whether a turn is open or an event waits, and
+    remembers for how long that was not so.
+  - **Evidence.** `speaking::tests` (paused time, the thread played by hand),
+    `speaking::tests::connection` (a real thread that hangs behind a whole connection, which goes on
+    hearing the core for a minute) and `voice::tests`. Each rule above was broken on purpose and a
+    test failed.
+  - **Still to come.** The run that uses it, the first real voice, and remembering the last repair
+    beyond the process (open question below). No sound has been heard from it yet.
+
+- `wp4/s1-speech-asr-thread` (the recognizer's thread): `asr::Asr` runs one `decoder::Decoder`
+  for every source on the thread `eileen-asr`, and `asr::Stream` is one source's
+  `listen::Recognizer`, whose calls only put work into a queue or look at the last words. Crate
+  private, on a scripted decoder until the real one lands; nothing starts it yet.
+  - **What it does.** At most 8,192 items of all sources wait, the microphone's first. A pause is
+    decoded to its end on a copy of the turn's state, which is skipped or given up when the speaker
+    goes on. A turn that ends on settled words has its final at once; any other is told when it is
+    there. A turn that finds the queue full, or that the decoder fails on, has no words, and no
+    other turn is touched. A final whose receiver is dropped takes its turn's waiting windows with
+    it, undecoded, and a dropped `Stream` takes its turn's state, also when the queue is full: a
+    break is a mark of its own beside the queue, one number for each source, which the thread
+    reads first. When a source's new `Stream` replaces the old one, only a window of a larger turn
+    number opens a new turn, and what the old one sends or drops of its older turn touches nothing
+    of the new one's: a turn of the old one that has no window frees nothing, even when the queue
+    has no room for its end. `Asr::fit` says `Failing` after
+    three such failures in a row or when the thread is gone, and `Stuck` while one call takes over
+    30 s. A final that the end cuts short closes without an answer, never with empty words.
+  - **How it ends.** `Asr::ended` stops the thread and is done when it and the decoder are gone.
+    The part that joins the engines puts one limit of 1.5 s around this and the voice's end
+    together. `Asr::start` takes a `synth::Stop`, the same kind a clause has: a decoder that hooks
+    `RunOptions::terminate` on it is cut short, and one that does not is waited for.
+  - **A replay.** The 5,625 windows of a full ring fit at once, in about 6 MB. The slow PC took
+    0.47 s for a second of audio (voice-stack report, section 4), so ten seconds of speech have
+    their words after 5 s. At worst the ring is all speech: a first turn of 120 s has its words
+    after 57 s, the last word said is there after 85 s, and the thread has caught up with the live
+    audio after 160 s. Once the pipe leaves a replay unread while a final is awaited (Smart Turn's
+    decision below), at most one turn of it waits here. These times are for finals that are
+    awaited: `listen.rs` today reads an awaited final once with `try_recv` and drops it, and such
+    a turn is then not decoded at all, so a replay costs nothing and has no words until the outbox
+    part waits for them.
+  - **Evidence.** `asr::tests`, 32 tests on a real thread whose decoder stops before each run of
+    its model until the test lets it go on. Nothing in them sleeps or waits for time. Each rule
+    was broken once to see a test fail; one break goes unseen, because only the memory shows it:
+    a settle's copy that is dropped after its words went out.
+  - **For the parts that follow.** `lane` is in use, and its `dead_code` line is out. In `decoder`
+    only `Flushed` keeps one, until the first real decoder answers with it. `Stream` says `current`
+    when a settle's words cover every window, and never `stable`: the contract's "the recognizer
+    will not change it" holds only for a final, since a speaker who goes on can change even the
+    last settled word. Giving settled words a meaning of their own would be an amendment.
+  - **Not measured.** The times above are arithmetic on the voice-stack report's figures. What the
+    copy of a real state costs and what a settle costs beside Smart Turn on the slow PC wait for
+    the real decoder.
+
+
+- `wp4/s1-speech` (the join, 2026-12-24): `eileen-speech --pipe <name>` runs on the real engines,
+  and `--stub <file>` on stand-ins for the models only, on the same threads and stages.
+  - **The start** (`engines`, `engines::real`). Before anything loads, every listening and voice
+    file is looked for in the data folder's `models`; a missing listening file stops the start
+    with the whole list and the command that fetches it (`eileen-speech setup`). Then Silero
+    (on the connection's thread, since its session is not `Send`), Smart Turn (`eileen-turn`),
+    Nemotron (`eileen-asr`) and Phonon (`eileen-voice`) load one after another, each warmed up
+    where it will run and its warm-up time logged. A load answers on a channel of one with its
+    error as text, and each wait gets what is left of 100 s; past it the start fails naming the
+    engine, under the core's 120 s. The watch thread `eileen-load` logs the engine that holds
+    the start at 100 s also when Silero, on the main thread, is the slow one, and once Silero is
+    back a start with no time left fails naming Silero, not the engine after it. A voice that is
+    missing, fails or is late (the listening engines took the limit) is a warning and a process
+    that listens without speaking; a late voice's thread goes on loading and is waited for at
+    the end like the others.
+  - **The stub** (`stub`). `Lines` is a `Decoder` on the recognizer's thread (a word every six
+    windows, the whole line at the end of the turn, 95 percent sure) and `Tone` a `Synth` on the
+    voice's thread (1,600 samples a character); a turn lost before its words were whole gives
+    its line back. The stub's own stages are gone: the stub runs through `Speech`, `Speaking`,
+    `Asr` and `Voice` as the real engines do.
+  - **One `Stages`** (`stages::Speech`): audio to the listeners; `Speak`, `Cancel` and `Resume`
+    to `Speaking`; `Check` is answered `Unavailable` and `Embed` logged; `fit` tells the voice
+    the room is quiet only while no turn is open and no event waits.
+  - **The end.** The connection drops `Speaking` first, so the voice's queue closes, and then
+    the listening stages, which closes Smart Turn's. `engines::ended` stops the recognizer and
+    joins its thread, Smart Turn's and the voice's within 1.5 s in all (ruling 2): the last two
+    are a `lane::EngineThread` each, which says when its thread has ended. A start that gives
+    up waits the same way (ruling 2, every way out): `engines::NotLoaded` carries the threads
+    already started, a recognizer that failed or was late included (its `Starting::wait`, like
+    Smart Turn's and the voice's, gives the thread back with the error), and `run` waits for
+    them within 1.5 s before it says why. The runtime is built before any engine's thread
+    starts, so a runtime that cannot be built leaves none behind. A late Nemotron's thread is
+    now logged when it is left behind, and an `EngineThread` dropped without the wait logs a
+    warning.
+  - **Systems without ONNX Runtime** (D100, for example Linux on Arm) build the process, which
+    says `--stub` is all that runs there. Nothing there loads the engines, so one crate-level
+    `expect(dead_code)` under that system's `cfg` stands for all of them. CI builds no such
+    system; it was checked by building the crate here with the ONNX Runtime `cfg` made false
+    (clippy, `-D warnings`, lib, binary and tests).
+  - **Kokoro is out** (D101): `kokoro.rs` and `phonemes.rs` held only their plan and are deleted;
+    `models.toml` had no Kokoro rows. The temporary `dead_code` lines are out; two stay with a
+    reason: `Clause::ids_max` (no voice runs over ids since D101) and `Stop::hook` (no engine has
+    a run another thread can stop yet).
+  - **Measured** (Mac, debug build, models warm in the page cache, 2026-12-24,
+    `core::owner_pc`): the whole process up and its `Hello` sent 1.8 s after start; Phonon's
+    "Open Chrome." (16 kHz WAV, never played) heard as "Open Chrome" at 74 percent; a two-second
+    reply, its first sound 10 ms after `Speak`, written to a WAV file. Resident memory 1.31 GB
+    after load and 1.33 GB after the reply: over the 1.25 GB BUILD.md gives the process, as the
+    Mac counts it, where Nemotron alone reads 0.99 to 1.01 GB against about 0.74 GB on Windows.
+    The test holds Windows and Linux to 1.25 GB and macOS to 1.46 GB, a guard, not a budget; the
+    owner's PC has to measure it (a cold start too).
+  - **Prior art.** `LiveKit` Agents at a1e3c415 (`livekit-agents/livekit/agents/ipc/supervised_proc.py`,
+    `worker.py`, Apache-2.0): a child's prewarm answers its parent with an error string or none
+    within `initialize_process_timeout` (10 s), else it is dumped and killed, and the time is
+    logged. Pipecat at 3a1ca191 (`src/pipecat/pipeline/worker.py`, BSD-2-Clause): every
+    processor's setup under one `setup_timeout_secs` of 20 s, then the `StartFrame` under another,
+    each with an event but no name of the processor. Wyoming satellite at 7a3ba2bc
+    (`wyoming_satellite/satellite.py`, MIT): each service is a task that connects and retries
+    with no limit and no word that it is ready. Taken: an answer with the error as text, one
+    limit for the whole start, the time in the log. Better here: the limit names the slow
+    engine, loads go one at a time so the peak is never two, every missing file is named with
+    the command that fetches it before anything loads, and a voice that fails costs the voice
+    only. Ideas only; no code was copied.
+  - **Evidence.** `stub::tests` and `engines::tests` (stub engines on their real threads, no
+    sleeps), `process::without_the_stub_it_names_every_missing_model_and_the_command_that_fetches_them`,
+    `core::the_speech_process_hears_and_speaks_for_the_core_that_started_it` (the stub through the
+    real pipe), and `core::owner_pc::the_real_engines_hear_a_command_and_answer_it_with_sound`.
+    After the review: `engines::tests::the_end_waits_for_smart_turn_s_thread_to_come_out_of_its_model`,
+    and in `engines::tests::real` `a_voice_late_to_load_costs_only_speech`,
+    `a_missing_voice_costs_only_speech` and
+    `a_load_on_the_main_thread_that_took_the_whole_limit_is_named_late`. After the last check:
+    `engines::tests::real::a_start_that_gives_up_waits_for_the_threads_it_started` (Smart Turn
+    loaded and holding its session, then a recognizer that fails: the error waits for the
+    session to close); it failed with the wait left out, and with the threads dropped.
+    Each rule was broken once and a test failed, but these: telling the voice the room is always
+    quiet goes unseen, since no test yet holds a repair back for an open turn through `Speech`;
+    `engines::real::load` itself runs only with real models (`owner_pc`), so leaving out its call
+    of the late check after Silero is unseen in CI; and the build of a system without ONNX
+    Runtime is not in CI.
+  - **Still to come.** Ruling 16 of the engines design (a replay waits for the slow engines while
+    a question on a replayed frame is open): not built here, so a replayed pause still never ends
+    a turn on Smart Turn's vote. (Done since: #1002 listed Nemotron's and Phonon's files in
+    `models.toml`, so `setup` fetches all of them, and `wp4/one-model-list` made the engines read
+    those rows alone.) `Stop::hook` is not tied to `RunOptions::terminate`. The process returns
+    from `main` after an engine's thread is left behind; returning does not wait for that thread, so the process exits
+    a turn on Smart Turn's vote. `setup` cannot fetch Nemotron and Phonon yet: their pins live in
+    `nemotron.rs` and `phonon.rs` until the `models.toml` rows pass section 4.2's byte-for-byte
+    comparison, so the missing-model message names a command that fetches only two of them.
+    `Stop::hook` is not tied to `RunOptions::terminate`. The process returns from `main` after an
+    engine's thread is left behind; returning does not wait for that thread, so the process exits
+    while it is still in its model and the exit handlers run, which is what ruling 2 wanted to
+    avoid. Its exit without exit handlers needs `process::exit`, which clippy forbids, so the
+    ruling needs an amendment.
+
+- `wp4/voice-render` (2026-12-24): `eileen-speech voice render TEXT` says a text in Eileen's voice
+  into a WAV file (`--out`), out loud (`--play`) or both, by loading Phonon alone (`render`).
+  `--voice` may be left out, and any name but `hadley` is refused, since no other voice is pinned.
+  - **Playing** goes through macOS' own `afplay`, started by the supervisor as setup's `curl` is,
+    because this crate may not use `eileen-audio` (BUILD.md section 3.1). Windows and Linux say
+    that `--play` is not there yet, before anything loads.
+  - **Prior art.** kyutai-labs/pocket-tts `pocket_tts/main.py` at 796abfa0 streams into its file
+    and does not play. Here the sound is whole before a file is made, so a model that fails part
+    way leaves none; at 25 to 40 times real time the wait is short.
+  - **Windows** may not slow it down (`wp4/voice-render-qos`, 2026-12-25): it opts itself out of
+    EcoQoS as it starts (BUILD.md section 2.1 rule 6). It keeps no log, so it says a refusal on
+    stderr. `eileen-speech bench` has to do the same once it is built.
+  - **Next.** Files carry no watermark; `voice.watermark_exports` waits for AudioSeal and for the settings.
+- `wp4/one-model-list` (2026-12-24, on `wp4/s1-speech`): one list of model pins. `phonon` and
+  `nemotron` each kept a `PINS` copy of the rows #1002 put in `models.toml`, and Phonon's had
+  drifted: its config and tokenizer named `/resolve/` addresses, which Hugging Face sends on to an
+  address with no host that setup refuses, where `models.toml` rightly names `/raw/` (the same
+  bytes), and its weights and voice named one CDN host of the four. Both copies and their parsing
+  are gone: each engine keeps the names of its rows (`FILES`) and reads them with
+  `models::listed`, so what setup fetches is what the engine checks. Every check is the same
+  (size, SHA-256, the file under the models folder), and so is every error.
+  - **Tests.** `models::tests::the_engines_read_the_rows_of_this_list` failed before the change
+    (`phonon-config`'s `/resolve/` address against the list's `/raw/` one) and passes after it; it
+    also asks that every recognizer and voice row is one an engine reads.
+    `phonon::tests::the_pins_are_models_toml_rows_under_the_models_folder` replaces the two tests
+    that parsed Phonon's copy.
+  - **Design.** The same way Silero and Smart Turn already took theirs (`models::listed` by a
+    name constant in `models`), so all eight speech files and the two listening ones now come
+    from one place. No outside project was read for this change: it removes a copy, and the
+    rows themselves are #1002's.
+- `wp4/speech-corpus-round-trip` (2026-12-25, on `wp0/speech-body-round-trip`): the
+  `speech_frame` entry now meets the frames #260 suspected, and a PCM header in array form,
+  which the reader took within their kind's limit but the writer could not write back. They are too big for the seed cap, so
+  `it::fuzz_corpus::a_body_the_reader_takes_is_written_back_within_its_limit` builds them: an
+  `Embedding` event of integer zeros, a command in serde's array form, and a PCM frame whose
+  array header and samples fill `PCM_BODY_MAX`. Each must be refused with `BadLength` by the
+  reader for its direction and pass the entry; a command object at `JSON_BODY_MAX` must read
+  and be written back byte for byte. Against the codec before the fix the entry returned
+  "a decoded speech frame did not encode" for the event.
+- #1157 (`wp4/aec-arm64-music-onset`): the energy detector no longer takes echo AEC3 let
+  through for a voice (#316). It learns the echo's gain from windows a converged AEC3 took 20 dB
+  or more from, and counts a window as speech only if the microphone or the canceller's output
+  stands 3 dB over the echo the reference explains. `ChunkReport` carries the reference's power
+  for it. The music bed alone now runs on every architecture, and the arm64 `FIXME(#316)` test is
+  gone.
+  - **Tests.** `energy::tests::a_window_the_reference_explains_is_not_speech_however_little_the_canceller_took`
+    failed before the change (the windows AEC3 took 2 dB from counted as speech, 4 dB over the
+    thresholds) and passes after it; `the_echo_gain_falls_three_decibels_a_second_and_rises_one_decibel_a_window`
+    and `the_echo_gain_is_learned_again_with_the_room` pin how the gain moves. With sonora 0.3.0,
+    which loses the room at the same moment on `x86_64`, the music bed alone comes no closer than
+    2.5 dB to an onset (it fired at -4.6 dB before), and every command test still fires in time;
+    with 0.2.0 the closest approach is 11.7 dB, as before.
+  - **Design.** WebRTC's residual echo detector (`residual_echo_detector.cc`, ported in sonora
+    0.2.0 as `ResidualEchoDetector`) judges echo by the normalized covariance of the render's and
+    the capture's power over 650 lags, smoothed over about 10 s: right for a call's statistics,
+    too slow for a 96 ms onset. The detector keeps its idea, the capture's power against the
+    render's at the echo's delay, but needs only two windows of lookback, since the canceller
+    already lines the reference up with the microphone. A gain that rose at once let the first
+    windows of a command over Eileen, which AEC3 took 22.8 dB from before it noticed the double
+    talk, teach a gain as loud as the command and hold its onset back 350 ms; it rises 1 dB a
+    window instead. Judging the microphone alone broke a command's run in a syllable gap where
+    the output, a few samples behind, still carried it, so the louder of the two is judged.
+- `wp4/aec-in-run`: echo cancellation runs in a run's capture path. What the speech process hears
+  has what the speakers played taken out: against the system's loopback where `eileen run` has
+  one (Windows and Linux), and against Eileen's own PCM, the render callback's buffers, where it
+  has none (macOS, BUILD.md section 2.8 and docs/MACOS.md section 3). The canceller runs where it
+  hears and speaks; a component with a microphone and no speakers, as most of this crate's
+  tests, passes its frames as before. `eileen run`'s first line says what is taken out
+  (`sound::heard_line`): with a loopback, her voice and whatever the computer plays; without one,
+  her voice, and it still suggests headphones while music or a video plays. The new `echo`
+  module: a `Tap` in the render (or loopback) callback converts each buffer to 16 kHz mono and
+  queues it with its time; a `Line` on the reader's side places those samples on a 16 kHz
+  timeline by their stamps; `Echo` sits between the ring's handoff and its store, cuts each frame
+  into 10 ms chunks, runs `EchoCanceller` against the lines at the same time, and puts the frame
+  back with its number, time and capture flags. Logic about 330 lines.
+  - **Tests.** `echo::tests`: `her_reply_heard_by_the_microphone_is_taken_out_past_the_erle_floor`
+    (her reply as the microphone hears it 30 ms later at -10 dB, with that reply as the reference:
+    ERLE past 20 dB from 4 s, the playback flag on each frame she sounds in),
+    `a_voice_over_her_reply_keeps_its_energy` (a command over her reply keeps -6 to +1 dB of its
+    energy), `every_frame_comes_out_in_order_with_its_number_and_time_at_most_one_frame_late`,
+    `a_frame_after_a_gap_completes_the_one_before_it`,
+    `a_reference_is_placed_by_its_time_and_silence_fills_where_none_came`,
+    `stamps_within_5_ms_run_on_and_further_ones_move_the_line`, `a_tap_allocates_nothing`,
+    `a_running_loopback_is_the_reference_and_her_pcm_once_it_stops` and
+    `a_tap_that_falls_behind_counts_what_it_lost`; in `eileen-cli`,
+    `sound::tests::the_loopback_goes_with_the_real_microphone_alone_and_the_first_line_says_what_it_takes_out`.
+  - **Prior art, read in the code.** `PulseAudio`'s echo canceller
+    (`src/modules/echo-cancel/module-echo-cancel.c`, commit `5ec2aec56abe`): the playback and
+    the capture each go into a queue, and `do_push` takes a block of each in step, with silence
+    when playback has run dry; `calc_diff` works out from the two latencies how far apart they
+    are, and `apply_diff_time` drops samples from one side to line them up, but only at a resync
+    (after a playback underrun, or past a 5 ms tolerance with drift compensation). `PipeWire`'s
+    (`src/modules/module-echo-cancel.c`, commit `318141257335`): ring buffers for the record and
+    the play side, a second "delayed" play ring a fixed delay behind, and the play side's
+    excess over what was recorded this cycle dropped as too old. Zed
+    (`crates/audio/src/audio_pipeline.rs` and `audio_pipeline/echo_canceller.rs`, commit
+    `51241d4560e9`): WebRTC's APM behind a mutex, `process_reverse_stream` in the output path
+    and `process_stream` in the input callback, lined up by nothing but the order the two
+    threads call in, and AEC3's delay estimate for the rest.
+  - **Taken.** A queue from each reference into the canceller with silence where none came
+    (`PulseAudio`, `PipeWire`), and `PulseAudio`'s 5 ms tolerance before a timeline takes a stamp
+    again. AEC3's own delay estimate for the acoustic delay, as all three leave to WebRTC.
+  - **Better here.** Every 10 ms of reference is placed by its device stamp on a timeline, and the
+    canceller asks for the reference of the microphone chunk's own time, so a reader that runs
+    late (a write waited 2 s) or a render thread that runs early pairs nothing wrongly; Zed's
+    call order pairs whatever came last, and `PulseAudio` lines the two up only at a resync.
+    Each side keeps its own sample count between stamps, so a late wakeup moves nothing, and a
+    stamp further off than 5 ms moves the timeline at once, not only after an underrun. No lock
+    is shared with an audio thread (Zed's mutex sits in both callbacks); the callbacks only
+    convert and queue, allocating nothing, and AEC3, which allocates, runs on the reader. The
+    loopback stops while she is muted, so it records nothing then; her own PCM goes on being
+    queued, and each second with no microphone frame throws it away uncounted.
+  - **Costs and limits.** A frame is 512 samples and a chunk 160, so four frames in five wait
+    32 ms for the next frame's first samples before they leave: about 26 ms more from a word to
+    the speech process on average, which barge-in's 150 ms budget (acceptance 2) must now carry,
+    and the 14 ms that the canceller itself takes.
+    Carrying 10 ms chunks through the handoff instead of frames would remove it, at the cost of
+    changing the ring's capture side and its loom models; left for a later part. Noise
+    suppression and the high-pass filter run on every frame of a run that hears and speaks, a
+    test's recording included, as section 2.2 step 1 asks, so a recording's DC or steady tone
+    reaches the speech process changed. Not verified: the Windows and Linux lines (the loopback in
+    `sound::devices`), which this Mac cannot compile, and any real device: the lag of the
+    loopback behind her PCM (acceptance 2) and the ERLE on open speakers are measured on the
+    owner's PC, not here. Left: the energy fallback while no speech connection is up; the
+    loopback on macOS (a Core Audio tap, which needs System Audio Recording); the HUD notice
+    and the first-run calibration's echo figures.
+  - **Review answered (2026-12-25).** Four findings of the review of #1288. (1) While capture
+    is stopped nothing read her line, so the queue filled, `channel.full` was logged every second
+    of a mute, and the first reference after it was lost: `Echo::take_counts` now throws the
+    lines' queues away, uncounted, when no frame came since the last look (a mute, a failed or
+    refused microphone). (2) A loopback buffer that came after its microphone chunk was read was
+    dropped (at 30 ms late, ERLE 18.9 dB and the reference fell back to her PCM): a chunk now
+    waits until the loopback's line holds its end, or until the microphone has run
+    `echo::LOOPBACK_WAIT` (one frame, 32 ms, a guess to be measured on the PC) past it. At most
+    one frame more wait in `Echo`. (3) `QUEUE_PIECES` held 5.12 s only for 480-frame buffers
+    (2.7 s for Core Audio's 512): the tap now packs every piece full across buffers, breaking
+    only where the stamps jump past the 5 ms tolerance, so the queue holds 5.12 s whatever the
+    buffer size. (5) A loopback that does not start is said once at warn under `sound.device`
+    with headphones (`device = "loopback"`), and so is echo cancellation that does not start
+    (`device = "speakers"`, a format the tap cannot convert: no test reaches it, since every
+    rate playback takes the tap takes too). Tests:
+    `echo::tests::while_no_frame_comes_her_reference_is_thrown_away_uncounted_and_found_after`,
+    `capture::tests::a_muted_run_logs_no_full_reference_queue`,
+    `echo::tests::a_late_loopback_is_waited_for_and_stays_the_reference` (10, 20 and 30 ms
+    late: ERLE past 20 dB, the loopback the reference),
+    `echo::tests::a_loopback_that_gives_nothing_holds_a_frame_one_frame_at_most`,
+    `echo::tests::four_seconds_of_512_frame_buffers_fit_the_queue` and
+    `capture::tests::a_loopback_that_does_not_start_says_once_to_wear_headphones`. The real
+    loopback's lag still has to be measured on the PC before `LOOPBACK_WAIT` is trusted.
+  - **On main with main's newest devices (2026-12-26).** The work of #1288 on top of the Linux and
+    macOS devices that changed since. A Linux trial of it on virtual devices, written up in #1288,
+    heard none of the 6 or 7 turns a run that main took from her own echo, and every request; what
+    it found:
+    - A device that opens and then fails at once reports it later, on its stream, and the warning
+      to wear headphones looked only at the start. `capture` now reads the loopback's health at
+      each look and says the same once
+      (`capture::tests::a_loopback_that_fails_once_started_says_once_to_wear_headphones`).
+    - Turns seemed to end later. Measured with Smart Turn alone on 154 whole requests in 14 macOS
+      voices: at -50 dBFS of room noise 87.7 percent end at the first look (200 ms of silence)
+      with no filter and with the high-pass filter, 85.7 with low noise suppression and 81.8 with
+      the moderate one used here; at -65 dBFS 77.9, 80.5, 77.3 and 77.3. So the filters move a few
+      turns in a hundred to a later look, and the trial's larger difference is not from them alone.
+      Section 2.2 asks for noise suppression, so it stays until a measurement in a real room says
+      otherwise.
+    - Buffers that come unevenly (`PulseAudio`, or `PipeWire` with every processor busy) move the
+      timelines at each stamp further off than 5 ms, and the echo was only 16 to 23 dB down
+      instead of 50. Left: a line that follows the stamps' trend and not each of them.
+    - On `PulseAudio` the loopback stays on the old speakers when the default changes, as
+      `pulse.rs` says. Left.
+  - **A second review (2026-12-26)** found no severe bug. What it found, each fixed with a test
+    that fails without its fix:
+    - Headphones. With no echo to learn from, AEC3 takes the reference for one as loud as itself
+      until its "transparent mode" finds that there is none. sonora's default detector had not
+      found it after 10 s of her voice, and cut a command spoken over her reply by 10 to 60 dB for
+      tenths of a second at a time. Its other detector, WebRTC's hidden Markov model, finds it
+      after 2 to 3 s, and then all of the command comes through. The two cancel the same within
+      1 dB in a room with 150 ms of echoes and speakers that distort; only where a badly distorted
+      echo is also 26 dB down does the model leave 1 to 4 dB more of it
+      (`echo::tests::with_headphones_a_voice_over_her_reply_comes_through_whole`).
+    - The last samples of a render buffer stay in the tap until the next one, and a microphone
+      with little delay reached them first: up to 8 ms of silence in her reference a few times a
+      second, in about a third of runs by a model of the timing. A chunk now waits for them as it
+      does for the loopback's
+      (`echo::tests::a_frame_that_ends_in_what_the_tap_still_holds_waits_for_it`).
+    - A look after a write that blocked threw away the reference of frames still waiting
+      (`capture::tests::a_look_keeps_the_reference_of_frames_that_still_wait`), and a chunk that
+      ended with its frame could flag the next one
+      (`echo::tests::a_chunk_that_ends_with_its_frame_flags_no_other`).
+    - Nothing held the wiring: with the taps taken out of both callbacks every test passed.
+      `tests/it/open_speakers.rs` runs the whole component in a `RoomMixer`: her voice, and with a
+      loopback a video, are more than 20 dB down in what the speech process reads.
+  - **A voice over hers with headphones (2026-12-26).** A rehearsal with real models: the user
+    paused after "Eileen, can you tell me", she began her first answer, and the rest of the
+    question, said over it, reached the recognizer as "There is" or not at all. The model above
+    needs 2 to 3 s of her voice to find that there is no echo, and a first exchange is over by
+    then. Recordings showed more: AEC3's delay estimate takes two voices at once for an echo in
+    about one overlap in four, at any time in a run, and then starts over and muffles the user
+    for the next seconds. sonora offers no setting for either. Now `aec::likeness` compares the
+    microphone's wave with the reference's by itself, and a sound that is loud and unlike it goes
+    on without AEC3, whose pipeline runs on beside it.
+    - Measured with two stretches of her recorded voice and four recorded requests, begun from
+      0.5 s before to 6 s after her first word, over headphones: of 900 tenths of a second of
+      request, 401 lost more than 10 dB before and 17 do now, 13 of them in the first 0.6 s of a
+      request that began with her first word. In the rehearsal the rest of the question is heard
+      and answered.
+    - On open speakers, through a small speaker that plays nothing under 20, 200, 600 or 1500 Hz
+      and a room with seven reflections, 0 to 30 dB down, 20 to 200 ms late, and with a room's
+      noise at -62, -50 and -45 dBFS, her echo never passed AEC3 by for more than 50 ms in 360 runs
+      of 10 s. In a harder set, 144 runs with a reverberant tail as loud as the direct sound or louder, an
+      echo 14 to 18 dB down and noise at -50 and -45 dBFS, some passed in 4: 1.4 s in all, each in
+      the loudest noise.
+    - A review of the first version, by someone who had not written it, found what those sets had
+      missed. One look without an echo ruled it out at the start of a run (19 of the 144 runs, and
+      7.8 s): it takes three now. Under a reference too quiet to compare, a voice once found went
+      on for ever, echo and all: it ends now. A click, a hum or a fan before her first word
+      counted as somebody talking: now it takes 50 ms as loud as speech after noise suppression.
+      And the pipeline without AEC3 is 8 ms faster than the one with it, so each switch skipped or
+      repeated that much: its sound waits now. The microphone is compared after noise suppression,
+      which hides fewer echoes than its raw sound (4 of the 144 runs, not 10).
+    - A second review found that two real voices at once, alike by chance for one syllable, handed
+      the user back to AEC3 for 1.7 to 3.9 s: the looks share two thirds of their sound, so one
+      syllable fills three of them. Three unsure looks now count only until three without an echo,
+      and one that finds the echo where the room's was before counts in full: chance does not
+      choose that lag.
+      In 256 runs of 20 s with her voice and four requests over it, 23 such finds last 0.3 s in the
+      median and 0.8 s at most, and cost 8 tenths of a second of request, not 41. It also found
+      that looks without an echo did not have to come in a row, and that AEC3's pipeline still gave
+      14 ms from before a bypass when it came back.
+    - Weighed and not taken. LiveKit Agents 1.9.7 (`voice/agent_session.py`) ignores every
+      interruption for the first 3 s its agent speaks (`aec_warmup_duration`), which loses the
+      words here. Letting AEC3 hear 3 s of noise without echo before the first chunk makes it
+      start as with headphones, and with it 15 of 64 overlaps still lost words and a speaker in
+      a room let her first word through. The quietest moments of the microphone bound the echo
+      from above, but a small speaker is quiet in some of her words. The name of the output
+      device tells wired headphones from speakers, and not a headset from a speaker on Bluetooth.
+    - Left: a request that begins within the first half second of the first answer of a run may lose
+      its first 0.6 s. After a change from speakers to headphones a voice over hers is muffled
+      for 1.4 to 1.8 s more, once (3.1 s in one run of eight). After one to speakers up to 0.4 s
+      of her echo passes, and AEC3 needs as long again to learn it. A voice more than 20 dB
+      under her loudest words is left to AEC3, which muffles a good part of it over headphones:
+      a microphone that quiet needs its level raised. On open speakers, a user who talks over a
+      faint echo for more than a second can rule it out for a moment: in 7 of 128 runs with an
+      echo 10 to 18 dB down, 0.5 s of it in all came through in the pauses between their words,
+      at about -39 dBFS.
+
+- `wp4/clause-pauses` (2026-12-26): the clauses of a reply follow each other like speech (`edges`).
+  The owner heard the sentences "broken up" in the first live run.
+  - **What was wrong.** Phonon reads each clause as a text of its own, with 0.07 to 0.19 s of quiet
+    before the words and 0.43 to 0.85 s after them (39 clauses in Hadley's voice, quiet being
+    samples of at most 32). One reply of six clauses had 644, 647, 720, 771 and 611 ms between
+    them. The same voice, given a reply in one text, leaves 140 to 183 ms at a comma and 246 to
+    345 ms between sentences.
+  - **Now.** `edges::Edges`, between the engine and the clause's channel, keeps 30 ms of quiet
+    before the first sound and as much after the last as the clause's mark asks for: 300 ms to the
+    next clause's sound after a sentence, 160 ms after a comma, 200 ms after anything else. That
+    holds for every engine. Quiet inside a clause stays as the voice made it, up to a second.
+  - **What it costs.** The quiet before a clause also covered for a slow PC: its first piece was
+    70 ms, and the next takes two frames more. So the first run waits until it has 120 ms, up to
+    four frames more of the model's, and playback keeps up as long as the voice takes under 0.37 s
+    for a second of sound (0.44 s before). On the Mac it takes 0.044 s on two threads, so the wait
+    is under 15 ms, and her first word is heard about 0.1 s sooner than before all the same.
+  - **Read.** `RealtimeTTS` 0.8.10 (MIT), `engines/base_engine.py` and `text_to_stream.py`: it trims
+    each sentence's quiet at both ends, in windows, with a fade, and adds silence by the last mark
+    when asked to. Pipecat 1.19.0 (BSD-2-Clause) and `LiveKit` Agents 1.9.7 (Apache-2.0) leave the
+    engine's quiet as it is; `LiveKit`'s `SentenceStreamPacer` joins the sentences that wait, up to
+    300 characters, for a better melody.
+  - **Better.** The trim works on a stream and holds back quiet alone, never a word, and the pause
+    follows from what the voice itself does in one text.
+  - **Tests.** `edges::tests::*`,
+    `voice::tests::the_quiet_around_a_clause_is_cut_and_a_quiet_run_is_not_sent`, and with the real
+    voice `phonon::tests::owner_pc::the_clauses_of_a_reply_follow_each_other_like_speech`, which
+    finds 300, 160, 300 and 300 ms.
+  - **Left.** Where a reply is cut is the core's (`clauses::pause`): the first clause ends after
+    three to six words, often inside a sentence, and the voice lets its tone fall there. The next
+    change takes that up. Joining the clauses that wait into one text, as `LiveKit` does, would
+    carry the melody over sentences too, but one `ClauseReady` a clause is how the core knows what
+    was heard.
+
+- The judge of unnamed speech has its place in the speech process (`wp4/judge`, BUILD.md section
+  2.8, "Speech without the name", decision D113); its model comes in a change of its own.
+  - **What it does.** `judge` runs the model on a thread of its own and answers the core's
+    `SpeechCmd::Judge` with `VoiceEvent::Judged`. It loads after every other engine, runs twice to
+    warm up and then says `JudgeState::Ready`; nothing waits for it. One that does not load, panics
+    or fails three times in a row is said to be `NotLoaded`, and the name is needed again. A single
+    failure is a not sure.
+  - **Only the newest question counts.** The core asks about older words again together with newer
+    ones, so one place for a question and one for an answer are enough, and nothing queues.
+  - **Until there is a model** the real engines have no judge and say nothing of one. A script for
+    `--stub-speech` can give a line the judge's answer, `@no`, `@unsure` or `@yes` in front, which is
+    not heard. So the whole of it runs without a model: the thread, the pipe, the core's hold and
+    the brain.
+  - **Read.** `LiveKit` Agents (Apache-2.0), `livekit-plugins-turn-detector`'s `base.py` and
+    `livekit-agents`' `voice/audio_recognition.py`: a small ONNX model of text in a process of its
+    own reads the last six messages at the end of a turn. A run may take 3 s, and one that fails is
+    logged and the turn goes on without it.
+  - **Taken.** A place of its own, the lines before, and that a failure never holds words back.
+  - **Better.** The core stops waiting after 0.6 s. A newer question takes the place of one that
+    waits. After three failures nobody asks any more, and the user can be told why the name is
+    needed.
+  - **Tests.** `judge::tests::*`,
+    `stub::tests::a_line_s_mark_is_what_the_judge_says_and_is_not_heard`,
+    `stub::tests::a_file_without_a_mark_has_no_judge`, and in the real programs `eileen-cli`'s
+    `run::e2e::words_without_her_name_go_to_the_brain_only_when_the_judge_lets_them`.
 
 ## Surprises
 
@@ -693,19 +1450,24 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   score exists in its C++ `Compute`, which neither the C nor the Rust interface offers. The
   listening part's two thresholds and `BargeInWindow.prob_pct` need the score, so the engine runs
   the same model file through `ort`, which `amend/silero-through-ort` writes into BUILD.md.
-- `ort` turns ONNX Runtime's Windows telemetry on by default. `silero::session` turns it off when
-  it makes the process's one environment. sherpa-onnx has no switch for it in its Rust crates, so
-  the run has to load Silero before any engine that runs through sherpa-onnx.
-- `ort`'s `copy-dylibs` links the DLL beside every test binary where links are allowed (Developer
-  Mode). Elsewhere it copies it to one folder and stops, and an older `onnxruntime.dll` of
-  `System32` may load. The model test checks the version first.
+- `ort` turns ONNX Runtime's Windows telemetry on by default. `onnx::library::start` turns it off
+  as it makes the process's one environment (`onnx::library::tests` holds that line). One event,
+  that a process started, comes before anything can turn it off. ONNX Runtime from 1.31 on is said
+  to report from macOS and Linux as well
+  ([headroom](https://github.com/headroomlabs-ai/headroom/blob/33b1fbfd908631b030f1267ac5aa5b04977f6bd5/crates/headroom-core/src/transforms/magika_detector.rs)),
+  so whoever moves the pin past it has to look first.
+- `ort` 2.0.0-rc.13 takes a library that did not open for open: its own `OnceLock` marks a failed
+  try as done, and the next call reads memory nobody wrote. Of eight threads that asked for a file
+  that was no ONNX Runtime, the first got the error and seven panicked inside `ort`, until
+  `onnx::library::start` asked it only once. Cap met the same in `ort`'s DirectML part, where it
+  ended the process. The code was replaced after rc.13.
 
 - The `speech_frame` target found a `Hello` that reads but cannot be written (#227). Serde accepts
   a one-element JSON array as the body. With 245 ASCII bytes in the token the array takes
   249 bytes, but the object the encoder writes takes 257, one over `HELLO_BODY_MAX`.
-  `it::fuzz_corpus::the_entry_reports_a_hello_that_outgrows_its_limit` pins both decodes,
-  the 256-byte object for a 244-byte token and the encoder's `BadLength` for 245 bytes.
-  The target reports the latter as a failed round trip. The codec is unchanged.
+  `it::fuzz_corpus::the_reader_refuses_an_array_hello_the_writer_could_not_write_back` pins
+  the minimised input and both token lengths, 244 and 245 bytes. Since #259 the reader takes a
+  `Hello` only as an object, so it refuses both arrays and the target finds nothing to write.
 
 - `assert_no_alloc`, the observability report's reference design, is BSD-1-Clause, which
   `deny.toml`'s allow list lacks, and the allocator the report proposed writing instead needs the
@@ -816,9 +1578,31 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   panic there as a failed open.
 - cpal raises its audio threads' priority only with its `realtime` feature, which brings another
   dependency. Joining MMCSS from the first callback needs neither.
+- The false onset over the music bed alone on arm64 (#316) was not the NEON kernels. sonora
+  0.2.0's NEON matched filter performs the operations of WebRTC's `MatchedFilterCore_NEON`, and
+  AEC3's delay estimate is the same on both architectures, chunk for chunk. At 17.5 s a chord
+  change meets the hi-hat's burst; the linear filters' error then reaches 1.3 to 2.3 times the
+  capture's energy while AEC3 still counts the linear estimate usable, and the suppressor opens
+  the bins of the chords' fundamentals (250, 375 and 500 Hz) to gains of 0.6 to 0.8 for about
+  1.4 s, so the output tracks the microphone 1.5 to 2 dB under it. Floating-point order decides
+  whether a run tips over: 0.2.0 on `x86_64` does not, 0.2.0 on arm64 and 0.3.0 on `x86_64` do.
+  Moving to 0.3.0 is no fix, though it stops allocating per chunk, which
+  `aec::tests::a_chunk_allocates_so_the_canceller_stays_out_of_the_callbacks` will show.
 
 ## Decisions
 
+- Phonon 31M is the voice, run by `ptts` 0.8.2 (decision D101, `amend/phonon-voice`,
+  2026-12-23). Phonemes are paused: #735 (`wp4/s1-speech-phonemes`) waits, and `phonemes.rs`
+  and `kokoro.rs` hold their plan only until a part takes them out. Where an entry below or a
+  brief names Kokoro as the engine behind `Synth`, read the voice. What was read for it: the
+  `ptts` repository, `gradium-ai/xn-ptts` at commit `3b4ddd9` (`ptts/Cargo.toml`), and the 0.8.2
+  crate (`src/checkpoint.rs`, `src/loader.rs`, `src/hub.rs`, `src/preprocess.rs`, `src/lib.rs`,
+  `src/synth.rs`), with `xn` 0.2.15's `src/threadpool.rs`; what it gives Eileen that the ONNX
+  export would not is in D101. For the voice's part: build the `Synth` with
+  `Normalize::for_lang(Lang::En)` and call no `normalize_text` beside it; start the `xn` pool once
+  with `start_pool_with`, never `set_num_threads`; time each thread count in a process of its own;
+  hold `xn` at 0.2.15 in the lock until 2026-12-28; and measure how long a cancel waits for
+  `ptts`'s two threads to join.
 - D81: the audio component owns every frame of the speech pipe, WP2 the transport, and the core
   the speech process's life.
 - D82: the callbacks' code runs inside `allocation_counter::measure` in tests, which assert an
@@ -1325,7 +2109,7 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     and `onnx_model.py` (Apache-2.0). Ideas only; no code was copied.
   - **The same.** Windows of 512 samples behind 64 of context, one thread, and the thresholds
     already in `listen`. From Pipecat, that the memory needs clearing and that clearing waits for
-    5 windows in a row under 0.1; from LiveKit, that the runtime's threads must not spin.
+    5 windows in a row under 0.1; from LiveKit, that this model's threads must not spin.
   - **Where they differ.** Silero, sherpa-onnx and LiveKit clear the memory only when told to;
     Pipecat does every 2 s. LiveKit also smooths the score, which delays an onset, so Eileen does
     not. All four start from an empty memory.
@@ -1567,6 +2351,158 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **For the voice.** `Failing` drops what was said and has not left. A voice that is to be loaded
     again therefore waits until no turn was open and nothing was said for longer than the 2 s a
     write may take, or it swallows a turn that had just ended.
+- How ONNX Runtime is opened (`wp4/s1-speech-native`): by its full path, once, before anything else,
+  and only the pinned build.
+  - **Read.** `ort`'s
+    [loader](https://github.com/pykeio/ort/blob/002f41a8e175eac7f6695ff361d2e51a50874c48/src/lib.rs)
+    and [linking
+    guide](https://github.com/pykeio/ort/blob/002f41a8e175eac7f6695ff361d2e51a50874c48/docs/content/setup/linking.mdx);
+    libloading 0.9.1's
+    [Windows](https://github.com/nagisa/rust_libloading/blob/617bf5f2f348be8f7df7ed6b5ab8ce2c6289ae82/src/os/windows/mod.rs)
+    and unix parts; Chromium's
+    [native_library_win.cc](https://github.com/chromium/chromium/blob/89442c8acc1480608e5aafbf3554e6d26f05b7b9/base/native_library_win.cc)
+    and the
+    [holder](https://github.com/chromium/chromium/blob/89442c8acc1480608e5aafbf3554e6d26f05b7b9/services/on_device_model/ml/chrome_ml_holder.cc)
+    of its on-device models; Cap's
+    [segmentation.rs](https://github.com/CapSoftware/Cap/blob/992c850f8dfd15cd28855019c95cefead19e5d52/crates/camera-effects/src/segmentation.rs);
+    Maple's
+    [onnxruntime.rs](https://github.com/MaplePrivacyLabs/Maple/blob/61b3be5febc915b2896e643e7c8a698efc852140/apps/maple-research/frontend/src-tauri/src/onnxruntime.rs);
+    VOICEVOX's
+    [onnxruntime.rs](https://github.com/VOICEVOX/voicevox_core/blob/252197e92659be5f9145fa13b6d8a4d88f86b801/crates/voicevox_core/src/core/infer/runtimes/onnxruntime.rs);
+    and headroom's `magika_detector.rs` (above). ONNX Runtime 1.28.2's own `telemetry.cc`,
+    `environment.cc` and `CMakeLists.txt`. Ideas only; no code was copied.
+  - **Taken.** From Chromium: the file beside the program, by a path made from the program's own,
+    and an override that only a test may use. From VOICEVOX: checking the library before an engine
+    sees it, and making the environment at once.
+  - **Better here.** Maple falls back to the bare name, Cap goes on to three more places, one of
+    them a path of the computer it was built on, and headroom looks through Python's folders; all
+    three read `ORT_DYLIB_PATH` in a release, so whoever sets a variable chooses the code that
+    runs. Here a release has one path and no fallback. Cap and VOICEVOX check the version for a
+    range that will do; here it is one commit. Cap opens the library itself first, because an older
+    `ort` hung when a file was wrong. Here the file is looked at first, and what then fails is
+    never tried again, which needs no unsafe code. And each error names the full path and the
+    system's own reason, which `ort` drops.
+  - **Dependencies on Windows.** Chromium asks Windows to look in the library's own folder for what
+    the library needs. libloading does not, so Windows looks in the program's folder, then in its
+    own, and last in the current folder and `PATH`. In a release the first is the library's folder
+    too. The archive's build has the C runtime in it, so nothing should be looked for beyond
+    Windows' own.
+  - **macOS.** A signed app with the hardened runtime opens only a library signed by Apple or by
+    its own team, so the release signs the dylib again (MACOS.md section 5); a wrong signature
+    comes out as the loader's reason. A build on a developer's Mac or in CI has no hardened
+    runtime.
+  - **A file, not its bytes, for a large model.** Between the hash and ONNX Runtime's own read, a
+    program that runs as the same user could swap the file on macOS and Linux. On Windows it is held
+    open so that none can. Holding 653 MB twice was judged worse.
+  - **The archives in CI.** Nothing caches them: 8 MB and 32 MB from GitHub's own release store
+    cost a second or two, a cache entry would have to be fetched as well, and the hash is checked
+    either way.
+
+- What Eileen says next, and when (`wp4/s1-speech-speaking`): paced by what is left to play, one
+  clause at a time, with the end of each clause tied to the word that it is ready.
+  - **Read.** LiveKit agents'
+    [stream_pacer.py](https://github.com/livekit/agents/blob/14f22c9bf4e2d02a7d96141126df797816d893f5/livekit-agents/livekit/agents/tts/stream_pacer.py),
+    `fallback_adapter.py` and `voice/room_io/_output.py` (Apache-2.0); Pipecat's
+    [base_output.py](https://github.com/pipecat-ai/pipecat/blob/f5ebf3e39d0ddf1a268972f077a5f88a988ccf21/src/pipecat/transports/base_output.py)
+    and `services/kokoro/tts.py` (BSD-2-Clause); sherpa-onnx's
+    [offline-tts-kokoro-impl.h](https://github.com/k2-fsa/sherpa-onnx/blob/bf08db5e635a17e2b16fb44fddc115a0c7b87dff/sherpa-onnx/csrc/offline-tts-kokoro-impl.h)
+    (Apache-2.0). Ideas only; no code was copied.
+  - **The same.** What is left to play is reckoned from what was sent (LiveKit). The tail of a reply
+    is filled up with silence and leaves before the word that it is over (Pipecat). A long clause is
+    several runs of the model, and between two of them it can be dropped (sherpa-onnx). A voice that
+    failed is asked again later (LiveKit).
+  - **Better here.** LiveKit looks every 0.2 to 0.5 s whether more is needed; here the bell or the
+    exact time wakes the task, and a pause of playback is counted. Pipecat takes a silence of a fixed
+    length for the end of speech; here the core is told each clause's samples. In sherpa-onnx, text
+    that cannot be turned into sound gives an empty result without a word, and a run cannot be
+    stopped; here a failure is named, counted and shown, and a stop reaches into the run. LiveKit
+    gives up a request to a voice service after a time, which does not free a thread inside a local
+    model, and neither sherpa-onnx's Kokoro nor Pipecat's sets a limit, as read. Here the clause is
+    answered at the limit, the listening goes on, and the voice is used again if its run comes back.
+  - **Why the end is held back.** The core counts a `Drained` for the clauses it knows to be ready.
+    Tried on `Turns`: a clause whose sound had all played before its `ClauseReady` came kept the
+    floor after `SpeakDone`, until some later sound ran dry. A voice knows its last run only if it
+    is told, so when the clause ends on a run that was not marked last, 0.1 s of silence goes with
+    the word instead and is counted in its samples.
+  - **A late run is no broken voice.** A PC that slept or ran out of memory brings a run back after
+    its limit. So the voice is asked again then, and only three failures in a row give it up. A
+    voice that is not installed is an answer and counts as no failure: loading the engine again
+    would not find it.
+  - **Ending only in quiet.** The end of the process takes with it whatever was said and has not
+    left, also the end of a turn. So 10 s have to pass in which no turn was open, no event waited,
+    and nothing was said, owed or played, well over the 2 s a write may take.
+
+- The order of the listening events (`wp4/s1-speech-outbox`): one queue, held back source by source
+  behind an end that waits for its words.
+  - **Read.** futures-rs's
+    [futures_ordered.rs](https://github.com/rust-lang/futures-rs/blob/831a78e179bccc8792934550dc2797eec9c7d74b/futures-util/src/stream/futures_ordered.rs)
+    (MIT or Apache-2.0); LiveKit agents'
+    [audio_recognition.py](https://github.com/livekit/agents/blob/14f22c9bf4e2d02a7d96141126df797816d893f5/livekit-agents/livekit/agents/voice/audio_recognition.py)
+    (Apache-2.0); Pipecat's
+    [turn_analyzer_user_turn_stop_strategy.py](https://github.com/pipecat-ai/pipecat/blob/f5ebf3e39d0ddf1a268972f077a5f88a988ccf21/src/pipecat/turns/user_stop/turn_analyzer_user_turn_stop_strategy.py)
+    and `user_turn_controller.py` (BSD-2-Clause); RealtimeSTT's
+    [transcription.py](https://github.com/KoljaB/RealtimeSTT/blob/0fc5ffbdbc70068e88009b69f536957b0efdb99d/RealtimeSTT/core/transcription.py)
+    (Apache-2.0). Ideas only; no code was copied.
+  - **The same.** Results go out in the order the work was given, not in the order it was done
+    (futures-rs). A turn that is over waits for its last words (Pipecat, LiveKit).
+  - **Better here.** As read, a final has no turn's number in LiveKit, Pipecat or RealtimeSTT.
+    LiveKit adds a late one to the turn that is then open, and Pipecat drops its conclusion when the
+    speaker goes on before the words came, so two quick commands become one or lose words. Here each
+    turn waits for its own words and the next one stands behind it. LiveKit and Pipecat also give up
+    after a time and act on the words so far, perhaps half a command. Here no clock decides: a
+    recognizer that hangs or is gone ends the process, and the next one hears the audio again.
+    futures-rs's queue and RealtimeSTT's have no maximum; this one has, and says what goes first.
+  - **The price.** A recognizer that hangs holds the ends back until the core gives the process up,
+    and the commands come after the restart. A full outbox gives one turn's words up. It takes
+    minutes of speech behind one end, longer than the 30 s a call into the recognizer may hang.
+  - **Source by source.** All sources share one recognizer's thread, which takes the microphone's
+    windows first. A second source gives a slow PC two live streams to decode, so both sources'
+    words come later, and the second's latest. One rule over all sources would make the microphone
+    wait for them.
+  - **120 s.** Two thirds of what the core's ring holds. A turn stays open until its end is sent, so
+    its start is there for the next process while its words come within about 60 s of its end. A
+    recognizer that hangs longer, or a second restart before they come, can lose its first seconds.
+  - **Late starts.** A `SpeechStarted` that leaves 8 frames (256 ms) or more after the frame that
+    caused it says `replayed`, as one from a frame the ring replays does. The core judges a call by
+    when a start arrives, so speech said during a call and held behind a late end until after it
+    would otherwise come as live speech and be routed without the name (acceptance 9). It is a
+    stopgap that also drops commands held behind a late end after a call; see the open questions.
+
+- The recognizer's thread (`wp4/s1-speech-asr-thread`): one queue that both ends can look into.
+  - **Read.** Kyutai's Moshi server,
+    [batched_asr.rs](https://github.com/kyutai-labs/moshi/blob/e6a55d2722a65870ef52a6c9f6ecfc0e90f38362/rust/moshi-server/src/batched_asr.rs)
+    (Apache-2.0 for the Rust code); sherpa-onnx's streaming server,
+    [online-websocket-server-impl.cc](https://github.com/k2-fsa/sherpa-onnx/blob/bf08db5e635a17e2b16fb44fddc115a0c7b87dff/sherpa-onnx/csrc/online-websocket-server-impl.cc)
+    (Apache-2.0); the dictation app Handy,
+    [transcription.rs](https://github.com/cjpais/Handy/blob/da0efb5e43273ce8bd5901362079726b9843d62d/src-tauri/src/managers/transcription.rs),
+    `transcription/live.rs` and `engine_supervisor/supervisor.rs` (MIT). Ideas only; no code was
+    copied.
+  - **The same.** One thread owns the model and the state of every stream (Moshi). Audio and the
+    end of a turn take the same way in, so a final never overtakes its windows, and audio that
+    waits for a turn nobody wants is dropped and not decoded (Handy). Time in the queue is no
+    timeout; only the running call has a limit (Handy). A guard tells the others when the thread
+    ends, also by a panic (Handy).
+  - **Better here.** In all three the audio that waits has no limit; here a full queue costs one
+    turn, and that turn's windows make room at once. sherpa-onnx looks for work every 10 ms and
+    Moshi every 2 ms when idle; here an item wakes the thread. Moshi ends its model loop on the
+    first error and only logs it; here one error costs one turn, and three in a row are reported,
+    so that the process starts again. None of the three decodes a pause ahead of the end of the
+    turn, so each pays for the end after it is known (sherpa-onnx pads 0.8 s then). Here the pause
+    is decoded on a copy while the turn waits, and that work is the final's.
+  - **A queue of its own, not a channel.** The thread has to see whether the pause it settles is
+    over without taking what comes next, the microphone goes before the others, and a lost turn
+    takes its windows back. A channel does none of these, and emptying one into a second queue
+    would need a second limit. The lock is held for a look, never during a call into the model.
+  - **The end of a turn is decoded once.** A settle that runs when the final is asked for goes on,
+    since both need the same words, and one that has more work behind it does not start. A break
+    gives up a running settle only when it drops the turn, so the break of a false start right
+    after the end leaves the settle that the final waits on.
+  - **Words that stand.** A turn's own state is up to 560 ms behind a settle. Its words are shown
+    again only once they change, so a sentence that goes on does not first lose its last words.
+  - **An error in a settle costs the turn too**, though the state it was copied from is whole. The
+    same run would come again at the end of the turn, and with one rule each broken turn counts
+    once, wherever it broke. What shows that the model works is a turn decoded to an end, not a
+    window taken in: most windows only wait for the next run.
 
 Open questions the speech series has raised, each proposed in its pull request:
 
@@ -1574,15 +2510,33 @@ Open questions the speech series has raised, each proposed in its pull request:
   an amendment should add it, and section 4.2 could name `curl` as what fetches the models.
 - The Silero entry's revision. `v6.2` is a tag, which its owner can move. The SHA-256 makes a moved
   one fail, not pass, but a commit in the address would keep the download working.
+- When the voice was last loaded again (`wp4/s1-speech-speaking`). At most once an hour, but the
+  process that ends forgets it. Proposed: the run notes the time in the data folder, so a voice that
+  breaks in a process's first hour is repaired at once. Until then an hour counts from the start.
+- The rest of a clause whose voice fails in the middle (`wp4/s1-speech-speaking`). The core shows a
+  clause's words only when it had no samples, so the part that was not spoken is neither heard nor
+  shown. It is at most one clause. Proposed: a flag on `ClauseReady` that says it was cut short.
 - The stub's file (`wp4/speech-stub`). Section 6.6 builds `eileen-speech --stub <file>` and no
   section says what the file holds. It is plain UTF-8 text, one turn a line (decision below);
   section 6.6 should say so in an amendment.
 - The 5 s of silence above.
-- A turn's maximum length. `TurnEndReason::MaxLength` exists, but no section gives the limit,
-  so a voice that never pauses (or noise that voice activity scores as speech) keeps a turn
-  open until it stops, and each `Partial` repeats the whole growing text, up to the codec's
-  256 KiB event cap. The listening part ends turns only through `turn::Turn`; a limit, once the
-  plan names one, is one more check there.
+- A turn's maximum length: settled by amendment #739 (decision D98), which gives 120 s in BUILD.md
+  section 2.2 step 2 and in section 2.8's End of turn row.
+- Speech held through a call (`wp4/s1-speech-outbox`). The core marks a turn as heard during a call
+  by when its events arrive. With a late start marked `replayed`, call speech held behind a late end
+  stays private, but a command said just before the call whose words come after the call started is
+  dropped as call speech. The loss is wider: after any app takes the microphone, even briefly,
+  every turn whose start waits behind a late end or for room in the outbox is dropped too, a
+  command said after the call included (pinned in
+  `a_command_held_behind_a_late_end_after_a_call_goes_to_nobody_as_well`), until a turn the core
+  did not mark as call speech ends. Late ends are likely when the recognizer is slow or hangs:
+  this branch lets words come about 60 s after their end (the 120 s entry above). Privacy wins,
+  so the stopgap stays: a missed command is the smaller harm than call speech reaching the brain.
+  The real fix is in the core, and it is now needed before the first live run: the audio link
+  passes each event frame's number on, and a turn counts as heard during a call when its start's
+  frame is at or after the capture frame at which the microphone was taken. Until then the
+  contract's comment on `SpeechStarted.replayed` ("began in a replayed audio frame") should also
+  cover a start sent more than 250 ms after its frame, in an amendment.
 - The run that opens a turn. Section 2.2 mints the ID at the first onset and says nothing of a
   minimum, and the listening part waits for 8 speech windows (256 ms) so clicks open no turn. A
   short answer whose voice activity lasts under 256 ms ("no", "stop") is then never heard, and
@@ -1613,8 +2567,10 @@ Open questions the speech series has raised, each proposed in its pull request:
   lost turn, or a rule that the core leaves hearing on a ring overflow, would close it.
 - A turn's audio when the core sends more than one source. The core's ring confirms through
   the frame an `EndOfTurn` carries, whichever source's turn ended, so a second source with a
-  turn open would lose the audio before that frame on a restart. Only the PC microphone is
-  sent today; per-source confirmation is the core's change once a second source arrives.
+  turn open would lose the audio before that frame on a restart. Nor do the core's turns tell
+  sources apart: a `SpeechStarted` of one retires the turn it was hearing from another, whose end
+  is then dropped. Only the PC microphone is sent today; both are the core's change once a second
+  source arrives.
 - Whether the core may pace its reads of PCM to playback. The speech end's 2 MiB bound above
   assumes it does not; the audio series' PCM part (#183, open) settles it on the core's side.
 

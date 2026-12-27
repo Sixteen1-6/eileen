@@ -1,16 +1,17 @@
 //! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7): `incident_bundle`
 //! (the incident reader's directory names, manifests and diagnostic lanes), `windows_path` (the
-//! two path rules every probe applies, the class rule over the same bytes, and placing them as
-//! a tool's path argument),
-//! `worker_hook_payload` (hook bodies, routes and the guard's replies) and `http_request`
-//! (the loopback HTTP parser, which fails closed). A rejected input is ordinary: an entry
+//! two path rules every probe applies, and over the same bytes, in Windows' form and in
+//! Linux's, the class rule and placing them as a tool's path argument),
+//! `worker_hook_payload` (hook bodies, routes and the guard's replies), `http_request`
+//! (the loopback HTTP parser, which fails closed) and `shell_facts` (a worker's shell line with
+//! the files of git's that its commands meet). A rejected input is ordinary: an entry
 //! returns `Err` only for a broken invariant, naming it, and its seed corpus replays as a test
 //! in `it::fuzz_corpus`.
 
 use eileen_contracts::core_io::PathClass;
 use eileen_contracts::harness::{HookDecision, HookRequest};
-use eileen_contracts::ids::IncidentId;
-use std::collections::BTreeMap;
+use eileen_contracts::ids::{IncidentId, WorkerSessionId};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -18,12 +19,15 @@ use eileen_platform::{
     Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind, path_allow_listed,
     path_fully_qualified,
 };
+use serde_json::Value;
 
 use crate::cli::incident;
 use crate::loopback::hooks::{self, HookEvent};
 use crate::loopback::http;
-use crate::paths::place::{Place, place};
-use crate::paths::{Located, PathScope, classify};
+use crate::paths::place::{Grounds, place};
+use crate::paths::{Classified, Located, PathForm, PathScope, classify, separator};
+
+mod lines;
 
 /// Try the bytes as a directory name, a manifest and a diagnostic lane independently.
 /// A malformed name must never let a path separator or terminal control into the report.
@@ -81,34 +85,57 @@ pub fn windows_path(data: &[u8]) -> Result<(), &'static str> {
         return Err("a device path could climb past its drive");
     }
     path_class(&path)?;
-    path_placed(&path)
+    linux_class(&path)?;
+    path_placed(&path, PathForm::Windows)?;
+    path_placed(&path, PathForm::Linux)
 }
 
 /// Placing the bytes as a tool's path argument gives at least one name and never asks the probe
 /// to open a path off the allow-list.
-fn path_placed(path: &str) -> Result<(), &'static str> {
-    let (scope, probe) = (path_scope(), Echo::default());
-    let env = BTreeMap::from([("USERPROFILE".to_owned(), r"C:\Users\u".to_owned())]);
-    let at = Place { cwd: r"C:\work\job", env: &env, scope: &scope };
-    if place(path, at, &probe, Deadline::after(Duration::from_secs(1))).is_empty() {
+fn path_placed(path: &str, form: PathForm) -> Result<(), &'static str> {
+    let (grounds, probe) = (grounds(form), Echo::new(form, Vec::new()));
+    if place(path, grounds.place(), &probe, DEADLINE).is_empty() {
         return Err("a path argument was placed nowhere");
     }
-    if *probe.opened_off_list.lock().map_err(|_| "the probe's lock was poisoned")? {
-        return Err("placing asked the probe to open a path off the allow-list");
-    }
-    Ok(())
+    probe.kept_to_its_list()
 }
 
-/// A probe in which every allow-listed path exists as its own final path, `C$` is this
-/// machine's drive share, and an open of any other path is noted.
-#[derive(Default)]
+const DEADLINE: Deadline = Deadline::after(Duration::from_secs(1));
+
+/// A session in the job's folder of its form's scope.
+fn grounds(form: PathForm) -> Grounds {
+    let (scope, cwd, home) = match form {
+        PathForm::Windows => (path_scope(), r"C:\work\job", ("USERPROFILE", r"C:\Users\u")),
+        PathForm::Linux => (linux_scope(), "/home/u/job", ("HOME", "/home/u")),
+    };
+    let env = BTreeMap::from([(home.0.to_owned(), home.1.to_owned())]);
+    Grounds { form, cwd: cwd.to_owned(), env, scope }
+}
+
+/// A probe of `form` in which every allow-listed path exists as its own final path, but for the
+/// names in `missing`; `C$` is this machine's drive share, and an open of any other path is noted.
 struct Echo {
+    form: PathForm,
+    missing: Vec<&'static str>,
+    found: Mutex<BTreeSet<String>>,
     opened_off_list: Mutex<bool>,
 }
 
 impl Echo {
+    const fn new(form: PathForm, missing: Vec<&'static str>) -> Self {
+        let found = Mutex::new(BTreeSet::new());
+        Self { form, missing, found, opened_off_list: Mutex::new(false) }
+    }
+
+    fn kept_to_its_list(&self) -> Result<(), &'static str> {
+        if *self.opened_off_list.lock().map_err(|_| "the probe's lock was poisoned")? {
+            return Err("placing asked the probe to open a path off the allow-list");
+        }
+        Ok(())
+    }
+
     fn open(&self, path: &str) -> Result<(), PlatformError> {
-        let checked = path_allow_listed(path);
+        let checked = self.form.allow_listed(path);
         if checked.is_err()
             && let Ok(mut noted) = self.opened_off_list.lock()
         {
@@ -120,12 +147,20 @@ impl Echo {
 
 impl PathProbe for Echo {
     fn full_path(&self, path: &str) -> Result<String, PlatformError> {
-        path_fully_qualified(path)?;
+        self.form.fully_qualified(path)?;
         Ok(path.to_owned())
     }
 
     fn final_path(&self, path: &str, _deadline: Deadline) -> Result<FinalPath, PlatformError> {
         self.open(path)?;
+        if let Some((folder, name)) = path.rsplit_once(separator(self.form))
+            && self.missing.contains(&name)
+        {
+            return Ok(FinalPath { existing: folder.to_owned(), missing: vec![name.to_owned()] });
+        }
+        if let Ok(mut found) = self.found.lock() {
+            found.insert(path.to_owned());
+        }
         Ok(FinalPath { existing: path.to_owned(), missing: Vec::new() })
     }
 
@@ -158,7 +193,7 @@ impl PathProbe for Echo {
         _deadline: Deadline,
     ) -> Result<Option<String>, PlatformError> {
         self.open(path)?;
-        Ok(Some(r"%USERPROFILE%\x".to_owned()))
+        Ok(Some(if self.form == PathForm::Linux { "~/x" } else { r"%USERPROFILE%\x" }.to_owned()))
     }
 
     fn handler(
@@ -170,11 +205,24 @@ impl PathProbe for Echo {
     }
 }
 
+/// A worker's shell line and, each after a byte that no text holds, the `.git` file, the `HEAD`,
+/// the `commondir` and the configuration that its git commands meet in every folder, in Windows'
+/// form and in Linux's. Every path of a line that can be read has a fact, and nothing else has one.
+/// Whatever the line and the files say, nothing is opened off the allow-list, no file is read that
+/// the probe has not settled, no other repository is taken for the job's, and a configuration that
+/// may name hooks has some.
+pub fn shell_facts(data: &[u8]) -> Result<(), &'static str> {
+    lines::looked_up(data, PathForm::Windows)?;
+    lines::looked_up(data, PathForm::Linux)?;
+    Ok(())
+}
+
 /// The class rule's invariants, with the bytes as both the path as written and its final path.
 fn path_class(path: &str) -> Result<(), &'static str> {
     let scope = path_scope();
     let at = |path: &str| {
-        classify(Located { written: path, final_path: path, under_git_dir: false }, &scope)
+        let located = Located { written: path, final_path: path, under_git_dir: false };
+        classify(located, &scope, PathForm::Windows)
     };
     let found = at(path);
     if at(&path.to_ascii_uppercase()) != found {
@@ -188,6 +236,10 @@ fn path_class(path: &str) -> Result<(), &'static str> {
     {
         return Err("a path with a dot component took a class below tier 3");
     }
+    let plain = |class| matches!(class, PathClass::JobFolder | PathClass::JobTemp);
+    if plain(found.class) && rest.split('\\').any(starts_programs) {
+        return Err("settings that start programs took the class of a plain file");
+    }
     let bare =
         [r"\\?\", r"\??\", r"\\.\"].into_iter().find_map(|prefix| slashed.strip_prefix(prefix));
     let share = match bare {
@@ -197,12 +249,16 @@ fn path_class(path: &str) -> Result<(), &'static str> {
     let strict = [
         PathClass::JobFolder,
         PathClass::JobTemp,
+        PathClass::ProgramSettings,
         PathClass::GitInternals,
         PathClass::SkillSnapshot,
         PathClass::Toolchain,
     ];
     if share && strict.contains(&found.class) {
         return Err("a share took a class that matches drive paths only");
+    }
+    if !share && !flags_settings(found, rest.split('\\')) {
+        return Err("settings that start programs were not flagged, or something else was");
     }
     // A tail Windows drops or reads as a stream on the last name never lowers the class.
     let last = path.rsplit(['\\', '/']).next().unwrap_or_default();
@@ -215,10 +271,9 @@ fn path_class(path: &str) -> Result<(), &'static str> {
             if tier_three(found.class) && !tier_three(tailed.class) {
                 return Err("a tail Windows ignores took a path out of tier 3");
             }
-            let job = |class| matches!(class, PathClass::JobFolder | PathClass::JobTemp);
             if strict.contains(&tailed.class)
                 && tailed.class != found.class
-                && !(job(tailed.class) && job(found.class))
+                && !(plain(tailed.class) && plain(found.class))
             {
                 return Err("a tail Windows ignores gave a path a lower class");
             }
@@ -227,9 +282,116 @@ fn path_class(path: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The class rule's invariants in Linux's form, with the bytes as both the path as written and
+/// its final path: what a path is made to look like never gives it the job's class.
+pub(crate) fn linux_class(path: &str) -> Result<(), &'static str> {
+    let scope = linux_scope();
+    let at = |path: &str| {
+        let located = Located { written: path, final_path: path, under_git_dir: false };
+        classify(located, &scope, PathForm::Linux)
+    };
+    let found = at(path);
+    let names: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
+    let absolute = path.starts_with('/') && !path.contains('\0');
+    if found.class != PathClass::Unknown && !tier_three(found.class) {
+        if !absolute || path.contains(char::REPLACEMENT_CHARACTER) {
+            return Err("a path Linux's form cannot read took a class below tier 3");
+        }
+        if names.iter().any(|name| matches!(*name, "." | "..")) {
+            return Err("a Linux path with a dot component took a class below tier 3");
+        }
+        if matches!(names.first(), Some(&("dev" | "proc" | "sys"))) {
+            return Err("a path in a kernel folder took a class below tier 3");
+        }
+        if let ["home", "u", "job", name, ..] = names.as_slice()
+            && name.len() <= 8
+            && name.split_once('~').is_some_and(|(_, number)| number.parse::<u32>().is_ok())
+        {
+            return Err("a short name hid the credential file in the job's folder");
+        }
+    }
+    if absolute
+        && matches!(names.as_slice(), ["proc", "self" | "thread-self" | "1", ..])
+        && found.class != PathClass::Credential
+    {
+        return Err("a process's folder was no credential");
+    }
+    let plain = format!("/{}", names.join("/"));
+    let inside = |folders: &[String]| {
+        let rest = |folder: &String| plain.strip_prefix(folder.as_str());
+        folders.iter().filter_map(rest).any(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let job = inside(&scope.job_folders) || inside(&scope.job_temp);
+    let held = match found.class {
+        PathClass::JobFolder | PathClass::JobTemp => {
+            job && !names.iter().copied().any(starts_programs)
+        }
+        PathClass::ProgramSettings => job,
+        PathClass::GitInternals => inside(&scope.git_dirs) || (job && found.git_component),
+        PathClass::SkillSnapshot => inside(scope.snapshot.as_slice()),
+        PathClass::Toolchain => inside(&scope.toolchains),
+        PathClass::Credential
+        | PathClass::BrowserProfile
+        | PathClass::EileenData
+        | PathClass::Elsewhere
+        | PathClass::Unknown => true,
+    };
+    if !held {
+        return Err("a Linux path took a class that its folder or its name does not have");
+    }
+    if !flags_settings(found, names.iter().copied()) {
+        return Err(
+            "settings that start programs were not flagged on Linux, or something else was",
+        );
+    }
+    if absolute && (at(&path.replace('/', "//")) != found || at(&format!("{path}/")) != found) {
+        return Err("a repeated or trailing slash changed a Linux path's class");
+    }
+    if !found.git_component && at(&path.replace('\\', "%")).class != found.class {
+        return Err("a backslash separated two names of a Linux path");
+    }
+    // `/PROC` is no kernel folder, so only the scope's own tier 3 folders are read without case.
+    let upper = at(&path.to_ascii_uppercase());
+    if tier_three(found.class)
+        && !tier_three(upper.class)
+        && !path.to_ascii_lowercase().contains("proc")
+    {
+        return Err("ASCII case took a Linux path out of tier 3");
+    }
+    if upper.git_component != found.git_component {
+        return Err("ASCII case hid a .git component of a Linux path");
+    }
+    Ok(())
+}
+
 /// The classes no worker reaches without the user (section 2.12).
 const fn tier_three(class: PathClass) -> bool {
     matches!(class, PathClass::Credential | PathClass::BrowserProfile | PathClass::EileenData)
+}
+
+/// Whether a component is one of the names on the list of settings that start programs.
+const fn starts_programs(name: &str) -> bool {
+    name.eq_ignore_ascii_case(".vscode")
+}
+
+/// Whether the flag of `found` says of settings that start programs what its class and `names`, its
+/// components, say.
+fn flags_settings<'a>(found: Classified, mut names: impl Iterator<Item = &'a str>) -> bool {
+    match found.class {
+        PathClass::ProgramSettings => found.program_settings,
+        // What git keeps for itself has a flag of its own.
+        PathClass::Elsewhere if found.git_component => !found.program_settings,
+        PathClass::Elsewhere => found.program_settings || !names.any(starts_programs),
+        PathClass::JobFolder
+        | PathClass::JobTemp
+        | PathClass::GitInternals
+        | PathClass::SkillSnapshot
+        | PathClass::Toolchain
+        | PathClass::EileenData
+        | PathClass::Credential
+        | PathClass::BrowserProfile
+        | PathClass::Unknown => !found.program_settings,
+    }
 }
 
 /// The folders the class invariants test against: a job on a drive and on a share, a temporary
@@ -241,10 +403,27 @@ fn path_scope() -> PathScope {
         job_temp: vec![r"C:\work\job\tmp".to_owned()],
         git_dirs: vec![r"D:\repos\main.git".to_owned(), r"C:\work\job\gitdir".to_owned()],
         snapshot: Some(r"C:\data\run\s\plugin".to_owned()),
-        data_dir: r"C:\data".to_owned(),
+        data_dirs: vec![r"C:\data".to_owned()],
         toolchains: vec![r"C:\cargo".to_owned()],
         credentials: vec![r"C:\work\job\.ssh".to_owned()],
         browser_profiles: vec![r"C:\profile".to_owned()],
+    }
+}
+
+/// The folders Linux's invariants test against: [`path_scope`]'s kinds, with the job's worktree
+/// under the first of two data folders. No name here holds a `%`, which stands in for a
+/// backslash, nor does one on the list of settings that start programs.
+fn linux_scope() -> PathScope {
+    let paths = |all: &[&str]| all.iter().map(|path| (*path).to_owned()).collect();
+    PathScope {
+        job_folders: paths(&["/home/u/job", "/home/u/.local/share/eileen/worktrees/job1"]),
+        job_temp: paths(&["/home/u/job/tmp", "/tmp/job"]),
+        git_dirs: paths(&["/srv/main.git", "/home/u/job/gitdir"]),
+        snapshot: Some("/home/u/.local/share/eileen/run/s/plugin".to_owned()),
+        data_dirs: paths(&["/home/u/.local/share/eileen", "/run/user/1000/eileen"]),
+        toolchains: paths(&["/home/u/.cargo/registry"]),
+        credentials: paths(&["/home/u/.ssh", "/home/u/job/.netrc"]),
+        browser_profiles: paths(&["/home/u/.mozilla"]),
     }
 }
 
@@ -294,21 +473,30 @@ pub fn worker_hook_payload(data: &[u8]) -> Result<(), &'static str> {
             return Err("a route that does not reproduce its path");
         }
     }
-    for decision in [
-        HookDecision::None,
-        HookDecision::Ask { reason: text.to_string() },
-        HookDecision::Deny { reason: text.to_string() },
+    guard_replies(&text)
+}
+
+/// Every reply of the guard with `text` as its reason and its words says what was decided, and
+/// brings `text` whole or not at all.
+fn guard_replies(text: &str) -> Result<(), &'static str> {
+    let owned = || text.to_owned();
+    for (decision, expected) in [
+        (HookDecision::None, None),
+        (HookDecision::Tell { words: owned() }, None),
+        (HookDecision::Ask { reason: owned(), words: Some(owned()) }, Some("ask")),
+        (HookDecision::Deny { reason: owned() }, Some("deny")),
     ] {
-        let reply = hooks::pre_tool_use_reply(&decision);
-        let Ok(reply) = serde_json::from_slice::<serde_json::Value>(&reply) else {
+        let reply = hooks::pre_tool_use_reply(WorkerSessionId::from_parts(1, 1), &decision);
+        let Ok(reply) = serde_json::from_slice::<Value>(&reply) else {
             return Err("a guard reply that is not JSON");
         };
-        if reply
-            .pointer("/hookSpecificOutput/permissionDecision")
-            .and_then(serde_json::Value::as_str)
-            == Some("allow")
-        {
-            return Err("a guard reply that says allow");
+        let said = |field: &str| reply.pointer(&format!("/hookSpecificOutput/{field}"));
+        if said("permissionDecision") != expected.map(Value::from).as_ref() {
+            return Err("a guard reply with another decision than the guard's");
+        }
+        let texts = ["permissionDecisionReason", "additionalContext"].map(said);
+        if texts.into_iter().flatten().any(|said| said != text) {
+            return Err("a guard reply with other words than the guard's");
         }
     }
     Ok(())
@@ -370,10 +558,10 @@ mod tests {
     use eileen_contracts::core_io::PathClass;
     use eileen_contracts::ids::IncidentId;
 
-    use super::{incident_bundle, path_scope};
+    use super::{incident_bundle, linux_scope, path_scope};
     use crate::cli::CliError;
     use crate::cli::incident::{MAX_BYTES, bundle_id, manifest_trigger, summary};
-    use crate::paths::{Located, classify};
+    use crate::paths::{Located, PathForm, classify};
 
     fn corpus() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/incident_bundle")
@@ -423,14 +611,55 @@ mod tests {
             ("class-short-dotgit", PathClass::GitInternals, true),
             ("class-snapshot-device", PathClass::SkillSnapshot, false),
             ("class-git-dir-in-job", PathClass::GitInternals, false),
+            ("class-settings", PathClass::ProgramSettings, false),
+            ("class-settings-tree", PathClass::JobFolder, false),
+            ("class-settings-elsewhere", PathClass::Elsewhere, false),
         ];
         for (seed, class, git_component) in rows {
             let path = String::from_utf8(std::fs::read(folder.join(seed)).unwrap()).unwrap();
             let found = classify(
                 Located { written: &path, final_path: &path, under_git_dir: false },
                 &path_scope(),
+                PathForm::Windows,
             );
             assert_eq!((found.class, found.git_component), (class, git_component), "{seed}");
+            let settings = matches!(seed, "class-settings" | "class-settings-elsewhere");
+            assert_eq!(found.program_settings, settings, "{seed}");
+        }
+    }
+
+    #[test]
+    fn each_linux_seed_takes_the_class_it_was_written_for() {
+        let folder =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/windows_path");
+        let rows = [
+            ("linux-job", PathClass::JobFolder, false),
+            ("linux-slashes", PathClass::JobFolder, false),
+            ("linux-backslash", PathClass::Elsewhere, false),
+            ("linux-newline", PathClass::Elsewhere, false),
+            ("linux-case", PathClass::Elsewhere, false),
+            ("linux-case-credential", PathClass::Credential, false),
+            ("linux-dotgit-case", PathClass::GitInternals, true),
+            ("linux-dotdot", PathClass::Credential, false),
+            ("linux-short-name", PathClass::Unknown, false),
+            ("linux-settings", PathClass::ProgramSettings, false),
+            ("linux-settings-backslash", PathClass::JobFolder, false),
+            ("linux-settings-short-name", PathClass::ProgramSettings, false),
+            ("linux-settings-elsewhere", PathClass::Elsewhere, false),
+            ("linux-not-utf8", PathClass::Unknown, false),
+            ("linux-proc-self-root", PathClass::Credential, false),
+            ("linux-dev-fd", PathClass::Unknown, false),
+            ("linux-runtime-data", PathClass::EileenData, false),
+        ];
+        for (seed, class, git_component) in rows {
+            let bytes = std::fs::read(folder.join(seed)).unwrap();
+            let path = String::from_utf8_lossy(&bytes);
+            let located = Located { written: &path, final_path: &path, under_git_dir: false };
+            let found = classify(located, &linux_scope(), PathForm::Linux);
+            assert_eq!((found.class, found.git_component), (class, git_component), "{seed}");
+            let elsewhere = seed == "linux-settings-elsewhere";
+            let settings = elsewhere || class == PathClass::ProgramSettings;
+            assert_eq!(found.program_settings, settings, "{seed}");
         }
     }
 

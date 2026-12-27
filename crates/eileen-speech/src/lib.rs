@@ -1,16 +1,17 @@
 //! Eileen's speech process (BUILD.md sections 2.8, 3.3.7 and 4.2): voice activity, streaming
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
-//! binary. WP4 builds it in parts; so far the process (`run`) and its pipe (`connect`, `pipe`),
-//! listening (`stages`, `listen`, `silero`), the end of a turn (`turn`, `smart_turn`, `mel`), the
-//! models (`models`, `setup`), a stand-in (`stub`), slow engines' joints (`lane`, `decoder`,
-//! `synth`), the recognizer's `nemo_mel` and `transducer`, and plans.
+//! binary. WP4 builds it in parts; so far the process (`run`) on its real engines or the stub's
+//! (`engines`, `stub`) and its pipe (`connect`, `pipe`), listening and speaking (`stages`, `listen`,
+//! `outbox`, `silero`, `speaking`), the end of a turn (`turn`, `smart_turn`, `mel`), the models
+//! (`models`, `setup`), slow engines' threads (`lane`, `asr`, `voice`, `decoder`, `synth`,
+//! `judge`), the recognizer (`nemo_mel`, `transducer`, `nemotron`), `phonon`, `render`, and plans.
 //!
 //! # Owns
 //!
 //! - The speech pipe of section 3.3.7 (length checked before any allocation), the plug-in
 //!   traits `VoiceActivity`, `Recognizer`, `TurnDetector` and `Synth`, and every engine behind
-//!   them, through `sherpa-onnx` and `ort` under the Windows target table.
+//!   them, on ONNX Runtime through `ort` (`onnx`), on Windows, macOS and Linux x64.
 //! - `models.toml`, `eileen-speech setup`, `bench`, `voice ...`, the transcript-injection stub
 //!   mode ([`cli`]), and the fuzz entries `speech_frame` and `download_head` (`fuzz_entry`).
 //!
@@ -22,38 +23,39 @@
 //! # Invariants
 //!
 //! - Nothing is sent before the OS has named the pipe's server as the core (`connect::tests`).
-//! - The `Hello` goes first on a connection; each frame sent carries the newest audio frame read
-//!   (an event that waited for an engine, the one that caused it); a `Pong` goes only after the
-//!   stages took the audio read with its `Ping`, and names a turn while one is open or opening.
+//! - The `Hello` goes first on a connection; each frame sent carries the newest audio frame read, a
+//!   listening event the one that caused it; a `Pong` goes after the stages took the audio read
+//!   with its `Ping`, and names the oldest turn with an unsent end, which its source waits for.
 //! - A connection ends on a frame the codec refuses, when an engine keeps failing, when the core
 //!   takes no byte for 2 s while some wait, and when it sends nothing for 5 s while this end reads.
 //!   While over 2 MiB waits for it, nothing is read, handed to the stages or pumped from them.
 //! - Engines and reads take turns, and an engine's call that hangs stops the `Pong`s alone.
 //! - The shipped `eileen` binary never links ONNX Runtime but runs this one (3.1, check 15).
-//! - At start it checks that the loaded `onnxruntime.dll` sits beside this binary and is 1.28.2 (by
-//!   its commit, all its build text names), and exits with a clear error if not (acceptance 9).
+//! - `onnx::library` opens ONNX Runtime once, by the full path beside this binary (a debug build
+//!   may name another), before any other `ort` call, and only 1.28.2's commit, naming the path.
 //! - No watermark stage runs with default settings (WP4 acceptance 11).
-//! - No GPL component in a release build (owner answer 12; check 13's license list for crates,
-//!   WP4 acceptance 11 for the native libraries).
+//! - No GPL component in a release build (owner answer 12; check 13, WP4 acceptance 11 for libs).
 //! - `turn::Turn` counts silence in the source's audio; one vote per pause ends a turn early only
-//!   when the partial has words and does not end on a continuation cue; a break resets it all.
+//!   when the partial is whole and ends on a word that is no continuation cue; 120 s end any turn.
 //! - A turn's ID is minted at the first window of the 8-window run that opens it; the recognizer
 //!   hears only speech, each onset after up to 320 ms before it, and nothing between turns.
 //! - `mel`'s features are within 1e-5 of `transformers`' Whisper extractor (`mel::tests`).
 //! - A model is put in place, and given to an engine, only with the size and SHA-256 listed.
+//! - Engines take their pins from `models.toml` alone, the rows setup fetches (`models::tests`).
 //! - `silero` clears its memory every 5 s, in quiet only; a window it fails on reads as the last.
-//! - Nothing waits for `smart_turn`'s vote; without one of 90 percent only silence ends a turn.
+//! - Nothing waits for `judge` or `smart_turn`: without 90 percent only silence ends a turn.
 //! - Only `setup` uses the network: after the user's yes, over HTTPS, from the hosts listed.
+//! - Engines load one at a time where they run; a failed start names each missing file or slow one.
 //!
 //! # Boundaries
 //!
 //! - Called by the core through the pipe; started by `eileen-runtime` through the supervisor.
 //! - May depend on `eileen-supervisor`, `eileen-rt`, `eileen-contracts`, `eileen-stdx` and
-//!   `eileen-trace`; `eileen-audio-win`, `sherpa-onnx` and `ort` under the Windows target table.
-//! - Must not depend on `eileen-core`, `eileen-runtime` or `eileen-audio`, which it reaches only
-//!   over the pipe, or on rmcp, nor know vendor CLI flags (section 3.1); nor on any other `-win`
-//!   or `-linux` crate, or on `sherpa-onnx`, `ort` or `eileen-audio-win` outside the Windows
-//!   target table (check 15).
+//!   `eileen-trace`; `ort`, which no build links or downloads, under the target table of Windows,
+//!   macOS and Linux x64; `eileen-audio-win` under the Windows one.
+//! - Must not depend on `eileen-core`, `eileen-runtime` or `eileen-audio` (tests aside), which it
+//!   reaches only over the pipe, or on rmcp, nor know vendor CLI flags (section 3.1); nor on other
+//!   `-win` or `-linux` crates, or on `ort` or `eileen-audio-win` outside those tables (check 15).
 //! - Wire types: the speech pipe's frames and JSON bodies (`eileen-contracts::speech`).
 //!
 //! # Testing
@@ -65,10 +67,8 @@
 //!
 //! # Traps
 //!
-//! - `System32` holds an older `onnxruntime.dll`, which loads when the right one is not beside the
-//!   binary (AGENTS.md says when that is); a model test checks `ort::info()` first.
-//! - `ort` turns ONNX Runtime's telemetry on: the engine that starts first turns it off (`onnx`).
-//! - Model tests and benchmarks take the exclusive build slot (section 6.1 rule 2).
+//! - `ort`, called before `onnx::library`, looks for a library by itself (`System32` holds an older
+//!   `onnxruntime.dll`), and takes one that failed to open for open (`onnx::library`).
 //! - A stage call that blocks holds back the heartbeat: slow work goes on a thread (`lane`).
 //!
 //! # Logs and tracing
@@ -77,35 +77,39 @@
 //!
 //! # Do not change without a decision record
 //!
-//! - The pipe's frame header, the model pins in `models.toml`, and the espeak-free build.
+//! - The pipe's frame header, the model pins in `models.toml`, and the pinned ONNX Runtime.
 
 #![forbid(unsafe_code)]
+// Without ONNX Runtime nothing loads the engines, which every other system builds and lints.
+#![cfg_attr(
+    not(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64"))),
+    expect(dead_code, reason = "no listening engines run on this system (D100)")
+)]
 
 mod asr;
 pub mod cli;
 mod connect;
 mod decoder;
+mod edges;
 mod engines;
 #[doc(hidden)]
 pub mod fuzz_entry;
-mod kokoro;
+mod judge;
 mod lane;
 mod listen;
 mod mel;
-#[cfg_attr(not(test), expect(dead_code, reason = "the engines load through it once wired"))]
 mod models;
 mod nemo_mel;
 mod nemotron;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
 mod onnx;
 mod outbox;
-mod phonemes;
+mod phonon;
 mod pipe;
+mod render;
 mod run;
 mod setup;
-#[cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
 mod silero;
-#[cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
 mod smart_turn;
 mod speaking;
 mod stages;

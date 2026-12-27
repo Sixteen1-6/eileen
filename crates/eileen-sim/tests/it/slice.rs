@@ -46,7 +46,10 @@ fn settle(world: &mut World, ms: u64) {
 /// The user speaks `text` as turn `n`: speech starts, 400 ms later the turn ends.
 fn say(world: &mut World, n: u64, text: &str) -> TurnId {
     let turn = TurnId::from_parts(world.now_ms(), u128::from(n));
-    step(world, Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    step(
+        world,
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }),
+    );
     settle(world, 400);
     step(
         world,
@@ -59,6 +62,7 @@ fn say(world: &mut World, n: u64, text: &str) -> TurnId {
             reason: TurnEndReason::SmartTurn,
             source: 0,
             level_db: -28,
+            frame: 0,
         }),
     );
     turn
@@ -172,7 +176,12 @@ fn stop_while_eileen_speaks_ducks_pauses_and_stops_within_the_decision() {
     let user = TurnId::from_parts(world.now_ms(), 2);
     step(
         &mut world,
-        Input::Voice(VoiceEvent::SpeechStarted { turn: user, source: 0, replayed: false }),
+        Input::Voice(VoiceEvent::SpeechStarted {
+            turn: user,
+            source: 0,
+            replayed: false,
+            frame: 0,
+        }),
     );
     let onset = world.now_ms();
     let from = world.effects().len();
@@ -201,6 +210,7 @@ fn stop_while_eileen_speaks_ducks_pauses_and_stops_within_the_decision() {
             reason: TurnEndReason::SmartTurn,
             source: 0,
             level_db: -27,
+            frame: 0,
         }),
     );
     let stopped = bodies(&world, from);
@@ -234,7 +244,12 @@ fn a_backchannel_resumes_from_the_paused_sample() {
     let user = TurnId::from_parts(world.now_ms(), 3);
     step(
         &mut world,
-        Input::Voice(VoiceEvent::SpeechStarted { turn: user, source: 0, replayed: false }),
+        Input::Voice(VoiceEvent::SpeechStarted {
+            turn: user,
+            source: 0,
+            replayed: false,
+            frame: 0,
+        }),
     );
     barge_in(&mut world, speak, 3);
     settle(&mut world, 20);
@@ -253,6 +268,7 @@ fn a_backchannel_resumes_from_the_paused_sample() {
             reason: TurnEndReason::SmartTurn,
             source: 0,
             level_db: -30,
+            frame: 0,
         }),
     );
     let resumed = bodies(&world, from);
@@ -371,15 +387,20 @@ fn mute_stops_capture_and_nothing_is_spoken() {
 #[test]
 fn an_unnamed_non_command_outside_the_window_produces_no_bus_event() {
     let mut world = world();
-    let from = world.effects().len();
+    let (from, published) = (world.effects().len(), world.published().len());
     say(&mut world, 1, "want coffee?");
     settle(&mut world, 2_000);
-    assert!(world.published().is_empty(), "no bus event: {:?}", events(&world));
+    let published = &world.published()[published..];
+    assert!(published.is_empty(), "no bus event: {published:?}");
     let after = bodies(&world, from);
     assert!(
-        after.iter().all(|e| matches!(e, Effect::SetTimer { .. })),
-        "no effect but the speech process's heartbeat check: {after:?}"
+        after.iter().all(|e| matches!(e, Effect::SetTimer { .. } | Effect::Hud(_))),
+        "no effect but the HUD's state and timers for it and the heartbeat check: {after:?}"
     );
+    let line = world.hud().and_then(|state| state.heard.clone()).expect("the greyed line");
+    assert_eq!((line.text.get().as_str(), line.addressed), ("want coffee?", Some(false)));
+    settle(&mut world, 30_000);
+    assert!(world.hud().is_some_and(|state| state.heard.is_none()), "for 30 s");
 }
 
 const START: Effect = Effect::Sidecar(SidecarId::Speech, SidecarCmd::Start);
@@ -590,7 +611,10 @@ fn a_crash_while_eileen_speaks_shows_the_rest_on_the_hud() {
 fn a_turn_open_when_speech_crashes_is_never_routed() {
     let mut world = world();
     let turn = TurnId::from_parts(world.now_ms(), 9);
-    step(&mut world, Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    step(
+        &mut world,
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }),
+    );
     settle(&mut world, 200);
     world.crash_speech();
     settle(&mut world, 10);
@@ -606,6 +630,7 @@ fn a_turn_open_when_speech_crashes_is_never_routed() {
             reason: TurnEndReason::SmartTurn,
             source: 0,
             level_db: -28,
+            frame: 0,
         }),
     );
     settle(&mut world, 500);

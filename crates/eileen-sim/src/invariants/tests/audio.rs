@@ -1,9 +1,12 @@
 //! Invariants 2, 3 and 9 on hand-built audio traces that break them, and on ones that keep them.
 
 use eileen_contracts::bus::{BusEvent, SpeakCause};
-use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Earcon, Effect, Input, UserInput};
+use eileen_contracts::core_io::{
+    ActivityEvent, AudioCmd, Earcon, Effect, Input, PlaybackEvent, UserInput,
+};
 use eileen_contracts::harness::{BrainCmd, BrainSlot};
-use eileen_contracts::ids::{SpeakId, TurnId};
+use eileen_contracts::hud::{HudInput, MuteSeen};
+use eileen_contracts::ids::{PressId, SpeakId, TurnId};
 use eileen_contracts::jobs::TurnAuthority;
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 
@@ -118,6 +121,7 @@ fn invariant_2_measures_the_onset_from_speech_started_when_the_windows_lag() {
             turn: TurnId::from_parts(2, 2),
             source: 0,
             replayed: false,
+            frame: 0,
         }),
     );
     let lagging = |silent_at: u64| {
@@ -218,6 +222,43 @@ fn invariant_3_fails_when_the_stop_counts_other_characters() {
     trace.push(stopped(30, 24, true));
     let error = heard_prefix_matches_playback(&trace).unwrap_err();
     assert!(error.detail.contains("24 characters heard"), "{error}");
+}
+
+/// A device that is gone never says where it stopped, so what it reported last is the least that
+/// counts as heard, and the samples it was given are the most.
+#[test]
+fn invariant_3_takes_what_a_lost_device_reported_last() {
+    let lost_after = |samples_played: u32| {
+        let mut trace = interrupted_halfway();
+        let played = PlaybackEvent::Played { speak: S, clause: 1, samples_played };
+        trace.extend(
+            [played, PlaybackEvent::Stalled].map(|event| input(25, Input::Playback(event))),
+        );
+        trace
+    };
+    let ended = |mut trace: Vec<AudioRecord>, heard_chars: u32, told: &str| {
+        trace.extend([stopped(125, heard_chars, true), brain_turn(125, Some(told))]);
+        heard_prefix_matches_playback(&trace).map_err(|error| error.detail)
+    };
+    // 200 of the 1,000 samples of "Four five." were reported, and 500 were handed over.
+    assert_eq!(ended(lost_after(200), 17, "One two three. Fo"), Ok(()), "the last report");
+    assert_eq!(ended(lost_after(200), 19, "One two three. Four"), Ok(()), "all it was given");
+    let error = ended(lost_after(200), 16, "One two three. F").unwrap_err();
+    assert!(error.contains("16 characters heard"), "less than it reported: {error}");
+    let error = ended(lost_after(200), 20, "One two three. Four").unwrap_err();
+    assert!(error.contains("20 characters heard"), "more than it was given: {error}");
+    let error = ended(lost_after(200), 17, "One two three. Four").unwrap_err();
+    assert!(error.contains("One two three. Fo"), "the brain is told the same: {error}");
+    // A device that is there says where it stopped, also after another was lost.
+    let mut after = lost_after(200);
+    after.extend([stopped(125, 17, true), brain_turn(125, Some("One two three. Fo"))]);
+    for before in [Vec::new(), after] {
+        let mut there = [before, interrupted_halfway()].concat();
+        let played = PlaybackEvent::Played { speak: S, clause: 1, samples_played: 200 };
+        there.push(input(25, Input::Playback(played)));
+        let error = ended(there, 17, "One two three. Fo").unwrap_err();
+        assert!(error.contains("17 characters heard"), "{error}");
+    }
 }
 
 #[test]
@@ -327,6 +368,88 @@ fn invariant_9_fails_on_samples_played_while_another_app_uses_the_microphone() {
     ];
     let error = quiet(&trace).unwrap_err();
     assert!(error.detail.contains("another app used the microphone"), "{error}");
+}
+
+/// A mute press at `at_ms` that saw the mute numbered `epoch`.
+fn press(at_ms: u64, epoch: u64) -> AudioRecord {
+    let seen = Some(MuteSeen { muted: true, epoch });
+    input(at_ms, Input::User(UserInput::MutePress { press: PressId(1), seen }))
+}
+
+/// A click on the HUD's "Muted" at `at_ms`, which showed the mute numbered `epoch`.
+fn click(at_ms: u64, epoch: u64, physical: bool) -> AudioRecord {
+    input(at_ms, Input::User(UserInput::Hud { input: HudInput::Unmute { epoch }, physical }))
+}
+
+/// The core answers a press with an unmute at `at_ms`.
+fn unmutes(at_ms: u64) -> Vec<AudioRecord> {
+    let mut answer = unmuted(at_ms);
+    answer.remove(0);
+    answer
+}
+
+#[test]
+fn invariant_9_holds_when_a_press_unmutes_the_very_mute_it_saw() {
+    let mut trace = muted();
+    trace.push(press(20, 1));
+    trace.extend(unmutes(20));
+    trace.push(callback(30, 0, 0));
+    assert_eq!(quiet(&trace), Ok(()), "the first mute is number 1: {trace:?}");
+}
+
+#[test]
+fn invariant_9_fails_when_a_press_that_saw_another_mute_turns_capture_on() {
+    let mut trace = muted();
+    trace.extend(unmuted(20));
+    trace.extend(muted().into_iter().map(|record| AudioRecord { at_ms: 30, ..record }));
+    trace.push(press(40, 1));
+    let kept = trace.clone();
+    assert_eq!(quiet(&kept), Ok(()), "a press that saw mute 1 of a core at 3 mutes, as it is");
+    trace.extend(unmutes(40));
+    let error = quiet(&trace).unwrap_err();
+    assert!(error.detail.contains("did not see this mute turned capture on at 40 ms"), "{error}");
+}
+
+#[test]
+fn invariant_9_fails_when_a_stale_press_leaves_capture_on() {
+    let mut trace = muted();
+    trace.extend(unmuted(20));
+    trace.extend([press(30, 1), callback(40, 0, 0), callback(50, 0, 0)]);
+    let error = quiet(&trace).unwrap_err();
+    assert!(error.detail.contains("for the user's mute since 30 ms"), "it mutes: {error}");
+}
+
+#[test]
+fn invariant_9_lets_only_a_hand_s_click_end_the_mute_it_names() {
+    let mut trace = muted();
+    trace.push(click(20, 1, true));
+    trace.extend(unmutes(20));
+    trace.push(callback(30, 0, 0));
+    assert_eq!(quiet(&trace), Ok(()), "the first mute is number 1: {trace:?}");
+    for (epoch, physical) in [(1, false), (2, true)] {
+        let mut trace = muted();
+        trace.push(click(20, epoch, physical));
+        trace.push(callback(30, 0, 0));
+        assert_eq!(quiet(&trace), Ok(()), "it changes nothing: {trace:?}");
+        trace.truncate(trace.len() - 1);
+        trace.extend(unmutes(20));
+        let error = quiet(&trace).unwrap_err();
+        assert!(error.detail.contains("turned capture on at 20 ms"), "{physical}: {error}");
+    }
+}
+
+#[test]
+fn invariant_9_fails_when_a_click_on_the_mic_button_leaves_capture_on() {
+    let mute = UserInput::Hud { input: HudInput::Mute, physical: false };
+    let trace = [input(30, Input::User(mute)), callback(40, 0, 0), callback(50, 0, 0)];
+    let error = quiet(&trace).unwrap_err();
+    assert!(error.detail.contains("for the user's mute since 30 ms"), "it mutes: {error}");
+}
+
+#[test]
+fn invariant_9_owes_no_capture_off_for_a_click_that_came_too_late() {
+    let trace = [click(30, 1, true), callback(40, 0, 0), callback(500, 0, 0)];
+    assert_eq!(quiet(&trace), Ok(()), "the microphone listens, as the click asked");
 }
 
 /// Invariant 9 over `trace`, ending at its last record.

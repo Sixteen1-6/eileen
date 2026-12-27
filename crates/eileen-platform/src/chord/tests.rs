@@ -2,7 +2,7 @@
 
 use proptest::prelude::*;
 
-use super::{Chord, ChordError, MAX_CHORD_BYTES, MODIFIERS, Modifiers};
+use super::{Chord, ChordError, MAX_CHORD_BYTES, MODIFIERS, Modifiers, NAMED};
 use crate::{InputEvent, VirtualKey};
 
 fn chord(text: &str) -> Chord {
@@ -69,6 +69,7 @@ fn refuses_text_that_is_not_one_chord() {
         ("ctrl++", ChordError::EmptyPart),
         ("ctrl+ctrl+s", ChordError::RepeatedModifier),
         ("ctrl+control+s", ChordError::RepeatedModifier),
+        ("win+lwin", ChordError::RepeatedModifier),
         ("s+ctrl", ChordError::ModifierAfterKey),
         ("a+b", ChordError::SecondKey),
         ("ctrl+k ctrl+c", ChordError::UnknownKey),
@@ -128,11 +129,37 @@ fn holds_a_modifier_once_when_it_is_the_key() {
     assert_eq!(Chord::parse(&held.to_string()), Ok(held), "and reads back");
 }
 
+#[test]
+fn every_key_reads_back_with_any_modifiers_held() {
+    let names = NAMED.iter().map(|(name, _)| (*name).to_owned());
+    let characters = ('a'..='z').chain('0'..='9').map(String::from);
+    for key in names.chain(characters).chain((1..=24).map(|number| format!("f{number}"))) {
+        for held in 0..16_u8 {
+            let held = Modifiers(held);
+            let mut words: Vec<&str> = MODIFIERS
+                .iter()
+                .filter(|(modifier, _, _)| held.contains(*modifier))
+                .map(|(_, _, words)| words[0])
+                .collect();
+            words.push(&key);
+            let text = words.join("+");
+            // The one key that a modifier's word presses as well.
+            if matches!(key.as_str(), "lwin" | "metaleft") && held.contains(Modifiers::WIN) {
+                assert_eq!(Chord::parse(&text), Err(ChordError::RepeatedModifier), "{text}");
+                continue;
+            }
+            let written = chord(&text).to_string();
+            assert_eq!(chord(&text).modifiers(), held, "{text}");
+            assert_eq!(Chord::parse(&written), Ok(chord(&text)), "{text} written {written}");
+        }
+    }
+}
+
 /// Chord text: modifier and key words, joined by `+`, or any text.
 fn chord_text() -> impl Strategy<Value = String> {
     let word = prop::sample::select(vec![
         "ctrl", "alt", "shift", "win", "l", "r", "x", "esc", "delete", "decimal", "end", "f4",
-        "f13", "m", "y", "b", "enter", "rctrl", "rwin", "", " ",
+        "f13", "m", "y", "b", "enter", "rctrl", "lwin", "rwin", "", " ",
     ]);
     prop_oneof![
         prop::collection::vec(word, 0..6).prop_map(|words| words.join("+")),

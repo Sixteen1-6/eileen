@@ -23,8 +23,9 @@
 //!   reads back to the `RecordLine` that was written, through the disk store as through the
 //!   memory one (`it::round_trip::*`, property tests).
 //! - `trim` keeps every input of the chosen turns and jobs, the latest setup input of each kind
-//!   before the first of them, the setup inputs no other turn or job claims between the first
-//!   and the last, and each kept hook input's answer, in their order, and nothing else
+//!   before the first of them (and every call stamp, whose spans the core adds up), the setup
+//!   inputs no other turn or job claims between the first and the last, and each kept hook
+//!   input's answer, in their order, and nothing else
 //!   (`it::trim::*`, and the `recording` fuzz target, which works the kept lines out on its own).
 //! - A blob is named by the BLAKE3 hash of its bytes, counts each reference a writer added, is
 //!   deleted with its last one, and reads as corrupt if it does not hash to its name

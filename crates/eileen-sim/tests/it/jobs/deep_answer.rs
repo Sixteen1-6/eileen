@@ -149,7 +149,10 @@ fn a_question_the_profile_dispatches_gets_a_deep_answer_of_its_own() {
 fn talking_keeps_the_answer_on_the_hud() {
     let (mut world, session) = waiting(world());
     let turn = TurnId::from_parts(world.now_ms(), 2);
-    step(&mut world, Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    step(
+        &mut world,
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }),
+    );
     let from = world.effects().len();
     step(&mut world, answer(session));
     let shown = panel_since(&world, from).map(str::to_owned);
@@ -166,7 +169,8 @@ fn a_late_start_for_a_turn_heard_while_muted_leaves_the_user_quiet() {
     // brief is said. `regressions/deep-answer-muted-turn.toml` is the shortest trace of it.
     let (mut world, session) = waiting(world());
     let turn = TurnId::from_parts(world.now_ms(), 2);
-    let started = Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false });
+    let started =
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 });
     step(&mut world, Input::User(UserInput::SetMute(true)));
     step(&mut world, started.clone());
     step(&mut world, Input::User(UserInput::SetMute(false)));
@@ -335,7 +339,10 @@ fn the_deep_answer_replaces_an_unstarted_reply() {
 fn a_pending_reply_does_not_hide_the_user_speaking() {
     let (mut world, session) = before_fast_reply();
     let turn = TurnId::from_parts(world.now_ms(), 2);
-    step(&mut world, Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false }));
+    step(
+        &mut world,
+        Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }),
+    );
     step(&mut world, answer(session));
     settle(&mut world, 2_000);
     finish_saying(&mut world, turn, "Want coffee?");
@@ -463,10 +470,28 @@ fn an_anticipated_answer_only_leaves_a_hint() {
     step(&mut world, result(session, "Lunch is $10."));
     settle(&mut world, 5_000);
     let state = world.hud().expect("a HUD");
-    assert_eq!(state.suggestions, ["Also looked up lunch prices."]);
+    assert_eq!(state.hint.as_deref(), Some("Also looked up lunch prices."));
+    assert!(state.suggestions.is_empty(), "nobody has to say that: {:?}", state.suggestions);
     assert_eq!(state.speaking, None, "the hint is separate from the reply");
     assert_eq!(panel_since(&world, 0), Some(ANSWER), "the original answer remains");
     assert!(spoken_since(&world, from).is_empty(), "the user has not asked yet");
+}
+
+/// She tells nobody of a lookup nobody asked for, so one is no answer to a question either.
+#[test]
+fn a_question_that_only_gets_an_anticipated_lookup_is_told_that_there_is_no_answer() {
+    let mut world = answered(opted_in());
+    step(&mut world, Input::Brain(BrainEvent::RateLimit(usage(49))));
+    let from = world.effects().len();
+    world.script_brain(BrainReply::text(&[]).dispatching_args(follow_up()));
+    say(&mut world, 1, "Eileen, I like that noodle bar.");
+    settle(&mut world, 5_000);
+    let mut effects = world.effects()[from..].iter();
+    assert!(
+        effects.any(|e| matches!(e.body, Effect::Worker(_, WorkerCmd::Start(_)))),
+        "the lookup was accepted"
+    );
+    assert_eq!(spoken_since(&world, from), ["Sorry, I could not get an answer to that."]);
 }
 
 #[test]
@@ -486,7 +511,8 @@ fn a_failed_anticipated_lookup_stays_silent() {
     settle(&mut world, 5_000);
     assert!(spoken_since(&world, from).is_empty(), "the user did not request this lookup");
     assert_eq!(panel_since(&world, 0), Some(ANSWER));
-    assert_eq!(world.hud().unwrap().suggestions, ["I couldn't find an answer for lunch prices."]);
+    let hint = world.hud().unwrap().hint.as_deref();
+    assert_eq!(hint, Some("I couldn't find an answer for lunch prices."));
     assert!(events(&world).iter().any(|e| matches!(e, BusEvent::JobFailed { .. })));
 }
 
@@ -512,7 +538,7 @@ fn a_hint_does_not_split_an_unspoken_reply() {
         settle(&mut world, 2_000);
         let state = world.hud().unwrap();
         assert_eq!(state.speaking.as_deref(), Some("Take the train. Get off at Oak."));
-        assert_eq!(state.suggestions, ["Also looked up lunch prices."]);
+        assert_eq!(state.hint.as_deref(), Some("Also looked up lunch prices."));
         assert_eq!(panel_since(&world, 0), Some(ANSWER));
     }
 }
@@ -520,16 +546,14 @@ fn a_hint_does_not_split_an_unspoken_reply() {
 #[test]
 fn an_empty_result_keeps_the_previous_answer() {
     let mut world = answered(world());
-    for empty in ["", " \n\t "] {
+    for empty in ["", " \n\t ", "...", "```\n```"] {
         let session = dispatch(&mut world, lookup()).expect("another lookup");
         let from = world.effects().len();
         step(&mut world, result(session, empty));
         settle(&mut world, 3_000);
         assert_eq!(panel_since(&world, 0), Some(ANSWER), "keep the useful panel");
-        assert_eq!(
-            world.hud().unwrap().suggestions,
-            ["I couldn't find an answer for lunch options."]
-        );
+        let hint = world.hud().unwrap().hint.as_deref();
+        assert_eq!(hint, Some("I couldn't find an answer for lunch options."));
         assert!(spoken_since(&world, from).is_empty(), "no empty answer");
     }
 }

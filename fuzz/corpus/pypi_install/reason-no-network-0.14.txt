@@ -1,0 +1,8 @@
+mcp-server-time==2026.12.18
+error: Request failed after 3 retries in 11.0s
+  cause: Failed to fetch: https://pypi.org/simple/mcp-server-time/
+  cause: error sending request for url (https://pypi.org/simple/mcp-server-time/)
+  cause: client error (Connect)
+  cause: dns error
+  cause: error resolving DNS
+  cause: failed to lookup address information: Temporary failure in name resolution

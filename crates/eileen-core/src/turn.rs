@@ -20,6 +20,8 @@ use eileen_contracts::core_io::{AudioCmd, Earcon};
 use eileen_contracts::ids::{MonoTime, SpeakId, TurnId};
 use eileen_contracts::speech::SpeechCmd;
 
+use crate::clauses::says_something;
+
 /// How far barge-in ducks playback at the first speech window, dB (section 2.8).
 pub const DUCK_DB: i8 = -20;
 
@@ -161,7 +163,7 @@ impl Utterance {
     fn split_silent(&self) -> (String, String) {
         let (silent, heard): (Vec<&Clause>, Vec<&Clause>) =
             self.clauses.iter().partition(|c| c.samples == Some(0));
-        let words = silent.iter().filter(|c| c.text.contains(char::is_alphanumeric));
+        let words = silent.iter().filter(|c| says_something(&c.text));
         (join(heard.iter().map(|c| &c.text)), join(words.map(|c| &c.text)))
     }
 
@@ -178,10 +180,10 @@ impl Utterance {
     }
 
     /// The heard prefix (the clauses played in full, then the playing clause's characters in
-    /// proportion to its samples played) and the rest, from the start of the cut word.
+    /// proportion to its samples played) and the rest, from the start of the cut word unless only
+    /// its full stop was cut.
     fn split_heard(&self) -> (String, String) {
-        let mut heard: Vec<String> = Vec::new();
-        let mut rest: Vec<String> = Vec::new();
+        let (mut heard, mut rest): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
         for (index, clause) in self.clauses.iter().enumerate() {
             match index.cmp(&self.clause) {
                 std::cmp::Ordering::Less => heard.push(clause.text.clone()),
@@ -190,7 +192,7 @@ impl Utterance {
                     let chars: Vec<char> = clause.text.chars().collect();
                     let cut = heard_chars_of(chars.len(), self.samples, clause.samples);
                     heard.push(chars.iter().take(cut).collect());
-                    if cut == chars.len() {
+                    if !chars.iter().skip(cut).any(|c| c.is_alphanumeric()) {
                         continue;
                     }
                     let mut start = cut.min(chars.len());
@@ -325,6 +327,13 @@ impl Turns {
     /// A follow-up can refer to the interrupted reply before the final sample is known.
     pub(crate) fn stopping_text(&self) -> Option<String> {
         self.stopping.as_ref().map(Utterance::text)
+    }
+
+    /// What was said so far of the utterance holding the floor, or of the one that is stopping, and
+    /// the next two words, since the device's last report may be a word old.
+    pub(crate) fn said_so_far(&self) -> Option<String> {
+        let (heard, rest) = self.utterance.as_ref().or(self.stopping.as_ref())?.split_heard();
+        Some(join([heard.as_str()].into_iter().chain(rest.split_whitespace().take(2))))
     }
 
     /// The utterance holding the floor.
@@ -622,12 +631,6 @@ impl Turns {
         }
     }
 
-    /// The device stopped taking samples: the utterance is stopped rather than left holding
-    /// the floor.
-    pub fn stalled(&mut self, out: &mut Vec<Out>) {
-        self.stop(false, out);
-    }
-
     /// One barge-in window while `speak` plays: duck at the first, pause at the third
     /// consecutive one.
     pub fn barge_in_window(
@@ -744,13 +747,8 @@ impl Turns {
             interrupted,
             resumed: utterance.resumed,
         });
-        if interrupted {
-            self.heard = Some(heard).filter(|heard| !heard.is_empty());
-            self.rest = Some(rest).filter(|rest| !rest.is_empty());
-        } else {
-            self.heard = None;
-            self.rest = None;
-        }
+        self.heard = Some(heard).filter(|heard| interrupted && !heard.is_empty());
+        self.rest = Some(rest).filter(|rest| interrupted && says_something(rest));
     }
 
     /// Ends the utterance once it is closed and nothing of it is left to play.
@@ -789,9 +787,9 @@ impl Turns {
         self.heard.take()
     }
 
-    /// The part of the last interrupted utterance the user did not hear, once, for "go on".
-    pub const fn take_rest(&mut self) -> Option<String> {
-        self.rest.take()
+    /// A newer reply began on the HUD, so "go on" is about that one, as when she begins to speak.
+    pub fn forget_rest(&mut self) {
+        self.rest = None;
     }
 }
 

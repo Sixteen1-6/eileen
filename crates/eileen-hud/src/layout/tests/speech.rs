@@ -1,13 +1,12 @@
-//! What was heard and what Eileen says, the conversation ring, the lease, the input lock, the
-//! live thumbnail and the suggestions.
+//! What was heard and what Eileen says, her short note, the conversation ring, the lease, the
+//! input lock, the live thumbnail and the suggestions.
 
 use eileen_contracts::hud::{Corner, HeardLine, HudInput, HudLease, MicState};
 use eileen_contracts::ids::TurnId;
 use eileen_contracts::jobs::JobStatus;
 
-use super::super::{INNER, TEXT, lines_for, per_line, tail};
 use super::{DESKTOP, LAPTOP, approval, frames, greyed, job, lay, state, watched};
-use crate::draw::{Frame, Item, Rect, Rgba};
+use crate::draw::{Frame, Item, Keep, Rect, Rgba, Text, Weight};
 
 /// Words heard and addressed to Eileen, final or not.
 fn heard(words: &str, is_final: bool, addressed: Option<bool>) -> HeardLine {
@@ -56,9 +55,50 @@ fn the_lease_the_input_lock_the_thumbnail_and_suggestions() {
     insta::assert_snapshot!(frames(cases.iter().map(|(h, f)| (h.clone(), f))));
 }
 
+#[test]
+fn her_short_note_shows_whole_and_nearest_to_the_strip() {
+    let found = "Also looked up lunch prices.";
+    let refused = "I can't tell that this click was yours, so my microphone stays off. The mute \
+                   key turns it on.";
+    let mut cases = Vec::new();
+    let mut state = state(Corner::BottomRight);
+    state.mic = MicState::Muted;
+    state.hint = Some(refused.to_owned());
+    cases.push(("why a click did nothing".to_owned(), lay(&state, &DESKTOP)));
+    state.mic = MicState::Listening;
+    state.hint = Some(found.to_owned());
+    state.speaking = Some("The museum opens at nine.".to_owned());
+    state.jobs = vec![job(1, "fix the face", JobStatus::Running)];
+    state.suggestions = vec!["pause the job".to_owned()];
+    for corner in [Corner::BottomRight, Corner::TopLeft] {
+        state.layout.corner = corner;
+        let frame = lay(&state, &DESKTOP);
+        let text = |content: &str| {
+            let said = |item: &Item| matches!(item, Item::Text(text) if text.content == content);
+            frame.overlay.items.iter().position(said)
+        };
+        let [says, note, name, offer, said] =
+            ["The museum opens at nine.", found, "fix the face", "Try saying", "\"pause the job\""]
+                .map(|content| text(content).unwrap_or_else(|| panic!("no {content:?}")));
+        assert!(note < says && says < name && name < offer && offer < said, "nearest first");
+        assert_eq!(text(&format!("\"{found}\"")), None, "it is nothing to say");
+        cases.push((format!("{corner:?} with a reply, a job and a suggestion"), frame));
+    }
+    state.hint = Some("I couldn't look up that. ".repeat(20));
+    (state.speaking, state.jobs, state.suggestions) = (None, Vec::new(), Vec::new());
+    let frame = lay(&state, &DESKTOP);
+    let long = frame.overlay.items.iter().find_map(|item| {
+        let Item::Text(text) = item else { return None };
+        Some((text.max_lines, text.keep))
+    });
+    assert_eq!(long, Some((5, Keep::First)), "a long one ends in an ellipsis");
+    cases.push(("a long one".to_owned(), frame));
+    insta::assert_snapshot!(frames(cases.iter().map(|(h, f)| (h.clone(), f))));
+}
+
 /// The strip's inputs other than the mic button, with their rectangles.
 fn controls(frame: &Frame) -> Vec<(Rect, HudInput)> {
-    let hits = frame.strip.hits().filter(|(_, input)| **input != HudInput::ToggleMute);
+    let hits = frame.strip.hits().filter(|(_, input)| **input != HudInput::Mute);
     hits.map(|(rect, input)| (*rect, input.clone())).collect()
 }
 
@@ -109,37 +149,37 @@ fn turning_the_transcript_off_hides_what_was_heard() {
     assert_eq!(lay(&state, &DESKTOP), without);
 }
 
-#[test]
-fn long_live_words_keep_their_newest_part() {
-    let words = "one two three four five six seven eight nine ten eleven twelve ".repeat(3);
-    let mut state = state(Corner::BottomRight);
-    state.heard = Some(heard(words.trim_end(), false, None));
-    let frame = lay(&state, &DESKTOP);
-    let shown = super::parts::texts(&frame.strip.items)
-        .into_iter()
-        .find(|text| text.ends_with("eleven twelve"))
-        .unwrap();
-    assert!(shown.starts_with('\u{2026}'), "{shown}");
-    assert_eq!(shown.chars().count(), 2 * per_line(INNER, TEXT));
-
-    state.heard = Some(greyed(words.trim_end()));
-    let frame = lay(&state, &DESKTOP);
-    let texts = super::parts::texts(&frame.strip.items);
-    assert!(texts.contains(&words.trim_end()), "a final line keeps its start: {texts:?}");
+/// The heard words of `frame`, as they are drawn.
+fn heard_text(frame: &Frame) -> &Text {
+    let mut texts = frame.strip.items.iter().filter_map(|item| match item {
+        Item::Text(text) if text.size == 14 && text.weight == Weight::Regular => Some(text),
+        Item::Fill { .. }
+        | Item::Stroke { .. }
+        | Item::Text(_)
+        | Item::Icon { .. }
+        | Item::Thumbnail { .. }
+        | Item::Image { .. }
+        | Item::Hit { .. }
+        | Item::Turn { .. } => None,
+    });
+    texts.next().unwrap()
 }
 
 #[test]
-fn the_estimate_counts_characters_not_bytes() {
-    assert_eq!(per_line(INNER, TEXT), 36);
-    assert_eq!(lines_for("", INNER, TEXT, 3), 1);
-    assert_eq!(lines_for(&"a".repeat(36), INNER, TEXT, 3), 1);
-    assert_eq!(lines_for(&"a".repeat(37), INNER, TEXT, 3), 2);
-    assert_eq!(lines_for(&"é".repeat(36), INNER, TEXT, 3), 1, "two bytes each, one character");
-    assert_eq!(lines_for(&"a".repeat(500), INNER, TEXT, 3), 3);
-    assert_eq!(lines_for("a", 0, 0, 0), 1, "a zero box still takes a line");
-    assert_eq!(tail("short", INNER, TEXT, 2), "short");
-    let cut = tail(&"é".repeat(100), INNER, TEXT, 1);
-    assert_eq!(cut, format!("\u{2026}{}", "é".repeat(35)));
+fn long_live_words_keep_their_last_lines_and_final_ones_their_first() {
+    let words = "one two three four five six seven eight nine ten eleven twelve".repeat(3);
+    let mut state = state(Corner::BottomRight);
+    let mut shown = |line| {
+        state.heard = Some(line);
+        let frame = lay(&state, &DESKTOP);
+        let text = heard_text(&frame);
+        (text.keep, text.max_lines, text.content.clone())
+    };
+    let live = shown(heard(&words, false, None));
+    assert_eq!(live, (Keep::Last, 2, words.clone()), "the engine draws the newest two lines");
+    assert_eq!(shown(heard("one two", false, None)), (Keep::Last, 1, "one two".to_owned()));
+    assert_eq!(shown(heard(&words, true, Some(true))), (Keep::First, 2, words.clone()));
+    assert_eq!(shown(greyed(&words)), (Keep::First, 2, words), "what a click would run");
 }
 
 #[test]
@@ -171,7 +211,8 @@ fn the_ring_shows_only_while_the_conversation_window_is_open() {
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
             | Item::Image { .. }
-            | Item::Hit { .. } => None,
+            | Item::Hit { .. }
+            | Item::Turn { .. } => None,
         })
         .collect();
     assert_eq!(edges, [Rgba([0, 255, 255, 255])]);
@@ -219,7 +260,8 @@ fn the_thumbnail_fills_the_strip_at_sixteen_by_nine() {
                 | Item::Stroke { .. }
                 | Item::Text(_)
                 | Item::Icon { .. }
-                | Item::Hit { .. } => None,
+                | Item::Hit { .. }
+                | Item::Turn { .. } => None,
             })
             .collect::<Vec<_>>()
             .try_into()

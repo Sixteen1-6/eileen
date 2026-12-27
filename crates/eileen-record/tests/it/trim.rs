@@ -8,7 +8,7 @@ use eileen_contracts::config::SettingsEvent;
 use eileen_contracts::core_io::{ActivityEvent, Input, UserInput};
 use eileen_contracts::jobs::MemoryPressure;
 use eileen_contracts::record::RecordLine;
-use eileen_contracts::speech::VoiceEvent;
+use eileen_contracts::speech::{JudgeState, VoiceEvent};
 use eileen_record::trim::{Selection, SetupKind, is_setup, setup_kind, trim};
 use serde_json::json;
 
@@ -133,6 +133,7 @@ fn setup_inputs_set_standing_state_and_requests_are_not_setup() {
             SetupKind::Settings,
         ),
         (Input::Voice(VoiceEvent::Calibration(None)), SetupKind::Calibration),
+        (Input::Voice(VoiceEvent::Judge(JudgeState::Ready)), SetupKind::Judge),
     ];
     for (input, kind) in &setup {
         assert!(is_setup(input), "{input:?} is setup");
@@ -147,4 +148,33 @@ fn setup_inputs_set_standing_state_and_requests_are_not_setup() {
     for input in &not_setup {
         assert!(!is_setup(input), "{input:?} is not setup");
     }
+}
+
+#[test]
+fn trim_keeps_every_call_stamp_before_the_turn_since_the_core_adds_their_spans_up() {
+    let stamp = |seq: u64, held: bool, frame: u64| {
+        input(seq, Input::Voice(VoiceEvent::MicElsewhereAt { held, frame }))
+    };
+    let notice =
+        |seq: u64, held: bool| input(seq, Input::Activity(ActivityEvent::MicInUseElsewhere(held)));
+    let lines = vec![
+        notice(1, true),
+        stamp(2, true, 100),
+        notice(3, false),
+        stamp(4, false, 200),
+        notice(5, true),
+        stamp(6, true, 900),
+        notice(7, false),
+        stamp(8, false, 1_000),
+        of(typed(9, "what time is it"), Some(turn(1)), None),
+    ];
+    assert_eq!(
+        setup_kind(&Input::Voice(VoiceEvent::MicElsewhereAt { held: true, frame: 1 })),
+        Some(SetupKind::CallStamps)
+    );
+    assert_eq!(
+        seqs(&trim(&lines, &turns(&[1]))),
+        ["2", "4", "6", "7", "8", "9"],
+        "every stamp, since each span counts, and the latest notice"
+    );
 }

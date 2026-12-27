@@ -16,7 +16,6 @@ unsafe = "ffi"
 # Windows only, as the -linux crates are Linux only: off Windows the crate is empty and has no
 # dependencies.
 [target.'cfg(windows)'.dependencies]
-eileen-contracts.workspace = true
 eileen-platform.workspace = true
 
 [lints]

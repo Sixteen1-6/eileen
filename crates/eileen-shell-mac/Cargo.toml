@@ -1,6 +1,6 @@
 [package]
 name = "eileen-shell-mac"
-description = "Eileen's shell on macOS: memory figures, the machine id and the time zone, then the menu-bar item, hotkeys and the machine probe"
+description = "Eileen's shell on macOS: memory figures, the machine id, the time zone and the check of the person, then the menu-bar item, hotkeys and the machine probe"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,8 +14,9 @@ owns = "WP13"
 unsafe = "ffi"
 
 # Apple silicon only, as the -win and -linux crates are Windows and Linux only: elsewhere the
-# crate is empty and has no dependencies (docs/MACOS.md section 2). The system calls it makes are
-# in libSystem, which every macOS process links, so it declares no native library.
+# crate is empty and has no dependencies (docs/MACOS.md section 2). The calls it makes are in
+# libSystem, which every macOS process links, and in macOS' own frameworks, which its `ffi` module
+# links (BUILD.md section 4.1), so it declares no native library.
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 eileen-contracts.workspace = true
 eileen-platform.workspace = true

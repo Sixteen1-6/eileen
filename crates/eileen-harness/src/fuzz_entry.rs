@@ -1,5 +1,6 @@
 //! The harness fuzz targets cover lines from `claude -p` (`stream_json_line` and
-//! `control_message`) and the inputs to CLI discovery (`cli_locate`). The seed corpora under
+//! `control_message`), lines from `codex app-server` (`codex_line`), the inputs to CLI discovery
+//! (`cli_locate`) and what git says of a repository (`git_answer`). The seed corpora under
 //! `fuzz/corpus/<target>/` replay through these functions as ordinary tests
 //! (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the invariants it guards and
 //! `Err` naming the broken one; it never panics, because the harness runs in the core.
@@ -9,28 +10,34 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use eileen_contracts::harness::{BrainEvent, BrainSlot, WorkerEvent};
+use eileen_contracts::harness::{BrainEvent, BrainSlot, FailedCall, ServiceProblem, WorkerEvent};
 use eileen_contracts::ids::{TurnId, WallTime};
 use eileen_trace::Redactor;
 use serde_json::Value;
 
 use crate::cli::doctor::MAX_STDOUT;
+use crate::codex::wire::questions::{Decision, Question};
+use crate::codex::wire::{self, Head, Id, events::Event, requests};
 use crate::contract::{self, Shapes};
+use crate::git;
 use crate::locate::{self, ClaudeVersion, MAX_SMALL_FILE};
 use crate::models;
 use crate::stream::control::{self, INTERRUPT_CAPABILITY, MAX_REQUEST_ID_BYTES, Message, Requests};
+use crate::stream::service::{News, Service};
 use crate::stream::{
-    self, Block, BrainAt, Init, Line, MAX_KIND_BYTES, MAX_LINE_BYTES, MAX_SKILL_NAME_BYTES,
-    MAX_TOOL_INPUT_BYTES, NARRATION_PREFIX, PlanWindows, RetryCause,
+    self, ApiRetry, Block, BrainAt, CallFailed, Init, Line, MAX_KIND_BYTES, MAX_LINE_BYTES,
+    MAX_LOAD_ERRORS, MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, NARRATION_PREFIX, PlanWindows,
+    RetryCause,
 };
 use crate::worker::claude::{Status, eileen_status, reply_to};
 
 /// The instance the brain mapping is given.
 const INSTANCE: u32 = 7;
 /// A literal registered with the redactor, as a session's hook token is: no tool input, skill
-/// name, skill arguments, `can_use_tool` reason or `control_response` error may keep it. The
-/// seeds `hand-assistant-secret`, `hand-reason-secret` and `hand-error-secret` hold it.
-const SECRET: &str = "fuzz-secret-7c1e";
+/// name, skill arguments, `can_use_tool` reason or `control_response` error may keep it. An input
+/// is searched for it as JSON text, so it starts with a letter that no escape ends in: a form feed
+/// is `\f` there, which with `uzz` after it reads like a secret that starts with `fuzz`.
+const SECRET: &str = "hook-secret-7c1e";
 /// The id of the readiness request whose replies the `control_message` entry reads, as the
 /// worker driver numbers its first one.
 const READY_ID: &str = "eileen_ready_1";
@@ -38,6 +45,179 @@ const READY_ID: &str = "eileen_ready_1";
 /// rule on what ends it. A cut text that the redactor would mark again kept one of these.
 const TOKEN_MARKS: [&str; 3] =
     ["[redacted:github_token]", "[redacted:api_key]", "[redacted:slack_token]"];
+
+/// One line from `codex app-server`. It is an answer, an event, a question or malformed as the
+/// names in it say, and a cut of it names the same or nothing. A refused request never has an
+/// answer. The reply to a question goes to that question, answers only one that was read, and says
+/// yes only to one that takes it.
+pub fn codex_line(data: &[u8]) -> Result<(), &'static str> {
+    let line = wire::parse(data);
+    let line_len = u32::try_from(data.len()).unwrap_or(u32::MAX);
+    if matches!(line, wire::Line::Malformed { line_len: len, .. } if len != line_len) {
+        return Err("a malformed line names the wrong length");
+    }
+    if let Ok(value) = serde_json::from_slice::<Value>(data) {
+        // Written again it has no name twice, which would make it malformed.
+        let again = value.to_string();
+        named_as(&value, &wire::parse(again.as_bytes()))?;
+        if !matches!(line, wire::Line::Malformed { .. }) {
+            named_as(&value, &line)?;
+        }
+        let result = value.get("result").is_some_and(|result| !result.is_null());
+        let error = value.get("error").is_some_and(|error| !error.is_null());
+        if codex_answers(again.as_bytes()).any(|answered| answered) && (error || !result) {
+            return Err("a request took a refusal, or nothing, for its answer");
+        }
+        let (is_one_call, given) = (names_one_call(&value), codex_yes(&line)?);
+        if given == Some(true) && !is_one_call {
+            return Err("a yes to more than one call");
+        }
+        if codex_yes(&wire::parse(again.as_bytes()))?.is_some_and(|given| given != is_one_call) {
+            return Err("a question about one call takes no yes, or another one does");
+        }
+    }
+    let (whole, _) = Head::read(data);
+    for cut in (0..9).map(|ninth| data.len() * ninth / 9).chain(data.len().checked_sub(1)) {
+        let (head, _) = Head::read(data.get(..cut).unwrap_or_default());
+        if (head.id.is_some() && head.id != whole.id)
+            || (head.method.is_some() && head.method != whole.method)
+            || (head.result && !whole.result)
+            || (head.error && !whole.error)
+        {
+            return Err("a cut line names something else than the whole one");
+        }
+    }
+    codex_yes(&line).map(|_| ())
+}
+
+/// Whether a question that was read took a yes; nothing for any other line. Its reply goes to it
+/// alone, and is an answer only when it was read.
+fn codex_yes(line: &wire::Line) -> Result<Option<bool>, &'static str> {
+    let wire::Line::Question(id, question) = line else { return Ok(None) };
+    let read = matches!(
+        question,
+        Question::Command(Some(_)) | Question::Patch(Some(_)) | Question::Server(Some(_))
+    );
+    let reply = question.reply(id, Decision::Accept);
+    let Some(reply) = reply.strip_suffix('\n').filter(|reply| !reply.contains('\n')) else {
+        return Err("a reply is not one line");
+    };
+    if wire::parse(reply.as_bytes()) != wire::Line::Answer(id.clone()) {
+        return Err("a reply does not go to its question");
+    }
+    if wire::answer::<requests::InterruptTurn>(reply.as_bytes()).is_ok() != read {
+        return Err("a question that was not read got an answer, or one that was got none");
+    }
+    let reply: Value = serde_json::from_str(reply).unwrap_or_default();
+    let result = reply.get("result").and_then(Value::as_object);
+    let yes = result.is_some_and(|said| said.values().any(|word| word == "accept"));
+    if yes != question.takes_a_yes() {
+        return Err("a question does not take the yes that it says it takes");
+    }
+    Ok(read.then_some(yes))
+}
+
+/// Whether the question in `value`, which could be read, is about one call and nothing beside it.
+fn names_one_call(value: &Value) -> bool {
+    let (Some(method), Some(params)) = (value.get("method"), value.get("params")) else {
+        return false;
+    };
+    let is_there = |name| params.get(name).is_some_and(|value| !value.is_null());
+    match method.as_str() {
+        Some("item/commandExecution/requestApproval") => {
+            params.get("kind").is_none_or(|kind| kind == "command")
+                && !is_there("networkApprovalContext")
+                && !is_there("additionalPermissions")
+        }
+        Some("item/fileChange/requestApproval") => !is_there("grantRoot"),
+        Some("mcpServer/elicitation/request") => {
+            let about = params.get("_meta").and_then(Value::as_object);
+            let is_call = about.is_some_and(|about| {
+                about.get("codex_approval_kind").is_some_and(|kind| kind == "mcp_tool_call")
+                    && about.get("tool_name").is_some_and(Value::is_string)
+            });
+            let fields = params.get("requestedSchema").and_then(|schema| schema.get("properties"));
+            let is_empty =
+                |fields: &Value| fields.as_object().is_some_and(serde_json::Map::is_empty);
+            params.get("mode").is_some_and(|mode| mode == "form")
+                && is_call
+                && fields.is_none_or(is_empty)
+        }
+        _ => false,
+    }
+}
+
+/// Whether each request of the driver's takes the line for its answer.
+fn codex_answers(line: &[u8]) -> impl Iterator<Item = bool> {
+    [
+        wire::answer::<requests::Initialize>(line).is_ok(),
+        wire::answer::<requests::ReadAccount>(line).is_ok(),
+        wire::answer::<requests::ListHooks>(line).is_ok(),
+        wire::answer::<requests::ReadConfig>(line).is_ok(),
+        wire::answer::<requests::StartThread>(line).is_ok(),
+        wire::answer::<requests::ListFeatures>(line).is_ok(),
+        wire::answer::<requests::ListServers>(line).is_ok(),
+        wire::answer::<requests::StartTurn>(line).is_ok(),
+        wire::answer::<requests::InterruptTurn>(line).is_ok(),
+    ]
+    .into_iter()
+}
+
+/// Whether `line` is what the names in `value` say, read a second way.
+fn named_as(value: &Value, line: &wire::Line) -> Result<(), &'static str> {
+    let has = |name| value.get(name).is_some();
+    let (id, method) = (value.get("id"), value.get("method"));
+    let same_id = |named: &Id| match named {
+        Id::Number(number) => id.and_then(Value::as_i64) == Some(*number),
+        Id::Text(text) => id.and_then(Value::as_str) == Some(text),
+    };
+    let holds = match line {
+        wire::Line::Answer(named) => {
+            same_id(named) && method.is_none() && has("result") != has("error")
+        }
+        wire::Line::Question(named, _) => {
+            same_id(named) && has("method") && !has("result") && !has("error")
+        }
+        wire::Line::Event(_) => id.is_none() && has("method") && !has("result") && !has("error"),
+        wire::Line::Malformed { .. } => {
+            let is_id = |id: &Value| {
+                id.is_i64() || id.as_str().is_some_and(|id| id.len() <= wire::MAX_ID_BYTES)
+            };
+            let no_id = id.is_some_and(|id| !is_id(id));
+            let no_method = method.is_some_and(|method| !method.is_string());
+            let outcomes = u8::from(has("result")) + u8::from(has("error"));
+            let expected = u8::from(method.is_none());
+            let name = method.and_then(Value::as_str).unwrap_or_default();
+            let other_way = if id.is_some() { Event::knows(name) } else { Question::knows(name) };
+            no_id
+                || no_method
+                || other_way
+                || outcomes != expected
+                || (method.is_none() && id.is_none())
+        }
+    };
+    if !holds {
+        return Err("a line is not what the names in it say");
+    }
+    let (wire::Line::Event(Event::Unknown(name))
+    | wire::Line::Question(_, Question::Unknown(name))) = line
+    else {
+        return Ok(());
+    };
+    let method = method.and_then(Value::as_str).unwrap_or_default();
+    let cut = name.len() <= MAX_KIND_BYTES && name.len() + 3 >= MAX_KIND_BYTES;
+    if name == method || (cut && method.starts_with(name.as_str())) {
+        Ok(())
+    } else {
+        Err("a message that is not known has another name, or too long a one")
+    }
+}
+
+/// What git gives for the names in the settings of a repository and for the files in its index.
+/// Nothing is lost and nothing is made up of either, whatever the names are.
+pub fn git_answer(data: &[u8]) -> Result<(), &'static str> {
+    git::fuzz::answer(data)
+}
 
 /// Try the same bytes as `--version` output, an npm shim and `package.json`. Use the
 /// doctor's stdout limit and the locator's file reader without opening a path from the input.
@@ -134,8 +314,8 @@ fn shim_targets_hold(
 
 /// One stream-json line from `claude -p`: the parser's typed line, its denials and both
 /// mappings must keep the line cap, the caps on tool inputs and skill calls, the redaction of a
-/// registered secret and of every token the redactor finds, and the narration split; its event
-/// shapes must keep theirs.
+/// registered secret and of every token the redactor finds, and the narration split; what a session
+/// tells of its calls to the model must fit the line, and its event shapes must keep their caps.
 pub fn stream_json_line(data: &[u8]) -> Result<(), &'static str> {
     let line_len = u32::try_from(data.len()).unwrap_or(u32::MAX);
     let redactor = Arc::new(Redactor::new());
@@ -157,11 +337,25 @@ pub fn stream_json_line(data: &[u8]) -> Result<(), &'static str> {
     {
         return Err("a tool result that is not an error was read as a denial");
     }
-    if let Line::ApiRetry(retry) = &line
-        && let RetryCause::Other(cause) = &retry.cause
+    if let Line::ApiRetry(ApiRetry { cause, .. }) | Line::CallFailed(CallFailed { cause, .. }) =
+        &line
+        && let RetryCause::Other(cause) = cause
         && cause.len() > MAX_KIND_BYTES
     {
-        return Err("a retry cause longer than MAX_KIND_BYTES");
+        return Err("the cause of a failed call longer than MAX_KIND_BYTES");
+    }
+    if matches!(line, Line::CallFailed(_)) && !only_text(data) {
+        return Err("a message with more than text was read as the CLI's own words");
+    }
+    if let Line::Init(init) = &line
+        && (init.load_errors.len() > 2 * MAX_LOAD_ERRORS
+            || init.load_errors.iter().any(|error| {
+                error.name.len().max(error.kind.len()) > MAX_KIND_BYTES
+                    || error.name.contains(['/', '\\', ' '])
+                    || error.kind.contains(['/', '\\', ' '])
+            }))
+    {
+        return Err("a load error over its caps, or one that quotes a path");
     }
     if let Line::RateLimit(limit) = &line {
         let usage = PlanWindows::default().update(*limit, WallTime(0));
@@ -170,6 +364,7 @@ pub fn stream_json_line(data: &[u8]) -> Result<(), &'static str> {
             return Err("plan usage is over 100 percent");
         }
     }
+    service_holds(&line, &redactor)?;
     for event in stream::worker_events(line.clone()) {
         worker_event_holds(&event, malformed, line_len, &redactor)?;
     }
@@ -179,6 +374,50 @@ pub fn stream_json_line(data: &[u8]) -> Result<(), &'static str> {
         brain_event_holds(&event)?;
     }
     shapes_hold(data)
+}
+
+/// Whether an `assistant` line holds text and nothing else. What a model did must never pass for
+/// the CLI's own words, which may come before a turn's init was checked.
+fn only_text(data: &[u8]) -> bool {
+    let line: Value = serde_json::from_slice(data).unwrap_or_default();
+    let blocks = line.pointer("/message/content").and_then(Value::as_array);
+    let is_text = |block: &Value| block.get("type").and_then(Value::as_str) == Some("text");
+    blocks.is_some_and(|blocks| !blocks.is_empty() && blocks.iter().all(is_text))
+}
+
+/// What a session tells of its calls to the model when it reads `line` first, again after a call
+/// that the vendor refused, and then the end of its turn: only a retry line gives a call that is
+/// tried again, only a failed turn one that was given up, a call that gets through is told once and
+/// after one that failed, and a limit never with a reset that is past.
+fn service_holds(line: &Line, redactor: &Redactor) -> Result<(), &'static str> {
+    const NOW: WallTime = WallTime(1);
+    let refused = br#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":1,"error":"rate_limit"}"#;
+    let refused = stream::parse(refused, redactor);
+    let ends = stream::parse(br#"{"type":"result","is_error":true}"#, redactor);
+    let mut service = Service::default();
+    let first = service.on_line(line, NOW);
+    let is_retry = matches!(line, Line::ApiRetry(_));
+    let waits = |news| matches!(news, News(Some(FailedCall { retry_in_ms: Some(_), .. })));
+    if first.is_some_and(|news| !is_retry || !waits(news)) {
+        return Err("a line that is no retry told of a call, or a retry gave no wait");
+    }
+    let Some(News(Some(FailedCall { problem, .. }))) = service.on_line(&refused, NOW) else {
+        return Err("a call that the vendor refused was not told");
+    };
+    if matches!(problem, ServiceProblem::LimitReached { resets_at: Some(at), .. } if at <= NOW) {
+        return Err("a limit was told with a reset that is past");
+    }
+    if service.on_line(line, NOW) == Some(News(None)) && service.on_line(line, NOW).is_some() {
+        return Err("a call that got through was told twice");
+    }
+    let ((Line::Result(result), _) | (_, Line::Result(result))) = (line, &ends) else {
+        return Err("a failed result was not read");
+    };
+    match service.ends(&mut result.clone(), NOW) {
+        Ok(Some(News(Some(FailedCall { retry_in_ms: None, .. })))) if result.is_error => Ok(()),
+        Ok(Some(_)) => Err("a turn's end told of more than the call that failed it"),
+        Ok(None) | Err(_) => Ok(()),
+    }
 }
 
 /// The same line as a live run's line for `cargo xtask contract-claude`: its shapes stay within
@@ -251,6 +490,9 @@ pub fn control_message(data: &[u8]) -> Result<(), &'static str> {
         Message::Response { error: Some(error), .. } if error.get().contains(SECRET) => {
             return Err("a control_response error keeps a registered secret");
         }
+        Message::Response { mode: Some(_), error: Some(_), .. } => {
+            return Err("a request that was refused names a permission mode");
+        }
         Message::Interrupt { request_id }
         | Message::Request { request_id, .. }
         | Message::Response { request_id, .. }
@@ -274,7 +516,8 @@ pub fn control_message(data: &[u8]) -> Result<(), &'static str> {
 /// line is a reply to the request asked exactly when the parser reads a response to its id, and
 /// a success exactly when the parser finds no error, except for a subtype the parser refuses,
 /// which the driver takes as an error, and a line over the cap, which the driver never reads
-/// whole. Eileen's status is read from any success's response, and the model list from the
+/// whole. Both read the same permission mode from a success. Eileen's status is read from any
+/// success's response, and the model list from the
 /// same keeps only pairs one row names, whose alias and full id pass their checks
 /// (`models::listed`).
 fn readiness_agrees(data: &[u8], parsed: Option<&Message>) -> Result<(), &'static str> {
@@ -290,8 +533,13 @@ fn readiness_agrees(data: &[u8], parsed: Option<&Message>) -> Result<(), &'stati
     {
         return Err("the model list kept a pair no row names, or one that fails its checks");
     }
+    if let (Some(Ok(response)), Some(Message::Response { mode, .. })) = (&reply, parsed)
+        && control::mode_in(response) != *mode
+    {
+        return Err("the readiness reader and the control parser disagree on a permission mode");
+    }
     let success = match parsed {
-        Some(Message::Response { request_id, error }) if request_id == READY_ID => {
+        Some(Message::Response { request_id, error, .. }) if request_id == READY_ID => {
             Some(error.is_none())
         }
         _ => None,
@@ -329,13 +577,14 @@ fn settles_only_its_request(message: Message) -> Result<(), &'static str> {
         permission_mode: None,
         memory_path: None,
         cli_version: None,
+        load_errors: Vec::new(),
     };
     requests.interrupt(&offered).map_err(|_| "an interrupt was refused on an offering session")?;
-    let Message::Response { request_id, error } = message else {
+    let Message::Response { request_id, mode, error } = message else {
         return Ok(());
     };
     let answers_it = request_id == "eileen_1";
-    match requests.settle(&request_id, error) {
+    match requests.settle(&request_id, mode, error) {
         Ok(reply) if !answers_it || reply.request_id != request_id => {
             Err("a response settled a request Eileen did not send")
         }
@@ -346,32 +595,13 @@ fn settles_only_its_request(message: Message) -> Result<(), &'static str> {
     }
 }
 
-/// The invariants of one assistant block.
+/// The invariants of one assistant block. A text has none: it is as the model or the CLI wrote it.
 fn block_holds(block: &Block, redactor: &Redactor) -> Result<(), &'static str> {
     match block {
-        Block::Text(text) => {
-            let text = text.get();
-            if text.trim().is_empty() {
-                return Err("a text block holds only white space");
-            }
-            let narration = |line: &str| {
-                let line = line.strip_suffix('\r').unwrap_or(line);
-                line.strip_prefix(NARRATION_PREFIX).is_some_and(|said| !said.trim().is_empty())
-            };
-            if text.split('\n').any(narration) {
-                return Err("a text block holds a narration line");
-            }
-        }
-        Block::Narration(line) => {
-            let line = line.get();
-            if line.is_empty() || line.contains('\n') || line.trim() != line {
-                return Err("a narration line is empty, spans lines or is not trimmed");
-            }
-        }
-        Block::ToolUse(call) => input_holds(call.input.get(), redactor)?,
-        Block::SkillInvoked { name, args } => skill_holds(name, args.get(), redactor)?,
+        Block::Text(_) | Block::Own(_) => Ok(()),
+        Block::ToolUse(call) => input_holds(call.input.get(), redactor),
+        Block::SkillInvoked { name, args } => skill_holds(name, args.get(), redactor),
     }
-    Ok(())
 }
 
 /// The invariants of one worker event.
@@ -394,6 +624,25 @@ fn worker_event_holds(
     if let WorkerEvent::SkillInvoked { name, args } = event {
         skill_holds(name, args.get(), redactor)?;
     }
+    if let WorkerEvent::Text { delta } = event {
+        let text = delta.get();
+        if text.trim().is_empty() {
+            return Err("a worker's text holds only white space");
+        }
+        let narration = |line: &str| {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            line.strip_prefix(NARRATION_PREFIX).is_some_and(|said| !said.trim().is_empty())
+        };
+        if text.split('\n').any(narration) {
+            return Err("a worker's text holds a narration line");
+        }
+    }
+    if let WorkerEvent::Narration { line } = event {
+        let line = line.get();
+        if line.is_empty() || line.contains('\n') || line.trim() != line {
+            return Err("a narration line is empty, spans lines or is not trimmed");
+        }
+    }
     Ok(())
 }
 
@@ -403,6 +652,7 @@ fn brain_event_holds(event: &BrainEvent) -> Result<(), &'static str> {
         BrainEvent::Ready { instance, .. }
         | BrainEvent::TextDelta { instance, .. }
         | BrainEvent::TurnDone { instance, .. }
+        | BrainEvent::Service { instance, .. }
         | BrainEvent::Exited { instance, .. } => Some(*instance),
         BrainEvent::RateLimit(usage) => {
             let over = |pct: Option<u8>| pct.is_some_and(|pct| pct > 100);
@@ -488,7 +738,32 @@ fn skill_holds(name: &str, args: &str, redactor: &Redactor) -> Result<(), &'stat
 mod tests {
     use std::path::Path;
 
-    use super::shim_targets_hold;
+    use serde_json::Value;
+
+    use super::{SECRET, shim_targets_hold};
+
+    #[test]
+    fn no_escape_reads_like_the_start_of_the_secret() {
+        let rest = SECRET.get(1..).unwrap();
+        for first in (0..128).map(char::from).filter(|first| !SECRET.starts_with(*first)) {
+            let text = Value::String(format!("{first}{rest}")).to_string();
+            assert!(!text.contains(SECRET), "{text}");
+        }
+    }
+
+    /// A seed that holds another literal replays clean whatever the redactor does.
+    #[test]
+    fn the_seeds_that_look_for_a_kept_secret_hold_it() {
+        let seeds = [
+            include_str!("../../../fuzz/corpus/control_message/hand-error-secret"),
+            include_str!("../../../fuzz/corpus/control_message/hand-reason-secret"),
+            include_str!("../../../fuzz/corpus/stream_json_line/hand-assistant-secret"),
+            include_str!("../../../fuzz/corpus/stream_json_line/hand-assistant-secret-chained"),
+        ];
+        for seed in seeds {
+            assert!(seed.contains(SECRET), "{seed}");
+        }
+    }
 
     #[test]
     fn the_shim_check_rejects_missing_targets() {
