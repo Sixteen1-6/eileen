@@ -102,8 +102,8 @@ once its checks pass; not an owner decision, and open to the owner's word.
 
 - On a WSL2 machine (Ubuntu 24.04, 12 cores), debug builds, on 2026-12-27: with eight apps that no
   longer answer, a listing ends inside a test of 1.0 s that also starts them, where one after the
-  other would take 6.4 s. The crate's 77 tests take 2.4 s. The tests of the window list passed 25
-  times of 25 beside 24 busy loops.
+  other would take 6.4 s. The crate's 77 tests take 2.4 s. The tests of the window list passed 20
+  times of 20 beside 24 busy loops.
 - Each rule above was broken on purpose, 47 breakages in all, and each time a test here failed and
   passed again after: the list is in the pull request's Evidence.
 - Read in source on 2026-12-27, not seen on a screen: Firefox's window titles in `mozilla-firefox`
