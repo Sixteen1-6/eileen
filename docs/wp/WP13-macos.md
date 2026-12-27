@@ -964,6 +964,14 @@ has to allow Accessibility.
   is only a part of another one, such as the list under a browser's address bar. The two are joined
   by the window's number, through a function that Apple's headers do not have. It is looked up at run
   time, and a macOS without it gives an error and no guess.
+- **A window, or only a part of one.** While the user is in Safari's address field, on macOS 15, 26
+  and 27, the first six that Safari names as its windows are pictures below that field, and each has
+  the number of the window that it is in. So one counts only when it says that it is a window, or when
+  it can be minimized, because Emacs 28 calls its windows text fields. Hammerspoon goes by
+  [the same two signs](https://github.com/Hammerspoon/hammerspoon/blob/f3928953b584a91ed74d0402ddd6dfb2f9b97629/Hammerspoon/HSuicore.m#L390-L393),
+  and Rectangle by
+  [the kind of window](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L323-L330)
+  in place of the second one.
 - **Minimized and hidden.** A window that its app names and that is not on the screen is one or the
   other. The window server is asked what exists before the apps are, and what shows after them,
   because an app does not answer while it puts a window away. One that closed in between counts as

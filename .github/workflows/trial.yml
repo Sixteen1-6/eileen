@@ -16,6 +16,7 @@ jobs:
           - { image: macos-15, part: crate address kept }
           - { image: macos-26, part: crate address kept }
           - { image: xcode-27, part: mistakes }
+          - { image: macos-15, part: mistakes }
     runs-on: ${{ matrix.image }}
     timeout-minutes: 45
     steps:

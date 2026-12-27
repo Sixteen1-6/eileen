@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 
-use super::accessibility::{Numbered, Silence, answers, app, ask, ended, is_element};
+use super::accessibility::{Numbered, Silence, answers, app, ask, ended, is_element, is_window};
 use super::cf::{Owned, Ref, Value, flag, string};
 use super::window_server::Frame;
 use crate::patience::Patience;
@@ -24,6 +24,8 @@ pub(super) const FAILED: i32 = -25_200;
 const POINT: u32 = 1;
 /// `kAXValueTypeCGSize`, whose value is a `CGSize`: two numbers as well.
 const SIZE: u32 = 2;
+/// `kAXValueTypeAXError`, whose value is the error of one name when several were asked for.
+const ERROR: u32 = 5;
 
 /// How a window stands, as its app says.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -54,7 +56,8 @@ impl Window {
         let Some(answer) = ask(app.value(), &names, patience)? else { return Ok(None) };
         let [listed, focused, main] = answers(&answer);
         for window in listed.into_iter().flat_map(Value::items).chain(focused).chain(main) {
-            if numbered.of(window, patience)? == Some(number) {
+            // A part of a window has the number of that window.
+            if numbered.of(window, patience)? == Some(number) && says_so(window, patience)? {
                 return Ok(window.keep().map(Self));
             }
         }
@@ -152,6 +155,15 @@ pub(crate) fn is_full_screen(pid: u32, patience: &Patience<'_>) -> Result<bool, 
     Ok(false)
 }
 
+/// Whether an element says of itself that it is a window.
+fn says_so(element: Value<'_>, patience: &Patience<'_>) -> Result<bool, Silence> {
+    let Some(answer) = ask(element, &["AXRole", "AXMinimized"], patience)? else {
+        return Ok(false);
+    };
+    let [role, minimized] = answers(&answer);
+    Ok(is_window(role, minimized))
+}
+
 /// A button of a window.
 pub(crate) struct Button(Owned);
 
@@ -212,6 +224,20 @@ fn pair(value: Value<'_>, kind: u32) -> Option<[f64; 2]> {
     (is_one != 0).then_some(pair)
 }
 
+/// Whether an answer says that its name holds nothing, and not that the element does not have it.
+pub(super) fn holds_nothing(answer: Value<'_>) -> bool {
+    /// `kAXErrorNoValue`.
+    const NO_VALUE: i32 = -25_212;
+    // SAFETY: it takes nothing.
+    if answer.kind() != unsafe { AXValueGetTypeID() } {
+        return false;
+    }
+    let mut error = 0_i32;
+    // SAFETY: such a value, which writes only what is of this kind, and room for an error.
+    let is_one = unsafe { AXValueGetValue(answer.as_ptr(), ERROR, (&raw mut error).cast()) };
+    is_one != 0 && error == NO_VALUE
+}
+
 /// A point or a size, for an element to take.
 fn boxed(kind: u32, pair: [f64; 2]) -> Option<Owned> {
     // SAFETY: two numbers, as both of these kinds have, which the value copies. It is the caller's.
@@ -220,7 +246,7 @@ fn boxed(kind: u32, pair: [f64; 2]) -> Option<Owned> {
 
 #[cfg(test)]
 mod tests {
-    use super::{POINT, SIZE, boxed, pair};
+    use super::{AXValueCreate, ERROR, Owned, POINT, SIZE, boxed, holds_nothing, pair};
     use crate::ffi::cf::string;
 
     #[test]
@@ -229,5 +255,20 @@ mod tests {
         assert_eq!(pair(point.value(), POINT), Some([12.5, -40.0]));
         assert_eq!(pair(point.value(), SIZE), None);
         assert_eq!(pair(string("12.5").unwrap().value(), POINT), None);
+    }
+
+    #[test]
+    fn a_name_that_holds_nothing_is_not_one_that_is_not_there() {
+        let answer = |error: i32| {
+            // SAFETY: an error, as this kind has one, which the value copies. It is the caller's.
+            Owned::new(unsafe { AXValueCreate(ERROR, (&raw const error).cast()) }).unwrap()
+        };
+        assert!(holds_nothing(answer(-25_212).value()));
+        // The element does not have it, or its app did not answer.
+        for error in [-25_205, -25_204, 0] {
+            assert!(!holds_nothing(answer(error).value()), "{error}");
+        }
+        assert!(!holds_nothing(boxed(POINT, [0.0, 0.0]).unwrap().value()));
+        assert!(!holds_nothing(string("").unwrap().value()));
     }
 }

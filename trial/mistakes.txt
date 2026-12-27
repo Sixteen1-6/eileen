@@ -8,48 +8,48 @@ filling::
 --
 automation.rs
 ==
-        let nobody_had_it = self.page.is_some() && fields.is_empty();
+        let nobody_had_it = !self.pages.is_empty() && !before.is_in_the_page;
 ==
-        for was in fields.iter().chain(named) { was.go_back(self.patience, || self.rest()); }
-        let nobody_had_it = self.page.is_some() && fields.is_empty();
-==
-filling::
---
-automation.rs
-==
-        let nobody_had_it = self.page.is_some() && fields.is_empty();
-==
-        let nobody_had_it = self.page.is_some();
+        for was in &before.cursors { was.go_back(self.patience, || self.rest()); }
+        let nobody_had_it = !self.pages.is_empty() && !before.is_in_the_page;
 ==
 filling::
 --
 automation.rs
 ==
-        for was in fields.iter().chain(named) {
+                before.is_in_the_page |= self.is_in_the_page(field)?;
 ==
-        for was in fields.iter() {
-==
-filling::
---
-automation.rs
-==
-        for was in fields.iter().chain(named) {
-==
-        for was in named {
+                before.is_in_the_page = true;
 ==
 filling::
 --
 automation.rs
 ==
-        if room == Room::Lines && !is_in_a_page && edits() {
+                before.cursors.push(Cursor::at(field.clone(), self.patience)?);
 ==
-        if room == Room::Lines && !is_in_a_page && edits() && false {
+                let _at = Cursor::at(field.clone(), self.patience)?;
 ==
 filling::
 --
 automation.rs
 ==
-        if room == Room::Lines && !is_in_a_page && edits() {
+        before.cursors.extend(named.filter(|named| named.is_told || self.pages.is_empty()));
+==
+        drop(named);
+==
+filling::
+--
+automation.rs
+==
+        if room == Room::Lines && pages.is_empty() && edits() {
+==
+        if room == Room::Lines && pages.is_empty() && edits() && false {
+==
+filling::
+--
+automation.rs
+==
+        if room == Room::Lines && pages.is_empty() && edits() {
 ==
         if room == Room::Lines && edits() {
 ==
@@ -57,19 +57,27 @@ filling::
 --
 automation.rs
 ==
-        if room == Room::Lines && !is_in_a_page && edits() {
+        if room == Room::Lines && pages.is_empty() && edits() {
 ==
-        if !is_in_a_page && edits() {
+        if pages.is_empty() && edits() {
 ==
 filling::
 --
-automation.rs
+ffi/window.rs
 ==
-has_documents(folder(reached.pid).as_deref(), edits_documents)
+ && says_so(window, patience)?
 ==
-has_documents(folder(reached.pid).as_deref().and(None), edits_documents)
+
 ==
-filling::
+changing::a_picture
+--
+ffi/accessibility.rs
+==
+    is_called_one || minimized.and_then(Value::flag).is_some()
+==
+    is_called_one || minimized.and_then(Value::flag).is_none() && false
+==
+changing::a_picture
 --
 ffi/process.rs
 ==
@@ -86,11 +94,3 @@ role.as_deref() == Some("Editor") ||
 role.as_deref() == Some("Editer") || 
 ==
 filling:: bundle::
---
-ffi/bundle.rs
-==
-    program.map(|_| kinds
-==
-    program.or(says.value().get("X")).or(Some(says.value())).map(|_| kinds
-==
-bundle::

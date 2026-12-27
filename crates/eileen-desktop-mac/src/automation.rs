@@ -15,7 +15,7 @@ use eileen_stdx::clock::system;
 use crate::control::{GONE, Target};
 use crate::documents::has_documents;
 use crate::elements::Said;
-use crate::ffi::{Cursor, Element, Silence, edits_documents, folder};
+use crate::ffi::{Cursor, Element, Silence, bundle_id, edits_documents, folder};
 use crate::filling::{Filled, Held, Room, Written, fill};
 use crate::grounding::not_yet;
 use crate::kept::{Kept, Known, called};
@@ -129,13 +129,16 @@ struct Reached {
 }
 
 impl Reached {
-    fn is_in_a_page(&self, patience: &Patience<'_>) -> Result<bool, Silence> {
+    /// The page that it is in, if it is in one. Each frame that a page shows is one too, and all of them
+    /// are told.
+    fn pages(&self, patience: &Patience<'_>) -> Result<Vec<Element>, Silence> {
+        let mut pages = Vec::new();
         for around in &self.up {
             if around.is_a(PAGE, patience)? {
-                return Ok(true);
+                pages.push(around.clone());
             }
         }
-        Ok(false)
+        Ok(pages)
     }
 }
 
@@ -190,13 +193,29 @@ impl Pressed for Aimed<'_> {
 /// A field that a text goes into, as far as its caller has time for it.
 struct Field<'a> {
     reached: &'a Reached,
-    /// The fields of its window that were read, when it is in a page.
-    page: Option<Vec<Element>>,
+    /// The page that it is in, and all the fields of its window that were read then.
+    pages: Vec<Element>,
+    fields: Vec<Element>,
     patience: &'a Patience<'a>,
-    /// Where the user had the cursor: in the fields of the page, and what the app named.
-    was: OnceCell<(Vec<Cursor>, Option<Cursor>)>,
+    was: OnceCell<Before>,
     /// From the first look on that did not show the cursor, and then the text.
     settles: RefCell<Option<Patience<'a>>>,
+}
+
+/// Who had the cursor before a field got it.
+#[derive(Default)]
+struct Before {
+    /// Whether a field of the same page was among them.
+    is_in_the_page: bool,
+    /// What the app named is the last, because the typing goes there.
+    cursors: Vec<Cursor>,
+}
+
+impl Field<'_> {
+    fn is_in_the_page(&self, element: &Element) -> Result<bool, Silence> {
+        let is_one = |it: &Element| self.pages.contains(it);
+        way_up(element, is_one, |it| it.around(self.patience)).map(|way| way.is_some())
+    }
 }
 
 impl Filled for Field<'_> {
@@ -211,7 +230,7 @@ impl Filled for Field<'_> {
         }
         // `AppKit` has a field say so only in the window that the app has the typing in. A page always
         // does, and the one with the cursor would get the text there.
-        if self.page.is_none() {
+        if self.pages.is_empty() {
             let [typed_in, _] = Element::typed_in(*pid, self.patience)?;
             return Ok((typed_in.as_ref() == Some(window)).then_some(false));
         }
@@ -222,32 +241,32 @@ impl Filled for Field<'_> {
     /// or whoever had it before, so each field is asked, and only its own word counts.
     fn take_cursor(&self) -> Result<bool, Silence> {
         let Reached { element, pid, .. } = self.reached;
-        let mut fields = Vec::new();
-        for field in self.page.iter().flatten() {
+        let mut before = Before::default();
+        for field in &self.fields {
             if field.has_cursor(self.patience)? {
-                fields.push(Cursor::at(field.clone(), self.patience)?);
+                before.is_in_the_page |= self.is_in_the_page(field)?;
+                before.cursors.push(Cursor::at(field.clone(), self.patience)?);
             }
         }
         let [_, named] = Element::typed_in(*pid, self.patience)?;
         let named = named.map(|named| Cursor::at(named, self.patience)).transpose()?;
-        let named = named.filter(|named| named.is_told || self.page.is_none());
-        self.was.get_or_init(|| (fields, named));
+        before.cursors.extend(named.filter(|named| named.is_told || self.pages.is_empty()));
+        self.was.get_or_init(|| before);
         element.take_cursor(self.patience)
     }
 
     fn give_back(&self) -> bool {
         self.settles.take();
-        let Some((fields, named)) = self.was.get() else { return true };
+        let Some(before) = self.was.get() else { return true };
         let element = &self.reached.element;
-        let nobody_had_it = self.page.is_some() && fields.is_empty();
+        let nobody_had_it = !self.pages.is_empty() && !before.is_in_the_page;
         if nobody_had_it && element.has_cursor(self.patience) == Ok(true) {
-            // The page hears that the text is done once it has left. It says so of itself only while the
-            // typing goes to this page.
+            // A page keeps its cursor when the typing goes elsewhere, and hears that the text is done once
+            // that has left the field.
             element.lose_cursor(self.patience);
         }
         let mut is_back = true;
-        // What the app named comes last, because the typing goes there.
-        for was in fields.iter().chain(named) {
+        for was in &before.cursors {
             is_back &= was.go_back(self.patience, || self.rest());
         }
         is_back
@@ -337,15 +356,17 @@ impl Automation for MacAutomation {
         let patience = Patience::until(system(), deadline.budget()).briefly();
         let reached = self.reach(element, Deed::Fill, &patience)?;
         let room = Room::of(&reached.said, &reached.patterns)?;
-        let is_in_a_page = reached.is_in_a_page(&patience);
-        let is_in_a_page = is_in_a_page.map_err(|silence| Deed::Fill.undone(silence))?;
-        let edits = || has_documents(folder(reached.pid).as_deref(), edits_documents);
-        if room == Room::Lines && !is_in_a_page && edits() {
+        let pages = reached.pages(&patience).map_err(|silence| Deed::Fill.undone(silence))?;
+        let edits = || {
+            let (id, folder) = (bundle_id(reached.pid), folder(reached.pid));
+            has_documents(id.as_deref(), folder.as_deref(), edits_documents)
+        };
+        if room == Room::Lines && pages.is_empty() && edits() {
             return Err(Deed::Fill.refused(DOCUMENT));
         }
-        let page = is_in_a_page.then(|| self.kept().fields(element.hwnd));
+        let fields = if pages.is_empty() { Vec::new() } else { self.kept().fields(element.hwnd) };
         let (was, settles) = (OnceCell::new(), RefCell::new(None));
-        let field = Field { reached: &reached, page, patience: &patience, was, settles };
+        let field = Field { reached: &reached, pages, fields, patience: &patience, was, settles };
         let is_known = |text: &str| self.written().has(&reached.element, text);
         let checked = fill(&field, room, value, is_known)?;
         if room == Room::Lines {

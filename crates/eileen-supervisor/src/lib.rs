@@ -109,8 +109,6 @@ mod linux;
 pub mod qos;
 #[cfg(test)]
 mod tests;
-#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
-pub mod user_launch;
 pub mod watch;
 
 pub use child::{Child, ChildClass, ChildSpec, MAX_STDERR_LINE, spawn};

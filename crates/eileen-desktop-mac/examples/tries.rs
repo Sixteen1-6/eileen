@@ -25,10 +25,10 @@ fn main() {
         Ok(tree) => tree,
         Err(error) => { println!("  cannot be read: {error}"); return; }
     };
-    let is_it = |info: &eileen_contracts::desktop::ElementInfo| info.control_type == kind && (name == "-" || info.name.get() == &name);
+    let is_it = |info: &eileen_contracts::desktop::ElementInfo| info.control_type == kind && (name == "-" || name.split('|').any(|name| info.name.get() == name || info.automation_id.as_ref().is_some_and(|id| id.get().contains(name))));
     let Some(found) = tree.nodes.iter().find(|node| is_it(&node.info)) else {
         println!("  no {kind} {name:?} among {} elements of {:?}", tree.nodes.len(), window.title.get());
-        for node in tree.nodes.iter().filter(|node| node.info.control_type == kind || node.info.control_type == "Edit").take(8) { println!("    {} {:?} {:?}", node.info.control_type, node.info.name.get(), node.info.patterns); }
+        for node in tree.nodes.iter().filter(|node| node.info.control_type == kind || node.info.control_type == "Edit").take(8) { println!("    {} {:?} {:?} {:?}", node.info.control_type, node.info.name.get(), node.info.automation_id.as_ref().map(|id| id.get().clone()), node.info.patterns); }
         return;
     };
     let from = std::time::Instant::now();

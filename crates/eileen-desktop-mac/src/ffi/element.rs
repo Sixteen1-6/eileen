@@ -5,7 +5,7 @@ use std::ptr;
 
 use super::accessibility::{Silence, answers, app, ask, is_element, put};
 use super::cf::{Owned, Ref, Value, flag, number, string};
-use super::window::{FAILED, Window, frame, perform, set};
+use super::window::{FAILED, Window, frame, holds_nothing, perform, set};
 use crate::elements::Said;
 use crate::filling::Held;
 use crate::pages::Lacks;
@@ -275,13 +275,16 @@ impl Element {
 
     /// What a field holds, or nothing when it is gone.
     pub(crate) fn held(&self, patience: &Patience<'_>) -> Result<Option<Held>, Silence> {
-        let Some(answer) = ask(self.0.value(), &["AXRole", "AXValue"], patience)? else {
-            return Ok(None);
-        };
-        let [role, value] = answers(&answer);
+        let names = ["AXRole", "AXValue", "AXNumberOfCharacters"];
+        let Some(answer) = ask(self.0.value(), &names, patience)? else { return Ok(None) };
+        let [role, value, count] = answers(&answer);
         let text = || value.and_then(|value| value.start(MOST_HELD)).map(Held::Text);
         let number = || value.and_then(Value::number).map(Held::Number);
-        let held = || text().or_else(number).unwrap_or(Held::Untold);
+        // An app can have no answer for a text that is empty, as Notes has none.
+        let is_empty = value.is_some_and(holds_nothing);
+        let is_empty = is_empty && count.and_then(Value::number) == Some(0.0);
+        let nothing = || is_empty.then(|| Held::Text(String::new()));
+        let held = || text().or_else(number).or_else(nothing).unwrap_or(Held::Untold);
         Ok(role.and_then(Value::text).map(|_| held()))
     }
 

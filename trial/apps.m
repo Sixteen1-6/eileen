@@ -4,6 +4,8 @@
 // apps <pid> holds <text>   where in its windows this text stands
 // apps <pid> quit           asks it to end, as the user does, and waits for that for 10 s at most
 // apps <pid> windows        its windows, by what it says and by what the window server has of it
+// apps <pid> sheet          the buttons of its sheets, and presses the one that says no
+// apps <pid> all            every text in its windows
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #include <signal.h>
@@ -81,6 +83,28 @@ int main(int count, const char **arguments) {
                 });
             }
             say([NSString stringWithFormat:@"    of %lu elements", (unsigned long)walked]);
+            return 0;
+        }
+        if ([what isEqualToString:@"all"]) {
+            for (id window in ask(app, @"AXWindows")) walk(window, 0, ^(id element) {
+                NSMutableArray *says = [NSMutableArray array];
+                for (NSString *name in @[ @"AXTitle", @"AXDescription", @"AXValue" ]) { id it = ask(element, name); if ([it isKindOfClass:NSString.class] && [it length]) [says addObject:brief(it)]; }
+                if (says.count) say([NSString stringWithFormat:@"    %@ %@", ask(element, @"AXRole"), [says componentsJoinedByString:@" "]]);
+            });
+            return 0;
+        }
+        if ([what isEqualToString:@"sheet"]) {
+            __block id no = nil;
+            for (id window in ask(app, @"AXWindows")) for (id part in ask(window, @"AXChildren")) {
+                if (![ask(part, @"AXRole") isEqual:@"AXSheet"]) continue;
+                walk(part, 0, ^(id element) {
+                    if (![ask(element, @"AXRole") isEqual:@"AXButton"]) return;
+                    NSString *title = ask(element, @"AXTitle") ?: ask(element, @"AXDescription") ?: @"";
+                    say([NSString stringWithFormat:@"    its sheet has the button %@", brief(title)]);
+                    if ([@[ @"Not Now", @"Cancel", @"Later", @"Close", @"Skip", @"No", @"Don\u2019t Turn On", @"Maybe Later" ] containsObject:title]) no = element;
+                });
+            }
+            if (no) say([NSString stringWithFormat:@"    pressed: %d", AXUIElementPerformAction((__bridge AXUIElementRef)no, kAXPressAction)]);
             return 0;
         }
         if ([what isEqualToString:@"quit"]) {

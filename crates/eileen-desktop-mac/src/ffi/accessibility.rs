@@ -128,7 +128,7 @@ fn described(
     let names = ["AXRole", "AXSubrole", "AXIdentifier", "AXTitle", "AXMinimized", "AXCloseButton"];
     let Some(answer) = ask(window, &names, patience)? else { return Ok(None) };
     let [role, kind, identifier, title, minimized, close] = answers(&answer);
-    if role.and_then(Value::text).as_deref() != Some("AXWindow") {
+    if !is_window(role, minimized) {
         return Ok(None);
     }
     Ok(Some(SaidWindow {
@@ -140,6 +140,14 @@ fn described(
         is_minimized: minimized.and_then(Value::flag).unwrap_or_default(),
         window: window.keep().map(Window),
     }))
+}
+
+/// Whether an element that an app names as a window is one. While the user is in Safari's address
+/// field, the first ones that Safari names are the pictures below it. A window can say that it is
+/// something else, as in Emacs 28, where it is a text field, but nothing else can be minimized.
+pub(super) fn is_window(role: Option<Value<'_>>, minimized: Option<Value<'_>>) -> bool {
+    let is_called_one = role.and_then(Value::text).as_deref() == Some("AXWindow");
+    is_called_one || minimized.and_then(Value::flag).is_some()
 }
 
 /// The element that stands for the app that a process is.
