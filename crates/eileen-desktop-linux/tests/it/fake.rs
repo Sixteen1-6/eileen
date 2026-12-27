@@ -22,10 +22,14 @@ pub(crate) const ROOT: &str = "/org/a11y/atspi/accessible/root";
 /// The path of the null reference.
 pub(crate) const NULL: &str = "/org/a11y/atspi/null";
 
+/// `ATSPI_STATE_ACTIVE`.
+pub(crate) const ACTIVE: u32 = 1;
 /// `ATSPI_STATE_DEFUNCT`.
 pub(crate) const DEFUNCT: u32 = 6;
 /// `ATSPI_STATE_FOCUSED`.
 pub(crate) const FOCUSED: u32 = 12;
+/// `ATSPI_STATE_ICONIFIED`.
+pub(crate) const ICONIFIED: u32 = 15;
 /// `ATSPI_STATE_SHOWING`.
 pub(crate) const SHOWING: u32 = 25;
 /// `ATSPI_STATE_MANAGES_DESCENDANTS`.
@@ -35,12 +39,16 @@ pub(crate) const READ_ONLY: u32 = 43;
 
 /// The bus's error for a call its callee let pass its timeout.
 pub(crate) const NO_REPLY: &str = "org.freedesktop.DBus.Error.NoReply";
+/// The error for a call its callee refuses to answer.
+pub(crate) const ACCESS_DENIED: &str = "org.freedesktop.DBus.Error.AccessDenied";
 /// The error for a method the object does not have.
 pub(crate) const UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
 /// The error for an object the app does not serve, or no longer does.
 pub(crate) const UNKNOWN_OBJECT: &str = "org.freedesktop.DBus.Error.UnknownObject";
 /// The error for an interface the object does not have.
 pub(crate) const UNKNOWN_INTERFACE: &str = "org.freedesktop.DBus.Error.UnknownInterface";
+/// The error for a property the object does not have.
+pub(crate) const UNKNOWN_PROPERTY: &str = "org.freedesktop.DBus.Error.UnknownProperty";
 /// The error for a method the object has and does not support.
 pub(crate) const NOT_SUPPORTED: &str = "org.freedesktop.DBus.Error.NotSupported";
 /// The error for arguments the object cannot use.
@@ -137,7 +145,8 @@ pub(crate) struct Session {
     pub(crate) writes: Arc<AtomicU32>,
     /// The launcher's connection, which receives every call to it.
     pub(crate) launcher: zbus::Connection,
-    _bus: PrivateBus,
+    /// The session bus itself.
+    pub(crate) bus: PrivateBus,
 }
 
 impl Session {
@@ -153,7 +162,7 @@ impl Session {
         // zbus hands an interface back when the path already has one of its name.
         assert!(added.is_none(), "Status is served");
         let conn = bus.connect().await;
-        Self { conn, address, enabled, writes, launcher, _bus: bus }
+        Self { conn, address, enabled, writes, launcher, bus }
     }
 }
 
@@ -166,6 +175,8 @@ pub(crate) struct Calls {
     pub(crate) index_reads: Arc<AtomicU32>,
     /// The range each `Text.GetText` call asked for.
     pub(crate) text_reads: Arc<Mutex<Vec<(i32, i32)>>>,
+    /// How many `GetRole` calls came.
+    pub(crate) role_reads: Arc<AtomicU32>,
     /// How many times `Text.CharacterCount` was read.
     pub(crate) count_reads: Arc<AtomicU32>,
     /// How many calls its `Text` received, of any of its members.
@@ -197,11 +208,15 @@ pub(crate) struct Node {
     pub(crate) error_name: Option<&'static str>,
     /// `GetChildren` and `GetChildAtIndex` answer this error name, and every other read answers.
     pub(crate) listing_error: Option<&'static str>,
-    /// `GetChildren` and `GetChildAtIndex` each wait this long on tokio's clock first, for a
-    /// test that paused it with [`pause_clock`].
+    /// `GetChildren` and `GetChildAtIndex` each wait this long on tokio's clock first, which a
+    /// test on one runtime can pause with [`pause_clock`].
     pub(crate) slow_listing: Option<Duration>,
     /// `GetRole` never answers.
     pub(crate) silent: bool,
+    /// `GetRole` closes the app's connection in place of an answer, as an app that quits then does.
+    pub(crate) quits: bool,
+    /// `GetRole` answers this many times, then never again.
+    pub(crate) answers: Option<u32>,
     /// The text it holds, which `Text.GetText` and `GetCharacterAtOffset` answer from; `None`
     /// serves no `Text`.
     pub(crate) text: Option<String>,
@@ -274,8 +289,12 @@ impl Object {
         self.0.property().map(|()| self.0.child_count)
     }
 
-    async fn get_role(&self) -> Result<u32, Failure> {
-        if self.0.silent {
+    async fn get_role(&self, #[zbus(connection)] conn: &zbus::Connection) -> Result<u32, Failure> {
+        let asked = self.0.calls.role_reads.fetch_add(1, Ordering::SeqCst);
+        if self.0.quits {
+            conn.clone().close().await.unwrap();
+        }
+        if self.0.silent || self.0.answers.is_some_and(|answers| asked >= answers) {
             std::future::pending::<()>().await;
         }
         self.0.read().map(|()| self.0.role)
@@ -394,7 +413,12 @@ pub(crate) struct App {
 impl App {
     /// An app with no objects yet.
     pub(crate) async fn start(bus: &PrivateBus) -> Self {
-        let builder = zbus::connection::Builder::address(bus.address());
+        Self::at(bus.address()).await
+    }
+
+    /// An app with no objects yet on the bus at `address`, as another process reaches it.
+    pub(crate) async fn at(address: &str) -> Self {
+        let builder = zbus::connection::Builder::address(address);
         Self { conn: builder.serve_at("/started", Started).build().await.unwrap() }
     }
 
@@ -439,6 +463,12 @@ impl App {
         }
         assert!(server.at(path, Object(node)).await.unwrap().is_none(), "{path} is served");
         calls
+    }
+
+    /// Serves the object at `path` no longer: a call to it is `UnknownObject` from then on, from an
+    /// app that is still there.
+    pub(crate) async fn remove(&self, path: &str) {
+        assert!(self.conn.object_server().remove::<Object, _>(path).await.unwrap(), "{path}");
     }
 
     /// Serves a showing object at each path, with the children each lists by path.
