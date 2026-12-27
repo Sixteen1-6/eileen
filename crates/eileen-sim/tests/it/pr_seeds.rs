@@ -6,10 +6,9 @@
 //! handoffs to screen drivers and the outside agents, which have worlds of their own
 //! (`eileen_sim::handoff`, `eileen_sim::guest`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use eileen_contracts::core_io::{Input, PlaybackEvent};
-use eileen_contracts::speech::VoiceEvent;
 use eileen_sim::faults::SITES;
 use eileen_sim::profile::names;
 use eileen_sim::run::{PR_SEEDS, doublecheck, run_seed};
@@ -131,7 +130,6 @@ profiles! {
     flaky_sidecars = "flaky-sidecars";
     media_playing = "media-playing";
     low_memory = "low-memory";
-    room_talk = "room-talk";
 }
 
 with_seeds!(tests_apart! handoffs = check_handoffs;);
@@ -171,41 +169,6 @@ fn the_seeds_lose_the_speaker_under_her_words() {
         })
     });
     assert!(lost, "none does");
-}
-
-/// What the invariants say of speech without the name holds for nothing unless a seed has the judge
-/// say each of its words, in time and too late, and has it missing.
-#[test]
-fn the_seeds_reach_every_answer_of_the_judge() {
-    let profile = Profile::load("room-talk").unwrap();
-    let mut left = BTreeSet::from(
-        ["Ready", "FilesMissing", "NotLoaded", "No", "Unsure", "Yes", "a late answer"]
-            .map(str::to_owned),
-    );
-    for seed in PR_SEEDS {
-        if left.is_empty() {
-            break;
-        }
-        let mut ended = BTreeMap::new();
-        for record in run_seed(&profile, *seed, None).unwrap().inputs {
-            let now = record.mono;
-            let Input::Voice(event) = record.input else { continue };
-            if let VoiceEvent::EndOfTurn { turn, .. } = event {
-                ended.insert(turn, now);
-            } else if let VoiceEvent::Judge(state) = event {
-                left.remove(&format!("{state:?}"));
-            } else if let VoiceEvent::Judged { turn, verdict } = event {
-                let asked = ended.get(&turn).expect("it is asked at the end of a turn");
-                let late = now.0 - asked.0 > 600_000_000;
-                left.remove(&if late {
-                    "a late answer".to_owned()
-                } else {
-                    format!("{verdict:?}")
-                });
-            }
-        }
-    }
-    assert_eq!(left, BTreeSet::new(), "no seed reaches these");
 }
 
 #[test]

@@ -441,11 +441,19 @@ impl<'a> Chosen<'a> {
         now.find(self.handle(at)?)
     }
 
-    /// The elements of a read that have the words of the chosen one, and are held as it is.
+    /// The elements of a read that have the words of the chosen one, and are held as it is. It can
+    /// have others itself by now, if the caller has written into it.
     fn alike_in(&self, now: &Look<'_>) -> Vec<usize> {
         let Some(own) = self.then.get(self.at) else { return Vec::new() };
         let called = now.called(own.kind, own.name).iter().copied();
-        called.filter(|at| self.is_alike(now, *at)).collect()
+        let called: BTreeSet<usize> = called.chain(self.same(self.at, now)).collect();
+        called.into_iter().filter(|at| self.is_alike(now, *at)).collect()
+    }
+
+    /// Whether it is a field that the caller has written into since. Some apps call one by what
+    /// stands in it.
+    fn is_written(&self) -> bool {
+        self.handle(self.at).is_some_and(|own| self.typed.contains(own))
     }
 
     fn is_alike(&self, now: &Look<'_>, at: usize) -> bool {
@@ -495,6 +503,7 @@ impl<'a> Chosen<'a> {
     /// Whether an element that counts still has its name, as far as that may not change.
     fn is_called(&self, at: usize, was: &Element<'_>, name: &str) -> bool {
         let most = match self.names.most.get(&at) {
+            _ if at == self.at && self.is_written() => Change::Words,
             _ if at == self.at => Change::None,
             Some(most) => *most,
             None if was.item == Some(at) => self.most(at, ROW),

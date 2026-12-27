@@ -242,7 +242,7 @@ impl Core {
     ) {
         let Routed { turn, text, authority, during_call, by, decision } = routed;
         let mut unsure = decision.unsure();
-        let old = self.interrupt_reply(cx, unsure);
+        let old = self.interrupt_reply(cx);
         let calls = Calls::after(old.as_ref());
         // Unsure words come this far only as more of the question that waits for the yes to paid
         // credits, once there is one.
@@ -365,21 +365,14 @@ impl Core {
 
     /// Takes the reply in flight, for the turn that replaces it; one replaced by no turn goes
     /// through [`Core::drop_reply`]. An unsent turn can still be merged, but has no brain
-    /// process to interrupt. The answer to a command that has yet to be said goes to the HUD if
-    /// the new turn is `unsure`: talk in the room takes no answer away.
+    /// process to interrupt.
     #[must_use = "an unsure turn may not go without a trace"]
-    fn interrupt_reply(&mut self, cx: &mut Cx<'_>, unsure: bool) -> Option<Live> {
+    fn interrupt_reply(&mut self, cx: &mut Cx<'_>) -> Option<Live> {
         if let Some(waiting) = self.after_stop.take() {
             self.spans.close_turn_if_done(waiting.turn());
             if let AfterStop::Brain(old) = waiting {
                 self.turns.thought(old.turn);
                 return Some(*old);
-            }
-            if let AfterStop::Say { turn, cause, text } = waiting {
-                self.give_up_rest();
-                if unsure && cause != SpeakCause::Approval {
-                    self.hud.show(Owner::turn(turn), &text);
-                }
             }
             return None;
         }

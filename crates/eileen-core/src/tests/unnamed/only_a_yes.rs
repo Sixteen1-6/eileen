@@ -2,7 +2,6 @@
 //! the user something, so it is not asked on a guess when other signs say that nobody means her.
 
 use eileen_contracts::core_io::{AudioCmd, Effect, Input};
-use eileen_contracts::hud::JudgeGap;
 use eileen_contracts::ids::TurnId;
 use eileen_contracts::speech::{JudgeState, Judgement, VoiceCalibration, VoiceEvent};
 
@@ -124,12 +123,10 @@ fn five_ignored_in_a_row_and_only_a_yes_goes_on_for_ten_minutes() {
 #[test]
 fn nothing_goes_on_while_a_question_waits_for_the_yes_to_paid_credits() {
     let mut h = judging();
-    assert_eq!(h.name_needed(), None);
     answered(&mut h, super::super::credits::RESET);
     h.wait(3_000);
     let effects = h.say(ROOM);
     assert!(greyed(&h, &effects, ROOM), "{effects:?}");
-    assert_eq!(h.name_needed(), Some(JudgeGap::Credits), "and the screen says why");
 }
 
 /// The word that answers cost extra comes while words wait.

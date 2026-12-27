@@ -25,6 +25,8 @@ mod jobs;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod user_launch;
 
 /// The longest a test waits for a helper that writes a megabyte to stderr to exit, far above
 /// what one whose stderr is drained needs.
@@ -231,6 +233,10 @@ fn helper_entry() {
         // The macOS session tests' helpers: one that says its session, one with a grandchild.
         #[cfg(target_os = "macos")]
         name @ ("mac-session" | "mac-parent") => macos::helper_entry(name, &dir),
+        // What asks the system to open something for the user and fails, and on a Mac a run of
+        // Eileen that opens an app.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        name @ ("fails-behind" | "opens-app") => user_launch::helper_entry(name, &dir),
         other => panic!("unknown helper {other}"),
     }
 }

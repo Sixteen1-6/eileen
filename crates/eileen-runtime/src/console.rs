@@ -30,12 +30,9 @@
 //!   something was heard, how many words, and why she does not answer, not the words: a
 //!   terminal keeps what it is sent and can be a file. Why is that her name was missing, or, for
 //!   words the bus had routed to the brain as unsure, that the brain took them as not meant for
-//!   her, or that they were left alone where in quiet the name is not needed (BUILD.md section 2.8,
-//!   "Speech without the name"). The microphone's line says whether it is, and why when a model is
-//!   missing, does not load or is too slow. A user who asks for the words ([`Console::with_words`],
-//!   `--show-unnamed`) gets them, as untrusted text and in a terminal only: how the recognizer
-//!   wrote her name is what tells a missed name from a missing one. In a call the core sends
-//!   nothing at all.
+//!   her. A user who asks for the words ([`Console::with_words`], `--show-unnamed`) gets them, as
+//!   untrusted text and in a terminal only: how the recognizer wrote her name is what tells a
+//!   missed name from a missing one. In a call the core sends nothing at all.
 //! - **Untrusted text.** A transcript, an answer, a job's narration and summary, and the names and
 //!   reasons beside them can hold anything, a model's output and screen text included, and a
 //!   terminal obeys what it is sent. So control characters and the characters that reorder or

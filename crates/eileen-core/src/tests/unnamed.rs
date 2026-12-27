@@ -438,10 +438,10 @@ fn a_call_forgets_what_was_said_before_it() {
 }
 
 #[test]
-fn without_the_judge_the_name_is_needed_and_the_screen_says_why() {
+fn without_the_judge_the_name_is_needed_and_the_hud_says_why() {
     let room = "what's the capital of France";
     for (state, gap) in [
-        (None, Some(JudgeGap::Unknown)),
+        (None, None),
         (Some(JudgeState::FilesMissing), Some(JudgeGap::FilesMissing)),
         (Some(JudgeState::NotLoaded), Some(JudgeGap::NotLoaded)),
     ] {
@@ -458,7 +458,6 @@ fn without_the_judge_the_name_is_needed_and_the_screen_says_why() {
     let mut h = judging();
     h.step(exited());
     h.step(super::speech(super::ready()));
-    assert_eq!(h.name_needed(), Some(JudgeGap::Unknown));
     let effects = h.say(room);
     assert!(greyed(&h, &effects, room), "{effects:?}");
 }
@@ -470,12 +469,11 @@ fn the_user_can_let_the_brain_hear_it_all_or_nobody() {
     let effects = h.say(room);
     assert_eq!(passed(&effects).map(|(_, earcon)| earcon), Some(false), "{effects:?}");
     assert_eq!(asked(&effects), None);
-    h.step(judge(JudgeState::NotLoaded));
-    assert_eq!(h.name_needed(), None, "it needs no judge");
 
     let mut h = set_to(UnnamedSpeech::Window);
+    h.step(judge(JudgeState::FilesMissing));
+    assert_eq!(h.name_needed(), None, "nobody misses it");
     h.step(judge(JudgeState::Ready));
-    assert_eq!(h.name_needed(), Some(JudgeGap::TurnedOff));
     let effects = h.say(room);
     assert!(greyed(&h, &effects, room), "{effects:?}");
 }

@@ -62,6 +62,21 @@ impl<'a> Patience<'a> {
         Self { all: self.all.saturating_sub(last), ..self }
     }
 
+    /// For what has to leave time for what comes after it: half of what is left.
+    pub(crate) fn half(&self) -> Self {
+        let from = self.now();
+        Self { from, all: self.left(from) / 2, ..*self }
+    }
+
+    /// For what has this long from another moment on.
+    pub(crate) const fn since(&self, from: MonoTime, all: Duration) -> Self {
+        Self { from, all, ..*self }
+    }
+
+    pub(crate) fn now(&self) -> MonoTime {
+        self.clock.mono()
+    }
+
     /// Asks a question that may take as long as it is told. Gives its answer and whether it took all
     /// that time, or nothing when too little is left to ask in.
     pub(crate) fn ask<T>(&self, question: impl FnOnce(Duration) -> T) -> Option<(T, bool)> {
@@ -117,7 +132,7 @@ impl Hung {
     }
 }
 
-const fn between(from: MonoTime, to: MonoTime) -> Duration {
+pub(crate) const fn between(from: MonoTime, to: MonoTime) -> Duration {
     Duration::from_nanos(to.0.saturating_sub(from.0))
 }
 
@@ -190,6 +205,21 @@ mod tests {
         assert!(most.is_over() && !change.is_over());
         assert_eq!(beside.ask(slow), Some((Duration::from_millis(300), true)));
         assert!(change.is_over() && beside.ask(slow).is_none());
+    }
+
+    #[test]
+    fn half_of_the_time_leaves_as_much_for_the_rest() {
+        let clock = ManualClock::new(WallTime(0));
+        let whole = Patience::until(&clock, Duration::from_secs(2)).briefly();
+        let early = whole.now();
+        clock.advance(Duration::from_secs(1));
+        let half = whole.half();
+        assert_eq!(half.ask(|wait| wait), Some((Duration::from_millis(500), false)));
+        clock.advance(Duration::from_millis(500));
+        assert!(half.is_over());
+        assert_eq!(whole.ask(|wait| wait), Some((Duration::from_millis(500), false)));
+        let since = [1_500, 1_501].map(|all| whole.since(early, Duration::from_millis(all)));
+        assert_eq!(since.map(|time| time.is_over()), [true, false]);
     }
 
     #[test]

@@ -23,7 +23,7 @@ const RESTART: Effect = Effect::Sidecar(SidecarId::Speech, SidecarCmd::Restart);
 const KILL: Effect = Effect::Sidecar(SidecarId::Speech, SidecarCmd::HangDumpThenKill);
 
 /// The timer set in `effects` for `at_ms` of virtual time.
-pub(super) fn timer_at(effects: &[Effect], at_ms: u64) -> Option<TimerId> {
+fn timer_at(effects: &[Effect], at_ms: u64) -> Option<TimerId> {
     effects.iter().find_map(|effect| {
         if let Effect::SetTimer { id, at } = effect
             && *at == MonoTime(at_ms * 1_000_000)
@@ -36,45 +36,22 @@ pub(super) fn timer_at(effects: &[Effect], at_ms: u64) -> Option<TimerId> {
 }
 
 /// Lets time pass to `at_ms` and fires the timer `id`.
-pub(super) fn fire(h: &mut Harness, id: TimerId, at_ms: u64) -> Vec<Effect> {
+fn fire(h: &mut Harness, id: TimerId, at_ms: u64) -> Vec<Effect> {
     h.now_ms = at_ms;
     h.step(Input::Timer(id))
-}
-
-/// Lets `limit_ms` pass from `since_ms`, when the core last heard of a process, with no word from
-/// it, and returns what the core does at the end. `effects` are those that set its timer.
-pub(super) fn silent(
-    h: &mut Harness,
-    effects: &[Effect],
-    since_ms: u64,
-    limit_ms: u64,
-) -> Vec<Effect> {
-    let (half, end) = (since_ms + limit_ms / 2, since_ms + limit_ms);
-    let first = timer_at(effects, half).expect("a look after half of the time");
-    let effects = fire(h, first, half);
-    let second = timer_at(&effects, end).expect("and one at the end");
-    assert_eq!(effects.len(), 1, "nothing else before that: {effects:?}");
-    fire(h, second, end)
 }
 
 pub(super) const fn exited() -> Input {
     speech(SidecarEvent::Exited { code: Some(1) })
 }
 
-/// A harness whose speech process went `Ready` at 1 s, and what the core did then.
-fn up() -> (Harness, Vec<Effect>) {
+/// A harness whose speech process went `Ready` at 1 s; returns the heartbeat check's timer.
+fn up() -> (Harness, TimerId) {
     let mut h = Harness::booting(CoreConfig::default(), Vec::new());
     h.step(Input::User(UserInput::SetMute(false)));
     let effects = h.step(speech(ready()));
-    (h, effects)
-}
-
-/// The same, and then it hung: it is killed at 6 s, with the effects of that.
-fn hung() -> (Harness, Vec<Effect>) {
-    let (mut h, effects) = up();
-    let effects = silent(&mut h, &effects, 1_000, 5_000);
-    assert_eq!(effects.first(), Some(&KILL), "5 s with no heartbeat: {effects:?}");
-    (h, effects)
+    let check = timer_at(&effects, 6_000).expect("the 5 s heartbeat check is set at `Ready`");
+    (h, check)
 }
 
 #[test]
@@ -82,7 +59,7 @@ fn the_first_step_starts_speech_and_the_hud_says_loading() {
     let mut h = Harness::booting(CoreConfig::default(), Vec::new());
     let effects = h.step(Input::User(UserInput::SetMute(false)));
     assert_eq!(effects.first(), Some(&START), "`Start` first, whatever the input: {effects:?}");
-    assert!(timer_at(&effects, 61_000).is_some(), "looked at after half of 120 s: {effects:?}");
+    assert!(timer_at(&effects, 121_000).is_some(), "120 s to be ready: {effects:?}");
     assert_eq!(h.mic(), Some(&MicState::LoadingSpeech), "the HUD says loading");
     let effects = h.step(typed("what time is it"));
     assert!(!effects.contains(&START), "started once");
@@ -98,7 +75,8 @@ fn the_first_step_starts_speech_and_the_hud_says_loading() {
 fn no_ready_within_120_s_dumps_kills_and_restarts_after_a_second() {
     let mut h = Harness::booting(CoreConfig::default(), Vec::new());
     let effects = h.step(Input::User(UserInput::SetMute(false)));
-    let effects = silent(&mut h, &effects, 1_000, 120_000);
+    let deadline = timer_at(&effects, 121_000).unwrap();
+    let effects = fire(&mut h, deadline, 121_000);
     assert_eq!(effects.first(), Some(&KILL), "hang-dumped and killed: {effects:?}");
     assert!(!effects.contains(&RESTART), "not restarted at once");
     let restart = timer_at(&effects, 122_000).expect("the first backoff step is 1 s");
@@ -115,23 +93,22 @@ fn no_ready_within_120_s_dumps_kills_and_restarts_after_a_second() {
         )),
         "{effects:?}"
     );
-    let effects = silent(&mut h, &effects, 122_000, 120_000);
-    assert_eq!(effects.first(), Some(&KILL), "120 s again: {effects:?}");
+    assert!(timer_at(&effects, 242_000).is_some(), "120 s again: {effects:?}");
 }
 
 #[test]
 fn a_heartbeat_five_seconds_late_dumps_kills_and_restarts() {
-    let (mut h, effects) = up();
-    let look = timer_at(&effects, 3_500).expect("a look after half of the time");
-    for second in 2..=3 {
+    let (mut h, check) = up();
+    for second in 2..=4 {
         h.now_ms = second * 1_000;
-        let effects = h.step(speech(SidecarEvent::Heartbeat));
-        assert!(effects.is_empty(), "a heartbeat sets no timer: {effects:?}");
+        h.step(speech(SidecarEvent::Heartbeat));
     }
-    let effects = fire(&mut h, look, 3_500);
-    let effects = silent(&mut h, &effects, 3_000, 5_000);
-    assert_eq!(effects.first(), Some(&KILL), "5 s after the last heartbeat: {effects:?}");
-    assert!(timer_at(&effects, 9_000).is_some(), "restarted after 1 s: {effects:?}");
+    let effects = fire(&mut h, check, 6_000);
+    assert!(!effects.contains(&KILL), "the last heartbeat was 2 s ago: {effects:?}");
+    let check = timer_at(&effects, 9_000).expect("checked again 5 s after the last heartbeat");
+    let effects = fire(&mut h, check, 9_000);
+    assert_eq!(effects.first(), Some(&KILL), "5 s with no heartbeat: {effects:?}");
+    assert!(timer_at(&effects, 10_000).is_some(), "restarted after 1 s: {effects:?}");
     assert_eq!(h.mic(), Some(&MicState::SpeechRestarting));
 }
 
@@ -367,7 +344,9 @@ fn a_reply_the_speech_process_made_no_clause_of_goes_to_the_hud() {
 
 #[test]
 fn an_exit_that_arrives_after_the_backoff_step_restarts_once() {
-    let (mut h, effects) = hung();
+    let (mut h, check) = up();
+    let effects = fire(&mut h, check, 6_000);
+    assert_eq!(effects.first(), Some(&KILL), "{effects:?}");
     let step = timer_at(&effects, 7_000).expect("the first backoff step is 1 s");
     // The hang dump outlasts the step: the killed process has not been reported gone.
     let effects = fire(&mut h, step, 7_000);
@@ -383,7 +362,8 @@ fn an_exit_that_arrives_after_the_backoff_step_restarts_once() {
 
 #[test]
 fn a_kill_whose_exit_never_comes_restarts_after_10_s() {
-    let (mut h, effects) = hung();
+    let (mut h, check) = up();
+    let effects = fire(&mut h, check, 6_000);
     let step = timer_at(&effects, 7_000).unwrap();
     let effects = fire(&mut h, step, 7_000);
     let wait = timer_at(&effects, 16_000).unwrap();
@@ -393,7 +373,8 @@ fn a_kill_whose_exit_never_comes_restarts_after_10_s() {
 
 #[test]
 fn an_exit_within_the_backoff_step_restarts_at_the_step() {
-    let (mut h, effects) = hung();
+    let (mut h, check) = up();
+    let effects = fire(&mut h, check, 6_000);
     let step = timer_at(&effects, 7_000).unwrap();
     h.now_ms = 6_050;
     let effects = h.step(exited());
@@ -409,8 +390,9 @@ fn loads_killed(kills: u32) -> (Harness, u64, Vec<Effect>) {
     let mut h = Harness::booting(CoreConfig::default(), Vec::new());
     let mut effects = h.step(Input::User(UserInput::SetMute(false)));
     for kill in 1..=kills {
-        let started_ms = h.now_ms;
-        effects = silent(&mut h, &effects, started_ms, 120_000);
+        let deadline_ms = h.now_ms + 120_000;
+        let deadline = timer_at(&effects, deadline_ms).expect("120 s to be ready");
+        effects = fire(&mut h, deadline, deadline_ms);
         assert_eq!(effects.first(), Some(&KILL), "kill {kill}: {effects:?}");
         if kill == kills {
             break;

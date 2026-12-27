@@ -9,15 +9,14 @@
 //! - **An output that is gone** (a closed pipe) ends the view with one `component.ended` line, and
 //!   the run goes on.
 //! - **The mute key.** On macOS, in a terminal of the run's own, `m` mutes and unmutes
-//!   ([`keys`], [`tty`]). The muted line names it, and so does the core where a click may not
-//!   unmute. The terminal gets its modes back when the view ends, however the run ends.
+//!   ([`keys`], [`tty`]), and the muted line names it. The terminal gets its modes back when the
+//!   view ends, however the run ends.
 
 use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_contracts::ports::Component;
-use eileen_core::{CoreConfig, MuteKey};
 use eileen_stdx::clock::Clock;
 use eileen_stdx::thread::spawn_named;
 use eileen_trace::names;
@@ -69,12 +68,11 @@ pub(super) const fn terminal_keys(_clock: &Arc<dyn Clock>) -> Option<keys::KeySo
 }
 
 /// Adds the bus to `components` and prints its events on `out`, from the first one on, with what
-/// is new on the screen the core sends, and with `keys` a press of the mute key, of which the core
-/// hears through its `config`. With `words` it prints the words that were not for Eileen, which
-/// only a terminal may get. Needs the process's tokio runtime entered.
+/// is new on the screen the core sends, and with `keys` a press of the mute key. With `words` it
+/// prints the words that were not for Eileen, which only a terminal may get. Needs the process's
+/// tokio runtime entered.
 pub(super) fn start(
     components: &mut Vec<Box<dyn Component>>,
-    config: &mut CoreConfig,
     out: impl Write + Send + 'static,
     keys: Option<keys::KeySource>,
     words: bool,
@@ -86,7 +84,6 @@ pub(super) fn start(
         Some(keys::KeySource { pressed, held, clock }) => {
             let (printed, seen) = watch::channel(None);
             components.push(Box::new(keys::Keys { pressed, printed: seen, clock }));
-            config.mute_key = Some(MuteKey::Terminal);
             (Console::new(out).with_keys(printed), Some(held))
         }
         None => (Console::new(out), None),

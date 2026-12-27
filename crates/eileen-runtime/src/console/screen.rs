@@ -5,12 +5,11 @@
 //! an answer's first ones. [`Told`] is what of it the console has printed, so that only news is,
 //! with how much of the last utterance was heard, from `SpeakingStopped` on the bus.
 
-use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fmt;
 
 use eileen_contracts::core_io::Effect;
-use eileen_contracts::hud::{HudPanel, HudState, JudgeGap, MicState, MuteSeen};
+use eileen_contracts::hud::{HudPanel, HudState, MicState, MuteSeen};
 use eileen_contracts::ids::{PressId, SpeakId, TurnId};
 use eileen_contracts::speech::SpeechCmd;
 
@@ -30,15 +29,6 @@ const WITHOUT_HER_NAME: &str = "without her name";
 
 /// The same, of words that went to the brain.
 const TAKEN_AS_NOT_HERS: &str = "taken as not for her";
-
-/// The same, where her name was not needed.
-const LEFT_ALONE: &str = "left alone";
-
-/// The microphone's line while the name is needed, so words without it get no answer.
-const SAY_HER_NAME: &str = "listening: say her name, then what you want";
-
-/// The same while the judge of speech without the name can be asked.
-const JUST_TALK: &str = "listening: just talk to her. In a call or over a video, say her name";
 
 /// How the core marks words it cut on the HUD (`hud.rs`).
 const HUD_CUT: &str = " ...";
@@ -159,37 +149,27 @@ impl Told {
             said.as_ref().is_some_and(|(said, unheard)| made_no_sound(said, *unheard, text))
         };
         let Some(state) = &screen.state else { return lines };
-        let gap = state.indicators.name_needed;
-        let mic = Mic::of(&state.mic, gap);
+        let mic = Mic::of(&state.mic);
         if self.mic.replace(mic) != Some(mic) {
             let (label, text) = mic.words(self.keys);
-            lines.extend(wrap(label, &text));
+            lines.push(fit(label, text));
         }
         if let Some(heard) = state.heard.as_ref().filter(|heard| heard.addressed == Some(false))
             && self.greyed.replace(heard.turn) != Some(heard.turn)
         {
-            let why = if self.routed.contains(&heard.turn) {
-                Why::Took
-            } else if gap.is_none() {
-                Why::LeftAlone
-            } else {
-                Why::NoName
-            };
+            let took = self.routed.contains(&heard.turn);
             let text = heard.text.get();
             if self.words {
-                let why = match why {
-                    Why::Took => TAKEN_AS_NOT_HERS,
-                    Why::NoName => WITHOUT_HER_NAME,
-                    Why::LeftAlone => LEFT_ALONE,
-                };
+                let why = if took { TAKEN_AS_NOT_HERS } else { WITHOUT_HER_NAME };
                 lines.extend(wrap("heard", &format!("{why}: {text}")));
             } else {
-                lines.push(fit("heard", &nameless(text, why)));
+                lines.push(fit("heard", &nameless(text, took)));
             }
         }
         let panel = state.panel.as_ref().and_then(|panel| {
             if let HudPanel::Markdown(text) = panel { Some(text.get().as_str()) } else { None }
         });
+        let hint = state.suggestions.join(" ");
         let now = state.speaking.as_deref();
         // A front that is unsaid goes before more of the reply that is not, never before words
         // already told as unsaid: those and it together would be more than was not heard.
@@ -203,36 +183,30 @@ impl Told {
             lines.extend(wrap("shows", line));
         }
         lines.extend(wrap("shows", self.panel.news(panel)));
-        lines.extend(wrap("shows", self.hint.news(state.hint.as_deref())));
+        lines.extend(wrap("shows", self.hint.news(Some(hint.as_str()))));
         lines
     }
 }
 
-/// Why she does not answer words that were not for her.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Why {
-    /// They went to the brain, which took them as not meant for her.
-    Took,
-    /// The gate held them back for want of her name, which was needed.
-    NoName,
-    /// Her name was not needed in quiet: the judge said no, or it was not quiet.
-    LeftAlone,
-}
-
 /// What the line about words that were not for her says: how many there were, why, and what to
 /// do, never the words. The HUD shows those for 30 s and forgets them; a terminal keeps what it is
-/// sent, and can be a file, and they are never written to one (BUILD.md section 2.12). The HUD's
-/// copy of them is cut at 1 KiB and marked, and the mark is not counted.
-fn nameless(text: &str, why: Why) -> String {
+/// sent, and can be a file, and they are never written to one (BUILD.md section 2.12). `took` is
+/// whether they went to the brain, which took them as not meant for her; if not, the gate held
+/// them back for want of her name. The HUD's copy of them is cut at 1 KiB and marked, and the mark
+/// is not counted.
+fn nameless(text: &str, took: bool) -> String {
     let (text, more) = text.strip_suffix(HUD_CUT).map_or((text, ""), |text| (text, "+"));
     let count = text.split_whitespace().count();
     let words = if count == 1 && more.is_empty() { "word" } else { "words" };
-    let why = match why {
-        Why::Took => "she took as not meant for her: if they were, say her name first",
-        Why::NoName => "without her name, so she does not answer: say her name first",
-        Why::LeftAlone => "without her name, left alone: say her name if it was for her",
-    };
-    format!("{count}{more} {words} {why}")
+    if took {
+        format!(
+            "{count}{more} {words} she took as not meant for her: if they were, say her name first"
+        )
+    } else {
+        format!(
+            "{count}{more} {words} without her name, so she does not answer: say her name first"
+        )
+    }
 }
 
 /// Whether `text` can be what the core shows of `said` because it made no sound. Before the bus
@@ -275,19 +249,18 @@ fn squeezed(text: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mic {
     Loading,
-    /// With why the name is needed in quiet, if it is.
-    Listening(Option<JudgeGap>),
+    Listening,
     Muted,
     Dictating,
     Stopped,
 }
 
 impl Mic {
-    const fn of(state: &MicState, name_needed: Option<JudgeGap>) -> Self {
+    const fn of(state: &MicState) -> Self {
         match state {
             MicState::LoadingSpeech => Self::Loading,
             // The level changes several times a second.
-            MicState::Listening | MicState::Hearing { .. } => Self::Listening(name_needed),
+            MicState::Listening | MicState::Hearing { .. } => Self::Listening,
             MicState::Muted => Self::Muted,
             MicState::Dictating { .. } => Self::Dictating,
             MicState::SpeechRestarting => Self::Stopped,
@@ -295,34 +268,16 @@ impl Mic {
     }
 
     /// The line's label and words; `keys` is whether a key in this terminal unmutes.
-    fn words(self, keys: bool) -> (&'static str, Cow<'static, str>) {
-        let (label, words) = match self {
+    const fn words(self, keys: bool) -> (&'static str, &'static str) {
+        match self {
             Self::Muted if keys => ("mic", MUTED_KEYS),
             Self::Loading => ("speech", "loading: she hears nothing until it is ready"),
-            Self::Listening(None) => ("mic", JUST_TALK),
-            Self::Listening(Some(gap)) => return ("mic", listening(gap)),
+            Self::Listening => ("mic", "listening: say her name, then what you want"),
             Self::Muted => ("mic", "muted: she hears nothing until you unmute her"),
             Self::Dictating => ("mic", "dictating: what you say is typed, not answered"),
             Self::Stopped => ("speech", "stopped: she hears nothing until it runs again"),
-        };
-        (label, Cow::Borrowed(words))
-    }
-}
-
-/// The microphone's line while the name is needed, with the reason on a row of its own where the
-/// user would wonder: not while the judge may still load, nor when they turned it off.
-fn listening(gap: JudgeGap) -> Cow<'static, str> {
-    let why = match gap {
-        JudgeGap::TurnedOff | JudgeGap::Unknown => return Cow::Borrowed(SAY_HER_NAME),
-        JudgeGap::FilesMissing => "The small model that can do without it is not installed.",
-        JudgeGap::NotLoaded => "The small model that can do without it did not load.",
-        JudgeGap::NoRoom => "The small model that can do without it found no free memory.",
-        JudgeGap::Late => "The small model that can do without it is too slow just now.",
-        JudgeGap::Credits => {
-            "Without it nothing is answered while she waits for a yes to paid credits."
         }
-    };
-    Cow::Owned(format!("{SAY_HER_NAME}.\n{why}"))
+    }
 }
 
 /// A text that grows on the screen, as it was last printed.

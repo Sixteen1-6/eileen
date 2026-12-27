@@ -9,8 +9,8 @@
 //! 2. what else can be answered beside it: the job's row, the panel's title, a page of the panel
 //!    with all of its answers, and each other question that is short;
 //! 3. the first run's name on that line, then its row, which comes back when there is room again;
-//! 4. comfort: eight lines of the question, all of it at once, and then, where the overlay has
-//!    room for its notices all the same, the starts of the others, all of those, longer pages.
+//! 4. comfort: eight lines of the question, all of it at once, the starts of the others, all of
+//!    those, longer pages.
 //!
 //! So what comes earlier never loses its room to what comes later, and nothing that waits is left
 //! out without a word where the question leaves room for one line. A panel that can grow by itself,
@@ -96,8 +96,8 @@ pub(super) struct Shown {
 }
 
 impl Waiting<'_> {
-    /// What shows of it in `room` pixels, of which the overlay's notices need `notices`.
-    pub(super) fn share(&self, room: u32, notices: u32, ctx: Ctx<'_>) -> Shown {
+    /// What shows of it in `room` pixels.
+    pub(super) fn share(&self, room: u32, ctx: Ctx<'_>) -> Shown {
         let questions = vec![Part::Nothing; self.asked.len()];
         let intro = Intro::Nothing;
         let shown = Shown { questions, job: false, intro, panel: 0, names_rest: false };
@@ -136,7 +136,6 @@ impl Waiting<'_> {
 
         strip.lengthen(first, PAGE_LINES);
         strip.show(first, Part::Whole);
-        strip.room = room.saturating_sub(notices);
         for at in all.clone() {
             strip.show(at, Part::Start);
         }

@@ -300,8 +300,13 @@ fn an_action_waits_and_a_cancel_counts_until_it_goes_ahead() {
 
     // The time is up, but nobody has asked yet, so nothing has happened.
     let mut wait = IntentWait::start(at(0), 400);
+    assert_eq!(wait.look(at(399)), Gate::Wait(at(400)));
+    assert_eq!(wait.look(at(600)), Gate::Proceed);
+    assert!(wait.hold(at(600), turn(1)));
+    assert_eq!(wait.look(at(600)), Gate::Wait(at(1_400)));
+    wait.release(turn(1));
     assert!(wait.cancel());
-    assert_eq!(wait.poll(at(600)), Gate::Cancelled);
+    assert_eq!((wait.look(at(600)), wait.poll(at(600))), (Gate::Cancelled, Gate::Cancelled));
 
     assert_eq!(IntentWait::start(at(5), 0).poll(at(5)), Gate::Proceed, "a wait of 0");
     let end = MonoTime(u64::MAX);
@@ -477,7 +482,7 @@ proptest! {
         let mut wait = IntentWait::start(at(0), wait_ms);
         let mut open = BTreeSet::new();
         let ends = u64::from(wait_ms);
-        for now in 0..=ends + ANSWER_MS {
+        for now in 0..=ends + u64::from(ANSWER_MS) {
             for (_, number, is_speech) in says.iter().filter(|(ms, ..)| *ms == now) {
                 if *is_speech {
                     wait.hold(at(now), turn(*number));

@@ -1417,32 +1417,6 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     carry the melody over sentences too, but one `ClauseReady` a clause is how the core knows what
     was heard.
 
-- The judge of unnamed speech has its place in the speech process (`wp4/judge`, BUILD.md section
-  2.8, "Speech without the name", decision D113); its model comes in a change of its own.
-  - **What it does.** `judge` runs the model on a thread of its own and answers the core's
-    `SpeechCmd::Judge` with `VoiceEvent::Judged`. It loads after every other engine, runs twice to
-    warm up and then says `JudgeState::Ready`; nothing waits for it. One that does not load, panics
-    or fails three times in a row is said to be `NotLoaded`, and the name is needed again. A single
-    failure is a not sure.
-  - **Only the newest question counts.** The core asks about older words again together with newer
-    ones, so one place for a question and one for an answer are enough, and nothing queues.
-  - **Until there is a model** the real engines have no judge and say nothing of one. A script for
-    `--stub-speech` can give a line the judge's answer, `@no`, `@unsure` or `@yes` in front, which is
-    not heard. So the whole of it runs without a model: the thread, the pipe, the core's hold and
-    the brain.
-  - **Read.** `LiveKit` Agents (Apache-2.0), `livekit-plugins-turn-detector`'s `base.py` and
-    `livekit-agents`' `voice/audio_recognition.py`: a small ONNX model of text in a process of its
-    own reads the last six messages at the end of a turn. A run may take 3 s, and one that fails is
-    logged and the turn goes on without it.
-  - **Taken.** A place of its own, the lines before, and that a failure never holds words back.
-  - **Better.** The core stops waiting after 0.6 s. A newer question takes the place of one that
-    waits. After three failures nobody asks any more, and the user can be told why the name is
-    needed.
-  - **Tests.** `judge::tests::*`,
-    `stub::tests::a_line_s_mark_is_what_the_judge_says_and_is_not_heard`,
-    `stub::tests::a_file_without_a_mark_has_no_judge`, and in the real programs `eileen-cli`'s
-    `run::e2e::words_without_her_name_go_to_the_brain_only_when_the_judge_lets_them`.
-
 ## Surprises
 
 - sherpa-onnx 1.13.8 cannot serve `VoiceActivity`. Its Rust `VoiceActivityDetector` says only

@@ -2569,20 +2569,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
   stdout sent to a file the flag changes nothing. The HUD shows the same words greyed (section 2.8,
   rule 6), but a run with `--no-hud` has none.
   Tests: `eileen-runtime::console::tests::screen::words_that_were_not_for_her_are_told_whole_once_the_user_asked_for_them`.
-- `wp2/name-line`: `eileen run --console` told the user to say the name each time Eileen listened,
-  which is wrong once the judge of speech without the name is ready (BUILD.md section 2.8, decision
-  D113). Its line for the microphone now goes by `Indicators.name_needed`: "just talk to her" when
-  the name is not needed in quiet, and otherwise that it is, with the reason on a second row when a
-  model is missing, did not load, has no room or is too slow, or while the brain waits for the yes to
-  paid credits. While nothing is known of a judge the line is the old one, so before a model is
-  adopted nothing changes for a user who has not set `conversation.unnamed`. Words that were greyed
-  where the name is not needed are "left alone", not "without her name, so she does not answer":
-  the judge said no, or it was not quiet, and the state does not say which.
-  - Prior art is that of the view (`eileen_runtime::console`). The satellite read there says that it
-    waits for the wake word, never why, since it has no other way to be spoken to.
-  - The HUD does not draw `name_needed` yet (WP8).
-  - Tests: `eileen-runtime::console::tests::screen::the_microphone_s_line_says_whether_the_name_is_needed_and_why`
-    and `words_left_alone_where_the_name_is_not_needed_are_not_said_to_lack_it`.
 
 ## Outcome
 

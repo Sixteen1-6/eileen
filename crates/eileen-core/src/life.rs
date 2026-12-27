@@ -1,22 +1,13 @@
-//! The lives of the processes beside the core (BUILD.md sections 6.3, 6.4 and 6.6; decisions D81
-//! and D83): `eileen-speech`, and `eileen-hud` in a run that has one (`CoreConfig::hud`). The core
-//! starts them on its first step and gives each its time to send `Ready`: 120 s for the speech
-//! process and 30 s for the HUD's. From that `Ready` on it expects a `Heartbeat`, which each
-//! process's client asks it for every second, and counts it hung after 5 s with none, or 10 s for
-//! the HUD: nothing is heard without the one, while the other only shows, and one that was slow for
-//! a moment should not blink. A process that hangs, by either measure, gets `HangDumpThenKill`; one
-//! that exits needs no dump, and the speech process's exit code says when a model or ONNX Runtime
-//! was missing, which `SidecarRestarted` then gives as its reason. Either way `Restart` follows one
-//! backoff step, 1 s doubling to 60 s and never more (the audio ring of section 6.6 holds 180 s,
-//! which covers the 120 s load and the longest step), and the steps start again from 1 s once the
-//! process has stayed up for a minute after its `Ready`, so a load that hangs and is killed at 120
-//! s never resets them.
-//!
-//! The core looks at a process when half of its time is over and has it killed at a second look, at
-//! the end and half of the time later at least. One look would not do: the core may not have run
-//! before it either, because the computer slept on a clock that counts that, or because something
-//! held the core up. The heartbeats of that time then still wait to be read, and by the second look
-//! they have been.
+//! The speech process's life (BUILD.md sections 6.3, 6.4 and 6.6; decisions D81 and D83). The
+//! core starts `eileen-speech` on its first step and gives it 120 s to send `Ready`. From that
+//! `Ready` on it expects a `Heartbeat` (the audio component pings every second) and counts the
+//! process hung after 5 s with none. A process that hangs, by either measure, gets
+//! `HangDumpThenKill`; one that exits needs no dump, and its exit code says when a model or ONNX
+//! Runtime was missing, which `SidecarRestarted` then gives as its reason. Either way `Restart`
+//! follows one backoff step, 1 s doubling to 60 s and never more (the audio ring of section 6.6
+//! holds 180 s, which covers the 120 s load and the longest step), and the steps start again from
+//! 1 s once the process has stayed up for a minute after its `Ready`, so a load that hangs and is
+//! killed at 120 s never resets them.
 //!
 //! An `Exited` carries no generation, so the core never sends `Restart` while the process it had
 //! killed may still report its exit: after `HangDumpThenKill` the restart waits for that
@@ -26,8 +17,7 @@
 //! While speech is down nothing is heard or synthesized: replies go to the HUD, as does the part
 //! of an utterance the speech process had not synthesized, and a turn left open is dropped: it
 //! is marked handled, so its own late `EndOfTurn` is never routed, since its audio is replayed
-//! under a new turn once the process is back. While the HUD is down nothing waits for it: she
-//! listens, speaks and works, and the next one gets the newest state from its client.
+//! under a new turn once the process is back.
 //!
 //! Not here: the core orders no reload that stops recognition yet, so the suspension of the 5 s
 //! count from such a reload to its first `Heartbeat` arrives with the machine profile's core
@@ -42,19 +32,13 @@ use eileen_contracts::speech::{EXIT_LIBRARY_MISSING, EXIT_MODELS_MISSING};
 
 use crate::{Core, Cx, TimerKind};
 
-/// How long a `Start` or `Restart` of the speech process may go without `Ready`, ns: 120 s, six
-/// times section 2.8's slowest model load.
-const SPEECH_READY_NS: u64 = 120_000_000_000;
+/// How long a `Start` or `Restart` may go without `Ready`, ns: 120 s, six times section 2.8's
+/// slowest model load.
+pub(crate) const READY_NS: u64 = 120_000_000_000;
 
-/// How long the speech process may go without a `Heartbeat` once it is ready, ns: five of the audio
+/// How long the process may go without a `Heartbeat` once it is ready, ns: five of the audio
 /// component's one-second pings.
-const SPEECH_HEARTBEAT_NS: u64 = 5_000_000_000;
-
-/// How long a `Start` or `Restart` of the HUD's process may go without `Ready`, ns.
-const HUD_READY_NS: u64 = 30_000_000_000;
-
-/// How long the HUD's process may go without a `Heartbeat` once it is ready, ns.
-const HUD_HEARTBEAT_NS: u64 = 10_000_000_000;
+pub(crate) const HEARTBEAT_NS: u64 = 5_000_000_000;
 
 /// The first backoff step before a `Restart`, ns.
 pub(crate) const BACKOFF_FIRST_NS: u64 = 1_000_000_000;
@@ -73,23 +57,22 @@ pub(crate) const EXIT_WAIT_NS: u64 = 10_000_000_000;
 
 /// Why the process went down, as `SidecarRestarted` says it.
 const HUNG: &str = "missed heartbeat";
-const SPEECH_NOT_READY: &str = "not ready within 120 s";
-const HUD_NOT_READY: &str = "not ready within 30 s";
+const NOT_READY: &str = "not ready within 120 s";
 const EXITED: &str = "exited";
 const NO_MODELS: &str = "speech models missing";
 const NO_LIBRARY: &str = "ONNX Runtime missing";
 
 /// Why a process that ended by itself with `code` did, as far as its code says: the two causes the
-/// person can put right have codes of their own, which the speech process gives.
-fn why_exited(which: SidecarId, code: Option<i32>) -> &'static str {
-    match code.and_then(|code| u8::try_from(code).ok()).filter(|_| which == SidecarId::Speech) {
+/// person can put right have codes of their own.
+fn why_exited(code: Option<i32>) -> &'static str {
+    match code.and_then(|code| u8::try_from(code).ok()) {
         Some(EXIT_MODELS_MISSING) => NO_MODELS,
         Some(EXIT_LIBRARY_MISSING) => NO_LIBRARY,
         _ => EXITED,
     }
 }
 
-/// Where a process stands.
+/// Where the speech process stands.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Life {
     /// The core has not taken its first step.
@@ -99,8 +82,8 @@ enum Life {
     Loading { since: MonoTime, restarted: bool },
     /// Ready since `since`; the last `Heartbeat` (or the `Ready`) came at `beat`.
     Up { since: MonoTime, beat: MonoTime },
-    /// Down for `why` since `since`; the process's timer brings the `Restart`. `exit` says what the
-    /// restart still waits for after a kill.
+    /// Down for `why` since `since`; the speech timer brings the `Restart`. `exit` says what
+    /// the restart still waits for after a kill.
     Down { why: &'static str, since: MonoTime, exit: Exit },
 }
 
@@ -115,51 +98,23 @@ enum Exit {
     AwaitedPastStep,
 }
 
-/// A process beside the core, as the core sees it.
+/// The speech process as the core sees it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct ProcessLife {
+pub(crate) struct SpeechLife {
     life: Life,
-    /// The core has looked at it after half of its time, and has heard nothing from it since.
-    doubted: bool,
     /// Times it went down since it last stayed up for a minute, for the backoff.
     failures: u32,
 }
 
-impl ProcessLife {
+impl SpeechLife {
     /// Whether the core has started the process.
     pub(crate) const fn started(&self) -> bool {
         !matches!(self.life, Life::Off)
     }
 
-    /// Whether the process is ready.
+    /// Whether the process is ready, so Eileen can hear and speak.
     pub(crate) const fn up(&self) -> bool {
         matches!(self.life, Life::Up { .. })
-    }
-}
-
-/// What the core allows a process.
-struct Allowed {
-    /// From its `Start` or `Restart` to its `Ready`, ns.
-    ready_ns: u64,
-    /// What `SidecarRestarted` says when it took longer.
-    not_ready: &'static str,
-    /// From one `Heartbeat` to the next, ns.
-    heartbeat_ns: u64,
-}
-
-const fn allowed(which: SidecarId) -> Allowed {
-    match which {
-        SidecarId::Hud => Allowed {
-            ready_ns: HUD_READY_NS,
-            not_ready: HUD_NOT_READY,
-            heartbeat_ns: HUD_HEARTBEAT_NS,
-        },
-        // The core runs neither of the other two yet.
-        SidecarId::Speech | SidecarId::Desktop | SidecarId::Apps => Allowed {
-            ready_ns: SPEECH_READY_NS,
-            not_ready: SPEECH_NOT_READY,
-            heartbeat_ns: SPEECH_HEARTBEAT_NS,
-        },
     }
 }
 
@@ -178,152 +133,115 @@ const fn after(at: MonoTime, ns: u64) -> MonoTime {
 }
 
 impl Core {
-    /// The core's first step: the processes of this run start.
+    /// The core's first step: the speech process starts, with 120 s to be ready.
     pub(crate) fn boot(&mut self, cx: &mut Cx<'_>) {
-        self.load(cx, SidecarId::Speech, None);
-        if self.config.hud {
-            self.load(cx, SidecarId::Hud, None);
-        }
+        self.life.life = Life::Loading { since: cx.now, restarted: false };
+        cx.push(TraceCtx::default(), Effect::Sidecar(SidecarId::Speech, SidecarCmd::Start));
+        self.timers.set(cx, TimerKind::Speech, after(cx.now, READY_NS));
     }
 
-    /// The life of `which`, when that is a process whose life the core decides.
-    const fn process(&mut self, which: SidecarId) -> Option<&mut ProcessLife> {
-        match which {
-            SidecarId::Speech => Some(&mut self.life),
-            SidecarId::Hud => Some(&mut self.hud_life),
-            SidecarId::Desktop | SidecarId::Apps => None,
-        }
-    }
-
-    /// The process stands there from now on, and the core looks at it again at `look`.
-    fn stands(&mut self, cx: &mut Cx<'_>, which: SidecarId, life: Life, look: MonoTime) {
-        if let Some(process) = self.process(which) {
-            (process.life, process.doubted) = (life, false);
-            self.timers.set(cx, TimerKind::Sidecar(which), look);
-        }
-    }
-
-    /// `Start`, or `Restart` with `SidecarRestarted` on the bus after it went down for `why`. The
-    /// process has its whole time to be ready.
-    fn load(&mut self, cx: &mut Cx<'_>, which: SidecarId, why: Option<&'static str>) {
-        let cmd = if why.is_some() { SidecarCmd::Restart } else { SidecarCmd::Start };
-        cx.push(TraceCtx::default(), Effect::Sidecar(which, cmd));
-        if let Some(why) = why {
-            let restarted = BusEvent::SidecarRestarted { which, reason: why.to_owned() };
-            cx.emit(TraceCtx::default(), restarted);
-        }
-        let life = Life::Loading { since: cx.now, restarted: why.is_some() };
-        self.stands(cx, which, life, after(cx.now, allowed(which).ready_ns / 2));
-    }
-
-    /// From a sidecar's client. A heartbeat only moves the time from which the core counts, and
-    /// what it is not waiting for changes nothing: a second `Ready`, a heartbeat before the first,
-    /// or the end of a process that is down already.
+    /// From a sidecar's client. The minimal core runs only the speech process.
     pub(crate) fn sidecar(&mut self, cx: &mut Cx<'_>, which: SidecarId, event: &SidecarEvent) {
-        let Some(process) = self.process(which) else { return };
-        match (event, process.life) {
-            (SidecarEvent::Ready { .. }, Life::Loading { .. }) => {
-                let up = Life::Up { since: cx.now, beat: cx.now };
-                self.stands(cx, which, up, after(cx.now, allowed(which).heartbeat_ns / 2));
-            }
-            (SidecarEvent::Heartbeat, Life::Up { since, .. }) => {
-                (process.life, process.doubted) = (Life::Up { since, beat: cx.now }, false);
-            }
-            (SidecarEvent::Exited { code }, Life::Loading { .. } | Life::Up { .. }) => {
-                self.down(cx, which, why_exited(which, *code), false);
-            }
-            // The end of the process the core killed: the restart may go out now.
-            (SidecarEvent::Exited { .. }, Life::Down { why, since, exit: Exit::Awaited }) => {
-                process.life = Life::Down { why, since, exit: Exit::Seen };
-            }
-            (SidecarEvent::Exited { .. }, Life::Down { why, exit: Exit::AwaitedPastStep, .. }) => {
-                self.load(cx, which, Some(why));
-            }
-            (
-                SidecarEvent::Ready { .. }
-                | SidecarEvent::Heartbeat
-                | SidecarEvent::Exited { .. }
-                | SidecarEvent::Event(_),
-                _,
-            ) => {}
+        if which != SidecarId::Speech {
+            return;
+        }
+        match event {
+            SidecarEvent::Ready { .. } => self.speech_ready(cx),
+            SidecarEvent::Heartbeat => self.speech_beat(cx.now),
+            SidecarEvent::Exited { code } => match self.life.life {
+                Life::Loading { .. } | Life::Up { .. } => {
+                    self.speech_down(cx, why_exited(*code), false);
+                }
+                // The end of the process the core killed: the restart may go out now.
+                Life::Down { why, since, exit: Exit::Awaited } => {
+                    self.life.life = Life::Down { why, since, exit: Exit::Seen };
+                }
+                Life::Down { why, exit: Exit::AwaitedPastStep, .. } => self.speech_restart(cx, why),
+                Life::Off | Life::Down { exit: Exit::Seen, .. } => {}
+            },
+            SidecarEvent::Event(_) => {}
         }
     }
 
-    /// The core looks at a process that has to be ready, or to send its next heartbeat, or whose
-    /// restart is due.
-    pub(crate) fn sidecar_timer(&mut self, cx: &mut Cx<'_>, which: SidecarId) {
-        let Some(&mut ProcessLife { life, .. }) = self.process(which) else { return };
-        let allowed = allowed(which);
-        match life {
+    /// `Ready`: the process listens, and the 5 s count starts. A `Ready` the core is not
+    /// waiting for is ignored.
+    fn speech_ready(&mut self, cx: &mut Cx<'_>) {
+        if !matches!(self.life.life, Life::Loading { .. }) {
+            return;
+        }
+        self.life.life = Life::Up { since: cx.now, beat: cx.now };
+        self.timers.set(cx, TimerKind::Speech, after(cx.now, HEARTBEAT_NS));
+    }
+
+    /// A `Heartbeat`: the process is alive. None counts before its `Ready`.
+    const fn speech_beat(&mut self, now: MonoTime) {
+        if let Life::Up { since, .. } = self.life.life {
+            self.life.life = Life::Up { since, beat: now };
+        }
+    }
+
+    /// The speech timer fired: the load deadline, the heartbeat check, or a restart that is
+    /// due. The heartbeat check is set once, at `Ready`, and moved on from the latest
+    /// `Heartbeat` each time it fires early, so a heartbeat sets no timer of its own.
+    pub(crate) fn speech_timer(&mut self, cx: &mut Cx<'_>) {
+        match self.life.life {
             Life::Off => {}
             Life::Loading { since, .. } => {
-                if self.silent_for(cx, which, since, allowed.ready_ns) {
-                    self.down(cx, which, allowed.not_ready, true);
+                if cx.now.0.saturating_sub(since.0) >= READY_NS {
+                    self.speech_down(cx, NOT_READY, true);
+                } else {
+                    self.timers.set(cx, TimerKind::Speech, after(since, READY_NS));
                 }
             }
             Life::Up { beat, .. } => {
-                if self.silent_for(cx, which, beat, allowed.heartbeat_ns) {
-                    self.down(cx, which, HUNG, true);
+                if cx.now.0.saturating_sub(beat.0) >= HEARTBEAT_NS {
+                    self.speech_down(cx, HUNG, true);
+                } else {
+                    self.timers.set(cx, TimerKind::Speech, after(beat, HEARTBEAT_NS));
                 }
             }
             Life::Down { why, since, exit } => {
-                let by = after(since, EXIT_WAIT_NS);
-                if exit == Exit::Seen || cx.now >= by {
-                    self.load(cx, which, Some(why));
+                let waited = cx.now.0.saturating_sub(since.0) >= EXIT_WAIT_NS;
+                if exit == Exit::Seen || waited {
+                    self.speech_restart(cx, why);
                 } else {
                     // The step passed before the killed process's exit was reported.
-                    let exit = Exit::AwaitedPastStep;
-                    self.stands(cx, which, Life::Down { why, since, exit }, by);
+                    self.life.life = Life::Down { why, since, exit: Exit::AwaitedPastStep };
+                    self.timers.set(cx, TimerKind::Speech, after(since, EXIT_WAIT_NS));
                 }
             }
         }
     }
 
-    /// Whether a process from which nothing came since `since` has had `ns` for it, by two looks. If
-    /// not, the core looks again. That is set from the latest heartbeat, so a heartbeat sets no
-    /// timer of its own.
-    fn silent_for(&mut self, cx: &mut Cx<'_>, which: SidecarId, since: MonoTime, ns: u64) -> bool {
-        let Some(process) = self.process(which) else { return false };
-        let half = after(since, ns / 2);
-        let look = if cx.now < half {
-            half
-        } else if process.doubted {
-            return true;
-        } else {
-            process.doubted = true;
-            after(cx.now, ns / 2)
-        };
-        self.timers.set(cx, TimerKind::Sidecar(which), look);
-        false
+    /// `Restart`, with `SidecarRestarted` on the bus and 120 s to be ready.
+    fn speech_restart(&mut self, cx: &mut Cx<'_>, why: &'static str) {
+        self.life.life = Life::Loading { since: cx.now, restarted: true };
+        cx.push(TraceCtx::default(), Effect::Sidecar(SidecarId::Speech, SidecarCmd::Restart));
+        let restarted =
+            BusEvent::SidecarRestarted { which: SidecarId::Speech, reason: why.to_owned() };
+        cx.emit(TraceCtx::default(), restarted);
+        self.timers.set(cx, TimerKind::Speech, after(cx.now, READY_NS));
     }
 
     /// The process hung (`hung`: it is hang-dumped and killed) or exited. `Restart` waits one
-    /// backoff step, and after a kill the killed process's `Exited` too.
-    fn down(&mut self, cx: &mut Cx<'_>, which: SidecarId, why: &'static str, hung: bool) {
-        let Some(process) = self.process(which) else { return };
-        if let Life::Up { since, beat } = process.life {
+    /// backoff step, and after a kill the killed process's `Exited` too; the open turn is
+    /// dropped, and what Eileen had not synthesized goes to the HUD.
+    fn speech_down(&mut self, cx: &mut Cx<'_>, why: &'static str, hung: bool) {
+        if let Life::Up { since, beat } = self.life.life {
             // A hung process was last known alive at its last heartbeat, an exited one now.
             let alive_until = if hung { beat } else { cx.now };
             if alive_until.0.saturating_sub(since.0) >= STABLE_NS {
-                process.failures = 0;
+                self.life.failures = 0;
             }
         }
-        process.failures = process.failures.saturating_add(1);
-        let step = backoff_ns(process.failures);
         if hung {
-            let kill = Effect::Sidecar(which, SidecarCmd::HangDumpThenKill);
+            let kill = Effect::Sidecar(SidecarId::Speech, SidecarCmd::HangDumpThenKill);
             cx.push(TraceCtx::default(), kill);
         }
+        self.life.failures = self.life.failures.saturating_add(1);
         let exit = if hung { Exit::Awaited } else { Exit::Seen };
-        self.stands(cx, which, Life::Down { why, since: cx.now, exit }, after(cx.now, step));
-        if which == SidecarId::Speech {
-            self.speech_lost(cx);
-        }
-    }
-
-    /// With the speech process the open turn is dropped, and what Eileen had not synthesized goes
-    /// to the HUD.
-    fn speech_lost(&mut self, cx: &mut Cx<'_>) {
+        self.life.life = Life::Down { why, since: cx.now, exit };
+        self.timers.set(cx, TimerKind::Speech, after(cx.now, backoff_ns(self.life.failures)));
         self.retire_hearing();
         self.judge_lost(cx);
         if let Some(speak) = self.turns.speaking() {

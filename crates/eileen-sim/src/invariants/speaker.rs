@@ -6,8 +6,7 @@
 //! - What she had not said by then is on the HUD's line, and what the brain still writes of that
 //!   reply follows there. It stays until the user asks or tells her something newer, or she says it
 //!   again. Once a speaker works, she may say something else too. Her question about paid credits
-//!   she can ask again in fewer words, since the HUD has all of it in a place of its own. When the
-//!   user says "go on", it may also take the place of what they could read on the line by then.
+//!   she can ask again in fewer words, since the HUD has all of it in a place of its own.
 //! - News of a job waits for a speaker, whole if one went in the middle of it. Until then the HUD
 //!   has it, on the line or in a row, and has it still beside what the user asks for next.
 //!
@@ -156,12 +155,6 @@ impl Speaker {
         self.unheard.take_if(|unheard| unheard.turn != Some(turn));
     }
 
-    /// The user said "go on", and she says `words` then or the line has them. That is her question
-    /// about paid credits when she has nothing else left.
-    pub(super) fn goes_on_with(&mut self, words: &str) {
-        self.unheard.take_if(|unheard| words.contains(ASKS) && !words.contains(&unheard.rest));
-    }
-
     /// The brain gives the answer to `turn` anew, which takes the place of what is left of it.
     pub(super) fn starts_over(&mut self, turn: TurnId) {
         self.unheard.take_if(|unheard| unheard.turn == Some(turn));
@@ -239,11 +232,6 @@ impl Speaker {
     pub(super) fn cut_off(&self, turn: TurnId) -> Option<&str> {
         let unheard = self.unheard.as_ref().filter(|unheard| unheard.turn == Some(turn));
         unheard.map(|unheard| unheard.said.as_str())
-    }
-
-    /// Whether `words` are from what was being said when the speaker went or she was stopped.
-    pub(super) fn was_saying(&self, words: &str) -> bool {
-        self.saying.as_ref().is_some_and(|saying| saying.text.contains(words))
     }
 
     /// Whether the speaker left words that the line has to have.

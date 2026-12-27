@@ -11,7 +11,6 @@ use eileen_stdx::thread::spawn_named;
 use super::{Ears, LOAD_WITHIN, Loaded, NotLoaded, RECOGNIZER, StartError, VOICE};
 use crate::asr::Asr;
 use crate::decoder::Decoder;
-use crate::judge::Judge;
 use crate::lane::EngineThread;
 use crate::models::{self, Model, ModelError, SILERO_VAD, SMART_TURN};
 use crate::nemotron::{self, Nemotron};
@@ -83,8 +82,7 @@ pub(crate) fn load(
     };
     watch.done();
     let ears = Ears { vad: move || silero.another(), asr };
-    // None is adopted yet (BUILD.md section 4.2).
-    Ok(Loaded { ears, detector, voice, judge: Judge::none(), threads })
+    Ok(Loaded { ears, detector, voice, threads })
 }
 
 /// Smart Turn's network, loaded with `turn` on its thread, then the recognizer with

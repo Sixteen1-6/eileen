@@ -13,12 +13,11 @@
 //!   jobs (one or a fan-out of up to eight workers, each with a cold worker session, routed by
 //!   policy or the user's override, steered,
 //!   rerouted, focused and cancelled by name or pronoun, and app tasks that track an app's render
-//!   with its progress), mute, the completion announcement, the lives of the speech process and the
-//!   HUD's (`life`: started on the first step, hang-dumped, killed and restarted with a bounded
-//!   backoff when one stops answering) and the primary brain process's (restarted after an exit
-//!   with the same backoff), deep answers and the HUD's microphone state, reply line, hint and
-//!   panel (`hud`). Later: the rest of section 6.3's list, turns heard late first
-//!   (`wp1/speech-late`).
+//!   with its progress), mute, the completion announcement, the speech process's life (`life`: started
+//!   on the first step, hang-dumped, killed and restarted with a bounded backoff when it stops
+//!   answering) and the primary brain process's (restarted after an exit with the same
+//!   backoff), deep answers and the HUD's microphone state, reply line, hint and panel
+//!   (`hud`). Later: the rest of section 6.3's list, turns heard late first (`wp1/speech-late`).
 //! - [`turn`]: the pure, cloneable turn-taking machine `Core::step` delegates to.
 //! - The mute's number (`mute`): every change of the core's mute counts once, kept in the
 //!   snapshot's counters, and the compare and set of a `UserInput::MutePress`: it unmutes only
@@ -100,11 +99,10 @@
 //!   is current. During a call it counts in the summary after release, with no notice of its
 //!   own. An anticipated lookup starts only when enabled, once per answered deep question and
 //!   below the plan threshold, and its result is never spoken (section 2.3).
-//! - The speech process is started on the core's first step, and so is the HUD's in a run that has
-//!   one. A missed heartbeat (none for 5 s, or 10 s from the HUD, since its `Ready` or the latest
-//!   `Heartbeat`) or no `Ready` within 120 s of a `Start` or `Restart`, or 30 s for the HUD, gets
-//!   `HangDumpThenKill`, but not for a time in which the core itself did not run (`life`); every
-//!   `Restart` waits a backoff step of 1 s doubling to 60 s, never more (simulator invariant 8).
+//! - The speech process is started on the core's first step. A missed heartbeat (none for 5 s
+//!   from its `Ready` or the latest `Heartbeat`) or no `Ready` within 120 s of a `Start` or
+//!   `Restart` gets `HangDumpThenKill`; every `Restart` waits a backoff step of 1 s doubling to
+//!   60 s, never more (simulator invariant 8).
 //! - A worker binds once on `Ready`; a `Refused` fails its job with the refusal's sentence,
 //!   and the `Exited` after it is ignored. Until the session's first checked `Init`, at most 64
 //!   `PreToolUse` requests across all workers wait for it, each denied on overflow, after 10 s
@@ -190,9 +188,9 @@
 //!   once the killed process's `Exited` came and the backoff step passed, or 10 s after the
 //!   kill if the exit is never reported; only an `Exited` that comes later still is taken for
 //!   the new process.
-//! - The processes' lives and the HUD's state (its line, hint, answer panel and the topic that
-//!   decides whether a deep answer is spoken) are not in the snapshot: a resumed core starts
-//!   both processes again on its first step, with the backoff from its first step. A core
+//! - The speech process's life and the HUD's state (its line, hint, answer panel and the topic
+//!   that decides whether a deep answer is spoken) are not in the snapshot: a resumed core
+//!   starts the process again on its first step, with the backoff from its first step. A core
 //!   restored from a checkpoint taken while speech was up therefore emits `Start` and treats
 //!   speech as loading, so strict replay can start only from a checkpoint taken at the core's
 //!   start until the snapshot carries them (section 3.3.16). The latest plan usage is in the
@@ -270,7 +268,6 @@ use eileen_stdx::rng::CoreRng;
 
 pub use crate::addressee::sounds_like;
 pub use crate::clock::{LocalOffset, LocalTime};
-pub use crate::mute::MuteKey;
 
 use crate::addressee::{Floor, Window};
 use crate::announce::{Announcement, Queue};
@@ -281,7 +278,7 @@ use crate::credits::Credits;
 use crate::hud::{Hud, ScreenPart};
 use crate::job::Jobs;
 use crate::judge::Judge;
-use crate::life::ProcessLife;
+use crate::life::SpeechLife;
 use crate::mute::MuteEpoch;
 use crate::route::Handled;
 use crate::spans::Spans;
@@ -321,11 +318,6 @@ pub struct CoreConfig {
     /// zone's rules at start: the fast path's "what time is it" speaks the offset in force at
     /// the turn's wall time.
     pub local_time: LocalTime,
-    /// The key that ends a mute in this run. Without one, only a new start does where a click may
-    /// not.
-    pub mute_key: Option<MuteKey>,
-    /// The run has a HUD process, whose life the core decides (section 6.4).
-    pub hud: bool,
 }
 
 /// One step's context: the time, the random numbers and where effects go.
@@ -433,9 +425,7 @@ pub struct Core {
     /// The speech turns already routed, so a repeated `EndOfTurn` is dropped.
     handled: Handled,
     /// The speech process's life.
-    life: ProcessLife,
-    /// The HUD process's, in a run that has one.
-    hud_life: ProcessLife,
+    life: SpeechLife,
     /// No device took her sound the last time one was tried, so nobody hears an earcon either. The
     /// HUD shows more then, and only news waits (`can_be_heard`).
     no_speaker: bool,
@@ -498,8 +488,7 @@ impl Core {
             timers,
             spans: Spans::default(),
             handled: Handled::default(),
-            life: ProcessLife::default(),
-            hud_life: ProcessLife::default(),
+            life: SpeechLife::default(),
             no_speaker: false,
             hud: Hud::default(),
             seq: counter(COUNTER_SEQ),
@@ -513,8 +502,7 @@ impl Core {
 
     /// Takes one input at `now` and appends the effects it causes. The first step, whatever its
     /// input, also interrupts the jobs the snapshot held unfinished and turns capture off when
-    /// the snapshot held a mute, and the first step with the speech process off starts it, and the
-    /// HUD's in a run that has one.
+    /// the snapshot held a mute, and the first step with the speech process off starts it.
     pub fn step(
         &mut self,
         now: MonoTime,
@@ -748,7 +736,7 @@ impl Core {
                 self.apply(cx, out);
             }
             Some(TimerKind::Window) => self.window_deadline(cx),
-            Some(TimerKind::Sidecar(which)) => self.sidecar_timer(cx, which),
+            Some(TimerKind::Speech) => self.speech_timer(cx),
             Some(TimerKind::Brain) => self.brain_timer(cx),
             Some(TimerKind::Greyed) => self.hud.ungrey(),
             Some(TimerKind::Panel) => self.show_screen(cx, ScreenPart::Lines),

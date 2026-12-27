@@ -1,10 +1,10 @@
 //! The overlay's boxes, which take no clicks: the indicators row and the machine chip, who holds
-//! the input lock, Eileen's short note, what she is saying, the live jobs and the suggestions.
+//! the input lock, what Eileen is saying, the live jobs and the suggestions.
 
-use eileen_contracts::hud::{HudJob, HudState, Indicators, MachineChip};
+use eileen_contracts::hud::{HudJob, Indicators, MachineChip};
 use eileen_contracts::jobs::JobStatus;
 
-use super::words::{BODY, FINE, Words};
+use super::words::{BODY, Words};
 use super::{
     Ctx, GAP, LINE, PAD, SMALL, SMALL_LINE, Stack, TEXT, bold, bold_centred, offset, panel,
     portion, right, signed, span, text,
@@ -25,8 +25,6 @@ const JOB: u32 = 2 * JOB_PAD + LINE + SMALL_LINE;
 const PROGRESS: u32 = 2;
 /// The most lines of what Eileen is saying.
 const SPEAKING_LINES: u32 = 3;
-/// The most lines of her short note: room for a lookup's long name and for why it failed.
-const HINT_LINES: u32 = 5;
 
 /// The height the indicators row and the machine chip take on the overlay with the gap before
 /// each, or zero when neither shows. The strip leaves this much of the column free, so
@@ -36,17 +34,6 @@ pub(super) fn indicators_room(indicators: &Indicators, ctx: Ctx<'_>) -> u32 {
     let row = ctx.px(GAP).saturating_add(row_height(ctx));
     let rows = u32::from(any_on(indicators)) + u32::from(indicators.machine.is_some());
     row.saturating_mul(rows)
-}
-
-/// The height that two notices take on the overlay with the gap before each: who holds the mouse and
-/// keyboard, and Eileen's short note. Nothing else tells of either, so the strip leaves this much of
-/// the column free as well, once the user can answer what waits for them there. A panel with a long
-/// text would else take all of it.
-pub(super) fn notices_room(state: &HudState, ctx: Ctx<'_>) -> u32 {
-    let lock = state.input_lock.as_ref().map(|_| lock_height(ctx));
-    let note = state.hint.as_ref().map(|note| box_height(&hint_words(note, ctx), ctx));
-    let rows = [lock, note].into_iter().flatten().map(|h| ctx.px(GAP).saturating_add(h));
-    rows.fold(0, u32::saturating_add)
 }
 
 /// Whether any indicator shows. `go_back`, `save_test` and `bypass` are left out: they show on the
@@ -144,39 +131,17 @@ pub(super) fn machine_chip(
 /// What Eileen is saying, in up to three lines.
 pub(super) fn speaking(items: &mut Vec<Item>, stack: &mut Stack, words: &str, ctx: Ctx<'_>) {
     let words = Words::new(words, ctx.inner(), BODY, SPEAKING_LINES, ctx);
-    let Some(rect) = stack.take(box_height(&words, ctx)) else { return };
+    let Some(rect) = stack.take(ctx.px(2 * PAD + words.height())) else { return };
     panel(items, rect, ctx);
     items.push(words.draw(inset(rect, ctx.px(PAD)), ctx.theme.text));
-}
-
-/// The height of a box with these words.
-fn box_height(words: &Words, ctx: Ctx<'_>) -> u32 {
-    ctx.px(2 * PAD + words.height())
-}
-
-/// Eileen's short note: what came of a lookup that nobody asked for, or why a click did nothing.
-pub(super) fn hint(items: &mut Vec<Item>, stack: &mut Stack, note: &str, ctx: Ctx<'_>) {
-    let words = hint_words(note, ctx);
-    let Some(rect) = stack.take(box_height(&words, ctx)) else { return };
-    panel(items, rect, ctx);
-    items.push(words.draw(inset(rect, ctx.px(PAD)), ctx.theme.text));
-}
-
-fn hint_words(note: &str, ctx: Ctx<'_>) -> Words {
-    Words::new(note, ctx.inner(), FINE, HINT_LINES, ctx)
 }
 
 /// The job holding the mouse and keyboard.
 pub(super) fn input_lock(items: &mut Vec<Item>, stack: &mut Stack, holder: &str, ctx: Ctx<'_>) {
-    let Some(rect) = stack.take(lock_height(ctx)) else { return };
+    let Some(rect) = stack.take(ctx.px(2 * PAD + SMALL_LINE)) else { return };
     panel(items, rect, ctx);
     let line = format!("{holder} is using the mouse and keyboard");
     items.push(text(inset(rect, ctx.px(PAD)), line, ctx.px(SMALL), ctx.theme.warn));
-}
-
-/// The height of its box.
-fn lock_height(ctx: Ctx<'_>) -> u32 {
-    ctx.px(2 * PAD + SMALL_LINE)
 }
 
 /// Up to three things the user could say here, under "Try saying".

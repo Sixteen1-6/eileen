@@ -180,12 +180,15 @@ mod tests {
     use eileen_contracts::desktop::{Rect, WindowInfo};
     use eileen_contracts::ids::Untrusted;
     use eileen_platform::{
-        FakeGrounding, FakeInput, FakeSystemVolume, FakeWindow, FakeWindowControl, VolumeState,
+        FakeAutomation, FakeGrounding, FakeInput, FakeSystemVolume, FakeWindow, FakeWindowControl,
+        VolumeState,
     };
+    use eileen_stdx::clock::SystemClock;
+    use eileen_trace::redact::Redactor;
     use serde_json::{Value, json};
 
     use super::{CliError, DesktopCli, DesktopCommand, ask, named, run};
-    use crate::backend::with;
+    use crate::server::Setup;
 
     const FRAME: Rect = Rect { x: 0, y: 25, w: 800, h: 600 };
 
@@ -216,10 +219,20 @@ mod tests {
         let (desktop, control) = (FakeGrounding::default(), FakeWindowControl::default());
         desktop.windows.lock().unwrap().push(window);
         control.windows.lock().unwrap().insert(12, FakeWindow::new(FRAME));
-        let volume = FakeSystemVolume::new(VolumeState { percent: 40, muted: true });
-        let input = FakeInput { idle_ms: idle_ms.into(), ..FakeInput::default() };
-        let (desktop, control) = (Arc::new(desktop), Arc::new(control));
-        let setup = with(desktop, control, Arc::new(volume), Arc::new(input), 7);
+        let setup = Setup {
+            grounding: Arc::new(desktop),
+            automation: Arc::new(FakeAutomation::default()),
+            control: Arc::new(control),
+            volume: Arc::new(FakeSystemVolume::new(VolumeState { percent: 40, muted: true })),
+            input: Arc::new(FakeInput { idle_ms: idle_ms.into(), ..FakeInput::default() }),
+            clock: Arc::new(SystemClock::new()),
+            redactor: Arc::new(Redactor::new()),
+            private_apps: Vec::new(),
+            desktop_apps: Vec::new(),
+            events: Arc::new(|_| {}),
+            visible_intent_ms: 0,
+            first: 7,
+        };
         ask(setup, named(tool)?, args)
     }
 
@@ -231,9 +244,9 @@ mod tests {
     fn a_call_prints_what_a_model_would_read() {
         let told = called("desktop_windows", json!({})).unwrap();
         assert!(told.contains("hwnd 12") && told.contains("\"Shopping\""), "{told}");
-        // The part of a backend that is not built yet says so.
+        // What came to nothing is told in the words that a model would read, too.
         let tree = called("desktop_tree", json!({ "hwnd": 12 })).unwrap_err();
-        assert_eq!(tree, CliError::Tool("what is in a window is not available here".to_owned()));
+        assert_eq!(tree, CliError::Tool("window was not found".to_owned()));
     }
 
     #[test]
