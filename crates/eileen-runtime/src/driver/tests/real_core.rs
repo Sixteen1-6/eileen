@@ -131,13 +131,13 @@ pub(super) fn ports() -> CorePorts {
 #[tokio::test(start_paused = true)]
 async fn the_core_it_owns_kills_a_speech_process_that_never_gets_ready() {
     let mut driver = Driver::new(CoreConfig::default(), ports(), setup(Limits::default()));
-    let lane = driver.record_inputs(nz(2));
+    let lane = driver.record_inputs(nz(3));
     let (probes, mut seen) = Probes::new();
     let sidecars = probes.boxed("sidecars", &[EffectFamily::Sidecar], Act::Serve);
     let shutdown = Shutdown::new();
     let run = eileen_rt::task::spawn("test.driver", driver.run(vec![sidecars], shutdown.clone()));
 
-    // The core's first step starts the speech process and gives it 120 s to be ready.
+    // The core's first step starts the speech process and gives it 120 s to be ready, in two looks.
     let (_, start) = next_seen(&mut seen).await.expect("the start");
     assert_eq!(start.body, Effect::Sidecar(SidecarId::Speech, SidecarCmd::Start), "started");
     assert_eq!(start.mono, secs(0), "on the first step");
