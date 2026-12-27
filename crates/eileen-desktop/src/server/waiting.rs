@@ -17,7 +17,7 @@ use eileen_contracts::core_io::Rung;
 use eileen_contracts::ids::MonoTime;
 use eileen_contracts::jobs::{CallOrigin, ObservedSource};
 use eileen_contracts::tools::desktop::{DesktopWaitFor, WaitForOutput, WaitMatch};
-use eileen_platform::PlatformError;
+use eileen_platform::{Deadline, PlatformError};
 use eileen_rt::task;
 use tokio::task::JoinHandle;
 use tokio::time::sleep;
@@ -91,9 +91,10 @@ impl Shared {
                     let (shared, search) = (Arc::clone(self), wait.search());
                     let read = async move {
                         let look = move |shared: &Self| {
-                            let (window, tree) = shared.read(hwnd, WHOLE_WINDOW)?;
+                            let at = shared.now();
+                            let (window, tree) = shared.read(hwnd, WHOLE_WINDOW, Deadline::UIA)?;
                             let sight = search.look(&window, &tree);
-                            Ok(Look { hwnd, read: shared.to_keep(&window, tree), sight })
+                            Ok(Look { hwnd, read: shared.to_keep(&window, tree, at), sight })
                         };
                         shared.apart(look).await
                     };
