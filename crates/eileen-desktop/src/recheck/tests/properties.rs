@@ -178,7 +178,7 @@ proptest! {
         let (now, now_buttons) = app.show(&later, (heading, clock, done));
         let row = row.index(items.len());
         let (index, _) = buttons[row];
-        let mut then = Read::new(Arc::new(then), ObservedSource::Tree);
+        let mut then = Read::new(Arc::new(then), ObservedSource::Tree, MonoTime(0));
         if has_seen_all_change {
             then.moving.changed = then.tree.nodes.iter().map(|node| node.handle.clone()).collect();
         }
@@ -238,7 +238,7 @@ proptest! {
             let handles = nodes.iter_mut().zip(1..).filter(|_| has_handles);
             handles.for_each(|(node, handle)| node.3 = handle);
         }
-        let mut then = Read::new(Arc::new(build(&nodes)), ObservedSource::Tree);
+        let mut then = Read::new(Arc::new(build(&nodes)), ObservedSource::Tree, MonoTime(0));
         let first = then.tree.nodes.iter().take(3).map(|node| node.handle.clone());
         then.moving.changed = first.collect();
         let Ok(chosen) = Chosen::new(&then, index, &WORDS, WAITED) else {

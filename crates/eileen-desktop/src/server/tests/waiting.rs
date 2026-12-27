@@ -348,7 +348,7 @@ async fn a_platform_that_hangs_is_not_asked_again_by_a_wait() {
 async fn a_wait_outlasts_its_time_by_no_more_than_its_tool_allows() {
     let (desktop, video) = exporting();
     let one_read = 4_999;
-    *lock(&desktop.screen.lasts) = Some(("tree", Duration::from_millis(one_read.into())));
+    lock(&desktop.screen.lasts).insert("tree", Duration::from_millis(one_read.into()));
     desktop.screen.always(move |screen, _| {
         let reads = lock(&screen.asked).iter().filter(|question| **question == "tree").count();
         if reads == 2 {
@@ -445,7 +445,7 @@ async fn what_is_slow_to_answer_is_asked_less_often() {
     let element = wait(&json!([there(1, "finished")]), 4_000);
     for (question, args) in [("windows", for_window("player", 4_000)), ("tree", element)] {
         let (desktop, _) = exporting();
-        *lock(&desktop.screen.lasts) = Some((question, Duration::from_millis(300)));
+        lock(&desktop.screen.lasts).insert(question, Duration::from_millis(300));
         desktop.say("desktop_wait_for", args).await;
         let asked = desktop.screen.asked();
         assert_eq!(asked.iter().filter(|it| **it == question).count(), 5, "{question}");

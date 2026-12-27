@@ -73,7 +73,10 @@ mod unbuilt {
             input,
             clock: Arc::new(SystemClock::new()),
             redactor: Arc::new(Redactor::new()),
+            // Nothing reads the settings yet, so no app is one that the user has made private or lets
+            // others control.
             private_apps: Vec::new(),
+            desktop_apps: Vec::new(),
             first,
         }
     }

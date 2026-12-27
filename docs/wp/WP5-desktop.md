@@ -233,22 +233,22 @@ Every pull request also meets the rules section 6.1 sets for every package.
   window shows (`Approve`, `Yes`, `Remove`) to the send-like ones, in the same 13 languages: for
   these all of the window counts, and they raise no tier. In the contract a call names an element
   by the read and its index (`ElementRef`), or, in a replay only, by its selector (`named`).
-  Reading a few elements again needs a port method, which the amendment proposes, and calling all
-  this needs the server.
+  `Automation::refresh` reads a few elements again, and `desktop_click_element` goes by all this.
 - `eileen_desktop::server` answers calls over the platform's traits, and `eileen_desktop::specs`
   lists the tools it has. Five only look: `desktop_state`, `desktop_windows`, `desktop_tree`,
-  `desktop_selection` and `desktop_wait_for`. Two act: `desktop_window` and `desktop_volume`. An
-  answer is text for the model, within the tool's budget, and the tool's result struct. Each call
-  reads the desktop anew, and what it tells was so at one moment. A private window shows its app and
-  its place alone, and what could not be read is named. A property test compares it with a user who
-  turns to other windows, pages and fields while it reads. A state has a number, and a caller who
-  gives it back learns whether anything has changed. What was read of a window is kept for its
-  caller, and an app that hangs is left alone for a while. A wait goes on listing the windows
-  meanwhile. A window that is moved, snapped, brought forward or closed is read back, and the answer
-  says what came of it. Closing one whose work could be lost brings back what to ask the user, and
-  is done with their yes. Next come opening an app, pressing an element and filling in a field, and
-  the sidecar's wire. Until then the binary answers one call at a time: `eileen-desktop call`, on a
-  Mac so far.
+  `desktop_selection` and `desktop_wait_for`. Three act: `desktop_window`, `desktop_volume` and
+  `desktop_click_element`. An answer is text for the model, within the tool's budget, and the tool's
+  result struct. Each call reads the desktop anew, and what it tells was so at one moment. A private
+  window shows its app and its place alone, and what could not be read is named. A property test
+  compares it with a user who turns to other windows, pages and fields while it reads. A state has a
+  number, and a caller who gives it back learns whether anything has changed. What was read of a
+  window is kept for its caller, and an app that hangs is left alone for a while. A wait goes on
+  listing the windows meanwhile. A window that is moved, snapped, brought forward or closed is read
+  back, and the answer says what came of it. A control is pressed only while it still reads as its
+  caller saw it. Closing a window whose work could be lost, and pressing what sends or deletes,
+  bring back what to ask the user, and are done with their yes. Next come opening an app and filling
+  in a field, and the sidecar's wire. Until then the binary answers one call at a time:
+  `eileen-desktop call`, on a Mac so far.
 
 ## Surprises
 
@@ -1201,6 +1201,62 @@ Every pull request also meets the rules section 6.1 sets for every package.
     put on their headphones would set those. `SystemVolume` has to name the output for that, which
     is an amendment. A call that begins, or a mute that the user presses, in the moment between the
     last look and the change goes unnoticed.
+
+- How the server presses something in a window (`wp5/server-press`), after reading how the same two
+  projects do it:
+  - **Read.** cua
+    ([whether a control is greyed out, asked right before the press](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/input/ax_actions.rs#L300-L311),
+    [errors that apps report for a press that they made](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs#L708-L723),
+    [by what it decides whether a person has to agree](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/authorization.rs#L4-L9),
+    MIT) and Peekaboo
+    ([errors after which a press may have been made](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ActionInputDriver.swift#L480-L487),
+    [a model that is told to ask first](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooCore/Sources/PeekabooAgentRuntime/Agent/Tools/AgentSystemPrompt.swift#L183-L184),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From cua, that a control says right before the press whether it can be pressed now.
+    From both, that an error can come from a press that was made, so nobody presses again before
+    they have looked.
+  - **Better here.** Peekaboo tells its model to ask the user before it sends or deletes something,
+    so whether it asks is up to the model. cua decides by the tool, in a mode that is set when its
+    service starts, so a click on `Delete` counts like any other in that app. Here the server judges
+    each press by what the control is called or what stands in it, in 13 languages, by what else the
+    press reaches, and by the app that it is in, and the question that comes back names just that
+    control. And a press needs all to stand there still that its caller can have chosen the control
+    by (`wp5/recheck`), where the other two look at the control alone.
+  - **What the caller saw.** An index counts in the read that gave it to this caller. Right before
+    the press the server has the app say once more what the few elements are that the caller can
+    have gone by, and reads the whole window when that does not settle it. When something differs,
+    nothing is pressed, and the answer shows that part of the window as it is now, with a number of
+    its own, so that the next call needs no read.
+  - **What needs a yes.** A control that sends, deletes, buys or allows something, by its name, or
+    by what stands in it when it has none. Anything in a terminal, in the system's settings and
+    tools, and in what the system asks. And the first press in an app that is not in
+    `permissions.desktop_apps`, unless the user has just asked for it themselves. The yes is for
+    that control in that read: its kind, its name, what its row says, and the app and the title of
+    its window. The same control in a newer read is a new question, because the `Delete` of the
+    first row can stand beside another file by then.
+  - **What gets in the user's way.** A press leaves its window where it is, so in the background it
+    waits for nobody's pause. In the app that the user is at it does, and in a call or a
+    presentation nobody but the user presses anything, by the same rules as for windows. While the
+    system asks for the user's finger or password, wherever that question is, nothing is pressed at
+    all: it can be about just that.
+  - **The last look is at most 50 ms old.** An app can take a second to say what the control is, and
+    the user can turn to it meanwhile. So when it took longer, the windows are looked at once more,
+    and when that took long as well, the control is too.
+  - **How it stands since.** The answer says what the platform saw of the control after the press:
+    that it is on, off or chosen, that it is gone, or that its app is not done with the press, as
+    when it asks the user something first. A recipe takes that as the check of its step (section
+    2.6).
+  - For the backend: `refresh` has 1 s and `invoke` 2 s. A press that is refused is refused before
+    it is made, and any other error can come after it. What it says of a press is a `Verification`
+    of the kind `is_on`, with a flag or nothing for what is half on, `begun`, with the same flag
+    where there is one, `gone` or `answered`. The docs of `Automation::invoke` are to say so, which
+    is an amendment.
+  - For the core: a `Question` now says what the call would do (`Deed`): close a window, or press
+    this control. `Setup` takes the apps of `permissions.desktop_apps`.
+  - **Stays open.** A recorded step names its control by a selector, which no call can press yet.
+    Which page of the system's settings shows is not read, so each press there counts as one on a
+    page about security. A server that lives for one call has no read to name a control in, and
+    nobody can say yes to it.
 
 - A command that asks one tool (`eileen-desktop call desktop_state '{"detail":"full"}'`):
   - **Read.** cua

@@ -4,6 +4,7 @@ use super::*;
 
 mod close;
 mod leave;
+mod pressing;
 mod sound;
 
 /// Two screens, with a text in front and a film behind it.
@@ -29,8 +30,8 @@ impl Desktop {
 }
 
 /// What it is asked to change.
-const CHANGES: [&str; 7] =
-    ["bring forward", "minimize", "maximize", "restore", "place", "close", "set volume"];
+const CHANGES: [&str; 8] =
+    ["bring forward", "minimize", "maximize", "restore", "place", "close", "set volume", "press"];
 
 impl Screen {
     /// What it was asked to change since the last time.
