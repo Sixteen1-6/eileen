@@ -4,7 +4,7 @@
 //! say what a window is called, that a popup belongs to another window, or that one is minimized. The
 //! windows' own apps do, as far as they answer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eileen_contracts::desktop::{Rect, WindowInfo, sanitize};
 
@@ -100,8 +100,34 @@ pub(crate) fn owners(everywhere: &[Described], seen: &Seen) -> impl Iterator<Ite
     owners.into_iter()
 }
 
+/// The numbers of the windows that are not on the screen and of which nobody says anything, neither their
+/// apps nor the list from before. Each is on another desktop, or its app keeps it for later.
+pub(crate) fn unnamed<'a>(
+    everywhere: &'a [Described],
+    on_screen: &'a [Described],
+    apps: &'a BTreeMap<u32, App>,
+    seen: &'a Seen,
+) -> impl Iterator<Item = u32> + 'a {
+    let is_unnamed = |window: &&Described| {
+        let app = apps.get(&window.pid);
+        is_one(window) && app.is_none_or(|app| app.said(window.number).is_none())
+    };
+    away(everywhere, on_screen, seen).filter(is_unnamed).map(|window| window.number)
+}
+
+/// The windows with something to see that are not on the screen.
+fn away<'a>(
+    everywhere: &'a [Described],
+    on_screen: &'a [Described],
+    seen: &'a Seen,
+) -> impl Iterator<Item = &'a Described> {
+    let is_off = |window: &&Described| on_screen.iter().all(|one| one.number != window.number);
+    everywhere.iter().filter(is_off).filter(|window| shows(window, seen))
+}
+
 /// The windows that are ones to the user, front to back, then those that are minimized or hidden.
-/// `front` is the process in front, and `seen` the list from before.
+/// `front` is the process in front, `seen` the list from before, and `elsewhere` has those of the
+/// [`unnamed`] ones that are on a desktop.
 ///
 /// `everywhere` was read before the apps were asked and `on_screen` after, because an app that puts a
 /// window away does not answer until it has. One that closed meanwhile counts as hidden until the next
@@ -112,6 +138,7 @@ pub(crate) fn windows(
     front: Option<u32>,
     apps: &BTreeMap<u32, App>,
     seen: &Seen,
+    elsewhere: &BTreeSet<u32>,
 ) -> Vec<WindowInfo> {
     let nobody = App::default();
     let mut windows: Vec<(WindowInfo, i64)> = Vec::new();
@@ -136,15 +163,25 @@ pub(crate) fn windows(
     if let Some((window, _)) = foreground.and_then(|nth| windows.get_mut(nth)) {
         window.is_foreground = true;
     }
-    let is_off = |window: &&Described| on_screen.iter().all(|one| one.number != window.number);
-    let away = everywhere.iter().filter(is_off).filter(|window| shows(window, seen));
-    let away = away.filter_map(|window| {
-        let app = apps.get(&window.pid).filter(|app| app.has(window) == Some(true))?;
-        let is_minimized = app.said(window.number)?.is_minimized;
+    let away = away(everywhere, on_screen, seen).filter_map(|window| {
+        let app = apps.get(&window.pid)?;
+        if app.has(window) != Some(true) && !elsewhere.contains(&window.number) {
+            return None;
+        }
+        let is_minimized = app.said(window.number).is_some_and(|said| said.is_minimized);
         Some(WindowInfo { is_minimized, is_cloaked: !is_minimized, ..info(window, app) })
     });
     let listed = windows.into_iter().map(|(window, _)| window).chain(away);
     listed.zip(0..).map(|(window, z_order)| WindowInfo { z_order, ..window }).collect()
+}
+
+/// The window of an app that the user works in: its main one, or else the one that has their typing, or
+/// the first that it names. A picture that it shows while it starts is none, for that has no button to
+/// close it and no kind.
+pub(crate) fn main_window(says: &Said) -> Option<u32> {
+    let named = [says.main, says.focused].into_iter().flatten().filter_map(|one| of(says, one));
+    let mut windows = named.chain(&says.windows);
+    windows.find(|said| said.kind != "AXUnknown" || said.closes).map(|said| said.number)
 }
 
 fn of(says: &Said, number: u32) -> Option<&SaidWindow> {

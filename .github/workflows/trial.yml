@@ -1,4 +1,4 @@
-# Tries on the hosted Macs what apps do with a text that Eileen puts in. It never merges.
+# Tries on the hosted Macs how apps are found and opened. It never merges.
 name: Trial
 on:
   push:
@@ -12,11 +12,11 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { image: xcode-27, part: crate address kept }
-          - { image: macos-15, part: crate address kept }
-          - { image: macos-26, part: crate address kept }
+          - { image: xcode-27, part: crate desks opens }
+          - { image: macos-15, part: crate desks opens }
+          - { image: macos-26, part: crate desks opens }
           - { image: xcode-27, part: mistakes }
-          - { image: macos-15, part: mistakes }
+          - { image: macos-26, part: mistakes }
     runs-on: ${{ matrix.image }}
     timeout-minutes: 45
     steps:

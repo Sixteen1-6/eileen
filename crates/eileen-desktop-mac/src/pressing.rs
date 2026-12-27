@@ -14,7 +14,7 @@ use eileen_platform::PlatformError;
 
 use crate::elements::Said;
 use crate::ffi::Silence;
-use crate::within::{Deed, MISSING, NO_ELEMENT};
+use crate::within::{Deed, MISSING, NO_ELEMENT, once_it_answers};
 
 /// How an element is pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +101,10 @@ pub(crate) fn press(element: &impl Pressed, way: Way) -> Result<Verification, Pl
     let error = match element.go(way) {
         Ok(error) => error,
         // Whoever has no answer to anything else either can still do it later.
-        Err(Silence::Late) => return Ok(seen(false, element.state().map_err(late)?)),
+        Err(Silence::Late) => {
+            let now = once_it_answers(|| element.state()).map_err(late)?;
+            return Ok(seen(false, now));
+        }
         Err(silence) => return Err(undone(silence)),
     };
     loop {
@@ -259,7 +262,10 @@ mod tests {
         assert_eq!(click(Err(Silence::Late), &asks), saw("begun", Some(false)));
         let turned = [is(Chosen(false)), is(Chosen(true))];
         assert_eq!(click(Err(Silence::Late), &turned), saw("begun", Some(true)));
-        let hangs = [is(There), Err(Silence::Late)];
+        // One that is slow to open its question answers by and by, or in no time that anybody has.
+        let slow = [is(There), Err(Silence::Late), Err(Silence::Late), is(There)];
+        assert_eq!(click(Err(Silence::Late), &slow), saw("begun", None));
+        let hangs = [is(There), Err(Silence::Late), Err(Silence::Unasked)];
         let unknown = PlatformError::DeadlineExceeded { call: "invoke" };
         assert_eq!(click(Err(Silence::Late), &hangs), (Err(unknown), true));
     }

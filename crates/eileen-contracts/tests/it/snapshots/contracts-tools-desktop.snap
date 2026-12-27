@@ -186,11 +186,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "boolean"
         },
         "name": {
-          "description": "The app, as the user said it.",
+          "description": "The app, as the user said it, or the id of a candidate.",
           "type": "string"
         },
         "wait_main_window_ms": {
-          "description": "Wait for its main window, ms, 60,000 at most.",
+          "description": "Wait for its main window, ms, 60,000 at most. 10,000 when not given.",
           "format": "uint32",
           "maximum": 60000,
           "minimum": 0,
@@ -772,6 +772,18 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "LaunchAppOutput": {
       "description": "What `desktop_launch_app` returns.",
       "properties": {
+        "app": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LaunchCandidate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The app that was opened, or that a launch would open. `None` when the name means no single\none, and then nothing was opened."
+        },
         "candidates": {
           "description": "Ranked choices when resolving a name without launching.",
           "items": {
@@ -793,6 +805,18 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             }
           ],
           "description": "The foreground to restore after activation, if any."
+        },
+        "unverified": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnverifiedLaunch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "That the app was started, when its main window is not known."
         },
         "window": {
           "anyOf": [
@@ -1215,6 +1239,26 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "required": [
         "chars",
         "verified"
+      ],
+      "type": "object"
+    },
+    "UnverifiedLaunch": {
+      "description": "An app that was started, and whose main window is not known. It is not to be started again.",
+      "properties": {
+        "pid": {
+          "description": "Its process.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "$ref": "#/$defs/WindowUnknown",
+          "description": "Why its window is not known."
+        }
+      },
+      "required": [
+        "pid",
+        "reason"
       ],
       "type": "object"
     },
@@ -1689,12 +1733,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "const": "close",
-          "description": "Close it (`WM_CLOSE` through `SendMessageTimeout`).",
+          "description": "Close it.",
           "type": "string"
         },
         {
           "additionalProperties": false,
-          "description": "Bring it forward because the user should look (section 2.6).",
+          "description": "Bring it forward because the user should look.",
           "properties": {
             "show": {
               "properties": {
@@ -1928,6 +1972,26 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         {
           "const": "maximized",
           "description": "The window was maximized.",
+          "type": "string"
+        }
+      ]
+    },
+    "WindowUnknown": {
+      "description": "Why nobody can say which window is the main one of an app that was started.",
+      "oneOf": [
+        {
+          "const": "not_in_time",
+          "description": "It showed none while the call waited. One can still come, and some apps have none.",
+          "type": "string"
+        },
+        {
+          "const": "not_readable",
+          "description": "The system does not let Eileen look, as macOS does not without the user's permission.",
+          "type": "string"
+        },
+        {
+          "const": "ended",
+          "description": "The app has ended since. It may have handed over to another one.",
           "type": "string"
         }
       ]
@@ -2410,11 +2474,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "boolean"
         },
         "name": {
-          "description": "The app, as the user said it.",
+          "description": "The app, as the user said it, or the id of a candidate.",
           "type": "string"
         },
         "wait_main_window_ms": {
-          "description": "Wait for its main window, ms, 60,000 at most.",
+          "description": "Wait for its main window, ms, 60,000 at most. 10,000 when not given.",
           "format": "uint32",
           "maximum": 60000,
           "minimum": 0,
@@ -3582,12 +3646,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             {
               "const": "close",
-              "description": "Close it (`WM_CLOSE` through `SendMessageTimeout`).",
+              "description": "Close it.",
               "type": "string"
             },
             {
               "additionalProperties": false,
-              "description": "Bring it forward because the user should look (section 2.6).",
+              "description": "Bring it forward because the user should look.",
               "properties": {
                 "show": {
                   "properties": {
@@ -3992,6 +4056,26 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ],
             "type": "object"
           },
+          "UnverifiedLaunch": {
+            "description": "An app that was started, and whose main window is not known. It is not to be started again.",
+            "properties": {
+              "pid": {
+                "description": "Its process.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "reason": {
+                "$ref": "#/$defs/WindowUnknown",
+                "description": "Why its window is not known."
+              }
+            },
+            "required": [
+              "pid",
+              "reason"
+            ],
+            "type": "object"
+          },
           "WindowRef": {
             "description": "A window, by handle and process.",
             "properties": {
@@ -4012,11 +4096,43 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "pid"
             ],
             "type": "object"
+          },
+          "WindowUnknown": {
+            "description": "Why nobody can say which window is the main one of an app that was started.",
+            "oneOf": [
+              {
+                "const": "not_in_time",
+                "description": "It showed none while the call waited. One can still come, and some apps have none.",
+                "type": "string"
+              },
+              {
+                "const": "not_readable",
+                "description": "The system does not let Eileen look, as macOS does not without the user's permission.",
+                "type": "string"
+              },
+              {
+                "const": "ended",
+                "description": "The app has ended since. It may have handed over to another one.",
+                "type": "string"
+              }
+            ]
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "What `desktop_launch_app` returns.",
         "properties": {
+          "app": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/LaunchCandidate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The app that was opened, or that a launch would open. `None` when the name means no single\none, and then nothing was opened."
+          },
           "candidates": {
             "description": "Ranked choices when resolving a name without launching.",
             "items": {
@@ -4038,6 +4154,18 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               }
             ],
             "description": "The foreground to restore after activation, if any."
+          },
+          "unverified": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/UnverifiedLaunch"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "That the app was started, when its main window is not known."
           },
           "window": {
             "anyOf": [

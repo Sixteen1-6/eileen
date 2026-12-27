@@ -21,17 +21,17 @@ mod window_server;
 mod words;
 
 pub(crate) use accessibility::{Numbered, Said, SaidWindow, Silence, is_allowed, said};
-pub(crate) use bundle::edits_documents;
+pub(crate) use bundle::{bundle, edits_documents};
 pub(crate) use displays::{Display, displays, places};
 pub(crate) use element::{Cursor, Element};
 pub use first_thread::beside_the_screens;
 pub(crate) use input::{holds_something, seconds_since_input};
 pub(crate) use openers::openers;
-pub(crate) use process::{bundle_id, folder, is_regular, program};
+pub(crate) use process::{bundle_id, folder, is_regular, program, running};
 pub(crate) use volume::Output;
 pub(crate) use window::{Stand, Window, is_full_screen};
 use window_server::found;
 pub(crate) use window_server::{
-    Described, Frame, bring_forward, everywhere, front_process, is_filmed, on_screen,
+    Described, Frame, bring_forward, everywhere, front_process, is_filmed, on_a_desktop, on_screen,
 };
 pub(crate) use words::words;

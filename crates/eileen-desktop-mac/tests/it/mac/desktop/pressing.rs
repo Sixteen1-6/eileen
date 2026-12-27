@@ -15,7 +15,10 @@ use super::{front, of};
 const WHOLE: TreeLimits = TreeLimits { max_depth: 64, max_nodes: 2_000 };
 
 /// As long as the server has for one.
-pub(super) const PRESS: Deadline = Deadline::after(Duration::from_secs(2));
+const PRESS: Deadline = Deadline::after(Duration::from_secs(2));
+
+/// A guard against a hang, never a measurement.
+pub(super) const HANG: Deadline = Deadline::after(Duration::from_secs(20));
 
 /// An app with things to press or to fill in, behind another one that the user is at.
 pub(super) struct Behind {
@@ -57,14 +60,14 @@ impl Behind {
 
     /// What these are called now, those that are still there.
     fn names<const N: usize>(&self, elements: [&ElementHandle; N]) -> [Option<String>; N] {
-        let now = self.mac.refresh(&elements.map(Clone::clone), PRESS).unwrap().into_iter();
+        let now = self.mac.refresh(&elements.map(Clone::clone), HANG).unwrap().into_iter();
         let names = now.map(|info| info.map(|info| info.name.into_inner()));
         names.collect::<Vec<_>>().try_into().unwrap()
     }
 
-    /// What a press shows, and whether the element is on then.
+    /// What a press shows, and whether the element is on then. An app has as long for it as it takes.
     fn press(&self, element: &ElementHandle) -> Result<(String, Option<bool>), PlatformError> {
-        let checked = self.mac.invoke(element, PRESS)?;
+        let checked = self.mac.invoke(element, HANG)?;
         Ok((checked.kind, checked.observed.get().as_bool()))
     }
 
@@ -203,10 +206,11 @@ async fn an_app_that_asks_something_first_is_not_waited_for() {
     // The button goes with its sheet.
     assert_eq!(behind.press(&done), Ok(saw("gone", None)));
     until(|| can_be_pressed(&behind.read()).contains(&"Wait").then_some(())).await;
+    // It is done with this one only when it ends.
     let from = system().mono();
     assert_eq!(press("Wait"), Ok(saw("begun", None)));
     let took = Duration::from_nanos(system().mono().0 - from.0);
-    assert!(took < Duration::from_millis(1_900), "{took:?}");
+    assert!(took < HANG.budget() / 2, "{took:?}");
     assert_eq!(behind.app.heard(), ["Ask", "Done", "Wait"]);
     behind.quit().await;
 }
@@ -250,7 +254,7 @@ async fn an_app_that_hangs_was_pressed_or_not() {
     assert!(matches!(busy, Err(PlatformError::Refused { .. })), "{busy:?}");
     behind.app.is_idle().await;
     assert_eq!(behind.app.heard(), [""; 0]);
-    let unknown = behind.press(&sleep);
+    let unknown = behind.mac.invoke(&sleep, PRESS);
     assert!(matches!(unknown, Err(PlatformError::DeadlineExceeded { .. })), "{unknown:?}");
     until(|| (behind.app.heard() == ["Sleep"]).then_some(())).await;
     behind.quit().await;

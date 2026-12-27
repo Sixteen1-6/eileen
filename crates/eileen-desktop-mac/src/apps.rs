@@ -1,0 +1,139 @@
+//! Which apps are on this Mac, opening one for the user and its main window, for `eileen-platform`'s
+//! `Apps`.
+
+use std::path::Path;
+use std::time::Duration;
+use std::{env, fs};
+
+use eileen_contracts::desktop::WindowRef;
+use eileen_contracts::ids::Personal;
+use eileen_platform::{AppEntry, Apps, Deadline, PlatformError};
+use eileen_stdx::clock::system;
+use eileen_supervisor::user_launch::{UserLaunchError, open_app};
+
+use crate::bundles::Bundle;
+use crate::ffi::{Numbered, Silence};
+use crate::grounding::{NOT_ALLOWED, not_yet};
+use crate::patience::Patience;
+use crate::{bundles, ffi, listing};
+
+/// How long the system may take to say whether it opens an app. It takes about a second at most, but
+/// asks the user first about one that they have downloaded.
+const OPENS: Duration = Duration::from_secs(4);
+
+/// How long an app may take to run once the system has opened it.
+const RUNS: Duration = Duration::from_secs(1);
+
+/// The apps of this Mac.
+///
+/// They are looked for anew for each list, in the folders in which macOS and the user keep them, and
+/// none of them is started or asked for that. The system opens an app, as it does for a click in the
+/// Dock: one that runs already comes to the front as it is. Its window takes the permission for
+/// Accessibility, and opening it does not.
+#[derive(Debug, Default)]
+pub struct MacApps(());
+
+impl MacApps {
+    /// The apps of the Mac that this process runs on.
+    #[must_use]
+    pub const fn system() -> Self {
+        Self(())
+    }
+}
+
+impl Apps for MacApps {
+    fn index(&self) -> Result<Vec<AppEntry>, PlatformError> {
+        let home = env::home_dir();
+        let bundle = |(path, is_open): (String, bool)| {
+            if is_open { ffi::bundle(&path) } else { Some(Bundle { path, ..Bundle::default() }) }
+        };
+        let apps = bundles::entries(
+            bundles::find(home.as_deref()).into_iter().filter_map(bundle).collect(),
+        );
+        // The Finder at least is on every Mac.
+        if apps.is_empty() { not_yet("the list of apps") } else { Ok(apps) }
+    }
+
+    fn launch(&self, app: &AppEntry) -> Result<u32, PlatformError> {
+        let folder = app.path.as_ref().map(Personal::get);
+        let folder = folder.ok_or(PlatformError::NotFound { what: "the app" })?;
+        open_app(Path::new(folder), OPENS).map_err(|error| why(error, &app.name, folder))?;
+        let real = fs::canonicalize(folder).ok();
+        let real = real.as_deref().and_then(Path::to_str).unwrap_or(folder);
+        let patience = Patience::until(system(), RUNS);
+        loop {
+            let front = ffi::front_process().ok().flatten();
+            // One that does not say which app it is runs under no identifier.
+            let running = if app.id == *folder {
+                front.and_then(|pid| Some((pid, ffi::folder(pid)?))).into_iter().collect()
+            } else {
+                ffi::running(&app.id)
+            };
+            if let Some(pid) = bundles::process(&running, real, front) {
+                return Ok(pid);
+            }
+            if !patience.rest() {
+                // It has handed over to another copy of it that runs, or to another app and has ended.
+                let other = running.first().filter(|_| app.id != *folder);
+                return Ok(other.map_or(0, |(pid, _)| *pid));
+            }
+        }
+    }
+
+    fn main_window(
+        &self,
+        pid: u32,
+        deadline: Deadline,
+    ) -> Result<Option<WindowRef>, PlatformError> {
+        let patience = Patience::until(system(), deadline.budget()).briefly();
+        let numbered = Numbered::find()?;
+        let mut last = Ok(None);
+        loop {
+            if ffi::program(pid).is_none() {
+                return Err(PlatformError::NotFound { what: "the app's process" });
+            }
+            if !ffi::is_allowed() {
+                return Err(NOT_ALLOWED);
+            }
+            match ffi::said(pid, numbered, &patience) {
+                Ok(says) => {
+                    let main = says.as_ref().and_then(listing::main_window);
+                    if let Some(number) = main {
+                        return Ok(Some(WindowRef { hwnd: number.into(), pid }));
+                    }
+                    last = Ok(None);
+                }
+                Err(silence @ Silence::Forbidden) => return Err(silence.error("AXWindows")),
+                Err(silence @ Silence::Late) => last = Err(silence.error("AXWindows")),
+                Err(Silence::Unasked) => return last,
+            }
+            if !patience.rest() {
+                return last;
+            }
+        }
+    }
+
+    fn open_url(&self, _: &str) -> Result<(), PlatformError> {
+        not_yet("opening a web address")
+    }
+
+    fn open_uri(&self, _: &str) -> Result<(), PlatformError> {
+        not_yet("opening an address")
+    }
+
+    fn open_path(&self, _: &str, _: Option<&AppEntry>) -> Result<(), PlatformError> {
+        not_yet("opening a file")
+    }
+}
+
+/// Why an app was not opened, in the system's words but without the place that it has on the user's
+/// disk.
+fn why(error: UserLaunchError, name: &str, folder: &str) -> PlatformError {
+    match error {
+        UserLaunchError::NotAsked(_) => PlatformError::Unavailable { what: "/usr/bin/open" },
+        UserLaunchError::NotOpened { said } => {
+            PlatformError::Invalid { what: "app", detail: said.replace(folder, name) }
+        }
+        UserLaunchError::NoAnswer => PlatformError::DeadlineExceeded { call: "open" },
+    }
+}

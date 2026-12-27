@@ -1,96 +1,81 @@
-automation.rs
+grounding.rs
 ==
-        if nobody_had_it && element.has_cursor(self.patience) == Ok(true) {
+        let elsewhere = ffi::on_a_desktop(unnamed)?;
 ==
-        if false && nobody_had_it && element.has_cursor(self.patience) == Ok(true) {
+        let elsewhere: BTreeSet<u32> = unnamed.filter(|_| false).collect();
 ==
-filling::
+a_window_
 --
-automation.rs
+grounding.rs
 ==
-        let nobody_had_it = !self.pages.is_empty() && !before.is_in_the_page;
+        let elsewhere = ffi::on_a_desktop(unnamed)?;
 ==
-        for was in &before.cursors { was.go_back(self.patience, || self.rest()); }
-        let nobody_had_it = !self.pages.is_empty() && !before.is_in_the_page;
+        let elsewhere: BTreeSet<u32> = unnamed.collect();
 ==
-filling::
+a_window_
 --
-automation.rs
+ffi/window_server.rs
 ==
-                before.is_in_the_page |= self.is_in_the_page(field)?;
+    const ALL: i32 = 7;
 ==
-                before.is_in_the_page = true;
+    const ALL: i32 = 1;
 ==
-filling::
+a_window_
 --
-automation.rs
+apps.rs
 ==
-                before.cursors.push(Cursor::at(field.clone(), self.patience)?);
+            if ffi::program(pid).is_none() {
 ==
-                let _at = Cursor::at(field.clone(), self.patience)?;
+            if pid == 0 {
 ==
-filling::
+opening::
 --
-automation.rs
+apps.rs
 ==
-        before.cursors.extend(named.filter(|named| named.is_told || self.pages.is_empty()));
+            if !patience.rest() {
+                // It has handed over
 ==
-        drop(named);
+            if !front.is_some_and(|_| false) {
+                // It has handed over
 ==
-filling::
+opening::
 --
-automation.rs
+apps.rs
 ==
-        if room == Room::Lines && pages.is_empty() && edits() {
+said.replace(folder, name)
 ==
-        if room == Room::Lines && pages.is_empty() && edits() && false {
+said.replace(name, folder)
 ==
-filling::
+opening::
 --
-automation.rs
+listing.rs
 ==
-        if room == Room::Lines && pages.is_empty() && edits() {
+    windows.find(|said| said.kind != "AXUnknown" || said.closes)
 ==
-        if room == Room::Lines && edits() {
+    windows.find(|said| said.kind != "AXUnknown" || said.number > 0)
 ==
-filling::
---
-automation.rs
-==
-        if room == Room::Lines && pages.is_empty() && edits() {
-==
-        if pages.is_empty() && edits() {
-==
-filling::
---
-ffi/window.rs
-==
- && says_so(window, patience)?
-==
-
-==
-changing::a_picture
---
-ffi/accessibility.rs
-==
-    is_called_one || minimized.and_then(Value::flag).is_some()
-==
-    is_called_one || minimized.and_then(Value::flag).is_none() && false
-==
-changing::a_picture
+opening:: main_window
 --
 ffi/process.rs
 ==
-method(c"bundleURL")
+        Some((u32::try_from(pid).ok()?, folder?))
 ==
-method(c"executableURL")
+        Some((u32::try_from(pid).ok()? + 1, folder?))
 ==
-filling::
+opening:: ffi::process
 --
 ffi/bundle.rs
 ==
-role.as_deref() == Some("Editor") || 
+        names: shown(&url).into_iter().chain(said).collect(),
 ==
-role.as_deref() == Some("Editer") || 
+        names: said.collect(),
 ==
-filling:: bundle::
+opening:: ffi::bundle
+--
+ffi/bundle.rs
+==
+        is_background: get("LSBackgroundOnly").is_some_and(is_set),
+==
+        is_background: get("LSUIElement").is_some_and(is_set),
+==
+opening:: ffi::bundle

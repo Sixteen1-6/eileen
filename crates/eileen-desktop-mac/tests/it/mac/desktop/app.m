@@ -1,7 +1,9 @@
 // The app that the desktop tests open, and whose windows they look at and change.
 //
 // Its arguments are its folder and then its windows, each as "<kind>:<x>,<y>,<width>,<height>" in
-// points from the upper left corner of the first screen. The kind is its title too:
+// points from the upper left corner of the first screen. An app that is opened as from the Dock has no
+// arguments, and finds them in its bundle, each on a line of the file "arguments". The kind is its title
+// too:
 //
 //   window    an ordinary one
 //   palette   one that floats above the windows of its app
@@ -13,8 +15,8 @@
 //   inside    one that its app keeps on the first screen as a whole
 //   late      one that is a point too wide for a tenth of a second after each change of its size
 //   bare      one that has no buttons
+//   picture   one without a frame, as many an app shows while it starts
 //   grey      one whose button to close it is greyed out
-//   text      one that says it is a text field, as those of Emacs 28 do
 //   sheet     one that asks before it closes, in a sheet
 //   question  one that asks before it closes, and does nothing else until it has an answer
 //   last      one that closes, and whose app then does nothing until it has an answer
@@ -64,17 +66,6 @@ static void takeAnEvent(void) {
 }
 
 static NSWindow *opened(NSString *description);
-
-@interface Text : NSWindow
-@end
-
-@implementation Text
-
-- (NSAccessibilityRole)accessibilityRole {
-    return NSAccessibilityTextFieldRole;
-}
-
-@end
 
 // Goes where it is told to, over the menu bar too.
 @interface Whole : NSWindow
@@ -469,9 +460,9 @@ static NSWindow *opened(NSString *description) {
     if (isPalette) style |= NSWindowStyleMaskUtilityWindow;
     if ([kind isEqualToString:@"fixed"]) style &= ~NSWindowStyleMaskResizable;
     if ([kind isEqualToString:@"bare"]) style = NSWindowStyleMaskTitled;
+    if ([kind isEqualToString:@"picture"]) style = NSWindowStyleMaskBorderless;
     if ([kind isEqualToString:@"grey"]) style &= ~NSWindowStyleMaskClosable;
     Class class = isPalette ? NSPanel.class : isWhole ? Whole.class : NSWindow.class;
-    if ([kind isEqualToString:@"text"]) class = Text.class;
     NSWindow *window = [[class alloc] initWithContentRect:frame
                                                 styleMask:style
                                                   backing:NSBackingStoreBuffered
@@ -508,12 +499,16 @@ static NSWindow *opened(NSString *description) {
     return window;
 }
 
-static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
+static void carryOut(NSString *order, NSMutableArray<NSWindow *> *windows) {
     NSArray<NSString *> *words = [order componentsSeparatedByString:@" "];
     NSString *verb = words[0];
     int number = words[1].intValue;
     NSWindow *window = number < (int)windows.count ? windows[number] : nil;
-    if ([verb isEqualToString:@"minimize"]) {
+    if ([verb isEqualToString:@"open"]) {
+        // One more window, which the word after it describes.
+        [windows addObject:opened(words[1])];
+        [windows.lastObject makeKeyAndOrderFront:nil];
+    } else if ([verb isEqualToString:@"minimize"]) {
         [window miniaturize:nil];
     } else if ([verb isEqualToString:@"restore"]) {
         [window deminiaturize:nil];
@@ -571,14 +566,6 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
     } else if ([verb isEqualToString:@"write"]) {
         // The user writes on in "Note".
         [note insertText:@" and stamps" replacementRange:NSMakeRange(note.string.length, 0)];
-    } else if ([verb isEqualToString:@"picture"]) {
-        // The app names a picture in the window before its windows, as Safari does while the user is in
-        // its address field.
-        NSImage *image = [NSImage imageNamed:NSImageNameFolder];
-        NSImageView *picture = [NSImageView imageViewWithImage:image];
-        picture.frame = NSMakeRect(20, 20, 32, 32);
-        [window.contentView addSubview:picture];
-        NSApp.accessibilityWindows = [@[ picture ] arrayByAddingObjectsFromArray:windows];
     } else if ([verb isEqualToString:@"animate"]) {
         // What a screen reader or a tool like it turns on: a new size then shows by and by.
         [NSApp accessibilitySetValue:@YES forAttribute:@"AXEnhancedUserInterface"];
@@ -623,22 +610,37 @@ static BOOL listens(void) {
     return AudioQueueStart(queue, NULL) == 0;
 }
 
+// Its folder and its windows.
+static NSArray<NSString *> *given(int count, const char **arguments) {
+    if (count < 2) {
+        NSString *path = [NSBundle.mainBundle pathForResource:@"arguments" ofType:nil];
+        NSString *lines = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+        return [lines componentsSeparatedByString:@"\n"];
+    }
+    NSMutableArray<NSString *> *given = [NSMutableArray array];
+    for (int nth = 1; nth < count; nth++) [given addObject:@(arguments[nth])];
+    return given;
+}
+
 int main(int count, const char **arguments) {
     @autoreleasepool {
-        folder = @(arguments[1]);
+        NSArray<NSString *> *words = given(count, arguments);
+        if (!words.count) return 2;
+        folder = words[0];
         end = [NSDate dateWithTimeIntervalSinceNow:60];
-        if (count == 3 && [@(arguments[2]) isEqualToString:@"listen"]) {
+        NSString *deed = words.count == 2 ? words[1] : nil;
+        if ([deed isEqualToString:@"listen"]) {
             if (!listens()) return 1;
             while (isWanted()) [NSThread sleepForTimeInterval:0.02];
             return 0;
         }
-        if (count == 3 && [@(arguments[2]) isEqualToString:@"hold"]) {
+        if ([deed isEqualToString:@"hold"]) {
             press(kCGHIDEventTap, YES);
             while (isWanted()) [NSThread sleepForTimeInterval:0.02];
             press(kCGHIDEventTap, NO);
             return 0;
         }
-        if (count == 3 && [@(arguments[2]) isEqualToString:@"send"]) {
+        if ([deed isEqualToString:@"send"]) {
             for (; isWanted(); [NSThread sleepForTimeInterval:0.02]) {
                 press(kCGSessionEventTap, YES);
                 press(kCGSessionEventTap, NO);
@@ -648,11 +650,17 @@ int main(int count, const char **arguments) {
         int process = NSProcessInfo.processInfo.processIdentifier;
         NSApplication *app = NSApplication.sharedApplication;
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+        // While it has an alert open, that has a loop of its own, and a test can fail then too.
+        NSTimer *watch = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
+            (void)timer;
+            if (!isWanted()) exit(0);
+        }];
+        [NSRunLoop.mainRunLoop addTimer:watch forMode:NSRunLoopCommonModes];
         [app finishLaunching];
         [app activate];
         NSMutableArray<NSWindow *> *windows = [NSMutableArray array];
-        for (int nth = count - 1; nth > 1; nth--) {
-            [windows insertObject:opened(@(arguments[nth])) atIndex:0];
+        for (NSUInteger nth = words.count - 1; nth > 0; nth--) {
+            [windows insertObject:opened(words[nth]) atIndex:0];
             [windows[0] makeKeyAndOrderFront:nil];
             beginIn(windows[0]);
         }

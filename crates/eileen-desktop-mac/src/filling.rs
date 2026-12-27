@@ -21,7 +21,7 @@ use eileen_platform::PlatformError;
 
 use crate::elements::Said;
 use crate::ffi::Silence;
-use crate::within::{Deed, MISSING};
+use crate::within::{Deed, MISSING, once_it_answers};
 
 /// The most fields that are known for what was put into them.
 const MOST: usize = 64;
@@ -131,7 +131,7 @@ pub(crate) fn fill(
             now => Ok(now.map_or_else(gone, |now| seen("holds", &now))),
         },
         // Whoever has no answer to anything else either can still do it later.
-        Err(Silence::Late) => Ok(match field.held().map_err(late)? {
+        Err(Silence::Late) => Ok(match once_it_answers(|| field.held()).map_err(late)? {
             Some(now) if now == wanted => seen("holds", &now),
             Some(_) => seen("begun", &Held::Untold),
             None => gone(),
@@ -477,7 +477,9 @@ mod tests {
         assert_eq!(late(new()), Ok(holds("new")));
         assert_eq!(late(old().then(Ok(None))), Ok(saw("gone", Untold)));
         let unknown = PlatformError::DeadlineExceeded { call: "set_value" };
-        assert_eq!(late(old().then(Err(Silence::Late))), Err(unknown));
+        let hangs = || old().then(Err(Silence::Late));
+        assert_eq!(late(hangs().then(Err(Silence::Unasked))), Err(unknown));
+        assert_eq!(late(hangs().then(Ok(Some(text("new"))))), Ok(holds("new")));
         let undone = Deed::Fill.undone(Silence::Unasked);
         assert_eq!(after(Err(Silence::Unasked), old()), Err(undone));
     }

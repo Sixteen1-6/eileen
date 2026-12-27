@@ -66,18 +66,6 @@ impl Desktop {
     }
 }
 
-impl Screen {
-    /// This happens whenever this is asked, with how often it was asked by then.
-    fn upon(&self, question: &'static str, mut happens: impl FnMut(&Self, usize) + Send + 'static) {
-        self.always(move |screen, _| {
-            let asked = lock(&screen.asked).clone();
-            if asked.last() == Some(&question) {
-                happens(screen, asked.iter().filter(|asked| **asked == question).count());
-            }
-        });
-    }
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_button_is_pressed_where_it_stands_and_the_answer_says_so() {
     let desktop = with_buttons();

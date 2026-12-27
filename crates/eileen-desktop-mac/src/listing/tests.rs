@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eileen_contracts::desktop::{Rect, WindowInfo};
 
-use super::{App, DIALOG, FLOATING, ORDINARY, owners, rect};
+use super::{App, DIALOG, FLOATING, ORDINARY, main_window, owners, rect, unnamed};
 use crate::browsers::Browser;
 use crate::ffi::{Described, Frame, Said, SaidWindow, Silence};
 use crate::seen::Seen;
@@ -37,7 +37,7 @@ fn windows(
     front: Option<u32>,
     apps: &BTreeMap<u32, App>,
 ) -> Vec<WindowInfo> {
-    super::windows(everywhere, on_screen, front, apps, &Seen::new())
+    super::windows(everywhere, on_screen, front, apps, &Seen::new(), &BTreeSet::new())
 }
 
 /// The windows while no app says anything.
@@ -55,7 +55,7 @@ fn look(
     let mut apps = BTreeMap::from([(10, app.clone())]);
     seen.complete(&mut apps, |_, window| ask(window.number));
     let on_screen: Vec<_> = all.iter().filter(|window| window.is_on_screen).cloned().collect();
-    let listed = super::windows(all, &on_screen, Some(10), &apps, seen);
+    let listed = super::windows(all, &on_screen, Some(10), &apps, seen, &BTreeSet::new());
     seen.keep(&listed, &apps);
     listed
 }
@@ -347,6 +347,49 @@ fn a_window_on_another_desktop_is_listed_until_it_has_closed() {
     assert_eq!((titles(&silent), states(&silent)), (vec![(1, ""), (3, "")], states(&listed)));
 }
 
+/// Its app says nothing of it, and nobody has listed it before.
+#[test]
+fn a_window_that_was_on_another_desktop_from_the_start_is_listed_too() {
+    let minimized = SaidWindow { is_minimized: true, ..said(2, "Plan") };
+    let here = App {
+        unnamed: vec![said(3, "Seen before")],
+        ..app("Pages", None, &[said(1, "Budget"), minimized])
+    };
+    let browser = App { browser: Some(Browser::Other), ..app("Firefox", None, &[]) };
+    let apps = BTreeMap::from([(10, here), (20, browser)]);
+    let small = Frame { w: 39.0, ..FRAME };
+    let all = [
+        window(1, 10, ORDINARY),
+        away(2, 10),
+        away(3, 10),
+        // Two of which one is there, and the other kept by its app for later.
+        away(4, 10),
+        away(5, 10),
+        away(6, 20),
+        // Of a helper, which nobody asks.
+        away(7, 30),
+        Described { level: 101, ..away(8, 10) },
+        Described { frame: small, ..away(9, 10) },
+        Described { alpha: 0.0, ..away(10, 10) },
+        window(11, 30, 25),
+    ];
+    let (on_screen, seen) = ([all[0].clone(), all[10].clone()], Seen::new());
+    let unnamed: Vec<_> = unnamed(&all, &on_screen, &apps, &seen).collect();
+    assert_eq!(unnamed, [4, 5, 6, 7]);
+    let elsewhere = BTreeSet::from([4, 6]);
+    let listed = super::windows(&all, &on_screen, Some(10), &apps, &seen, &elsewhere);
+    let expected = [(1, "Budget"), (2, "Plan"), (3, "Seen before"), (4, ""), (6, "")];
+    assert_eq!(titles(&listed), expected);
+    let states: Vec<_> = listed.iter().map(|w| (w.is_minimized, w.is_cloaked)).collect();
+    assert_eq!(
+        states,
+        [(false, false), (true, false), (false, true), (false, true), (false, true)]
+    );
+    let is_private = |window: &WindowInfo| window.is_private;
+    assert_eq!(listed.iter().filter(|window| is_private(window)).count(), 1);
+    assert!(is_private(&listed[4]), "a browser that says nothing of a window");
+}
+
 /// So it is for half a second while one leaves full-screen mode.
 #[test]
 fn a_window_that_its_app_leaves_out_stays_on_the_screen() {
@@ -459,4 +502,27 @@ fn windows_that_touch_still_do_in_whole_points() {
     assert_eq!((below.y, below.h), (641, 640));
     assert_eq!(place(-1_440.0, 1_440.0), Rect { x: -1_440, y: 0, w: 1_440, h: 100 });
     assert_eq!(place(1e300, 10.0).w, 0);
+}
+
+/// Many a large app shows one while it starts. A window without a kind that can be closed is a window.
+#[test]
+fn the_picture_that_an_app_starts_with_is_not_its_main_window() {
+    let picture = |number| SaidWindow {
+        kind: "AXUnknown".to_owned(),
+        closes: false,
+        ..said(number, "Studio")
+    };
+    let main = |main, focused, windows: &[SaidWindow]| {
+        main_window(&Said { focused, main, windows: windows.to_vec() })
+    };
+    assert_eq!(main(None, None, &[]), None);
+    assert_eq!(main(Some(1), Some(1), &[picture(1)]), None);
+    let all = [picture(1), said(2, "Tools"), said(3, "Film"), said(4, "Save it?")];
+    assert_eq!(main(Some(3), Some(4), &all), Some(3));
+    assert_eq!(main(Some(1), Some(4), &all), Some(4));
+    assert_eq!(main(None, None, &all), Some(2));
+    // One of its windows is on its way, and the app has not said yet what it is.
+    assert_eq!(main(Some(9), None, &all), Some(2));
+    let own = SaidWindow { closes: true, ..picture(5) };
+    assert_eq!(main(Some(5), None, &[said(6, ""), own]), Some(5));
 }

@@ -16,10 +16,11 @@ use eileen_contracts::jobs::{CallOrigin, ObservedSource};
 use eileen_contracts::tools::ResultBudget;
 use eileen_contracts::tools::desktop::WindowState;
 use eileen_platform::{
-    Automation, Deadline, ElementCandidate, ElementHandle, ElementNode, ElementTree,
-    FakeAutomation, FakeGrounding, FakeWindow, FakeWindowControl, ForegroundGuard,
-    ForegroundOutcome, Grounding, Input, InputEvent, PlatformError, RestoreToken, SendOutcome,
-    Subscription, SystemVolume, TreeLimits, VolumeState, WindowControl, WindowPlacement,
+    AppEntry, AppKind, Apps, Automation, Deadline, ElementCandidate, ElementHandle, ElementNode,
+    ElementTree, FakeApps, FakeAutomation, FakeGrounding, FakeWindow, FakeWindowControl,
+    ForegroundGuard, ForegroundOutcome, Grounding, Input, InputEvent, PlatformError, RestoreToken,
+    SendOutcome, Subscription, SystemVolume, TreeLimits, VolumeState, WindowControl,
+    WindowPlacement,
 };
 use eileen_stdx::clock::Clock;
 use eileen_trace::redact::Redactor;
@@ -69,6 +70,8 @@ struct Screen {
     inside: FakeAutomation,
     /// Where they are and how they stand.
     control: FakeWindowControl,
+    /// The apps that can be opened.
+    apps: FakeApps,
     /// What every change of a window ends in, when its app has a mind of its own.
     ends_in: Mutex<Option<WindowPlacement>>,
     /// How loud the computer is, and whether it is muted.
@@ -377,6 +380,37 @@ impl SystemVolume for Screen {
     }
 }
 
+impl Apps for Screen {
+    fn index(&self) -> Result<Vec<AppEntry>, PlatformError> {
+        self.answer("apps", self.apps.index())
+    }
+
+    fn launch(&self, app: &AppEntry) -> Result<u32, PlatformError> {
+        self.answer("launch", self.apps.launch(app))
+    }
+
+    fn main_window(
+        &self,
+        pid: u32,
+        deadline: Deadline,
+    ) -> Result<Option<WindowRef>, PlatformError> {
+        assert!(deadline.budget() * 3 < LONGEST, "the caller still waits");
+        self.answer("main window", self.apps.main_window(pid, deadline))
+    }
+
+    fn open_url(&self, _: &str) -> Result<(), PlatformError> {
+        panic!("pages are for another server")
+    }
+
+    fn open_uri(&self, _: &str) -> Result<(), PlatformError> {
+        panic!("so are links")
+    }
+
+    fn open_path(&self, _: &str, _: Option<&AppEntry>) -> Result<(), PlatformError> {
+        panic!("and files")
+    }
+}
+
 /// The keyboard and the mouse, which stay the user's own.
 impl Input for Screen {
     fn user_idle_ms(&self) -> Result<u32, PlatformError> {
@@ -430,6 +464,7 @@ impl Desktop {
             control: Arc::<Screen>::clone(&screen),
             volume: Arc::<Screen>::clone(&screen),
             input: Arc::<Screen>::clone(&screen),
+            apps: Arc::<Screen>::clone(&screen),
             clock: Arc::new(TokioClock(Instant::now(), Arc::clone(&screen))),
             redactor: Arc::clone(&redactor),
             private_apps: private_apps.iter().map(|app| (*app).to_owned()).collect(),
@@ -518,6 +553,11 @@ fn whole(answer: &Answer) -> String {
 fn output<T: DeserializeOwned>(answer: Answer) -> T {
     let output = answer.result.output.unwrap_or_else(|| panic!("an error"));
     serde_json::from_value(output.into_inner()).unwrap()
+}
+
+/// An app under this identifier and name.
+fn app(id: &str, name: &str) -> AppEntry {
+    AppEntry { id: id.to_owned(), name: name.to_owned(), kind: AppKind::Desktop, path: None }
 }
 
 fn window(hwnd: i64, process: &str, title: &str) -> WindowInfo {
@@ -617,6 +657,7 @@ async fn every_tool_that_is_listed_is_answered_and_no_other() {
     desktop.screen.fill(&notes, &inside);
     desktop.screen.focus(element(&notes, "Edit", "Body"), "milk");
     *lock(&desktop.screen.inside.verification) = Some(found("answered", Value::Null));
+    desktop.screen.apps.set_index(vec![app("notepad", "Notepad")]);
     let calls = [
         ("desktop_state", summary()),
         ("desktop_windows", every_window()),
@@ -632,6 +673,7 @@ async fn every_tool_that_is_listed_is_answered_and_no_other() {
             json!({ "hwnd": 1, "element": { "snapshot_id": FIRST, "index": 2 }, "value": "eggs" }),
         ),
         ("desktop_window", json!({ "hwnd": 1, "action": "minimize" })),
+        ("desktop_launch_app", json!({ "name": "notepad", "wait_main_window_ms": 0 })),
         ("desktop_volume", json!({ "action": "get" })),
     ];
     let listed = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
@@ -643,7 +685,7 @@ async fn every_tool_that_is_listed_is_answered_and_no_other() {
         let text = "\u{202e}x".repeat(5_000);
         let wrong = json!({
             "detail": text, "include_minimized": text, "hwnd": text, "allow_clipboard": text,
-            "conditions": text, "action": text,
+            "conditions": text, "action": text, "name": 7,
         });
         for args in [json!(text), wrong] {
             let why = desktop.refuse(tool, args).await;

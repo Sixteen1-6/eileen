@@ -1,0 +1,192 @@
+//! Which apps are on this Mac, what people call each, and which process is one of them.
+//!
+//! An app is a folder that says of itself what it is called. The system shows it under a name in the
+//! user's language, and people also say its English one, an older one, or `Apple Notes` for `Notes`.
+//! `eileen-desktop` compares what was said with every one of these.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, VecDeque};
+use std::fs::{self, DirEntry};
+use std::path::{Component, Path, PathBuf};
+
+use eileen_contracts::desktop::sanitize;
+use eileen_contracts::ids::Personal;
+use eileen_platform::{AppEntry, AppKind};
+
+use crate::documents::is_open_to_all;
+
+/// The folders in which macOS keeps apps, and in which apps are installed for every user. The last one
+/// has Safari, which macOS updates by itself.
+const FOLDERS: [&str; 6] = [
+    "/Applications",
+    "/Applications/Utilities",
+    "/System/Applications",
+    "/System/Applications/Utilities",
+    "/System/Library/CoreServices/Applications",
+    "/System/Cryptexes/App/System/Applications",
+];
+
+/// The one app that people open and that is in none of them.
+const FINDER: &str = "/System/Library/CoreServices/Finder.app";
+
+/// How many folders deep in one of those an app is found, as `Native Instruments/Kontakt 8/Kontakt 8.app`
+/// is.
+const DEEPEST: usize = 2;
+
+/// The most entries of folders that are looked at.
+const MOST: usize = 50_000;
+
+/// The most characters of a name that are kept.
+const LONGEST: usize = 256;
+
+/// What the bundle of an app says of it. One that nobody may read says nothing but where it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Bundle {
+    pub(crate) path: String,
+    pub(crate) id: Option<String>,
+    /// What it is called, the name that the system shows first.
+    pub(crate) names: Vec<String>,
+    pub(crate) version: Option<String>,
+    /// Whether it works in the background alone, where nobody opens it.
+    pub(crate) is_background: bool,
+}
+
+/// The folders of the apps on this Mac, each with whether anybody can read in it without a question to
+/// the user. `home` is the user's own folder.
+pub(crate) fn find(home: Option<&Path>) -> Vec<(String, bool)> {
+    let mut apps = inside(places(home));
+    apps.push((FINDER.to_owned(), true));
+    apps
+}
+
+/// Where apps are looked for.
+fn places(home: Option<&Path>) -> impl Iterator<Item = PathBuf> {
+    let own = home.map(|home| home.join("Applications")).filter(|own| is_open(own));
+    FOLDERS.iter().map(PathBuf::from).chain(own)
+}
+
+/// The apps in these places. Those nearest to the top are found first, should there be too many.
+fn inside(places: impl Iterator<Item = PathBuf>) -> Vec<(String, bool)> {
+    let mut places: VecDeque<_> = places.map(|place| (place, 0)).collect();
+    let (mut apps, mut left) = (BTreeMap::new(), MOST);
+    while let Some((folder, deep)) = places.pop_front() {
+        let Ok(entries) = fs::read_dir(&folder) else { continue };
+        for entry in entries.flatten().take(left) {
+            left -= 1;
+            let Some((path, is_open)) = leads_to(&entry) else { continue };
+            if path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("app")) {
+                apps.extend(path.to_str().map(|path| (path.to_owned(), is_open)));
+            } else if is_open && deep < DEEPEST {
+                places.push_back((path, deep + 1));
+            }
+        }
+    }
+    apps.into_iter().collect()
+}
+
+/// Which folder an entry of one is, and whether anybody can read there. A file is none, and neither is
+/// what is hidden.
+fn leads_to(entry: &DirEntry) -> Option<(PathBuf, bool)> {
+    let (kind, path) = (entry.file_type().ok()?, entry.path());
+    if entry.file_name().as_encoded_bytes().starts_with(b".") {
+        return None;
+    }
+    if !kind.is_symlink() {
+        return kind.is_dir().then_some((path, true));
+    }
+    // A look at what it leads to can be what macOS asks the user about, so its name is judged first.
+    let target = straight(&path.parent()?.join(fs::read_link(&path).ok()?));
+    if !is_open(&target) {
+        return Some((path, false));
+    }
+    let target = fs::canonicalize(target).ok()?;
+    if is_open(&target) { target.is_dir().then_some((target, true)) } else { Some((path, false)) }
+}
+
+fn is_open(folder: &Path) -> bool {
+    folder.is_absolute() && folder.to_str().is_some_and(is_open_to_all)
+}
+
+/// A path without the steps up in it.
+fn straight(path: &Path) -> PathBuf {
+    let mut straight = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                straight.pop();
+            }
+            Component::CurDir => {}
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => straight.push(part),
+        }
+    }
+    straight
+}
+
+/// The apps, each once for every one of its names, all with the same identifier and path. The first
+/// name is the one that it is shown under.
+///
+/// Of copies of one app the one that counts comes first: the one that is shown under the shortest name,
+/// so that `Xcode` does before `Xcode-beta`, and then the newest.
+pub(crate) fn entries(bundles: Vec<Bundle>) -> Vec<AppEntry> {
+    let apps = bundles.into_iter().filter(|bundle| !bundle.is_background);
+    let mut apps: Vec<_> = apps.map(|bundle| (names(&bundle), bundle)).collect();
+    apps.sort_by_cached_key(|(names, bundle)| {
+        let shown = names.first().map(|name| name.chars().count());
+        (shown, Reverse(version(bundle)), bundle.path.clone())
+    });
+    let entry = |(names, Bundle { path, id, .. }): (Vec<String>, Bundle)| {
+        let id = id.unwrap_or_else(|| path.clone());
+        names.into_iter().map(move |name| AppEntry {
+            id: id.clone(),
+            name,
+            kind: AppKind::Desktop,
+            path: Some(Personal::new(path.clone())),
+        })
+    };
+    apps.into_iter().flat_map(entry).collect()
+}
+
+/// What people can call an app: what it says, the name of its file, and with it the maker of Apple's own.
+fn names(bundle: &Bundle) -> Vec<String> {
+    let said = bundle.names.iter().filter(|name| !is_left_open(name)).map(String::as_str);
+    let mut names: Vec<String> = Vec::new();
+    for name in said.chain(bundle.path.rsplit('/').next()) {
+        let name = sanitize(name.strip_suffix(".app").unwrap_or(name), LONGEST).into_inner();
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let is_apples = bundle.id.as_deref().is_some_and(|id| id.starts_with("com.apple."));
+    let shown = names.first().filter(|name| is_apples && !name.starts_with("Apple"));
+    let with_its_maker = shown.map(|name| format!("Apple {name}"));
+    names.extend(with_its_maker);
+    names
+}
+
+/// Whether its maker has left a name open, as `ALTERNATE_NAME_1` in Apple's own Maps on macOS 27.
+fn is_left_open(name: &str) -> bool {
+    let is_part =
+        |letter: char| letter.is_ascii_uppercase() || letter.is_ascii_digit() || letter == '_';
+    name.contains('_') && name.chars().all(is_part)
+}
+
+/// The numbers of an app's version. A later one is greater: `26.10` is after `26.9`.
+fn version(bundle: &Bundle) -> Vec<u64> {
+    let version = bundle.version.as_deref().unwrap_or_default();
+    let numbers = version.split(|letter: char| !letter.is_ascii_digit());
+    numbers.filter_map(|number| number.parse().ok()).collect()
+}
+
+/// Which process is the app from this folder, of those that run under its identifier, each with its own
+/// folder. Of several it is the one in front.
+pub(crate) fn process(running: &[(u32, String)], folder: &str, front: Option<u32>) -> Option<u32> {
+    let file = |path: &str| path.rsplit('/').next().map(str::to_owned);
+    // macOS runs an app that was downloaded and never moved from a place of its own.
+    let is_moved = |at: &str| at.contains("/AppTranslocation/") && file(at) == file(folder);
+    let there = running.iter().filter(|(_, at)| at == folder || is_moved(at)).map(|(pid, _)| *pid);
+    there.clone().find(|pid| Some(*pid) == front).or_else(|| there.clone().next())
+}
+
+#[cfg(test)]
+mod tests;

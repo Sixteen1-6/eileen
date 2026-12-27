@@ -75,6 +75,19 @@ impl Deed {
     }
 }
 
+/// The answer of an app that can be too busy for one at first. It is asked again each time that it is
+/// late, until its caller has no time left for a question.
+pub(crate) fn once_it_answers<T>(
+    mut ask: impl FnMut() -> Result<T, Silence>,
+) -> Result<T, Silence> {
+    loop {
+        let answer = ask();
+        if !matches!(answer, Err(Silence::Late)) {
+            return answer;
+        }
+    }
+}
+
 /// Which elements are in a window. An app can keep one that it has taken out of a window, and that one
 /// says of itself all that it said before.
 #[derive(Debug)]
@@ -149,7 +162,7 @@ mod tests {
 
     use eileen_platform::PlatformError;
 
-    use super::{Deed, Inside, has_to_wait, is_covered, way_up};
+    use super::{Deed, Inside, has_to_wait, is_covered, once_it_answers, way_up};
     use crate::ffi::Silence;
 
     /// Whoever hears that nothing was done can try again.
@@ -167,6 +180,19 @@ mod tests {
     }
 
     /// Each element is asked once, however many of those in it are looked for.
+    #[test]
+    fn an_app_that_is_late_is_asked_again_and_no_other() {
+        let asked = |mut answers: Vec<Result<u8, Silence>>| {
+            let answer = once_it_answers(|| answers.remove(0));
+            (answer, answers.len())
+        };
+        let late = Err(Silence::Late);
+        assert_eq!(asked(vec![late, late, Ok(1), Ok(2)]), (Ok(1), 1));
+        for last in [Err(Silence::Unasked), Err(Silence::Forbidden)] {
+            assert_eq!(asked(vec![late, last, Ok(2)]), (last, 1));
+        }
+    }
+
     #[test]
     fn an_element_is_in_a_window_when_that_is_around_it() {
         let asked = RefCell::new(Vec::new());

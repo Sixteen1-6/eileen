@@ -81,9 +81,11 @@
 
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
+mod apps;
 mod aside;
 mod automation;
 mod browsers;
+mod bundles;
 mod control;
 mod documents;
 mod elements;
@@ -110,6 +112,7 @@ mod standing;
 mod volume;
 mod within;
 
+pub use apps::MacApps;
 pub use automation::MacAutomation;
 pub use control::MacWindowControl;
 pub use ffi::beside_the_screens;

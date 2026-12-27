@@ -46,6 +46,8 @@ unsafe extern "C" {
 
 /// `kCFNumberDoubleType`.
 const DOUBLE: isize = 13;
+/// `kCFNumberSInt64Type`.
+const INTEGER: isize = 4;
 
 /// One reference to an object, given back when this goes.
 #[derive(Debug, PartialEq)]
@@ -138,8 +140,6 @@ impl<'a> Value<'a> {
     }
 
     pub(super) fn integer(self) -> Option<i64> {
-        /// `kCFNumberSInt64Type`.
-        const INTEGER: isize = 4;
         let mut integer = 0_i64;
         // SAFETY: room for an integer, which this type is.
         unsafe { self.read(INTEGER, (&raw mut integer).cast()) }.then_some(integer)
@@ -234,6 +234,13 @@ pub(super) fn string(text: &str) -> Option<Owned> {
     Owned::new(unsafe { CFStringCreateWithCharacters(ptr::null(), units.as_ptr(), count) })
 }
 
+/// A whole number, such as the one of a window.
+pub(super) fn integer(number: i64) -> Option<Owned> {
+    let value = (&raw const number).cast();
+    // SAFETY: a number of the type that this names, which the object copies.
+    Owned::new(unsafe { CFNumberCreate(ptr::null(), INTEGER, value) })
+}
+
 pub(super) fn number(number: f64) -> Option<Owned> {
     let value = (&raw const number).cast();
     // SAFETY: a number of the type that this names, which the object copies.
@@ -242,8 +249,11 @@ pub(super) fn number(number: f64) -> Option<Owned> {
 
 /// An array of these texts.
 pub(super) fn strings(texts: &[&str]) -> Option<Owned> {
-    let texts = texts.iter().map(|text| string(text)).collect::<Option<Vec<_>>>()?;
-    let values: Vec<Ref> = texts.iter().map(|text| text.value().as_ptr()).collect();
+    array(&texts.iter().map(|text| string(text)).collect::<Option<Vec<_>>>()?)
+}
+
+pub(super) fn array(objects: &[Owned]) -> Option<Owned> {
+    let values: Vec<Ref> = objects.iter().map(|object| object.value().as_ptr()).collect();
     let count = isize::try_from(values.len()).ok()?;
     let calls = &raw const kCFTypeArrayCallBacks;
     // SAFETY: `count` objects, each of which the array keeps by the calls that are made for that.
@@ -252,7 +262,7 @@ pub(super) fn strings(texts: &[&str]) -> Option<Owned> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Owned, Value, flag, number, string, strings};
+    use super::{Owned, Value, array, flag, integer, number, string, strings};
 
     fn text_of(text: &str) -> Owned {
         string(text).unwrap()
@@ -294,6 +304,9 @@ mod tests {
         let half = number(-0.5).unwrap();
         assert_eq!((half.value().number(), half.value().text()), (Some(-0.5), None));
         assert_eq!(number(30.0).unwrap().value().integer(), Some(30));
+        let whole = array(&[integer(-7).unwrap(), integer(1 << 40).unwrap()]).unwrap();
+        let whole: Vec<_> = whole.value().items().filter_map(Value::integer).collect();
+        assert_eq!(whole, [-7, 1 << 40]);
     }
 
     #[test]

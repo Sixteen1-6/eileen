@@ -4,7 +4,7 @@
 use eileen_platform::{Automation as _, ElementTree, PlatformError};
 
 use super::app::{App, until};
-use super::pressing::{Behind, PRESS};
+use super::pressing::{Behind, HANG};
 
 const FIELDS: &str = "fields:80,60,420,460";
 
@@ -15,7 +15,7 @@ const LEFT: &str = "Mine holds what the user has begun";
 const CURSOR: &str = "cursor in Mine at 5, 4";
 
 impl Behind {
-    /// What is said of a field after a text was put there.
+    /// What is said of a field after a text was put there. An app has as long for it as it takes.
     fn fill(
         &self,
         tree: &ElementTree,
@@ -23,7 +23,7 @@ impl Behind {
         text: &str,
     ) -> Result<(String, String), PlatformError> {
         let field = tree.nodes.iter().find(|node| node.info.name.get() == name).unwrap();
-        let checked = self.mac.set_value(&field.handle, text, PRESS)?;
+        let checked = self.mac.set_value(&field.handle, text, HANG)?;
         let now = checked.observed.get();
         Ok((checked.kind, now.as_str().map_or_else(|| now.to_string(), str::to_owned)))
     }
