@@ -19,10 +19,12 @@ What a listing says:
 - **An app that is silent.** It stays listed as the last listing found it, with empty titles and its
   private marks, and no window is in front, since the silent app may have come to the front. An app
   that no listing has read yet makes the call `DeadlineExceeded`. The server asks again on that while
-  it waits for something, where a list without the app would say that its windows have closed.
-- **How long it takes.** The apps are asked side by side and each has 800 ms for all it is asked, so
-  eight silent ones cost what one does. All of it ends within four fifths of the call's 5.5 s, which
-  leaves time to answer from memory.
+  it waits for something, where a list without the app would say that its windows have closed. An app
+  that says it has no root, or that does not give every window it is asked for, counts as silent
+  too. Only the bus says that an app has gone.
+- **How long it takes.** The apps are asked side by side and each has 800 ms for all it is asked,
+  from when the registry has named them, so eight silent ones cost what one does. All of it ends
+  within four fifths of the call's 5.5 s, which leaves time to answer from memory.
 - **Private windows.** AT-SPI2 has no mark for them. A browser's window is private unless its title
   is the browser's own name alone, or ends in a separator and that name, and only Firefox's, Chrome's
   and Chromium's names are known here. So is every window whose app is not known: one whose process
@@ -37,6 +39,9 @@ What a listing says:
   answers 0,0, so a size alone would be read as a window in the corner of the screen.
 - **GNOME Shell.** Its stage, which is the whole screen, is not listed. While it has the keyboard, as
   in the overview or a password prompt, no window is in front.
+- **X11 apps' title bars.** GNOME draws them in windows of another program, `mutter-x11-frames`, one
+  around each app's own. Those are not listed and never in front, and no window is hidden while that
+  program is silent.
 
 ## Findings for other packages
 
@@ -46,7 +51,10 @@ What a listing says:
   amendment that wires Linux in: say neither when the system does not tell.
 - **The list of browsers** (WP5). `app-categories.toml` is in `eileen-desktop`, which will depend on
   this crate and on which BUILD.md section 3.1 does not let it depend, so this crate has a list of its
-  own, as `eileen-desktop-mac` does. A browser added to one is to be added to all.
+  own, as `eileen-desktop-mac` does. A browser added to one is to be added to all. Both were gone
+  through on 2026-12-27 for browsers with a Linux build: Whale and ungoogled-chromium were missing
+  here. NAVER's own Linux package is `naver-whale-stable`; that its program is called `whale` was not
+  checked on an install.
 
 ## Surprises
 
@@ -58,14 +66,18 @@ What a listing says:
 - Chromium joins page and name with an en dash in some languages, Danish among them, so three
   separators count for it. Its private mark comes last in all 81 of its languages.
 - The names on the bus are `python3.14` and `gjs-console`, not `python3` and `gjs`: a version at the
-  end of the name is left out before it is looked up. `mutter-x11-frames`, which draws the title bars
-  of X11 apps on GNOME, is a GTK program with accessibility on, so its windows probably carry other
-  apps' titles, and it counts as not the app too [inferred from its source].
-
+  end of the name is left out before it is looked up.
+- `mutter-x11-frames` is a GTK program with accessibility on, so its windows carry the X11 apps'
+  titles, and each looks `ACTIVE` while the app inside it has the keyboard: the X server tells the
+  outer window of that focus too, and GTK takes it for its own. It starts before the X11 apps, so its
+  window came first and was named as the one in front [inferred from the source of mutter and GTK,
+  not seen on a desktop].
 - The bus refuses a connection that waits for too many answers (`LimitsExceeded`): more than 128 where
   its configuration sets no limit, as on the tests' private bus, and 50,000 on Ubuntu's session and
   accessibility buses. An app's 64 windows asked at once are 320 calls, which failed a listing on a
-  busy machine only. They are asked eight at a time.
+  busy machine only. They are asked eight at a time. That bounds one app's share alone: the apps are
+  asked side by side, and 26 of them have 130 calls waiting for their roots, so a desktop with many
+  apps relies on the 50,000.
 
 ## Decisions to record
 
@@ -75,8 +87,10 @@ What a listing says:
   ([native.rs](https://github.com/trycua/cua/blob/165cbe026b8a803ef7d2c18e33619deeb204bc33/libs/cua-driver/rust/crates/platform-linux/src/atspi/native.rs),
   MIT, read for ideas only) leaves silent apps out.
 - An unknown browser is always private, and so is Edge, whose private title is reported to have its
-  mark before its name. The user can still ask about such a window by what is on the screen; the
-  list only does not say its title.
+  mark before its name. The cost is more than a title: the desktop server neither reads a window
+  that counts as private, or whose app is not known, nor acts on it. So of these browsers' windows and
+  of every Flatpak app's only a line in the list is left, without a title, and for a Flatpak app
+  without the app's name.
 - D112's words name macOS first and then Windows. Proposed beside them: on Linux the same tools run
   through `eileen-desktop-linux` where the desktop allows them, and refuse where it does not; the
   order is unchanged.
@@ -88,14 +102,14 @@ once its checks pass; not an owner decision, and open to the owner's word.
 
 - On a WSL2 machine (Ubuntu 24.04, 12 cores), debug builds, on 2026-12-27: with eight apps that no
   longer answer, a listing ends inside a test of 1.0 s that also starts them, where one after the
-  other would take 6.4 s. The crate's 70 tests take 2.3 s. The
-  tests of the window list passed 25 times of 25 beside 24 busy loops.
-- Each rule above was broken on purpose, 37 breakages in all, and each time a test here failed and
+  other would take 6.4 s. The crate's 77 tests take 2.4 s. The tests of the window list passed 25
+  times of 25 beside 24 busy loops.
+- Each rule above was broken on purpose, 47 breakages in all, and each time a test here failed and
   passed again after: the list is in the pull request's Evidence.
-- Read in source on 2026-12-27, not seen on a screen: Firefox's window titles in `mozilla-firefox` and
-  `mozilla-l10n/firefox-l10n` (81 languages have them), Chromium's in its 81 `generated_resources`
-  files, and when GNOME Shell's stage is `ACTIVE` in mutter 50.1 (`src/backends/meta-stage.c`,
-  `clutter/clutter/clutter-stage.c`).
+- Read in source on 2026-12-27, not seen on a screen: Firefox's window titles in `mozilla-firefox`
+  and `mozilla-l10n/firefox-l10n`, in every language that has them, Chromium's in its 81
+  `generated_resources` files, and when GNOME Shell's stage is `ACTIVE` in mutter 50.1
+  (`src/backends/meta-stage.c`, `clutter/clutter/clutter-stage.c`).
 - Not checked, for want of a GNOME 50 desktop: which windows Ubuntu's own apps, Firefox and Chrome
   show on the bus; whether `ACTIVE` is right for each toolkit; whether a browser's title reaches the
   bus as it is written in its source; whether the shell's stage is there at all; and whether a new

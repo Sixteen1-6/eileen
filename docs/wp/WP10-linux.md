@@ -2547,9 +2547,10 @@ streams, and `Unavailable` to opting back in (`eileen-audio-linux`'s `endpoints.
 | `SecretStore` (3), `SystemVolume` (2), `Automation` (4), `Capture` (1), `TextInsertion` (1), `AppHost` (2), `HudSurface` (2) | 0 | 0: `SecretStore` and `Automation` are the drafts #111 and #112, `LinuxDesktop` refuses `Automation` and `SystemVolume` (#94), and there is no Linux `AppHost` type, nor an `eileen-hud-linux` crate |
 | All (67) | 7 | 38 |
 
-Linux answers every method Windows answers, and 29 more. Each trait it serves but `Input` runs
-its conformance suite in CI's `logic-linux` (Acceptance records), and `Input` is tested against
-a fake idle monitor (`eileen-desktop-linux::it::input`); Windows' crates run no conformance
+Linux answers every method Windows answers, and 31 more. Each trait it serves but `Input` and
+`Grounding` runs its conformance suite in CI's `logic-linux` (Acceptance records); `Input` is
+tested against a fake idle monitor (`eileen-desktop-linux::it::input`) and `Grounding` against
+fake apps (`eileen-desktop-linux::it::grounding`); Windows' crates run no conformance
 suite, though since #626 the `PathProbe` suite's case of another host's network mount checks
 the rule each stage declares (CS21), so `WinPathProbe` could keep it too; the missing-file case
 still asks `NotFound`, which Windows answers as `Refused` (CS22). Two leads Windows had on
