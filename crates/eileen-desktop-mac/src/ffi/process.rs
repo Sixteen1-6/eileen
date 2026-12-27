@@ -41,6 +41,22 @@ pub(crate) fn bundle_id(pid: u32) -> Option<String> {
     unsafe { Value::kept_by(name, &pool) }?.text()
 }
 
+/// The folder of the app that a process is, or `None` when it is none. Launch Services knows this one
+/// too.
+pub(crate) fn folder(pid: u32) -> Option<String> {
+    let pool = Pool::new();
+    let app = app(pid, &pool)?;
+    // SAFETY: an `NSRunningApplication`.
+    let address = unsafe { GIVES(app, method(c"bundleURL")) };
+    if address.is_null() {
+        return None;
+    }
+    // SAFETY: an `NSURL`, which the pool or the app has.
+    let path = unsafe { GIVES(address, method(c"path")) };
+    // SAFETY: an `NSString` that the address or the pool has, or nil.
+    unsafe { Value::kept_by(path, &pool) }?.text()
+}
+
 /// Whether a process is an app with a place in the Dock, as every one is whose windows a user can
 /// minimize or hide.
 pub(crate) fn is_regular(pid: u32) -> bool {
@@ -63,18 +79,18 @@ fn app(pid: u32, _pool: &Pool) -> Option<Object> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bundle_id, is_regular, program};
+    use super::{bundle_id, folder, is_regular, program};
 
     #[test]
     fn a_process_has_its_program_and_only_an_app_a_bundle_identifier() {
         let this = std::process::id();
         let path = std::env::current_exe().unwrap().canonicalize().unwrap();
         assert_eq!(program(this).as_deref(), path.to_str());
-        assert_eq!(bundle_id(this), None);
+        assert_eq!((bundle_id(this), folder(this)), (None, None));
         // The first process belongs to another user, as those that ask for a password do.
         assert_eq!(program(1).as_deref(), Some("/sbin/launchd"));
         for nobody in [u32::MAX, 99_999_999] {
-            assert_eq!((program(nobody), bundle_id(nobody)), (None, None));
+            assert_eq!([program(nobody), bundle_id(nobody), folder(nobody)], [None, None, None]);
             assert!(!is_regular(nobody));
         }
     }

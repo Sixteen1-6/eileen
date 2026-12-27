@@ -1,4 +1,4 @@
-# Tries on the hosted Macs whose the cursor of a page is, and what opens an app. It never merges.
+# Tries on the hosted Macs what apps do with a text that Eileen puts in. It never merges.
 name: Trial
 on:
   push:
@@ -12,12 +12,12 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { image: xcode-27, part: crate cursors documents opened }
-          - { image: macos-15, part: crate cursors documents opened }
-          - { image: macos-26, part: crate cursors documents opened }
-          - { image: macos-26, part: mistakes }
+          - { image: xcode-27, part: crate address kept }
+          - { image: macos-15, part: crate address kept }
+          - { image: macos-26, part: crate address kept }
+          - { image: xcode-27, part: mistakes }
     runs-on: ${{ matrix.image }}
-    timeout-minutes: 50
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -416,7 +416,7 @@ static NSView *writes(NSString *mine) {
         @"<body id=nobody><input id=mine aria-label=Mine value='%@'>", mine];
     return loaded([first stringByAppendingString:
         @"<input id=town aria-label=Town value=Boston><input id=count aria-label=Count value=3>"
-         "<p id=says>-</p><script>"
+         "<textarea aria-label=Story></textarea><p id=says>-</p><script>"
          "const [mine, town, count, says] ="
          " ['mine', 'town', 'count', 'says'].map((id) => document.getElementById(id));"
          "let heard = 'nothing';"

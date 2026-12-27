@@ -2,6 +2,7 @@
 //! program that asks the system. On a Mac the last tests ask the real one, for an app of their own
 //! that shows nothing. Every wait has a bound, and nothing sleeps.
 
+use std::fs;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -12,7 +13,7 @@ use tokio::time::timeout;
 
 use super::{EXITS_WITHIN, TempDir, current_thread, helper, hold_block};
 use crate::ChildSpec;
-use crate::user_launch::{UserLaunchError, asked};
+use crate::user_launch::{UserLaunchError, asked, is_app};
 
 /// The helpers only these tests use.
 pub(super) fn helper_entry(mode: &str, dir: &Path) {
@@ -50,6 +51,22 @@ fn said(answer: Result<(), UserLaunchError>) -> String {
         Err(UserLaunchError::NotOpened { said }) => said,
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn only_a_bundle_that_is_there_is_an_app() {
+    let dir = TempDir::new("user-launch-bundles");
+    for name in ["One.app", "Two.APP", "Folder"] {
+        fs::create_dir_all(dir.0.join(name)).unwrap();
+    }
+    fs::write(dir.0.join("Script.app"), "#!/bin/sh\n").unwrap();
+    let names = ["One.app", "Two.APP", "Folder", "Script.app", "None.app", "."];
+    let apps = names.into_iter().filter(|name| is_app(&dir.0.join(name)));
+    assert_eq!(apps.collect::<Vec<_>>(), ["One.app", "Two.APP"]);
+    // The way to it from here, by which `open` would look for an app that is called that.
+    let above = std::env::current_dir().unwrap().components().count() - 1;
+    let way = Path::new(&"../".repeat(above)).join(dir.0.strip_prefix("/").unwrap());
+    assert!(way.join("One.app").is_dir() && !is_app(&way.join("One.app")));
 }
 
 #[test]
@@ -219,13 +236,13 @@ int main(void) {
         let ran = dir.0.join("ran");
         fs::write(&script, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::create_dir_all(dir.0.join("Folder")).unwrap();
-        for name in ["Script.command", "Folder", "None.app"] {
-            let why = said(open_app(&dir.0.join(name), EXITS_WITHIN));
-            assert!(why.contains(name), "{name}: {why}");
+        for no_app in [&script, Path::new("Calculator.app")] {
+            let why = said(open_app(no_app, EXITS_WITHIN));
+            assert_eq!(why, "that is not the path of an app", "{no_app:?}");
         }
-        assert!(!ran.exists(), "and no script runs");
-        let why = said(open_app(Path::new("Calculator"), EXITS_WITHIN));
-        assert_eq!(why, "its path is not absolute", "a name alone could be any app's");
+        assert!(!ran.exists(), "and the script has not run");
+        fs::create_dir_all(dir.0.join("Empty.app")).unwrap();
+        let why = said(open_app(&dir.0.join("Empty.app"), EXITS_WITHIN));
+        assert!(why.contains("Empty.app"), "the system says why itself: {why}");
     }
 }

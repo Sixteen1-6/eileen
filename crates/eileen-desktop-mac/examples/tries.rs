@@ -9,7 +9,12 @@ fn main() {
     let [title, kind, name, text] = args.try_into().expect("four words");
     let windows = MacGrounding::system().windows(true).expect("no windows");
     let pid: Option<u32> = title.strip_prefix('#').and_then(|pid| pid.parse().ok());
-    let is_wanted = |window: &&eileen_contracts::desktop::WindowInfo| pid.map_or_else(|| window.title.get().starts_with(&title), |pid| window.pid == pid);
+    let hwnd: Option<i64> = title.strip_prefix('=').and_then(|hwnd| hwnd.parse().ok());
+    let is_wanted = |window: &&eileen_contracts::desktop::WindowInfo| match (hwnd, pid) {
+        (Some(hwnd), _) => window.hwnd == hwnd,
+        (_, Some(pid)) => window.pid == pid,
+        _ => window.title.get().starts_with(&title),
+    };
     let Some(window) = windows.iter().find(is_wanted) else {
         println!("  no window {title:?} among {:?}", windows.iter().map(|w| w.title.get()).collect::<Vec<_>>());
         return;

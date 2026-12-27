@@ -85,6 +85,7 @@ mod aside;
 mod automation;
 mod browsers;
 mod control;
+mod documents;
 mod elements;
 #[expect(
     unsafe_code,

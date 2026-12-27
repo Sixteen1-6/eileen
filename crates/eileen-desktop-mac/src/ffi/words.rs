@@ -2,13 +2,12 @@
 
 use std::ptr;
 
+use super::bundle::address;
 use super::cf::{Owned, Ref, Value, string, strings};
 
-// CoreFoundation/CFURL.h and CFBundle.h. The last one came with macOS 15.4.
+// CoreFoundation/CFBundle.h. The last one came with macOS 15.4.
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
-    fn CFURLCreateWithFileSystemPath(allocator: Ref, path: Ref, style: isize, is_folder: u8)
-    -> Ref;
     fn CFBundleCreate(allocator: Ref, url: Ref) -> Ref;
     fn CFBundleCopyBundleLocalizations(bundle: Ref) -> Ref;
     fn CFBundleCopyLocalizedStringForLocalizations(
@@ -25,14 +24,8 @@ unsafe extern "C" {
 pub(crate) fn words(folder: &str, key: &str) -> Vec<String> {
     /// What no app shows.
     const NONE: &str = "\u{0}";
-    /// `kCFURLPOSIXPathStyle`.
-    const POSIX: isize = 0;
-    let texts = (string(folder), string(key), string(NONE));
-    let (Some(folder), Some(key), Some(none)) = texts else { return Vec::new() };
-    // SAFETY: a text, and a style that there is. The address is the caller's.
-    let url =
-        unsafe { CFURLCreateWithFileSystemPath(ptr::null(), folder.value().as_ptr(), POSIX, 1) };
-    let Some(url) = Owned::new(url) else { return Vec::new() };
+    let all = (address(folder), string(key), string(NONE));
+    let (Some(url), Some(key), Some(none)) = all else { return Vec::new() };
     // SAFETY: an address. The bundle is the caller's, or null when nothing is there.
     let bundle = Owned::new(unsafe { CFBundleCreate(ptr::null(), url.value().as_ptr()) });
     let Some(bundle) = bundle else { return Vec::new() };

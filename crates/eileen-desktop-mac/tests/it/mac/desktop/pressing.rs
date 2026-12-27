@@ -31,7 +31,11 @@ impl Behind {
 
     /// The same with other windows.
     pub(super) async fn open_with(name: &str, windows: &[&str]) -> Self {
-        let app = App::open(name, windows).await;
+        Self::beside(App::open(name, windows).await).await
+    }
+
+    /// The same for an app that is open.
+    pub(super) async fn beside(app: App) -> Self {
         let used = App::open("Used", &["window:300,200,500,400"]).await;
         Self { app, used, mac: MacAutomation::system() }
     }

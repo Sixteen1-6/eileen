@@ -56,6 +56,14 @@ impl App {
         Self::open_in(&temp_dir(), name, windows, &information(None, "")).await
     }
 
+    /// The same for an app that says of itself that it edits documents.
+    pub(super) async fn open_editor(name: &str, windows: &[&str]) -> Self {
+        let edits = "<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeRole</key>\
+                     <string>Editor</string><key>LSItemContentTypes</key><array>\
+                     <string>dev.eileen.letter</string></array></dict></array>";
+        Self::open_in(&temp_dir(), name, windows, &information(Some(Self::ID), edits)).await
+    }
+
     /// The same for an app that can open web pages, by what it says of itself.
     pub(super) async fn open_browser(name: &str, windows: &[&str]) -> Self {
         let opens = "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array>\

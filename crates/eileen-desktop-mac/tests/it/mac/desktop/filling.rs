@@ -3,7 +3,7 @@
 
 use eileen_platform::{Automation as _, ElementTree, PlatformError};
 
-use super::app::until;
+use super::app::{App, until};
 use super::pressing::{Behind, PRESS};
 
 const FIELDS: &str = "fields:80,60,420,460";
@@ -75,6 +75,20 @@ async fn what_the_user_has_written_stays() {
     behind.refuses(&tree, "Note", "Buy ink");
     behind.app.have("cursor 0").await;
     assert_eq!(behind.app.heard(), [LEFT, LEFT, CURSOR]);
+    behind.quit().await;
+}
+
+/// `TextEdit` closes a new document without a question when a program has put its text there.
+#[tokio::test]
+async fn a_text_that_can_be_a_document_is_left_to_the_user() {
+    let app = App::open_editor("Has Documents", &[FIELDS, "form:520,60,420,300"]).await;
+    let behind = Behind::beside(app).await;
+    let tree = behind.read();
+    behind.refuses(&tree, "Note", "Buy paper");
+    assert_eq!(behind.fill(&tree, "Town", "Rome"), Ok(holds("Rome")));
+    // A page hears of a text whatever its app edits.
+    let (_, page) = until(|| behind.says(1, "heard nothing")).await;
+    assert_eq!(behind.fill(&page, "Story", "Once"), Ok(holds("Once")));
     behind.quit().await;
 }
 

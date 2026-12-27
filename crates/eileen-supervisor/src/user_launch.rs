@@ -13,7 +13,6 @@
 use std::ffi::OsStr;
 use std::io::Read as _;
 use std::os::unix::process::CommandExt as _;
-#[cfg(target_os = "macos")]
 use std::path::Path;
 use std::process::{Child, ChildStderr, Stdio};
 use std::time::Duration;
@@ -53,20 +52,28 @@ pub enum UserLaunchError {
 /// front, and shows a window again if it has none.
 ///
 /// It holds its thread until the system has answered, for `within` at most, and answers before the
-/// app has a window. Nothing that is no app is opened: a script at that path does not run.
+/// app has a window. Nothing but an app is opened: `open` would also run a script.
 ///
 /// # Errors
 ///
 /// [`UserLaunchError`], which says whether the app may open all the same.
 #[cfg(target_os = "macos")]
 pub fn open_app(bundle: &Path, within: Duration) -> Result<(), UserLaunchError> {
-    if !bundle.is_absolute() {
-        // `open` would take it for the name of an app and look for one that is called that.
-        return Err(UserLaunchError::NotOpened { said: "its path is not absolute".to_owned() });
+    if !is_app(bundle) {
+        return Err(UserLaunchError::NotOpened {
+            said: "that is not the path of an app".to_owned(),
+        });
     }
     let open = ChildSpec { env_clear: true, ..ChildSpec::new("open", "/usr/bin/open") };
     let open = open.args([OsStr::new("-a"), bundle.as_os_str()]).class(crate::ChildClass::Tool);
     asked(&open, within)
+}
+
+/// Whether a bundle of an app is at this path. `open` takes a relative one for the name of an app, and
+/// looks for any that is called that.
+pub(crate) fn is_app(bundle: &Path) -> bool {
+    let is_called_one = bundle.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("app"));
+    bundle.is_absolute() && is_called_one && bundle.is_dir()
 }
 
 /// Starts `spec`, which asks the system to open something and ends once it has the answer, and

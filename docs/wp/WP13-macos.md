@@ -1386,6 +1386,12 @@ Nobody's keyboard is taken for it, and their own cursor is where it was.
 - **The user's own field has it back,** with the same letters marked. That is what ends the work on
   the one that was filled in, so its app checks the text and keeps it. The Return key would do that
   too, but it can send.
+- **In a page** the fields say themselves which of them has the cursor. A page keeps it there while
+  the user is at another app, in another window or at the address field, and Safari names nobody
+  then, because it tells only of the page that the user writes in. So every field that was read in
+  that window is asked. Each one that says yes has its cursor back, and the one that the app names
+  comes last, because that is where the typing goes. Where nobody had it in the page, the field that
+  was filled in loses it again: only then does the page hear that the text is done.
 - **In another window of the app** a field of `AppKit` does not say that it has the cursor. The text
   goes in all the same. The cursor of the user's window has not moved then, so there is none to give
   back, and that app hears of the end once the user goes on in the other window.
@@ -1413,6 +1419,7 @@ Nobody's keyboard is taken for it, and their own cursor is where it was.
   MIT) and WebKit
   ([where a text goes](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebCore/accessibility/AccessibilityRenderObject.cpp#L1917-L1950),
   [which field has the cursor](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebCore/accessibility/AccessibilityNodeObject.cpp#L4894-L4946),
+  [whom the app names](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebKit/WebProcess/cocoa/WebProcessCocoa.mm#L252-L325),
   ideas only).
 - **Taken.** From cua, that the control itself says whether it has the cursor, and that a text which
   is only set is none that the app knows of. From Peekaboo, that a field which holds the text

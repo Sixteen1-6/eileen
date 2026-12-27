@@ -1,184 +1,96 @@
-ffi/element.rs
-==
-if said.role == LIST { ("AXChildren", parts) } else { ("AXRows", rows) };
-==
-if said.role == LIST && false { ("AXChildren", parts) } else { ("AXRows", rows) };
-==
-of_many_tiles
---
 automation.rs
 ==
-        element.take_cursor(self.patience)
+        if nobody_had_it && element.has_cursor(self.patience) == Ok(true) {
 ==
-        let _ = element;
-        Ok(true)
-==
-filling::
---
-ffi/element.rs
-==
-            set(element.0.value(), "AXSelectedTextRange", marked.value(), patience) == Ok(0)
-==
-            if false { set(element.0.value(), "AXSelectedTextRange", marked.value(), patience) == Ok(0) } else { true }
+        if false && nobody_had_it && element.has_cursor(self.patience) == Ok(true) {
 ==
 filling::
 --
 automation.rs
 ==
-            self.written().note(&reached.element, holds);
+        let nobody_had_it = self.page.is_some() && fields.is_empty();
 ==
-            if false { self.written().note(&reached.element, holds); }
-==
-filling::
---
-filling.rs
-==
-    if room == Room::Lines && !is_free {
-==
-    if room == Room::Lines && !is_free && false {
-==
-filling::
---
-filling.rs
-==
-        } else if said.role == "AXTextArea" {
-==
-        } else if said.role == "AXTextArea" && false {
-==
-filling::
---
-ffi/element.rs
-==
-            Held::Number(value) => number(*value),
-==
-            Held::Number(value) => if false { number(*value) } else { string(&value.to_string()) },
+        for was in fields.iter().chain(named) { was.go_back(self.patience, || self.rest()); }
+        let nobody_had_it = self.page.is_some() && fields.is_empty();
 ==
 filling::
 --
 automation.rs
 ==
-const FILLED: Duration = Duration::from_millis(500);
+        let nobody_had_it = self.page.is_some() && fields.is_empty();
 ==
-const FILLED: Duration = Duration::from_millis(0);
-==
-filling::
---
-ffi/element.rs
-==
-        let held = || text().or_else(number).unwrap_or(Held::Untold);
-==
-        let held = || if false { number() } else { text() }.unwrap_or(Held::Untold);
-==
-filling::
---
-ffi/element.rs
-==
-        if is_written_in(&role, self.takes("AXFocused", patience)?) {
-==
-        if is_written_in(&role, false && self.takes("AXFocused", patience)?) {
-==
-a_window_s_controls
---
-ffi/element.rs
-==
-        if is_there() {
-            return true;
-==
-        if false && is_there() {
-            return true;
-==
-filling::
---
-ffi/element.rs
-==
-        if is_marked {
-
-==
-        if false && is_marked {
-
-==
-filling::
---
-ffi/element.rs
-==
-        !is_known || is_there()
-==
-        let _ = (is_known, is_there());
-        true
-==
-filling::
---
-filling.rs
-==
-        Ok(_) if is_kept => put_back(field, &before, &wanted),
-==
-        Ok(_) if is_kept && false => put_back(field, &before, &wanted),
-==
-filling::
---
-ffi/element.rs
-==
-        if said.role == "AXTextField" && !file.is_empty() {
-==
-        if said.role == "AXTextField" && !file.is_empty() && false {
-==
-a_window_s_controls
---
-automation.rs
-==
-            return Ok((typed_in.as_ref() == Some(window)).then_some(false));
-==
-            let _ = (typed_in, window);
-            return Ok(Some(false));
+        let nobody_had_it = self.page.is_some();
 ==
 filling::
 --
 automation.rs
 ==
-        for field in self.page.iter().flatten() {
-            if
+        for was in fields.iter().chain(named) {
 ==
-        for field in self.page.iter().flatten().take(0) {
-            if
+        for was in fields.iter() {
 ==
 filling::
 --
 automation.rs
 ==
-            was.extend(Some(named).filter(|named| named.is_told || self.page.is_none()));
+        for was in fields.iter().chain(named) {
 ==
-            let _ = named;
-==
-filling::
---
-automation.rs
-==
-            is_back &= was.go_back(self.patience, || self.rest());
-==
-            is_back &= true || was.go_back(self.patience, || self.rest());
+        for was in named {
 ==
 filling::
 --
 automation.rs
 ==
-            is_back &= was.go_back(self.patience, || self.rest());
+        if room == Room::Lines && !is_in_a_page && edits() {
 ==
-            let _ = was.go_back(self.patience, || self.rest());
-==
-filling::
---
-automation.rs
-==
-            element.lose_cursor(self.patience);
-==
-            if false { element.lose_cursor(self.patience); }
+        if room == Room::Lines && !is_in_a_page && edits() && false {
 ==
 filling::
 --
 automation.rs
 ==
-        let page = is_in_a_page.then(|| self.kept().fields(element.hwnd));
+        if room == Room::Lines && !is_in_a_page && edits() {
 ==
-        let page = (is_in_a_page && false).then(|| self.kept().fields(element.hwnd));
+        if room == Room::Lines && edits() {
 ==
 filling::
+--
+automation.rs
+==
+        if room == Room::Lines && !is_in_a_page && edits() {
+==
+        if !is_in_a_page && edits() {
+==
+filling::
+--
+automation.rs
+==
+has_documents(folder(reached.pid).as_deref(), edits_documents)
+==
+has_documents(folder(reached.pid).as_deref().and(None), edits_documents)
+==
+filling::
+--
+ffi/process.rs
+==
+method(c"bundleURL")
+==
+method(c"executableURL")
+==
+filling::
+--
+ffi/bundle.rs
+==
+role.as_deref() == Some("Editor") || 
+==
+role.as_deref() == Some("Editer") || 
+==
+filling:: bundle::
+--
+ffi/bundle.rs
+==
+    program.map(|_| kinds
+==
+    program.or(says.value().get("X")).or(Some(says.value())).map(|_| kinds
+==
+bundle::
