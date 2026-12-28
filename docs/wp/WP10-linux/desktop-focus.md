@@ -15,12 +15,19 @@
 What the two calls say:
 
 - **What has the focus.** AT-SPI2 has no call for it, so the window in front is searched breadth
-  first: the first object that is `FOCUSED`, then its first `FOCUSED` child while there is one, since
-  a list and its row both say it. No window in front, so also while GNOME Shell has the keyboard, is
-  `None`. Where nobody knows, it is an error: `DeadlineExceeded` when an app or an object did not
-  answer, `Unavailable` when a part of the window is another connection's or past the limits (64
-  levels, 2,000 objects). An object with the focus is told only when its own children were read too,
-  since a web view may hold the password field that has it.
+  first for an object that is `FOCUSED`, and then all that is in that object, until nothing in the
+  last one found says it too. A list and its row both say it, and Qt Quick says it of every focus
+  scope around the item that has it (`qaccessiblequickitem.cpp` takes it from `hasActiveFocus()`),
+  with plain items between that do not. No window in front, so also while GNOME Shell has the
+  keyboard, is `None`. Where nobody knows, it is an error: `DeadlineExceeded` when an app or an object
+  did not answer, `Unavailable` when a part of the window is another connection's or past the limits
+  (64 levels, 2,000 objects). An object with the focus is told only when all that is in it was read
+  too, since it may hold the password field that has it.
+- **Long lists.** An object that has more children than there is room for, that manages its
+  descendants, or whose app has no `GetChildren` waits until the rest of the window was read. Its
+  children are then read by index, eight at a time with all that is in them, each such list in turn.
+  So a folder or a log of thousands of rows costs nothing where the focus is beside it, and no more
+  than the rows up to the focus where it is in it.
 - **Names.** `src/controls.rs` turns AT-SPI2's roles and interfaces into UI Automation's control types
   and patterns, for the tree too. Only a text, an entry or a password field that can be changed is an
   `Edit`, only the document roles that an app sets itself are a `Document`, and an unknown role is
@@ -60,7 +67,10 @@ What the two calls say:
 - It asked only the text roles whether they hide their text, and by the role alone. A field of any
   other role that displays a mask was read.
 - A search that stopped at a web view whose page did not answer named the view, as no password
-  field. So an object's own children have to be read before it is told.
+  field. One that looked only at the direct children of what has the focus named a page for the
+  password field two levels down in it. So all that is in an object has to be read before it is told.
+- A listing that read a long list whole before it looked at any of it, one index after the other,
+  took all of the 500 ms at 3,000 rows, each time anew, though the fourth row had the focus.
 - GTK 4.22, Ubuntu 26.04's, gives a field the role `password text` by its input purpose, password or
   PIN, even while it is empty or shows its text (`gtk/a11y/gtkatspiutils.c`). GTK 4.14 gives
   libadwaita's password row the role `text`.
@@ -74,18 +84,28 @@ What the two calls say:
 - Marked text is told only when the same window is in front before and after, not only the same app: a
   browser's private window is the same app.
 - An element's box is left empty and not given relative to its window.
+- An empty field without the role `password text` is told as no password field, although nobody can
+  know: there is nothing in it whose display would show whether it hides it. If every empty text field
+  counted as one, no empty search box, form or new mail could be typed in, since the desktop server's
+  rules block all typing into a password field. The cost is under the known limits.
 
-All three are WP10's choices, merged under the owner's word of 2026-12-20 that an amendment may merge
+All four are WP10's choices, merged under the owner's word of 2026-12-20 that an amendment may merge
 once its checks pass; not an owner decision, and open to the owner's word.
 
 ## Measured, and not yet verified
 
-- On a WSL2 machine (Ubuntu 24.04, 12 cores), debug builds, private buses, nine fake apps, on
-  2026-12-28: finding the focus in a window of 200, 1,000 and 1,900 objects takes about 30, 120 to 140
-  and 230 to 260 ms, and the marked text 5 ms more. One object at a time instead of eight, it is 73 to
-  90, 350 to 430 and 650 to 810 ms, so the largest would not fit into the 500 ms of a look. A real
-  app answers from its main loop and may be slower.
-- The crate's 98 tests take 3.5 s. Those of `grounding` passed 20 times of 20 beside 24 busy loops.
+- On a WSL2 machine (Ubuntu 24.04, 12 cores), debug builds, private buses, nine fake apps, nothing
+  else running, on 2026-12-28, the object with the focus being the last of its list: finding it among
+  200, 1,000 and 1,900 objects takes about 30, 120 and 225 ms, and the marked text 5 ms more. One object
+  at a time instead of eight, it was 73 to 90, 350 to 430 and 650 to 810 ms, so the largest would not
+  fit into the 500 ms of a look.
+- The same for a list that is read by index: 1,000, 1,500 and 1,900 rows take about 170, 250 and 320 ms
+  up to the last row, and the fourth row of 1,500 or of 3,000 takes 6 ms. A list of 3,000 whose last
+  row has the focus is `Unavailable` after about 340 ms, once 2,000 objects were read.
+- With other builds on the machine all of these took two to four times as long, and the longest did not
+  end within 500 ms. A real app answers from its main loop and may be slower too.
+- The crate's 104 tests take 3.7 s. Those of `grounding` passed 18 times of 18 beside 24
+  busy loops.
 - Not seen on a GNOME 50 desktop: any of it. So not checked are which object Ubuntu's own apps,
   Firefox and Chrome mark as `FOCUSED`, whether 2,000 objects are enough for a page, and how long
   they take to answer.
@@ -94,5 +114,10 @@ once its checks pass; not an owner decision, and open to the owner's word.
   that spans several elements is told by the element with the focus as placeholders for its children.
   Qt counts UTF-16 units, so its ranges are off behind an emoji. Firefox's role for a page's
   `role="document"` was not looked up.
+- What has the focus in a window of more than 2,000 objects can be `Unavailable`: when it comes after
+  them, or when it is itself something that holds so many, such as a long page with nothing in it that
+  has the focus.
+- An empty field that hides its text and has the role `text`, as libadwaita's password row on Ubuntu
+  24.04 (GTK 4.14.5, libadwaita 1.5.0), is told as no password field until something is typed in it.
 - A field that shows its text at the user's wish, on GTK 4.14, reads as any other text field, and so
   does one with a mask that GTK would not choose itself.

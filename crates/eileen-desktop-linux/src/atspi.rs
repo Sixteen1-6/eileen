@@ -281,7 +281,8 @@ impl Atspi {
     /// Whether `element` is a password field: by its role, or, when it serves `Text`, by hiding what
     /// it holds, as [`Self::text`] finds that, whatever its role. One whose app does not answer, or
     /// answers with an error, counts as one too, since what reads this keeps away from such a field.
-    /// An empty text hides nothing, so an empty field is known by its role alone.
+    /// An empty text shows nothing of that, so an empty field is known by its role alone: libadwaita's
+    /// password row, whose role is `text` on GTK 4.14, is no password field until it holds something.
     pub async fn is_password(&self, element: &Accessible) -> bool {
         if element.role == Role::PASSWORD_TEXT {
             return true;

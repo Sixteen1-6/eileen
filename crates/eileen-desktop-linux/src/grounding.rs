@@ -107,7 +107,8 @@ impl Grounding for LinuxDesktop {
     ///   can be pressed is not among them, since that takes the names of its actions.
     /// - `rect` is empty, as a window's is. The app can say where the element is in its window, but
     ///   that would be read as a place on the screen.
-    /// - `is_password` is true too for a field that does not say whether it hides its text.
+    /// - `is_password` is true too for a field that does not say whether it hides its text, and false
+    ///   for an empty one without the role, as [`Atspi::is_password`] says.
     /// - `automation_id` is `AccessibleId`, which a page sets as it likes in a browser.
     fn focused_element(&self, deadline: Deadline) -> Result<Option<ElementInfo>, PlatformError> {
         let ends = self.ends(deadline);
