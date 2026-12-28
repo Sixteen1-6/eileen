@@ -1,0 +1,29 @@
+# Keeps the judge's trained model for longer: the same two files, checked, as a new artifact. It
+# publishes nothing and never merges.
+name: Trial
+on:
+  push:
+    branches: [claude/project-thread-ac8exi]
+permissions: {}
+jobs:
+  keep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    steps:
+      - name: Fetch and check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52151071333 --repo "$GITHUB_REPOSITORY" --name judge4 --dir judge
+          sha256sum --check <<'S'
+          3882408a612c96de10eb06da92d9abb3baad4ca8a646bb3a9847b32758eb2190  judge/judge.onnx
+          302facfc0fe47237e38ebccfc319a1829b3bf56c5caf4051b8fb2a55bd228409  judge/tokenizer.json
+          S
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: judge4
+          path: judge/
+          if-no-files-found: error
+          retention-days: 90
