@@ -2520,13 +2520,14 @@ tests named run in `logic-linux` too, and passed in `main`'s run 50722164280 at 
 
 Linux against Windows on `main` at 9c12b35 with WP10's #624, #625, #629, #623, #626 and #622
 (their lines above) merged after it, on 2026-12-20, recounted from the code, with the default
-endpoints of `wp10/audio-endpoints-defaults`, #94's window list and the focus and marked text of
-`wp10/desktop-focus` added since: which of section
+endpoints of `wp10/audio-endpoints-defaults`, #94's window list, the focus and marked text of
+`wp10/desktop-focus` and the tree of `wp10/desktop-tree` added since: which of section
 3.4's trait methods each OS answers. A method counts for an OS when the implementation
 `main` has there answers something other than `PlatformError::Unavailable` where the service it
 reads runs, whether or not anything composes it (nothing did then, on either OS; since #641
-and #657 `eileen run` composes `WinPathProbe`, the list above). Of the 69
-methods of the traits in `crates/eileen-platform/src/`, 67 are counted: `AppHost::app` only
+and #657 `eileen run` composes `WinPathProbe`, the list above). Of the 71
+methods of the traits in `crates/eileen-platform/src/` (69 then, and `Automation`'s `refresh` and
+`states`), 69 are counted: `AppHost::app` only
 names the app and `HudSurface::next_input` returns an `Option`, so neither can answer
 `Unavailable`, and neither counts on either OS. The neutral `FileMachineIdentity`
 (`eileen-platform`'s `machine.rs`; #73, D74) counts for Linux, since it is Linux's machine id
@@ -2547,8 +2548,9 @@ streams, and `Unavailable` to opting back in (`eileen-audio-linux`'s `endpoints.
 | `MediaSessions` (3) | 0 | 3, `LinuxMedia` (#65) |
 | `RecentSources` (3) | 0 | 3, `LinuxRecent` (#66, #453, #459) |
 | `Grounding` (10) | 0 | 4, `LinuxDesktop`: `windows` and `foreground` (#94), `focused_element` and `selection` (`wp10/desktop-focus`) |
-| `SecretStore` (3), `SystemVolume` (2), `Automation` (4), `Capture` (1), `TextInsertion` (1), `AppHost` (2), `HudSurface` (2) | 0 | 0: `SecretStore` and `Automation` are the drafts #111 and #112, `LinuxDesktop` refuses `Automation` and `SystemVolume` (#94), and there is no Linux `AppHost` type, nor an `eileen-hud-linux` crate |
-| All (67) | 7 | 40 |
+| `Automation` (6) | 0 | 3, `LinuxDesktop`: `tree`, `refresh` and `states` (`wp10/desktop-tree`); presses are the draft #112 |
+| `SecretStore` (3), `SystemVolume` (2), `Capture` (1), `TextInsertion` (1), `AppHost` (2), `HudSurface` (2) | 0 | 0: `SecretStore` is the draft #111, `LinuxDesktop` refuses `SystemVolume` (#94), and there is no Linux `AppHost` type, nor an `eileen-hud-linux` crate |
+| All (69) | 7 | 43 |
 
 Linux answers every method Windows answers, and 33 more. Each trait it serves but `Input` and
 `Grounding` runs its conformance suite in CI's `logic-linux` (Acceptance records); `Input` is
@@ -2642,7 +2644,7 @@ merged, merged after it in that order (their lines above).
     `eileen_supervisor::spawn`, which clears its two `lint-repo` check 14 problems
     ([its record](WP10-linux/desktop-grounding.md)). The focus and the selection that it had come
     in `wp10/desktop-focus`, on #94's branch ([its record](WP10-linux/desktop-focus.md)), then the
-    trees, then presses from #112.
+    trees in `wp10/desktop-tree` ([its record](WP10-linux/desktop-tree.md)), then presses from #112.
   - #111 (`wp10/shell-secret-service`, draft, into `main`, which it conflicts with in LINUX.md):
     WP10's proposal, `SecretStore` over the Secret Service with a client of Eileen's own, on zbus
     6 since 2026-12-17: it merged `main` at 6abe75b, moved its client and fake to zbus 6 in
@@ -3517,7 +3519,8 @@ below).
   - Advanced by: #94 (the window list and the window in front, from AT-SPI2, tested against
     fakes, `eileen-desktop-linux::it::grounding`), `wp10/desktop-focus` (the element with the focus
     and the marked text, tested the same way), `wp10/amend-desktop-server-linux` (the desktop
-    server on Linux, whose program lists a real app's window in the desktop lane) and the draft #112 (`Automation`),
+    server on Linux, whose program lists a real app's window in the desktop lane), `wp10/desktop-tree`
+    (what is in a window, which the program reads of a real app there) and the draft #112 (presses),
     #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
     a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
     folders, `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`,
@@ -4357,7 +4360,7 @@ paths is under #443, above, and the build guard under Still open.
     no mail app such as Evolution or Geary. `keys.rs`' `SYSTEM_COMBOS` holds the chords Windows
     reserves (Win+L, Win+R, Win+X, Ctrl+Shift+Esc, Win+Ctrl+Shift+B, Ctrl+Alt+Del and End);
     GNOME's Alt+F2, its Run a Command dialog, and Ctrl+Alt+T, which opens a terminal, are not
-    among them. Asked of WP5, before `eileen-desktop-linux` serves `Automation` (#112, draft):
+    among them. Asked of WP5, before `eileen-desktop-linux` serves presses (#112, draft):
     the Linux entries, or the file and the list per OS. The apps are settled:
     `wp10/amend-desktop-server-linux` lists them ([desktop-server.md](WP10-linux/desktop-server.md)).
     The chords are not, and until then Alt+F2 is an ordinary chord.

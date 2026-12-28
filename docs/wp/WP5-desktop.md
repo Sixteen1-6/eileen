@@ -948,7 +948,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     tree starts with the window itself. What has the focus is an error too, and not nothing, when
     the app has not said. `Automation::tree` and the marked text give an app's own words, already
     through `sanitize`. The kind of an element and what it can do are the backend's own words, never
-    the app's, because nothing here bounds them. A backend that cuts a name says `truncated`. The
+    the app's, because nothing here bounds them. A backend that cuts a name says `truncated`. An
+    element whose place its system does not tell has an empty `rect`, and is printed without one. The
     server asks `hangs` before each question to an app and notes how it ended, by the process alone,
     since the port does not say which thread answers for a window. The app in front has 2 s for each
     question about the marked text when a call asks for that alone. For `desktop_state` it has half

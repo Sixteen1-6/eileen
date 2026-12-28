@@ -440,7 +440,7 @@ fn a_name_is_kept_where_no_field_can_have_given_it() {
 fn elements_are_read_again_as_they_are_now() {
     let changed = Arc::new(AtomicBool::new(false));
     let mut world = World::new();
-    app(&mut world, 4, |_| {
+    app(&mut world, 4, |app| {
         let later = |name: &str, states: &[u32]| {
             Some((Arc::clone(&changed), name.to_owned(), words(states)))
         };
@@ -449,13 +449,16 @@ fn elements_are_read_again_as_they_are_now() {
             ("/send", Node { later: later("Delete", &USABLE), ..button("Send") }),
             ("/hidden", Node { later: later("Next", &[SENSITIVE]), ..button("Next") }),
             ("/gone", button("Gone")),
-            ("/ok", button("OK")),
+            // Its name is made from its label, which is no field.
+            ("/ok", Node { child_count: 1, children: app.references(&["/label"]), ..button("OK") }),
+            ("/label", node(LABEL, "OK", &[SHOWING])),
         ]
     });
     let (desktop, window) = look(&mut world);
     let tree = desktop.tree(window.hwnd, LIMITS, Deadline::UIA).unwrap();
-    let handles: Vec<_> = tree.nodes.iter().map(|node| node.handle.clone()).collect();
-    let told: Vec<_> = tree.nodes.iter().map(|node| Some(node.info.clone())).collect();
+    let nodes = &tree.nodes[..5];
+    let handles: Vec<_> = nodes.iter().map(|node| node.handle.clone()).collect();
+    let told: Vec<_> = nodes.iter().map(|node| Some(node.info.clone())).collect();
     assert_eq!(desktop.refresh(&handles, Deadline::UIA), Ok(told.clone()), "as the tree told them");
     changed.store(true, Ordering::SeqCst);
     world.runtime.block_on(world.apps[0].remove("/gone"));
