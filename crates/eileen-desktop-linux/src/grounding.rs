@@ -106,7 +106,7 @@ impl Grounding for LinuxDesktop {
         unavailable("element under a point")
     }
 
-    /// The element with the focus in the window in front, as [`Atspi::focused`] finds it.
+    /// The element with the focus in the window in front, as [`Atspi::focused`](crate::Atspi::focused) finds it.
     ///
     /// - `None` when no window is in front, which is so while GNOME Shell has the keyboard, and when
     ///   nothing in that window has the focus. Where nobody knows, it is an error.
@@ -115,7 +115,7 @@ impl Grounding for LinuxDesktop {
     /// - `rect` is empty, as a window's is. The app can say where the element is in its window, but
     ///   that would be read as a place on the screen.
     /// - `is_password` is true too for a field that does not say whether it hides its text, and false
-    ///   for an empty one without the role, as [`Atspi::is_password`] says.
+    ///   for an empty one without the role, as [`Atspi::is_password`](crate::Atspi::is_password) says.
     /// - `automation_id` is `AccessibleId`, which a page sets as it likes in a browser.
     fn focused_element(&self, deadline: Deadline) -> Result<Option<ElementInfo>, PlatformError> {
         let ends = self.ends(deadline);
