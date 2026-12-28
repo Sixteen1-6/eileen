@@ -1,14 +1,14 @@
 //! The desktop process's platform implementations on Linux, as `eileen-desktop-win`'s on Windows
-//! (BUILD.md sections 2.6 and 3.4; docs/LINUX.md sections 3 and 4): the windows and idle time.
+//! (BUILD.md 2.6 and 3.4; docs/LINUX.md 3 and 4): windows, focus, marked text and idle time.
 //!
 //! # Owns
 //!
-//! - [`LinuxDesktop`]: `Grounding`'s `windows` and `foreground`. The rest of it, `Automation`,
+//! - [`LinuxDesktop`]: `Grounding`'s windows, focus and marked text. The rest of it, `Automation`,
 //!   `WindowControl` and `SystemVolume` refuse, each method saying why.
 //! - [`LinuxInput`]: `Input` on the bridge, so far its `user_idle_ms`, from GNOME's idle monitor.
 //! - [`Atspi`], Eileen's own client of the accessibility bus ([`accessibility_bus`]) on zbus: the
-//!   apps and their processes, each object ([`Accessible`]), its children and text, a bounded
-//!   [`Walk`], AT-SPI's tables ([`Role`], [`State`], [`Interfaces`]), [`toolkit_accessibility`].
+//!   apps and their processes, each object ([`Accessible`], [`handle_of`]), its children and text,
+//!   a bounded [`Walk`], AT-SPI's tables ([`Role`], [`State`], [`Interfaces`]).
 //!
 //! # Does not own
 //!
@@ -19,17 +19,18 @@
 //! # Invariants
 //!
 //! - Linux only: `cfg(target_os = "linux")`, an empty library elsewhere.
-//! - It never reads the text of a field it knows to hide it (BUILD.md 2.6). [`Atspi::text`] refuses
-//!   role `password text` before any `Text` call, and a field that displays a mask, or nothing,
-//!   before `GetText` (`password_text_is_refused_without_asking_for_it`, `hidden_text_is_refused`).
+//! - It never reads a text, marked or not, that its field hides, or does not say whether it hides
+//!   (BUILD.md 2.6, [`Atspi::is_password`]). Role `password text` is refused before any `Text`
+//!   call, one that displays a mask, or nothing, before its text is (`hidden_text_is_refused`).
 //! - It writes nothing: not `IsEnabled`, which would turn on every Qt, Chromium and Firefox
 //!   tree (2.6 keeps Chromium out of accessibility mode too), and no app's state. Its proxies
 //!   declare no setter (test `toolkit_accessibility_is_read_and_never_written`).
 //! - Every app text is sanitized (`eileen_contracts::desktop::sanitize`) and bounded, and errors
 //!   never carry it, nor an error name an app chose. A role, a state or an interface means only
 //!   what this crate's tables say.
-//! - What nobody knows of a window is not told as known: its place, that it is not private
-//!   (`src/browsers.rs`), or that it closed or is in front while an app is silent (`src/known.rs`).
+//! - What nobody knows is not told as known: a window's place, that it is not private
+//!   (`src/browsers.rs`), that it closed or is in front while an app is silent (`src/known.rs`), or
+//!   that nothing has the focus.
 //! - Every call is bounded by its connection's call timeout, and so is the connect, its handshake
 //!   and `Hello` included, and a walk by its `TreeLimits` and its budget, checked between reads.
 //!   A listing asks its apps side by side, all of them within one call timeout.
@@ -46,10 +47,9 @@
 //! # Testing
 //!
 //! - Fast command: `cargo nextest run -p eileen-desktop-linux`.
-//! - Layers: unit tests of the tables, names and ids; integration tests in `tests/it/` with a fake
-//!   launcher on one private bus, a fake registry and apps on a second, some of them in a process
-//!   under a name of its own, and a fake idle monitor. A walk's budget passes in paused time;
-//!   real-time waits are call timeouts and deadlines, 1.6 s at most.
+//! - Layers: unit tests of the tables, names and ids; in `tests/it/` a fake launcher on one
+//!   private bus, a fake registry and apps on a second, some in a process with a name of its own,
+//!   and a fake idle monitor. Real waits are call timeouts and deadlines, 1.6 s at most.
 //! - A bug starts as a list or tree that misses what is on screen, a slow call or a forbidden read.
 //!
 //! # Traps
@@ -85,7 +85,9 @@
 mod adapter;
 mod atspi;
 mod browsers;
+mod controls;
 mod grounding;
+mod handle;
 mod input;
 mod known;
 mod process;
@@ -98,4 +100,5 @@ pub use atspi::{
     accessibility_bus, toolkit_accessibility,
 };
 pub use eileen_dbus_linux::DbusError;
+pub use handle::{handle_of, object_of};
 pub use input::LinuxInput;

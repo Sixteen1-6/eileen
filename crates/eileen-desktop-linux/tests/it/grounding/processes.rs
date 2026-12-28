@@ -1,5 +1,6 @@
 //! An app in a process of its own, under a name of its own: a copy of this test binary, started
-//! through `eileen_supervisor::spawn`, which serves one fake app.
+//! through `eileen_supervisor::spawn`, which serves one fake app. Each of its windows holds a field
+//! that has the focus, in which [`MARKED`] is marked.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -9,14 +10,17 @@ use eileen_supervisor::{Child, ChildSpec, spawn};
 use tokio::io::{AsyncBufReadExt as _, BufReader};
 use tokio::time::timeout;
 
-use super::app_nodes;
+use super::{app_nodes, marked};
 use crate::fake::{App, ROOT, Reference};
 
 /// Where the copy finds the bus. Set, it makes [`a_copy_serves_its_app`] serve one.
 const BUS: &str = "EILEEN_TEST_APP_BUS";
 /// How often its app answers, or nothing.
 const ANSWERS: &str = "EILEEN_TEST_APP_ANSWERS";
-/// Its windows, one a line: whether it is active, and its title.
+/// What is marked in the field of its windows.
+pub(super) const MARKED: &str = "marked here";
+/// Its windows, one a line: whether it is active, and its title. A title with a tab in it is two:
+/// the second is the window's once somebody has read the marked text.
 const WINDOWS: &str = "EILEEN_TEST_APP_WINDOWS";
 /// What the copy prints before its app's unique name, after the test harness's own words on the
 /// same line.
@@ -103,9 +107,18 @@ fn a_copy_serves_its_app() {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(async {
         let app = App::at(&address).await;
-        for (path, node) in app_nodes(&app, &windows, answers) {
+        let field = marked(MARKED);
+        for (path, mut node) in app_nodes(&app, &windows, answers) {
+            if path != ROOT {
+                (node.children, node.child_count) = (app.references(&["/field"]), 1);
+            }
+            if let Some((name, later)) = node.name.clone().split_once('\t') {
+                node.later = Some((field.read.clone(), later.to_owned(), node.states.clone()));
+                node.name = name.to_owned();
+            }
             app.add(&path, node).await;
         }
+        app.add("/field", field).await;
         println!("{SAYS}{}", app.name());
         std::future::pending::<()>().await;
     });

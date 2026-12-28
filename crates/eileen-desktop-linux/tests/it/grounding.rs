@@ -2,7 +2,8 @@
 //! launcher names a second private bus as the accessibility bus, with a fake registry and fake
 //! apps on it (`fake`). The test's thread calls the desktop as the desktop server does, blocking;
 //! the fakes run on a runtime of their own. An app is a connection of the test's own process, or a
-//! program with a name of its own (`processes`) where that name matters.
+//! program with a name of its own (`processes`) where that name matters. What has the focus is in
+//! `focus`, and what is marked there in `marked`.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -19,17 +20,20 @@ use eileen_platform::{
 use tokio::time::Instant;
 
 use crate::fake::{
-    ACCESS_DENIED, ACTIVE, App, DEFUNCT, ICONIFIED, NO_REPLY, Node, ROOT, Reference, SHOWING,
-    Session, UNKNOWN_INTERFACE, UNKNOWN_METHOD, UNKNOWN_OBJECT, UNKNOWN_PROPERTY, registry,
-    registry_root, words,
+    ACCESS_DENIED, ACTIVE, App, DEFUNCT, EDITABLE, FOCUSED, ICONIFIED, NO_REPLY, Node, ROOT,
+    Reference, SHOWING, Session, UNKNOWN_INTERFACE, UNKNOWN_METHOD, UNKNOWN_OBJECT,
+    UNKNOWN_PROPERTY, registry, registry_root, words,
 };
 
+mod focus;
+mod marked;
 mod processes;
 use processes::Program;
 
 /// AT-SPI2's role numbers the tests use, written out.
 const DIALOG: u32 = 16;
 const FRAME: u32 = 23;
+const TEXT: u32 = 61;
 const APPLICATION: u32 = 75;
 
 /// The fakes, on a multi-thread runtime of their own: the session bus with the launcher, and
@@ -142,6 +146,17 @@ fn root(app: &App, windows: &[&str]) -> Node {
 /// A showing top-level window of `role`, named `name`, in `states` too.
 fn window(role: u32, name: &str, states: &[u32]) -> Node {
     Node { role, states: words(&[&[SHOWING], states].concat()), ..Node::showing(name, vec![]) }
+}
+
+/// A text field with the focus, in which all of `text` is marked.
+fn marked(text: &str) -> Node {
+    Node {
+        role: TEXT,
+        states: words(&[SHOWING, FOCUSED, EDITABLE]),
+        text: Some(text.to_owned()),
+        marked: vec![(0, i32::try_from(text.chars().count()).unwrap())],
+        ..Node::default()
+    }
 }
 
 /// What the tests compare of each window: its title, and whether it is in front.
@@ -606,8 +621,6 @@ fn what_is_not_served_refuses_before_it_asks_anything() {
         desktop.monitors().unwrap_err(),
         desktop.window_from_point(point).unwrap_err(),
         desktop.element_from_point(point, by).unwrap_err(),
-        desktop.focused_element(by).unwrap_err(),
-        desktop.selection(true, by).unwrap_err(),
         desktop.presentation_state().unwrap_err(),
         desktop.mic_in_use_elsewhere().unwrap_err(),
         desktop.subscribe(Box::new(|_change| {})).unwrap_err(),

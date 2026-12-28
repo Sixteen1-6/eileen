@@ -15,12 +15,12 @@ use crate::atspi::{Accessible, Atspi, ObjectRef, State};
 
 /// The most windows of one app that a listing reads.
 const WINDOWS_PER_APP: u32 = 64;
-/// How many windows of an app are asked at once, each with five calls. The bus refuses a connection
+/// How many objects of an app are asked at once, each with five calls. The bus refuses a connection
 /// that waits for too many answers, so this keeps one app's share of them small, however many
 /// windows it says it has. The apps are asked side by side, so their number has no such bound: a
 /// desktop full of apps relies on the 50,000 answers that at-spi2-core sets up its bus for, where a
 /// bus that nobody set up allows 128.
-const AT_ONCE: usize = 8;
+pub(crate) const AT_ONCE: usize = 8;
 
 /// What one app said: plain data, which a bridge job can answer.
 #[derive(Debug, Clone)]
@@ -91,7 +91,7 @@ async fn windows(atspi: &Atspi, root: &ObjectRef) -> Result<Vec<Accessible>, Dbu
 
 /// What each of `questions` answers, in their order, all asked at once. They end with this
 /// future, as tasks of their own would not.
-async fn side_by_side<F: Future>(questions: impl Iterator<Item = F>) -> Vec<F::Output> {
+pub(crate) async fn side_by_side<F: Future>(questions: impl Iterator<Item = F>) -> Vec<F::Output> {
     let mut asked: Vec<_> = questions.map(|question| (Box::pin(question), None)).collect();
     let all = poll_fn(|cx| {
         let mut is_waiting = false;
