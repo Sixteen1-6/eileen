@@ -106,7 +106,8 @@ impl Grounding for LinuxDesktop {
         unavailable("element under a point")
     }
 
-    /// The element with the focus in the window in front, as [`Atspi::focused`](crate::Atspi::focused) finds it.
+    /// The element with the focus in the window in front, as
+    /// [`Atspi::focused`](crate::Atspi::focused) finds it.
     ///
     /// - `None` when no window is in front, which is so while GNOME Shell has the keyboard, and when
     ///   nothing in that window has the focus. Where nobody knows, it is an error.
