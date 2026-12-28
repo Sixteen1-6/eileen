@@ -102,7 +102,7 @@ once its checks pass; not an owner decision, and open to the owner's word.
 - The same for a list that is read by index: 1,000, 1,500 and 1,900 rows take about 170, 250 and 320 ms
   up to the last row, and the fourth row of 1,500 or of 3,000 takes 6 ms. A list of 3,000 whose last
   row has the focus is `Unavailable` after about 340 ms, once 2,000 objects were read.
-- With other builds on the machine all of these took two to four times as long, and the longest did not
+- With other builds on the machine all of these took two to five times as long, and the longest did not
   end within 500 ms. A real app answers from its main loop and may be slower too.
 - The crate's 104 tests take 3.7 s. Those of `grounding` passed 18 times of 18 beside 24
   busy loops.
