@@ -30,10 +30,11 @@ impl Atspi {
     ///
     /// - An object that is not `SHOWING`, or is `DEFUNCT`, is not entered, as by [`Atspi::walk`], and
     ///   neither is one of another connection: whose process that is, the window does not say.
-    /// - `None` is the answer only when all of the window was read. When an object did not answer it
-    ///   is [`DbusError::DeadlineExceeded`], and when `limits` or another app's object left some of
-    ///   it out it is [`DbusError::Unavailable`], as asking again brings no more.
-    ///   What the children of an object with the focus do not say leaves it at that object.
+    /// - `None` is the answer only when all of the window was read, and an object only when all of its
+    ///   children were: a web view that has the focus may hold a password field that has it. When an
+    ///   object did not answer it is [`DbusError::DeadlineExceeded`], and when `limits` or another
+    ///   app's object left some of it out it is [`DbusError::Unavailable`], as asking again brings no
+    ///   more.
     /// - Nothing bounds how long it takes but `limits` and the call timeout of each read: the caller
     ///   ends it.
     pub async fn focused(
@@ -69,9 +70,13 @@ impl Atspi {
                 Some(object) => {
                     level = vec![object.clone()];
                     found = Some(object);
+                    // From here on its children alone are of interest.
+                    missed = Missed::default();
                 }
-                // Of what has the focus the children alone are of interest.
-                None if found.is_some() => return Ok(found),
+                None if found.is_some() => {
+                    level.clear();
+                    break;
+                }
                 None => level = next,
             }
             level.retain(|object| {
@@ -79,12 +84,13 @@ impl Atspi {
             });
         }
         missed.left_out |= level.iter().any(|object| object.child_count > 0);
-        match found {
-            Some(found) => Ok(Some(found)),
-            None if missed.unanswered => Err(DbusError::DeadlineExceeded { call: FOCUS }),
-            None if missed.left_out => Err(DbusError::Unavailable { what: FOCUS }),
-            None => Ok(Some(top).filter(is_focused)),
+        if missed.unanswered {
+            return Err(DbusError::DeadlineExceeded { call: FOCUS });
         }
+        if missed.left_out {
+            return Err(DbusError::Unavailable { what: FOCUS });
+        }
+        Ok(found.or_else(|| Some(top).filter(is_focused)))
     }
 
     /// The children of `parents`, at most [`AT_ONCE`] of them, that are not among `seen` yet.

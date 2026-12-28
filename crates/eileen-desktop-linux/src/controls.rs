@@ -15,7 +15,7 @@ use crate::atspi::{Accessible, Interfaces, State};
 
 /// The control type of `element`. `Custom` is UI Automation's for what has no other, and so it is
 /// here for every role that has no equal there or that this table does not know.
-pub(crate) fn control_type(element: &Accessible) -> &'static str {
+pub(crate) const fn control_type(element: &Accessible) -> &'static str {
     match element.role.0 {
         // Text, entry, and the password field.
         61 | 79 | 40 => {
@@ -110,49 +110,10 @@ mod tests {
     const EDITABLE: [u32; 2] = [1 << 7, 0];
     const READ_ONLY: [u32; 2] = [1 << 7, 1 << (43 - 32)];
     /// Every control type of UI Automation, from Microsoft's page.
-    const CONTROL_TYPES: [&str; 41] = [
-        "AppBar",
-        "Button",
-        "Calendar",
-        "CheckBox",
-        "ComboBox",
-        "Custom",
-        "DataGrid",
-        "DataItem",
-        "Document",
-        "Edit",
-        "Group",
-        "Header",
-        "HeaderItem",
-        "Hyperlink",
-        "Image",
-        "List",
-        "ListItem",
-        "MenuBar",
-        "Menu",
-        "MenuItem",
-        "Pane",
-        "ProgressBar",
-        "RadioButton",
-        "ScrollBar",
-        "SemanticZoom",
-        "Separator",
-        "Slider",
-        "Spinner",
-        "SplitButton",
-        "StatusBar",
-        "Tab",
-        "TabItem",
-        "Table",
-        "Text",
-        "Thumb",
-        "TitleBar",
-        "ToolBar",
-        "ToolTip",
-        "Tree",
-        "TreeItem",
-        "Window",
-    ];
+    const CONTROL_TYPES: &str = "AppBar Button Calendar CheckBox ComboBox Custom DataGrid DataItem Document Edit \
+        Group Header HeaderItem Hyperlink Image List ListItem MenuBar Menu MenuItem Pane \
+        ProgressBar RadioButton ScrollBar SemanticZoom Separator Slider Spinner SplitButton \
+        StatusBar Tab TabItem Table Text Thumb TitleBar ToolBar ToolTip Tree TreeItem Window";
 
     fn element(role: u32, states: [u32; 2], interfaces: Interfaces) -> Accessible {
         let object = ObjectRef {
@@ -183,7 +144,7 @@ mod tests {
         for role in (0..200).chain([u32::MAX]) {
             for states in [[0, 0], EDITABLE, READ_ONLY] {
                 let name = name(role, states);
-                assert!(CONTROL_TYPES.contains(&name), "role {role}: {name}");
+                assert!(CONTROL_TYPES.split(' ').any(|known| known == name), "role {role}: {name}");
             }
         }
     }

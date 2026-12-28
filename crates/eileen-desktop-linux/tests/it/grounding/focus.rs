@@ -80,12 +80,17 @@ fn the_row_with_the_focus_in_the_window_in_front_is_told() {
             // It says that it has the focus too, which counts only where nothing in it does.
             (
                 "/front",
-                holds(window(FRAME, "Front", &[ACTIVE, FOCUSED]), &["/menu", "/gone", "/pane"]),
+                holds(
+                    window(FRAME, "Front", &[ACTIVE, FOCUSED]),
+                    &["/menu", "/gone", "/mute", "/pane"],
+                ),
             ),
             // What a closed menu or a page that is gone holds is not on the screen.
             ("/menu", holds(node(LIST, &words(&[])), &["/no"])),
             ("/gone", holds(node(LIST, &gone), &["/no"])),
             ("/no", node(CHECK_BOX, &hidden)),
+            // Nor does it matter what does not answer beside what has the focus.
+            ("/mute", Node { no_reply: true, ..Node::default() }),
             ("/pane", Node::showing("pane", app.references(&["/list"]))),
             ("/list", holds(node(LIST, &states), &["/other", "/row"])),
             ("/other", node(LIST_ITEM, &words(&[SHOWING]))),
@@ -153,14 +158,22 @@ fn what_nobody_knows_is_an_error_and_not_nothing() {
     assert_eq!(focused(holding(silent).0), Err(LATE), "an object did not answer");
     let unlisted = Node { child_count: 1, listing_error: Some(NO_REPLY), ..front() };
     assert_eq!(focused(holding(unlisted).0), Err(LATE), "one did not say what it holds");
-    let mut world = World::new();
-    let other = world.app(&[(false, "Other")]);
-    let theirs = world.apps[other].reference("/w0");
-    world.serve(|app| {
-        let front = Node { child_count: 1, children: vec![theirs], ..front() };
-        vec![(ROOT.to_owned(), root(app, &["/front"])), ("/front".to_owned(), front)]
-    });
-    assert_eq!(focused(world), Err(LEFT_OUT), "a part of the window is another app's");
+    // A web view whose page did not come: the page may have the focus in a password field.
+    let view = Node { child_count: 1, listing_error: Some(NO_REPLY), ..marked("") };
+    assert_eq!(focused(holding(view).0), Err(LATE), "what has the focus did not say what it holds");
+    for view in [None, Some(marked(""))] {
+        let mut world = World::new();
+        let other = world.app(&[(false, "Other")]);
+        let children = vec![world.apps[other].reference("/w0")];
+        let view = view.unwrap_or_else(|| Node::showing("view", vec![]));
+        world.serve(|app| {
+            let front = Node { child_count: 1, children: app.references(&["/x"]), ..front() };
+            let view = Node { child_count: 1, children, ..view };
+            let nodes = [(ROOT, root(app, &["/front"])), ("/front", front), ("/x", view)];
+            nodes.map(|(path, node)| (path.to_owned(), node)).into()
+        });
+        assert_eq!(focused(world), Err(LEFT_OUT), "a part of the window is another app's");
+    }
 }
 
 #[tokio::test]
