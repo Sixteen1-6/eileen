@@ -33,9 +33,11 @@ What the three calls say:
   actions, asked one by one with `GetName`, against a table of 17 names in `src/controls.rs`, each with
   the toolkits' sources that have it. An action of any other name is told as nothing. A control has one
   only while it is `SHOWING` and `SENSITIVE`, and a text field, a document and a window never do.
-- **What a field hides** is in no value and in no name, and its length in nothing. A name of a GTK 4
-  app is told only where something proves what it is, as the next part says, and so is a window's title,
-  in the window list of `wp10/desktop-grounding` too: one that nothing proves is empty.
+- **What a field hides** is in no value and in no name, and its length in nothing. A text is told only
+  if the field displays it once it is read. A name that a toolkit can make of a field's text is told
+  only where something proves what it is, as the next part says: every name of a GTK 4 app, a window's
+  title too, in the window list of `wp10/desktop-grounding` as well, and elsewhere those of combo boxes
+  and text fields. One that nothing proves is empty.
 - **`refresh` and `states`** ask each element anew, eight at a time. `None` is one that its app no longer
   has or shows, `NotFound` a window that is gone, `DeadlineExceeded` an app that left any question
   unanswered. A handle of another app's object is `Invalid`. The handles name a bus and a path, so
@@ -66,7 +68,7 @@ covers each. The rows of the test `a_gtk_name_is_told_only_with_a_proof` are of 
 
 | Step | Where the text comes from | Told by |
 |---|---|---|
-| before 2 | the object is the button in a drop-down, a menu, colour, font or scale button, or a part of a print option: its name is that of what it is in (`is_nested_button`) | 4; and a toggle button by 5, only by the role and the relations of what it is in |
+| before 2 | the object is the button in a drop-down, a menu, colour, font or scale button, or a part of a print option, which only GTK's own print dialog makes: its name is that of what it is in (`is_nested_button`) | 4; and a toggle button by 5, only by the role and the relations of what it is in |
 | 2.B | a label that it is named after | 2 |
 | 2.B, 2.E | a text field that it is named after | nothing: a field is no label |
 | 2.B, 2.E | a slider or another number that it is named after | nothing |
@@ -87,7 +89,7 @@ covers each. The rows of the test `a_gtk_name_is_told_only_with_a_proof` are of 
   object is on the bus, and of those roles GTK 4 takes a name from other objects only through a
   relation. The name is read, then the relations, then the name again. Emptying, hiding or removing a
   field takes no relation away. An app that takes one away while it is asked has another name by the
-  third answer.
+  third answer. One that also gives it back before that answer defeats 5: it is the one order that does.
 - **What is told in place of a name that nothing proves** is the object's `Description`: GTK 4 makes
   it of descriptions and tooltips and never of a field's text (step 2.E is for names alone). It takes
   those of what is in the object before its own tooltip, so while something else in the object can
@@ -96,12 +98,42 @@ covers each. The rows of the test `a_gtk_name_is_told_only_with_a_proof` are of 
 - libadwaita names objects after their own title labels (rows, tabs, banners, status pages), which 2
   proves, and three things after more than that: the first button of an `AdwSplitButton` after the
   whole of it, an open popover included, and the text of an `AdwSpinRow` and the arrow of an
-  `AdwExpanderRow` after their row (1.5.0 and 1.9.0).
-- GTK 3 calls itself `gtk` where GTK 4 says `GTK`, and makes its names from labels alone, so they stay.
+  `AdwExpanderRow` after their row (1.5.0 and 1.9.0). The names that it and GTK give of their own
+  accord are titles, labels and tooltips, never a field's text.
 - Chromium makes names of the dots, whose number is the length. A row of one mask character is told as a
   single one, in every name.
 - What is in a field that hides its text has no name in any app, and neither has an object that hides
   its text and has no text field's role.
+
+**The other toolkits** put a field's text into the names of two roles alone. 1 and 2 above count for
+these too, and beside them:
+
+6. for a combo box: the field right in it displays the name or, where it has no field, an item in its
+   list is called so;
+7. for a text field: it hides nothing, and its name is the same when it is read again after that.
+
+| Toolkit | Where a name can have a field's text | Told by |
+|---|---|---|
+| Qt widgets (5.15.2 to 6.10.1) | an editable `QComboBox` is named by what is in its line edit, hidden or not, and any other by its chosen item (`QAccessibleComboBox::text`); no other widget is | 6 |
+| GTK 3 (3.24.49) | a `GtkComboBox` without a name of its own by the first text of its chosen row (`gtk_combo_box_accessible_get_name`), and a hidden entry can hold the same | 6 |
+| LibreOffice, by its source alone | a field that has no label and no quick help by its text, a password field too (`Window::getDefaultAccessibleName`) | 7 |
+| Chromium, Firefox, WebKitGTK | what is in a page's object, but of a hidden field the dots alone | told as it is |
+| one that nobody knows | taken to be as GTK 3 and LibreOffice | 6 and 7 |
+
+- **Why no order of the reads defeats 6.** The name is text that a field displays, or that an item in the
+  list says is its own. As in 1 to 4 the two are compared, so nothing is told that is not told there. That
+  no field was found proves nothing, and it counted here at first: a combo box that lost its field and
+  got it back every millisecond was then still told by the hidden text, in 11 of 600 answers. A field that
+  is found decides alone, so the hidden "Red" of a combo box is not told because the list has a "Red".
+- **7 compares nothing**, and has the limit of 5: a field that is shown for just the one answer between
+  two others while it holds the same text would have its name told. Nothing but a label tells the author's
+  word from the text there, and to drop the name of every field without one would take too much away.
+- **A text is told only if the field displays it after it was read.** The dots were looked for first and
+  the text was read then, so a field that hid itself in between gave its text. Now the line with the
+  text's last character is asked for with `GetStringAtOffset` after the read, and has to be the same;
+  only then, and if the role is still no password field's, is the text told. A one-line field is one line
+  there, so all of it is compared. What is told was displayed a moment after it was read, whatever the
+  field did in between. The marked text has the same check.
 
 ## Findings for other packages
 
@@ -141,6 +173,11 @@ covers each. The rows of the test `a_gtk_name_is_told_only_with_a_proof` are of 
 - GTK 4.14's `GetText` gives every program on the bus the text that a password field holds, and 4.22's
   gives its dots (`gtk_text_accessible_text_get_contents` in `gtk/gtktext.c`). The names that both make
   hold the text (`gtk_editable_get_text` in `gtk/gtkatcontext.c`).
+- Qt before 6.5 has no `GetStringAtOffset` (Ubuntu 24.04 has 6.4.2), so nothing says there what a field
+  displays. Its fields count as hidden, as before this, and an editable combo box has no name.
+- GTK 3 calls itself `gtk` where GTK 4 says `GTK`. LibreOffice is likely to say what its window is made
+  with, which was not seen; under KDE that would be `Qt`.
+- Qt's `offscreen` platform puts nothing on the accessibility bus, so Qt was read under weston.
 - GTK 4 answers an empty `Description` where the tooltip is the name itself, so that a button with an
   icon and a tooltip has nothing beside the name to be told by.
 - GTK 4.14.5 gives every `GtkPasswordEntry` the AT-SPI role `password text` and every
@@ -163,10 +200,17 @@ covers each. The rows of the test `a_gtk_name_is_told_only_with_a_proof` are of 
   description empty for both. So the harmless name goes with the harmful one. Its role and its action are
   told, and with 4.22.2, but not 4.14.5, the id that its author gave it. The icon's own name is not on
   the bus.
+- A combo box of an app that is neither GTK 4's nor a browser is told by its name only if a label or the
+  field in it displays that or an item in its list is called so. The cost: one that has no chosen item,
+  whose name is its author's word, or whose item is not among the first 256 has no name. Its description
+  is told then, and the field in it.
+- A text is told only if its field displays it once it was read. The cost: a field with a mask of its
+  app's own choice has no value, and one whose text changes as it is read, or into which an input method
+  is composing, can be refused for that moment.
 - The desktop server's `crates/eileen-desktop/src/backend.rs` takes Linux's `Automation`, and
   `tree.rs` prints no place that nobody knows. Both are WP5's.
 
-All six are WP10's choices, merged under the owner's word of 2026-12-20 that an amendment may merge
+All eight are WP10's choices, merged under the owner's word of 2026-12-20 that an amendment may merge
 once its checks pass; not an owner decision, and open to the owner's word.
 
 ## Measured, and not yet verified
@@ -197,13 +241,35 @@ once its checks pass; not an owner decision, and open to the owner's word.
   fields filled, emptied and hidden every 1, 4 or 7 ms while it was read. Before the rule 80 of 80
   window lists and 80 of 80 trees had the text, in three runs, in some six names each. Now none of 240
   and 240 has it.
-- What it costs in time, debug builds: a call of the program for the tree of the window with one of
-  nearly every control takes 232 to 255 ms, and 208 to 214 before; zenity's list of 400 rows 110 ms, and
-  95 to 97; the window list as long as before. In a fake GTK 4 app of 200, 1,000 and 2,000 objects, a
-  quarter of them fields named after a label, a quarter labels and a quarter buttons, the tree takes 80
-  to 140, 387 to 510 and 810 to 1,069 ms, and 75 to 114, 330 to 431 and 673 to 742 before, seven runs
-  each or more, with a program running on the graphics card beside it. The times below are from before
-  any rule for names.
+- What the rule for combo boxes and for texts keeps back, on 2026-12-28, by 18ed49117 and by this build:
+  windows made in Python for it and not kept, on a private session bus under weston's headless backend,
+  with PyQt6 on Qt 6.4.2 (Ubuntu 24.04's packages) and 6.12.1 (PyPI's), and with GTK 3.24.41 and 4.14.5,
+  the packages unpacked and not installed.
+  - Still, five of Qt's combo boxes with a field that hides "hunter2", and one of GTK 3's, were called so
+    in every tree and every `refresh`; now none is.
+  - Qt, a combo box whose field is hidden and shown, taken away and given back, or emptied and filled,
+    every 1, 4 or 7 ms: before, 13 to 108 of 150 trees and 48 to 113 of 150 refreshes had the text, by the
+    case. Now none of 300 each in any of the 18 runs.
+  - GTK 4.14.5, `states` of a field that is emptied, hidden and filled every 1, 4 or 7 ms: 383, 2 and 38
+    of 1,000 answers had the text or a part of it; now none of 3,000. What it displays in between is told
+    less often: 11 times of 1,000 and not 139 at 4 ms.
+- What it costs in names: the same windows of Qt and GTK 3 keep every name of a button, a label, a field
+  that is shown and a combo box that goes by its chosen item. Lost are "Street", of an empty editable
+  combo box, and "Kind", "Colour" and "Size", of three others, which are their authors' words; "Key", of
+  a hidden entry of GTK 3; and with Qt 6.4.2 "Berlin", of an editable one. Ten dialogs of zenity are told
+  as before, letter for letter: question, entry, password, forms, list, text, scale, file chooser, colour
+  and calendar.
+- What it costs in time, debug builds, 40 trees each: Qt's window of 27 objects 16 ms, and 11 before;
+  GTK 3's of 19 objects 9.7 ms, and 7.4; GTK 4's of 47 objects 67 ms, and 62; zenity's list of 276 objects
+  319 ms, and 305. A combo box whose item is the hundredth takes 30 ms more in Qt, and one that is looked
+  for in vain 80 ms, which is why only 256 items are asked.
+- What the first rule costs in time, debug builds: a call of the program for the tree of the window with
+  one of nearly every control takes 232 to 255 ms, and 208 to 214 before; zenity's list of 400 rows 110
+  ms, and 95 to 97; the window list as long as before. In a fake GTK 4 app of 200, 1,000 and 2,000
+  objects, a quarter of them fields named after a label, a quarter labels and a quarter buttons, the
+  tree takes 80 to 140, 387 to 510 and 810 to 1,069 ms, and 75 to 114, 330 to 431 and 673 to 742 before,
+  seven runs each or more, with a program running on the graphics card beside it. The times below are
+  from before any rule for names.
 - On a WSL2 machine (Ubuntu 24.04, 12 cores), debug builds, private buses, nothing else running, on
   2026-12-28: the tree of a window of 200, 1,000 and 2,000 objects takes 47, 221 and 440 ms from the
   fake app, a quarter of them buttons and a quarter fields with text. Asked one object at a time and
@@ -220,19 +286,22 @@ once its checks pass; not an owner decision, and open to the owner's word.
   there. With the rule for hidden text switched off, no name in zenity held the text either: that GTK 4
   puts it into names was read in its source, and seen with the fake app and in the windows made for it.
 - With 24 busy loops on the machine the tests of the tree and the client passed 3 times of 3, before the
-  rule for names; that was not done again with it. The crate's 126 tests take 6 s.
+  rule for names; that was not done again with it. The crate's 130 tests take 6 s.
 - Not seen on a GNOME 50 desktop: any of it. So not checked are how much of Ubuntu's own apps, of
   Firefox, Chrome and Qt apps comes within the limits and the time, what their controls call their
   actions, and how they mark what is out of sight.
 - Known limits of the rule for names. An app that itself takes away what it names an object after and
-  gives it back, both between two answers, could have a name of it told; GTK and libadwaita do not. The
-  description can be the tooltip of something in the object that cannot have the focus, such as a label
-  in a popover without controls. GTK 4.22 can also speak through AccessKit, when it is told to by the
-  environment (`GTK_A11Y`); how names are made there was not looked at. Of `gtk4-widget-factory` nothing
-  is known: it ends under weston with a protocol error.
+  gives it back, both between two answers, could have a name of it told; GTK and libadwaita do not. So
+  could a field outside GTK 4 that is shown for one answer between two (7). LibreOffice under KDE, if it
+  says `Qt` there, has the names of its fields told. An app that puts what was typed into a combo box's
+  list, as Qt does on Enter, says it there itself. A toolkit that nobody knows may make names in ways of
+  its own. The description can be the tooltip of something in the object that cannot have the focus,
+  such as a label in a popover without controls. GTK 4.22 can also speak through AccessKit, when it is
+  told to by the environment (`GTK_A11Y`); how names are made there was not looked at. Of
+  `gtk4-widget-factory` nothing is known: it ends under weston with a protocol error.
 - A field whose app gives it a mask of its own (`invisible-char`) is not known for one, as
-  `Atspi::hides_text` says. Its text is in no name, but it is told without `password`, and `states`, which
-  nothing calls yet, would give its text on GTK 4.14.
+  `Atspi::hides_text` says. Its text is in no name and, since it does not display that, in no value, but
+  it is told without `password`.
 - An empty field with the role `text`, as GTK 4.14 gives a password entry, is told as no password field
   until something is typed in it. Qt drops the states of what has scrolled away, so it is not told, and
   the window says that something is out of sight.

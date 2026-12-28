@@ -771,10 +771,7 @@ fn how_an_element_stands_is_told_by_its_states() {
         (field(&[SHOWING, READ_ONLY]), state(Some("Dear"), false, None, None)),
         (password("Password"), state(None, false, None, None)),
         // It was hidden while its text was read.
-        (
-            Node { held: Some(HIDDEN), ..field(&[SHOWING, SENSITIVE]) },
-            state(None, false, None, None),
-        ),
+        (Node { held: Some(HIDDEN), ..field(&[SHOWING]) }, state(None, true, None, None)),
         (Node { value: Some(1.0), ..on(PASSWORD_TEXT, &[]) }, state(None, false, None, None)),
         (Node { value: Some(0.5), ..on(SLIDER, &[]) }, state(Some("0.5"), false, None, None)),
         (node(BUTTON, "", &[SHOWING]), state(None, true, None, None)),
