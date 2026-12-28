@@ -2986,7 +2986,8 @@ the user's later changes, on 2026-12-13. Still open:
   it", whose "from Raw Input" is Windows' source (`wp10/shell-physical-activity`'s point in
   Findings for other packages); whether GNOME 50 lets any caller on the session bus call
   `GetIdletime` (GNOME Shell keeps some of its own interfaces to the callers it allows) is to be
-  measured on a GNOME desktop; and nothing calls it until WP5's composition.
+  measured on a GNOME desktop; and only `eileen-desktop call` reaches it, since
+  `wp10/amend-desktop-server-linux`, until the desktop server is part of `eileen run`.
 - RealtimeKit (#90, #123, #198, `wp10/rtkit-revert-policy`): a ticket's revert reads the thread
   just before its call, so a change between that read and rtkit's act is still undone, as is one
   to `SCHED_RR` or `SCHED_FIFO` at the granted priority between a grant and the read of the policy
@@ -3210,7 +3211,8 @@ Not started yet:
   (`wp10/audio-endpoints-defaults`) and the server's own event, a change of a default device
   (`wp10/audioserver-subscribe`); BUILD.md section 3.1 has the crate's row since
   `wp10/audioserver-crate-row` (Decisions to record);
-- wiring `eileen-desktop-linux` into its process, which waits for WP5's composition, and
+- the desktop server for `eileen run`, which has none on any system yet: `eileen-desktop call` has
+  `eileen-desktop-linux` since `wp10/amend-desktop-server-linux`; and wiring
   `eileen-audio`'s Linux devices, which take `eileen-audio-linux`'s streams since
   `wp10/audio-linux-host`, into `eileen run`, which has the speakers since
   `wp10/run-speakers-linux` and the microphone since `wp10/run-microphone-linux`: what is left is
@@ -3509,7 +3511,8 @@ below).
     has not passed on any OS (WP2's acceptance 1);
     LINUX.md section 7 has the steps of its live run on Ubuntu 26.04, which nobody has taken yet.
   - Advanced by: #94 (the window list and the window in front, from AT-SPI2, tested against
-    fakes, `eileen-desktop-linux::it::grounding`) and the draft #112 (`Automation`),
+    fakes, `eileen-desktop-linux::it::grounding`), `wp10/amend-desktop-server-linux` (the desktop
+    server on Linux, whose program lists a real app's window in the desktop lane) and the draft #112 (`Automation`),
     #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
     a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
     folders, `eileen-shell-linux::it::handlers`, ten tests, and by the `paths::mime`,
@@ -4350,9 +4353,9 @@ paths is under #443, above, and the build guard under Still open.
     reserves (Win+L, Win+R, Win+X, Ctrl+Shift+Esc, Win+Ctrl+Shift+B, Ctrl+Alt+Del and End);
     GNOME's Alt+F2, its Run a Command dialog, and Ctrl+Alt+T, which opens a terminal, are not
     among them. Asked of WP5, before `eileen-desktop-linux` serves `Automation` (#112, draft):
-    the Linux entries, or the file and the list per OS. Until then input to a Linux-only
-    terminal or system tool is tiered as any app's, where section 2.6 makes it tier 2, and
-    Alt+F2 is an ordinary chord.
+    the Linux entries, or the file and the list per OS. The apps are settled:
+    `wp10/amend-desktop-server-linux` lists them ([desktop-server.md](WP10-linux/desktop-server.md)).
+    The chords are not, and until then Alt+F2 is an ordinary chord.
 26. **The machine profile's opens** (WP2). `eileen-runtime`'s `machine/bench.rs` opens the model
     file `DiskRead` reads (`disk_read`) and the benchmarks file (`merge_into`, under the
     benchmarks lock) with `File::open`, and no look at the file's type first. On Linux and macOS

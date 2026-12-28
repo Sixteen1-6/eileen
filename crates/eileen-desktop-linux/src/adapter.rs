@@ -13,6 +13,7 @@ use eileen_platform::{Deadline, PlatformError};
 use tokio::time::Instant;
 
 use crate::atspi::{Atspi, CALL_TIMEOUT, accessibility_bus};
+use crate::input::LinuxInput;
 use crate::known::{Known, Listing};
 use crate::process::Process;
 use crate::toplevel::read_apps;
@@ -31,6 +32,18 @@ impl Default for LinuxDesktopSettings {
     fn default() -> Self {
         Self { deadline: DEFAULT_DEADLINE, patience: CALL_TIMEOUT }
     }
+}
+
+/// The desktop of the session that this process is in, and its idle time, on one bridge of their own.
+/// Nothing is asked and no bus connected before the first call.
+///
+/// # Errors
+///
+/// Those of [`Bridge::start`], whose thread did not start.
+pub fn system() -> Result<(LinuxDesktop, LinuxInput), PlatformError> {
+    let bridge = Bridge::start()?;
+    let input = LinuxInput::new(bridge.clone());
+    Ok((LinuxDesktop::new(bridge, LinuxDesktopSettings::default()), input))
 }
 
 /// The desktop process's traits on Linux.

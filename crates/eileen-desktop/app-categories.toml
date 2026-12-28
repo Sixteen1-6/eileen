@@ -50,6 +50,20 @@ name = "Questions of macOS"
 category = "system"
 packages = ["com.apple.accessibility.universalAccessAuthWarn", "com.apple.CoreLocationAgent", "com.apple.coreservices.uiagent", "com.apple.dt.CommandLineTools.installondemand", "com.apple.loginwindow", "com.apple.mcx.ProfileHelper", "com.apple.NetAuthAgent", "com.apple.OAHSoftwareUpdateApp", "com.apple.tcc.AuthorizationPromptService", "com.apple.UserNotificationCenter"]
 
+# On Linux only the process names an app: the file name of its program, not of a script that starts
+# it. So an app that runs in Python or gjs, as Ubuntu's Software & Updates does, cannot be listed.
+# Nor can KDE's System Settings, whose program has the name of Windows' Settings.
+[[app]]
+name = "System tools of Linux"
+category = "system"
+processes = ["dconf-editor", "gnome-control-center", "gnome-disks", "gnome-software", "gnome-system-monitor", "gpartedbin", "mate-system-monitor", "nm-connection-editor", "partitionmanager", "plasma-discover", "plasma-systemmonitor", "resources", "seahorse", "security_center", "snap-store", "xfce4-settings-editor", "xfce4-settings-manager", "xfce4-taskmanager"]
+
+# In these a Linux desktop asks whether an app may do something. The portals' also ask for a file.
+[[app]]
+name = "Questions of Linux"
+category = "system"
+processes = ["prompting_client_ui", "xdg-desktop-portal-gnome", "xdg-desktop-portal-gtk", "xdg-desktop-portal-kde"]
+
 # Terminals: any input is tier 2, or tiered like a shell command (section 2.12).
 
 [[app]]
@@ -68,7 +82,7 @@ classes = ["ConsoleWindowClass"]
 [[app]]
 name = "Other terminals"
 category = "terminal"
-processes = ["wezterm-gui.exe", "alacritty.exe", "mintty.exe", "putty.exe", "kitty.exe", "conemu64.exe", "conemu.exe", "tabby.exe", "hyper.exe", "warp.exe", "mobaxterm.exe"]
+processes = ["wezterm-gui.exe", "alacritty.exe", "mintty.exe", "putty.exe", "kitty.exe", "conemu64.exe", "conemu.exe", "tabby.exe", "hyper.exe", "warp.exe", "mobaxterm.exe", "cool-retro-term", "deepin-terminal", "ghostty", "gnome-terminal-server", "kgx", "konsole", "lxterminal", "mate-terminal", "ptyxis", "qmlkonsole", "qterminal", "tilix", "xfce4-terminal", "yakuake"]
 packages = ["co.zeit.hyper", "com.apple.Terminal", "com.github.wez.wezterm", "com.googlecode.iterm2", "com.mitchellh.ghostty", "com.raphaelamorim.rio", "com.termius-dmg.mac", "dev.warp.Warp-Stable", "io.alacritty", "net.kovidgoyal.kitty", "org.alacritty", "org.tabby"]
 classes = ["mintty", "PuTTY", "VirtualConsoleClass", "org.wezfurlong.wezterm"]
 
@@ -89,7 +103,7 @@ packages = ["microsoft.windowscommunicationsapps_8wekyb3d8bbwe"]
 [[app]]
 name = "Other mail apps"
 category = "mail"
-processes = ["thunderbird.exe", "betterbird.exe", "mailbird.exe", "mailclient.exe", "postbox.exe", "spark.exe"]
+processes = ["thunderbird.exe", "betterbird.exe", "mailbird.exe", "mailclient.exe", "postbox.exe", "spark.exe", "balsa", "claws-mail", "evolution", "geary", "kmail", "kontact"]
 packages = ["ch.protonmail.desktop", "com.apple.mail", "com.electron.shortwave", "com.fastmail.mac.Fastmail", "com.freron.MailMate", "com.frontapp.Front", "com.getmailbird.Mailbird", "com.hey.app.desktop", "com.mailspring.mailspring", "com.mimestream.Mimestream", "com.missiveapp.osx", "com.postbox-inc.postbox", "com.readdle.SparkDesktop", "com.superhuman.electron", "com.superhuman.mail", "de.tutao.tutanota", "io.polymail.osx", "notion.mail.id", "org.mozilla.thunderbird"]
 
 [[app]]
@@ -107,7 +121,7 @@ packages = ["5319275A.WhatsAppDesktop_cv1g1gvanyjgm", "net.whatsapp.WhatsApp"]
 [[app]]
 name = "Telegram"
 category = "chat"
-processes = ["telegram.exe"]
+processes = ["telegram.exe", "telegram-desktop"]
 packages = ["TelegramMessengerLLP.TelegramDesktop_t4vj0pshhgkwm", "com.tdesktop.Telegram", "ru.keepcoder.Telegram"]
 
 [[app]]
@@ -118,7 +132,7 @@ packages = ["com.apple.FaceTime", "com.apple.mobilephone", "com.apple.MobileSMS"
 [[app]]
 name = "Other chat apps"
 category = "chat"
-processes = ["slack.exe", "discord.exe", "discordptb.exe", "discordcanary.exe", "signal.exe", "element.exe", "zoom.exe", "skype.exe", "viber.exe", "messenger.exe", "weixin.exe", "wechat.exe", "line.exe", "kakaotalk.exe", "mattermost.exe", "rocket.chat.exe", "beeper.exe", "zulip.exe"]
+processes = ["slack.exe", "discord.exe", "discordptb.exe", "discordcanary.exe", "signal.exe", "element.exe", "zoom.exe", "skype.exe", "viber.exe", "messenger.exe", "weixin.exe", "wechat.exe", "line.exe", "kakaotalk.exe", "mattermost.exe", "rocket.chat.exe", "beeper.exe", "zulip.exe", "com.Mattermost.Desktop", "dino", "dino-im", "element-desktop", "hexchat", "konversation", "kvirc", "neochat", "nheko", "pidgin", "quassel", "quasselclient", "rocketchat-desktop", "signal-desktop", "vesktop"]
 packages = ["app.legcord.Legcord", "chat.delta.desktop.electron", "chat.rocket", "chat.simplex.app", "Cisco-Systems.Spark", "com.adiumX.adiumX", "com.alibaba.DingTalkMac", "com.automattic.beeper.desktop", "com.cisco.webexmeetingsapp", "com.electron.lark", "com.facebook.archon", "com.ferdium.ferdium-app", "com.google.chat", "com.hnc.Discord", "com.hnc.DiscordCanary", "com.hnc.DiscordPTB", "com.kakao.KakaoTalkMac", "com.larksuite.larkApp", "com.loki-project.messenger-desktop", "com.nextcloud.talk.mac", "com.ringcentral.glip", "com.skype.skype", "com.tencent.qq", "com.tencent.WeWorkMac", "com.tencent.xinWeChat", "com.tinyspeck.slackmacgap", "com.viber.osx", "com.wearezeta.zclient.mac", "com.webex.meetingmanager", "cx.ring", "dev.vencord.vesktop", "im.riot.app", "im.riot.nightly", "jp.naver.line.mac", "keybase.Electron", "Mattermost.Desktop", "org.whispersystems.signal-desktop", "org.zulip.zulip-electron", "us.zoom.xos"]
 
 # Recorders: while one runs, the presentation state is `Recording`.

@@ -10,8 +10,8 @@
   its tests are in its history, at 8043100db, for a pull request of their own. Tests:
   `eileen-desktop-linux::it::grounding`, on two private buses with fake apps, some of them in a
   process of their own under a name such as `firefox`, `python3.14` or `gnome-shell`, and the unit
-  tests of `known`, `process` and `browsers`. Nothing in the product calls it yet: the server's
-  wiring on Linux is an amendment of its own. It advances BUILD.md 6.12 acceptance 3 by a piece of
+  tests of `known`, `process` and `browsers`. `eileen-desktop call` asks it since
+  `wp10/amend-desktop-server-linux` ([desktop-server.md](desktop-server.md)). It advances BUILD.md 6.12 acceptance 3 by a piece of
   phase L2, and the item stays open.
 
 What a listing says:
@@ -48,8 +48,9 @@ What a listing says:
 - **The words of a window list** (WP5). `eileen-desktop`'s `server/words.rs` heads a list "Windows,
   front to back" and gives each window that is not minimized a place. On Linux only the first place
   in the list means anything, and an empty `frame_rect` would read "at 0,0 0x0". Asked of the
-  amendment that wires Linux in: say neither when the system does not tell.
-- **The list of browsers** (WP5). `app-categories.toml` is in `eileen-desktop`, which will depend on
+  amendment that wires Linux in: say neither when the system does not tell. Settled by
+  `wp10/amend-desktop-server-linux` ([desktop-server.md](desktop-server.md)).
+- **The list of browsers** (WP5). `app-categories.toml` is in `eileen-desktop`, which depends on
   this crate and on which BUILD.md section 3.1 does not let it depend, so this crate has a list of its
   own, as `eileen-desktop-mac` does. A browser added to one is to be added to all. Both were gone
   through on 2026-12-27 for browsers with a Linux build: Whale and ungoogled-chromium were missing

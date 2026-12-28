@@ -243,6 +243,48 @@ async fn the_windows_are_told_when_the_screens_are_not_known() {
     assert_eq!(answer, format!("Not known right now: monitors.\n{unnumbered}"));
 }
 
+/// As on GNOME, where nobody knows either which window covers which.
+#[tokio::test(start_paused = true)]
+async fn a_window_whose_place_nobody_knows_is_told_without_one_and_on_no_screen() {
+    let desktop = Desktop::new();
+    let nowhere = |hwnd, process, title| {
+        let window = WindowInfo { monitor_ordinal: Some(1), ..window(hwnd, process, title) };
+        WindowInfo { frame_rect: Rect::default(), ..window }
+    };
+    let notes = nowhere(1, "gnome-text-editor", "Notes");
+    *lock(&desktop.screen.fake.monitors) = vec![screen("a", "Studio Display", 0)];
+    desktop.screen.show(&[notes.clone(), nowhere(2, "nautilus", "Home")]);
+    let list = "Windows, in no particular order:\n \
+                hwnd 1 gnome-text-editor \"Notes\", in front\n \
+                hwnd 2 nautilus \"Home\"\n";
+    let answer = desktop.call("desktop_windows", every_window()).await;
+    assert_eq!(text(&answer), list);
+    let listed = output::<WindowsOutput>(answer).windows;
+    assert_eq!(listed.iter().map(|it| it.monitor_ordinal).collect::<Vec<_>>(), [None, None]);
+    let state = desktop.say("desktop_state", full()).await;
+    assert!(state.starts_with("In front: hwnd 1 gnome-text-editor \"Notes\", in front\n"));
+    assert!(state.ends_with(list), "{state}");
+    let waited = desktop.say("desktop_wait_for", for_window("nautilus", 0)).await;
+    assert!(waited.ends_with(": hwnd 2 nautilus \"Home\"\n"), "{waited}");
+
+    // One that says its place, at the corner of the screen too, has it told.
+    let corner = Rect { w: 1, ..Rect::default() };
+    desktop.screen.show(&[notes, WindowInfo { frame_rect: corner, ..window(3, "film", "Film") }]);
+    let list = desktop.say("desktop_windows", every_window()).await;
+    assert_eq!(
+        list,
+        "Windows, front to back:\n \
+         hwnd 1 gnome-text-editor \"Notes\", in front\n \
+         hwnd 3 film \"Film\", screen 1, at 0,0 1x0\n"
+    );
+
+    let many: Vec<_> = (1..=600).map(|hwnd| nowhere(hwnd, "xterm", "Shell")).collect();
+    desktop.screen.show(&many);
+    let list = desktop.say("desktop_windows", every_window()).await;
+    let left_out = 601 - list.lines().count() + 1;
+    assert!(list.ends_with(&format!("\nWindows not listed: {left_out}.\n")), "{list}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_screen_keeps_its_number_while_others_come_and_go() {
     let desktop = Desktop::new();

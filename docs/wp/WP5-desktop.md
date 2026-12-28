@@ -1036,8 +1036,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
     the window is, so that a model can tell the user what waits for them.
   - **What stays open.** The windows in which the system asks for a permission are system tools
     (tier 2, section 2.6), and their bundle identifiers come with the Mac backend. A password that an
-    app asks for in a window of its own is a password field, which nothing reads or fills. What asks
-    on Linux, such as a polkit agent, comes with its backend.
+    app asks for in a window of its own is a password field, which nothing reads or fills. The
+    programs that ask on Linux, such as polkit's agents, are in the guard's own list since
+    `wp10/amend-desktop-server-linux`, but for GNOME's own questions
+    ([WP10's record](WP10-linux/desktop-server.md), Decisions to record).
 
 - Where a window may be moved to, and what `desktop_state` says while the user records
   (`wp5/window-rules`), after reading how others keep a window in reach:

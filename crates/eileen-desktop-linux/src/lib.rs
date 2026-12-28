@@ -39,7 +39,7 @@
 //!
 //! # Boundaries
 //!
-//! - Called by the desktop process's composition root on Linux, which does not compose it yet.
+//! - Called by the desktop process's composition root (`eileen-desktop`'s `backend`, [`system`]).
 //! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-dbus-linux`, `zbus` and `tokio`;
 //!   BUILD.md 3.1 allows `eileen-stdx` and `eileen-trace` too. Wire types: none of its own.
 //!
@@ -92,7 +92,7 @@ mod process;
 mod refusals;
 mod toplevel;
 
-pub use adapter::{LinuxDesktop, LinuxDesktopSettings};
+pub use adapter::{LinuxDesktop, LinuxDesktopSettings, system};
 pub use atspi::{
     Accessible, Atspi, CALL_TIMEOUT, Interfaces, ObjectRef, Role, State, StateSet, Walk, WalkNode,
     accessibility_bus, toolkit_accessibility,
