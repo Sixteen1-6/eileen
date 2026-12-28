@@ -263,6 +263,8 @@ pub(crate) struct Node {
     pub(crate) asked_after: Arc<AtomicBool>,
     /// `GetRelationSet` answers this error name.
     pub(crate) relation_error: Option<&'static str>,
+    /// `Name` answers with an error once `GetRelationSet` has answered.
+    pub(crate) loses_name: bool,
     /// `Parent` answers with an error, as an app does that has none to tell.
     pub(crate) orphan: bool,
     /// `AccessibleId`; `None` answers as an app from before it does.
@@ -271,6 +273,10 @@ pub(crate) struct Node {
     pub(crate) id_silent: bool,
     /// Set once `GetText` has answered.
     pub(crate) read: Arc<AtomicBool>,
+    /// What `GetText` answers from in place of `text`: what it held at that moment.
+    pub(crate) held: Option<&'static str>,
+    /// The role it has, and what it displays, once `GetText` has answered.
+    pub(crate) turns: Option<(u32, &'static str)>,
     /// The name and the states it has once another node's `read` is set.
     pub(crate) later: Option<(Arc<AtomicBool>, String, Vec<u32>)>,
     /// `GetText` answers its whole text whatever range is asked for, so the bound a test sees is
@@ -318,6 +324,11 @@ impl Node {
         }
     }
 
+    /// The role it has and what it displays by now, where that is another than at first.
+    fn turned(&self) -> Option<(u32, &'static str)> {
+        self.turns.filter(|_| self.read.load(Ordering::SeqCst))
+    }
+
     /// Fails a property read as an app past its timeout does, when the node says so.
     fn property(&self) -> fdo::Result<()> {
         if self.no_reply {
@@ -354,6 +365,9 @@ type Parents = Arc<Mutex<HashMap<String, Reference>>>;
 impl Object {
     #[zbus(property)]
     fn name(&self) -> fdo::Result<String> {
+        if self.0.loses_name && self.0.asked_after.load(Ordering::SeqCst) {
+            return Err(fdo::Error::Failed("the app has no name for it".to_owned()));
+        }
         self.0.property().map(|()| self.0.now().0.clone())
     }
 
@@ -394,7 +408,7 @@ impl Object {
         if self.0.silent || self.0.answers.is_some_and(|answers| asked >= answers) {
             std::future::pending::<()>().await;
         }
-        self.0.read().map(|()| self.0.role)
+        self.0.read().map(|()| self.0.turned().map_or(self.0.role, |(role, _)| role))
     }
 
     fn get_state(&self) -> Result<Vec<u32>, Failure> {
@@ -462,6 +476,7 @@ impl Text {
     fn get_text(&self, start_offset: i32, end_offset: i32) -> String {
         self.0.calls.text_reads.lock().unwrap().push((start_offset, end_offset));
         let text = self.text();
+        let text = self.0.held.unwrap_or(text);
         self.0.read.store(true, Ordering::SeqCst);
         if self.0.any_range {
             return text.to_owned();
@@ -479,7 +494,8 @@ impl Text {
         found.map_or(0, |found| i32::try_from(u32::from(found)).unwrap())
     }
 
-    /// Asked for the character at an offset within its text, or for the first line. The end of a
+    /// Asked for the character at an offset within its text, or for the line that this is in, which for
+    /// the first of a line is the one before, as GTK 4 answers where a line goes on. The end of a
     /// paragraph displays nothing, as in GTK's text view.
     fn get_string_at_offset(
         &self,
@@ -488,6 +504,7 @@ impl Text {
     ) -> Result<(String, i32, i32), Failure> {
         let text = self.text();
         let shown = self.0.shown.as_deref().unwrap_or(text);
+        let shown = self.0.turned().map_or(shown, |(_, shown)| shown);
         if let Some(name) = self.0.string_error {
             return Err(Failure(name));
         }
@@ -499,7 +516,18 @@ impl Text {
                     .into_iter()
                     .collect()
             }
-            (0, LINE) => shown.split('\n').take(1).collect(),
+            (0.., LINE) => {
+                let mut start = 0;
+                let line = shown.split('\n').find(|line| {
+                    let end = start + i32::try_from(line.chars().count()).unwrap() + 1;
+                    let is_in = offset <= end;
+                    start = if is_in { start } else { end };
+                    is_in
+                });
+                let line = line.ok_or(Failure(INVALID_ARGS))?;
+                let end = start + i32::try_from(line.chars().count()).unwrap();
+                return Ok((line.to_owned(), start, end));
+            }
             _ => return Err(Failure(INVALID_ARGS)),
         };
         let end = i32::try_from(found.chars().count()).unwrap();

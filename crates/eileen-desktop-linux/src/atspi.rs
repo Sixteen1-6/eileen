@@ -233,8 +233,9 @@ impl Atspi {
     /// It refuses a password field, as Windows refuses an element whose `IsPassword` is set
     /// (BUILD.md section 2.6): one of role `password text` before any `Text` call, and one that
     /// displays a mask, or nothing, for its text before `GetText`. So it does a field whose app does
-    /// not say what it displays, as Qt's before 6.5. A field that displays a mask character GTK does
-    /// not use is known by its role alone, and so is one whose user shows its text.
+    /// not say what it displays, as Qt's before 6.5. A field can turn into one before `GetText`
+    /// answers, so what that gave is told only if the field [`Self::displays`] it then, which one with
+    /// a mask that GTK does not use never does.
     ///
     /// It asks for no more characters than `CharacterCount` says there are, since Firefox and Qt
     /// answer a range that ends past their text with nothing. An app whose count is negative or
@@ -246,20 +247,18 @@ impl Atspi {
     ) -> Result<Untrusted<String>, DbusError> {
         let failed = |error: zbus::Error| object_failure(TEXT, &error);
         let refused = DbusError::Refused { what: TEXT, reason: "a password field" };
-        let accessible: AccessibleProxy<'_> =
-            proxies::of(&self.conn, object).await.map_err(failed)?;
-        if Role(accessible.get_role().await.map_err(failed)?) == Role::PASSWORD_TEXT {
-            return Err(refused);
-        }
         let text: TextProxy<'_> = proxies::of(&self.conn, object).await.map_err(failed)?;
         let mut read = String::new();
-        // A text that shrinks after its count is read can answer with nothing: it is read once
-        // more, count and check included, as what it displays may have changed too.
+        // A text that shrinks after its count is read can answer with nothing, and one can change
+        // before it is looked at: it is read once more, checks included.
         for _ in 0..2 {
+            if self.has_password_role(object).await? {
+                return Err(refused);
+            }
             let count = text.character_count().await.ok();
             let count = count.and_then(|count| usize::try_from(count).ok());
             if count == Some(0) {
-                break;
+                return Ok(Untrusted::new(String::new()));
             }
             if self.hides_text(object, count).await? {
                 return Err(refused);
@@ -267,11 +266,48 @@ impl Atspi {
             let end = count.map_or(max_chars, |count| count.min(max_chars));
             let end = i32::try_from(end).unwrap_or(i32::MAX);
             read = text.get_text(0, end).await.map_err(failed)?;
-            if !read.is_empty() {
-                break;
+            if !read.is_empty()
+                && self.displays(object, 0, &read).await?
+                && !self.has_password_role(object).await?
+            {
+                return Ok(sanitize(&read, max_chars));
             }
         }
-        Ok(sanitize(&read, max_chars))
+        if read.is_empty() { Ok(Untrusted::new(read)) } else { Err(refused) }
+    }
+
+    async fn has_password_role(&self, object: &ObjectRef) -> Result<bool, DbusError> {
+        let role = async {
+            let accessible: AccessibleProxy<'_> = proxies::of(&self.conn, object).await?;
+            accessible.get_role().await
+        };
+        let role = role.await.map_err(|error| object_failure(TEXT, &error))?;
+        Ok(Role(role) == Role::PASSWORD_TEXT)
+    }
+
+    /// Whether `object` displays the end of `read` now, which `GetText` gave for its text from `from`
+    /// on: what is of it in the line that its last character is in. That is all of it in any field that
+    /// can hide its text, which has one line in every toolkit.
+    async fn displays(&self, object: &ObjectRef, from: i32, read: &str) -> Result<bool, DbusError> {
+        let failed = |error: zbus::Error| object_failure(TEXT, &error);
+        let text: TextProxy<'_> = proxies::of(&self.conn, object).await.map_err(failed)?;
+        let length = i32::try_from(read.chars().count()).unwrap_or(i32::MAX);
+        let last = from.saturating_add(length).saturating_sub(1);
+        let between = |from: i32, to: i32| usize::try_from(to.saturating_sub(from)).unwrap_or(0);
+        // GTK 4 gives the line before for the first character of one that goes on from it.
+        for at in [last, last.saturating_add(1)] {
+            let (line, start, _) = match text.get_string_at_offset(at, LINE).await.map_err(failed) {
+                Ok(line) => line,
+                Err(error @ DbusError::DeadlineExceeded { .. }) => return Err(error),
+                Err(_) => continue,
+            };
+            let read: String = read.chars().skip(between(from, start)).collect();
+            let line: String = line.chars().skip(between(start, from)).collect();
+            if start <= last && line.starts_with(read.trim_end_matches(PARAGRAPH_ENDS)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether `element` is a password field: by its role, or, when it serves `Text`, by hiding what
@@ -299,16 +335,18 @@ impl Atspi {
     /// room, so a text of `max_chars` characters is one that may go on.
     ///
     /// An element without `Text` is [`DbusError::Unavailable`]: it cannot say what is marked. One that
-    /// [`Self::is_password`] is [`DbusError::Refused`] before anything is asked of its marked text.
+    /// [`Self::is_password`] is [`DbusError::Refused`] before anything is asked of its marked text, and
+    /// so is one that does not display what it gave, or is a password field by then.
     pub async fn selection(
         &self,
         element: &Accessible,
         max_chars: usize,
     ) -> Result<Option<Untrusted<String>>, DbusError> {
         let failed = |error: zbus::Error| object_failure(MARKED, &error);
+        let reason = "the field hides its text, or does not say whether it does";
+        let refused = DbusError::Refused { what: MARKED, reason };
         if self.is_password(element).await {
-            let reason = "the field hides its text, or does not say whether it does";
-            return Err(DbusError::Refused { what: MARKED, reason });
+            return Err(refused);
         }
         if !element.interfaces.contains(Interfaces::TEXT) {
             return Err(DbusError::Unavailable { what: MARKED });
@@ -317,7 +355,7 @@ impl Atspi {
         let ranges = text.get_n_selections().await.map_err(failed)?;
         let piece = i32::try_from(max_chars).unwrap_or(i32::MAX);
         let mut marked = String::new();
-        for range in 0..ranges.min(RANGES) {
+        'ranges: for range in 0..ranges.min(RANGES) {
             let (mut from, end) = text.get_selection(range).await.map_err(failed)?;
             if from < 0 || end <= from {
                 continue;
@@ -329,13 +367,19 @@ impl Atspi {
             while from < end {
                 let to = end.min(from.saturating_add(piece));
                 let read = text.get_text(from, to).await.map_err(failed)?;
+                if !read.is_empty() && !self.displays(&element.object, from, &read).await? {
+                    return Err(refused);
+                }
                 marked.extend(read.chars().take(max_chars));
                 marked = sanitize(&marked, max_chars).into_inner();
                 if marked.chars().count() >= max_chars {
-                    return Ok(Some(Untrusted::new(marked)));
+                    break 'ranges;
                 }
                 from = if read.is_empty() { end } else { to };
             }
+        }
+        if self.has_password_role(&element.object).await? {
+            return Err(refused);
         }
         Ok((!marked.is_empty()).then(|| Untrusted::new(marked)))
     }
@@ -368,6 +412,9 @@ impl Atspi {
     /// - that displays a character just typed (GTK does only when `gtk-entry-password-hint-timeout`
     ///   is set, 0 by default) or what an input method composes, when its first two characters do
     ///   not tell: it holds one character, its mask is one of the two, or several are composed.
+    ///
+    /// Such a field is told as one that hides nothing. Its text is not told, as it does not display that
+    /// ([`Self::displays`]).
     pub(crate) async fn hides_text(
         &self,
         object: &ObjectRef,
