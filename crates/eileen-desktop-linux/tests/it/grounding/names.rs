@@ -336,7 +336,7 @@ fn a_combo_box_has_the_text_of_a_field_only_while_that_displays_it() {
     turns.later = Some((Arc::clone(&turns.asked_after), "Red".to_owned(), words(&USABLE)));
     let crowd = |n| (&*format!("/p{n}").leak(), node(PANEL, "", &[SHOWING]));
     let described = Node { description: Some("Where to"), ..named(SECRET) };
-    let rows: [(&str, Node, Parts, &str); 14] = [
+    let rows: [(&str, Node, Parts, &str); 15] = [
         ("a password field", named(SECRET), with(node(PASSWORD_TEXT, "", &USABLE)), ""),
         ("a field that hides its text", named("hunter2"), with(password("")), ""),
         ("one by what it can do", named("hunter2"), with(unknown), ""),
@@ -346,7 +346,8 @@ fn a_combo_box_has_the_text_of_a_field_only_while_that_displays_it() {
         ("no field, and what is chosen", named("Red"), vec![list()], "Red"),
         ("no field any more", turns, vec![list()], ""),
         ("what it does not say", listing(NOT_SUPPORTED), vec![list()], ""),
-        ("nothing, and says that there is something", counts, vec![], ""),
+        ("nothing, and says that there is something", counts.clone(), vec![], ""),
+        ("more than it says and has", counts, (0..9).map(crowd).collect(), ""),
         ("more than a combo box has", named(SECRET), (0..9).map(crowd).collect(), ""),
         (
             "a part that is not told",
@@ -362,7 +363,8 @@ fn a_combo_box_has_the_text_of_a_field_only_while_that_displays_it() {
             let told = told_of(toolkit, |app| {
                 let held: Vec<_> = parts.iter().map(|(path, _)| *path).collect();
                 let Node { child_count, children, .. } = Node::showing("", app.references(&held));
-                let child_count = combo.child_count.max(child_count);
+                let child_count =
+                    if combo.child_count == 0 { child_count } else { combo.child_count };
                 let combo = Node { child_count, children, ..combo };
                 std::iter::once(("/combo", combo)).chain(parts).collect()
             });

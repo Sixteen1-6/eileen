@@ -142,6 +142,10 @@ async fn a_text_that_is_not_displayed_once_it_is_read_is_refused() {
         app.add(path, Node { held: Some(held), turns, ..field("hello") }).await;
         assert_eq!(atspi.text(&app.object(path), 100).await, Err(refused()), "{path}: {why}");
     }
+    let elsewhere = Node { held: Some("hunter2"), line_start: Some(9), ..field("hello") };
+    app.add("/elsewhere", elsewhere).await;
+    let read = atspi.text(&app.object("/elsewhere"), 100).await;
+    assert_eq!(read, Err(refused()), "what it displays is after all that was read");
     app.add("/own_mask", field_showing("hunter2", "xxxxxxx")).await;
     let read = atspi.text(&app.object("/own_mask"), 100).await;
     assert_eq!(read, Err(refused()), "nobody knows its mask");

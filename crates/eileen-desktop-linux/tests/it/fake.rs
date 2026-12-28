@@ -285,6 +285,8 @@ pub(crate) struct Node {
     /// What it displays for its text, which `GetStringAtOffset` answers from, as GTK's does;
     /// `None` displays the text itself.
     pub(crate) shown: Option<String>,
+    /// Where `GetStringAtOffset` says that any line starts.
+    pub(crate) line_start: Option<i32>,
     /// `GetStringAtOffset` answers this error name.
     pub(crate) string_error: Option<&'static str>,
     /// What `CharacterCount` answers, one a read, before the text's own length: `None` fails
@@ -526,7 +528,7 @@ impl Text {
                 });
                 let line = line.ok_or(Failure(INVALID_ARGS))?;
                 let end = start + i32::try_from(line.chars().count()).unwrap();
-                return Ok((line.to_owned(), start, end));
+                return Ok((line.to_owned(), self.0.line_start.unwrap_or(start), end));
             }
             _ => return Err(Failure(INVALID_ARGS)),
         };
