@@ -12,8 +12,7 @@ use eileen_contracts::desktop::{
 use eileen_contracts::tools::ResultBudget;
 use eileen_contracts::tools::brain::Detail;
 use eileen_contracts::tools::desktop::{
-    LaunchCandidate, SelectionOutput, SnapshotId, VolumeGetOutput, WaitMatch, WindowState,
-    WindowUnknown,
+    SelectionOutput, SnapshotId, VolumeGetOutput, WaitMatch, WindowState,
 };
 use eileen_platform::WindowPlacement;
 
@@ -244,85 +243,6 @@ pub(super) fn in_front(hwnd: i64, was_so: bool) -> String {
 /// That a window came forward for the user to look at, and what Eileen says with it.
 pub(super) fn shown(hwnd: i64, line: &str) -> String {
     format!("hwnd {hwnd} is in front, and the user is told: {}\n", quoted(line, SHORT))
-}
-
-/// A name as the caller gave it.
-pub(super) fn said(name: &str) -> String {
-    quoted(name, SHORT)
-}
-
-/// An app by the name that it is shown under.
-fn app(app: &LaunchCandidate) -> String {
-    quoted(app.name.get(), SHORT)
-}
-
-/// Which app a launch would open.
-pub(super) fn would_open(one: &LaunchCandidate) -> String {
-    format!("That would open {}. Nothing was opened yet.\n", app(one))
-}
-
-/// Which apps a name can mean, when that is no single one. Those that have one name are told by
-/// their identifiers too, unless that is where they are.
-pub(super) fn could_be(said: &str, likely: &[LaunchCandidate]) -> String {
-    let is_twin =
-        |one: &LaunchCandidate| likely.iter().filter(|it| it.name == one.name).count() > 1;
-    let named = likely.iter().map(|one| {
-        let id = one.id.get();
-        let tells = is_twin(one) && !id.contains(['/', '\\']);
-        app(one) + &if tells { format!(" ({})", word(id)) } else { String::new() }
-    });
-    let named = named.collect::<Vec<_>>().join(", ");
-    format!(
-        "No single app here is called {}, so nothing was opened. It may be one of these: {named}. \
-         Ask the user which one they mean.\n",
-        self::said(said)
-    )
-}
-
-/// That an app was opened, or came forward when it was open already, and how its window stands.
-pub(super) fn opened(one: &LaunchCandidate, window: &WindowInfo, is_new: bool) -> String {
-    let what = if is_new { "is open now" } else { "was open already" };
-    let how = if window.is_foreground {
-        "in front"
-    } else if window.is_minimized {
-        "minimized"
-    } else {
-        "but not in front"
-    };
-    format!("{} {what}. Its window is hwnd {}, {how}.\n", app(one), window.hwnd)
-}
-
-/// That an app was started, and why its window is not known.
-pub(super) fn started(
-    one: &LaunchCandidate,
-    (reason, failed): (WindowUnknown, Option<&Failure>),
-    waited_ms: u32,
-) -> String {
-    // Those two ask for another try, which is what must not come of this.
-    let failed = failed.filter(|why| !matches!(why, Failure::Slow | Failure::NoAnswer));
-    let failed = failed.map(Failure::told);
-    let app = app(one);
-    match reason {
-        WindowUnknown::NotInTime => {
-            let failed = failed.map(|why| format!(" The last look for it failed: {why}."));
-            format!(
-                "{app} was started and showed no window within {waited_ms} ms.{} One can still \
-                 come, so wait for it and do not start the app again.\n",
-                failed.unwrap_or_default()
-            )
-        }
-        WindowUnknown::NotReadable => {
-            let why = failed.unwrap_or_else(|| "nothing answered in time".to_owned());
-            format!(
-                "{app} was started. Which window is its own is not known: {why}. Do not start the \
-                 app again.\n"
-            )
-        }
-        WindowUnknown::Ended => format!(
-            "{app} was started, and no process of it was found after that. It may have handed over \
-             to another app, so look at the windows, and do not start it again.\n"
-        ),
-    }
 }
 
 /// What came of asking a window to close.

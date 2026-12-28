@@ -93,7 +93,7 @@ static void cursors(id window) {
     for (NSUInteger at = 0; at < queue.count && at < 4000; at += 1) {
         id each = queue[at];
         if ([@[ @"AXTextField", @"AXTextArea", @"AXComboBox" ] containsObject:ask(each, @"AXRole") ?: @""])
-            say([NSString stringWithFormat:@"    %@ holds %@: focused %@, marked %@ (%@), at line %@, sees %@, %@ letters", who(each), text(ask(each, @"AXValue")), ask(each, @"AXFocused"), marked(each), text(ask(each, @"AXSelectedText")), ask(each, @"AXInsertionPointLineNumber"), text(ask(each, @"AXVisibleCharacterRange")), ask(each, @"AXNumberOfCharacters")]);
+            say([NSString stringWithFormat:@"    %@ holds %@: focused %@, marked %@ (%@), at line %@, sees %@, %@ letters, page name %@", who(each), text(ask(each, @"AXValue")), ask(each, @"AXFocused"), marked(each), text(ask(each, @"AXSelectedText")), ask(each, @"AXInsertionPointLineNumber"), text(ask(each, @"AXVisibleCharacterRange")), ask(each, @"AXNumberOfCharacters"), text(ask(each, @"AXDOMIdentifier"))]);
         NSArray *holds = ask(each, @"AXChildren");
         if (holds.count > 0) [queue addObjectsFromArray:holds];
     }
@@ -165,6 +165,10 @@ int main(int count, const char **arguments) {
             else if (*step == 'b') { error = before ? set(before, @"AXFocused", @YES) : 1; if (beside) set(before, @"AXSelectedTextRange", beside); }
             else if (*step == 'x') {
                 id answer = asked(field, @"AXReplaceRangeWithText", @{ @"AXReplacementRange": range(0, long_(field)), @"AXReplacementText": put, @"AXReplacementString": put }, &error);
+                [line appendFormat:@" (answers %@)", text(answer)];
+            }
+            else if (*step == 'X') {
+                id answer = asked(field, @"AXReplaceRangeWithText", @{ @"AXReplacementRange": range(0, long_(field)), @"AXReplacementText": put }, &error);
                 [line appendFormat:@" (answers %@)", text(answer)];
             }
             else if (*step == 'm') error = set(field, @"AXSelectedTextRange", range(5, 4));

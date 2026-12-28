@@ -3,8 +3,9 @@
 use std::ffi::c_void;
 
 use super::accessibility::{Numbered, Silence, answers, app, ask, ended, is_element};
-use super::cf::{Owned, Ref, Value, flag, string};
+use super::cf::{Owned, Range, Ref, Value, flag, string};
 use super::window_server::Frame;
+use crate::cursor::Marked;
 use crate::patience::Patience;
 
 // HIServices/AXUIElement.h and AXValue.h.
@@ -24,6 +25,8 @@ pub(super) const FAILED: i32 = -25_200;
 const POINT: u32 = 1;
 /// `kAXValueTypeCGSize`, whose value is a `CGSize`: two numbers as well.
 const SIZE: u32 = 2;
+/// `kAXValueTypeCFRange`, whose value is a `CFRange`.
+const RANGE: u32 = 4;
 /// `kAXValueTypeAXError`, whose value is the error of one name when several were asked for.
 const ERROR: u32 = 5;
 
@@ -204,28 +207,40 @@ pub(super) fn frame(position: Value<'_>, size: Value<'_>) -> Option<Frame> {
 
 /// The two numbers of a point or a size, or nothing when the value is of another kind.
 fn pair(value: Value<'_>, kind: u32) -> Option<[f64; 2]> {
-    // SAFETY: it takes nothing.
-    if value.kind() != unsafe { AXValueGetTypeID() } {
-        return None;
-    }
     let mut pair = [0.0; 2];
-    // SAFETY: such a value, which writes only what is of this kind, and room for two numbers.
-    let is_one = unsafe { AXValueGetValue(value.as_ptr(), kind, (&raw mut pair).cast()) };
-    (is_one != 0).then_some(pair)
+    // SAFETY: room for two numbers, as both of these kinds have.
+    unsafe { unboxed(value, kind, (&raw mut pair).cast()) }.then_some(pair)
+}
+
+/// The part of a text that a range names, or nothing when the value is none, or one of nowhere.
+pub(super) fn marked(value: Value<'_>) -> Option<Marked> {
+    let mut range = Range { start: 0, length: 0 };
+    // SAFETY: room for a range, as this kind has one.
+    let is_one = unsafe { unboxed(value, RANGE, (&raw mut range).cast()) };
+    let start = usize::try_from(range.start).ok().filter(|_| is_one)?;
+    Some(Marked { start, length: usize::try_from(range.length).ok()? })
 }
 
 /// Whether an answer says that its name holds nothing, and not that the element does not have it.
 pub(super) fn holds_nothing(answer: Value<'_>) -> bool {
     /// `kAXErrorNoValue`.
     const NO_VALUE: i32 = -25_212;
-    // SAFETY: it takes nothing.
-    if answer.kind() != unsafe { AXValueGetTypeID() } {
-        return false;
-    }
     let mut error = 0_i32;
-    // SAFETY: such a value, which writes only what is of this kind, and room for an error.
-    let is_one = unsafe { AXValueGetValue(answer.as_ptr(), ERROR, (&raw mut error).cast()) };
-    is_one != 0 && error == NO_VALUE
+    // SAFETY: room for an error, as this kind has one.
+    let is_one = unsafe { unboxed(answer, ERROR, (&raw mut error).cast()) };
+    is_one && error == NO_VALUE
+}
+
+/// Writes what a value of Accessibility's holds, if it is of this kind, and answers whether it did.
+///
+/// # Safety
+///
+/// `room` can be written to and has room for what `kind` names.
+unsafe fn unboxed(value: Value<'_>, kind: u32, room: *mut c_void) -> bool {
+    // SAFETY: it takes nothing.
+    let is_boxed = value.kind() == unsafe { AXValueGetTypeID() };
+    // SAFETY: such a value, which writes only what is of this kind, and the caller's room.
+    is_boxed && unsafe { AXValueGetValue(value.as_ptr(), kind, room) } != 0
 }
 
 /// A point or a size, for an element to take.
@@ -234,9 +249,20 @@ fn boxed(kind: u32, pair: [f64; 2]) -> Option<Owned> {
     Owned::new(unsafe { AXValueCreate(kind, (&raw const pair).cast()) })
 }
 
+/// The range of a part of a text, for an element to take.
+pub(super) fn range(Marked { start, length }: Marked) -> Option<Owned> {
+    let range =
+        Range { start: isize::try_from(start).ok()?, length: isize::try_from(length).ok()? };
+    // SAFETY: a range, as this kind has one, which the value copies. It is the caller's.
+    Owned::new(unsafe { AXValueCreate(RANGE, (&raw const range).cast()) })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AXValueCreate, ERROR, Owned, POINT, SIZE, boxed, holds_nothing, pair};
+    use super::{
+        AXValueCreate, ERROR, Marked, Owned, POINT, RANGE, Range, SIZE, boxed, holds_nothing,
+        marked, pair, range,
+    };
     use crate::ffi::cf::string;
 
     #[test]
@@ -245,6 +271,18 @@ mod tests {
         assert_eq!(pair(point.value(), POINT), Some([12.5, -40.0]));
         assert_eq!(pair(point.value(), SIZE), None);
         assert_eq!(pair(string("12.5").unwrap().value(), POINT), None);
+    }
+
+    #[test]
+    fn a_part_of_a_text_comes_back_as_it_was() {
+        let part = Marked { start: 5, length: 4 };
+        assert_eq!(marked(range(part).unwrap().value()), Some(part));
+        // An app has one at no place for a text that has none.
+        let nowhere = Range { start: -1, length: 0 };
+        // SAFETY: a range, as this kind has one, which the value copies. It is the caller's.
+        let nowhere = Owned::new(unsafe { AXValueCreate(RANGE, (&raw const nowhere).cast()) });
+        assert_eq!(marked(nowhere.unwrap().value()), None);
+        assert_eq!(marked(boxed(POINT, [5.0, 4.0]).unwrap().value()), None);
     }
 
     #[test]

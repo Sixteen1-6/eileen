@@ -973,21 +973,9 @@ has to allow Accessibility.
 - **On another desktop** of the user's a window is hidden too, and there its app names it no more, nor
   for half a second while it leaves full-screen mode. So Eileen keeps what stands for each window of
   her last list, and asks the window itself when its app does not name it. It answers on every desktop.
-  Within 25 ms of closing it answers nothing more, also when its app keeps it for the next time.
-- **There from the start.** Of a window that was on another desktop before Eileen looked for the first
-  time only the window server says anything. It keeps marks of every window, and three of them tell: it
-  shows on its desktop, it is an ordinary window or a dialog, and it has no parent. macOS 15, 26 and 27
-  give them alike. What an app has put away, a tab behind another one and macOS' own helpers do not
-  show. A sheet, a popover and a child window have a parent. The bar over an app in full-screen mode and
-  the pictures of Stage Manager are no ordinary windows. One question for 31 windows took less than a
-  millisecond. Such a window is listed as hidden and without a title. Which desktops a window is on does
-  not tell enough: a minute after an app has put one away, the window server still names its desktop, and
-  it would count as open. A palette that was never in sight is not listed, as it is neither kind.
-- **Put away by the user, by an app that says nothing.** One that is busy at the first look names
-  neither its windows in the Dock nor the hidden ones, and a window that an "open" then brought back
-  would count as new. The window server has a mark for each of the two, alike on macOS 15, 26 and 27,
-  and what an app has put away itself has neither. They count only while its app says nothing, since one
-  that answers names both.
+  Within 25 ms of closing it answers nothing more, also when its app keeps it for the next time. One
+  that was on another desktop before Eileen looked for the first time is not listed until the user has
+  been there.
 - **An app that hangs** answers nothing, since the answer comes from its main thread. All questions
   together have 1.5 s, for the app in front first, and each has 700 ms: an app also says nothing for
   about half a second while one of its windows minimizes or comes back, on macOS 15, 26 and 27 alike,
@@ -1036,16 +1024,8 @@ has to allow Accessibility.
   ([its words for them](https://github.com/screenpipe/screenpipe/blob/a9950dad63153f8bfbfcd7509b72ebd3753a43ec/crates/screenpipe-a11y/src/incognito/titles.rs#L57-L172),
   a commercial licence, so for the ideas alone) and ActivityWatch
   ([what it asks Chrome, Safari and Firefox](https://github.com/ActivityWatch/aw-watcher-window/blob/80d572820a9ae805bbd53ebf722afd5c2b03af90/aw_watcher_window/macos.swift#L968-L1030),
-  MPL-2.0). For windows on other desktops yabai
-  ([the marks that it goes by](https://github.com/asmvik/yabai/blob/b96339d1f8c2bbb45387154da830e96c987a116c/src/space.c#L17-L78),
-  MIT), and those that ask on which desktops a window is: cua
-  ([one window at a time](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs#L943-L1036)),
-  Hammerspoon
-  ([a window's desktops](https://github.com/Hammerspoon/hammerspoon/blob/f3928953b584a91ed74d0402ddd6dfb2f9b97629/extensions/spaces/libspaces.m#L206-L240),
-  MIT) and Peekaboo
-  ([the same](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Utilities/SpaceUtilities.swift#L88-L94),
-  MIT).
-- **Taken.** cua's test for an app that hangs and its signs of a popup, and yabai's marks.
+  MPL-2.0).
+- **Taken.** cua's test for an app that hangs and its signs of a popup.
 - **Better here.** cua gives each question two seconds, and one list of windows puts many of them.
   Here six questions to a window are one, and no answer waits for longer than 1.5 s. cua and
   Peekaboo tell a private browser window from no other, so its title goes to the model. screenpipe
@@ -1399,48 +1379,76 @@ Nobody's keyboard is taken for it, and their own cursor is where it was.
   or SwiftUI shows such a text and never hears of it, so it keeps the old one. When the field has
   the cursor before that, and another one afterwards, the app hears that somebody begins, what they
   write and that they are done, and a longer text can be taken back.
-- **The field says that it has the cursor** before anything is written. `WebKit` puts the text into
-  the field of the page that has the cursor, whichever it was meant for, and over what the user has
-  there. An app's answer that it takes the cursor does not say that it is there: Chrome moves it by
-  and by. The one that the app names does not say so either. Safari goes on naming the last one for
-  up to 600 ms.
-- **The user's own field has it back,** with the same letters marked. That is what ends the work on
-  the one that was filled in, so its app checks the text and keeps it. The Return key would do that
-  too, but it can send.
-- **In a page** the fields say themselves which of them has the cursor. A page keeps it there while
-  the user is at another app, in another window or at the address field, and Safari names no field of
-  the page then, because it tells only of the page that the user writes in. So every field that was
-  read in that window is asked. Each one that says yes has its cursor back, and the one that the app
-  names comes last, because that is where the typing goes. Where nobody had it in the page, the field
-  that was filled in loses it before that. A page keeps it there otherwise, also once the typing is
-  in the address field again, and does not hear that the text is done.
-- **In another window of the app** a field of `AppKit` does not say that it has the cursor. The text
-  goes in all the same. The cursor of the user's window has not moved then, so there is none to give
-  back, and that app hears of the end once the user goes on in the other window.
+- **Only what an element says of itself counts** for where the cursor is. An app's answer that it
+  takes the cursor does not say that it is there: Chrome moves it by and by. The one that the app
+  names does not say so either. Safari goes on naming the last one for up to 600 ms, and behind
+  other apps it names nobody.
+- **Each window has a cursor of its own, and so has each page.** That of the window is with the
+  element that the app names, as long as the field's window gets the typing. In the app's other
+  windows no field of `AppKit`'s says that it has it, but only the one that is being edited has an
+  answer for what is marked. A page keeps its cursor while the typing goes to another app, another
+  window or the address field. One question finds all of its fields, and one more all else that the
+  Tab key goes to, and each is asked.
+- **Both go back,** with the same letters marked: first the one of the page, then the one of the
+  window, because that is where the typing goes. That is what ends the work on the field that was
+  filled in, so its app checks the text and keeps it. The Return key would do that too, but it can
+  send. An app marks the whole text of a field that gets the cursor, and the next letter would take
+  its place. So what was marked before is marked again, and where the text has changed since, the
+  cursor goes behind it. Where nobody had the cursor in the page, the field loses it, because the
+  page does not hear otherwise that the text is done.
+- **An app that is late does all that it was asked once it goes on.** So the cursor is asked back
+  also when nobody answers any more, and a third of the time is kept for that. The answer says then
+  that nobody knows what came of it, and never that nothing was done.
+- **Where a page puts a text.** `WebKit` puts a value into the field that has the cursor, whichever
+  it was meant for, and over what the user has there. A page can fetch its cursor back between two
+  questions, so no look before that is enough. By another question, `AXReplaceRangeWithText`, the
+  page marks a part of this very field and puts the text in its place, in one go. On macOS 15 and 26
+  that went where it was meant to each time, also with a page that fetched its cursor every 4 ms. On
+  macOS 27 it does so for a field that holds something. An empty one takes the text only while it
+  has the cursor, and else that goes over the letters that the user has marked in their own field.
+  So before a text goes into an empty field, all others of the page are read, and it is taken out
+  again where it went into one of them. Chrome's fields do not know this question, and take a value
+  themselves. Those of `AppKit` know it, and do nothing behind other apps.
+- **The user comes first.** While they type in that app, a text waits for a pause of half a second,
+  and does not go in when none comes. It does not either while the cursor is in a field for a
+  password anywhere in that app, because the letters would be seen in the other field.
+- **One change at a time in each app.** Two that take the cursor from each other would put it back
+  in the wrong field, or not at all. An app does one thing after the other anyway.
 - **A longer text of the user's stays.** Setting a value replaces all of it. So a field of several
   lines is filled in only while it is empty, or holds what was put there the last time. Of that only
-  a short number is kept, and not the text.
+  a short number is kept, and not the text. A field of one line is filled in all the same, and the
+  answer says that something of the user's is gone.
 - **A document is left to the user.** TextEdit shows a text that was put into a new document, and
   does not count it as an edit. When the document is closed then, it is gone without a question, and
-  so is one of Script Editor's, on macOS 15, 26 and 27. So outside of a page a field of several lines
-  is not filled in where it can be a document: where the app says in its bundle that it edits some
-  (`CFBundleDocumentTypes`), and where nobody can tell. Nobody looks into a bundle in a place that
-  macOS asks the user about, such as their folder of downloads. Notes, Stickies and Contacts say that
-  they edit documents as well, but a text was still there after they had ended and were opened again,
-  so these three are filled in.
+  so is one of Script Editor's, on macOS 15, 26 and 27. So outside of a page a field of several
+  lines is not filled in where it can be a document: where the app says in its bundle that it edits
+  some (`CFBundleDocumentTypes`), and where nobody can tell. Nobody looks into a bundle in a place
+  that macOS asks the user about, such as their folder of downloads. Notes, Stickies and Contacts
+  say that they edit documents as well, but a text was still there after they had ended and were
+  opened again, so these three are filled in.
 - **What its app does not take goes back.** An app can keep the cursor in a field until the text
   there suits it, as one for numbers does with `a lot`, and a page can fetch it back a moment after
   it has left. The user would go on writing there. So the old text goes back in, then the cursor to
   the user, and the answer says that nothing has changed. A page that sends the cursor on to the
   next field, as from digit to digit of a code, has taken the text, and gives it back when it is
   asked once more.
-- **What it holds is read afterwards,** for up to half a second while it is still the old text. A
-  field can write `1,934` for `1934`, empty itself after `a lot`, or refuse what it does not want,
-  and all of them answer as if they had taken it.
-- **Times.** Each of the three steps takes 1 to 30 ms on GitHub's Macs, in `AppKit`, SwiftUI and
-  Safari's pages, with macOS 15, 26 and 27. A field of Safari's page is filled in after 0.3 to 1 s
-  while the user is in its address field or at another app, because the page takes and loses the
-  cursor by and by.
+- **What it holds is read afterwards,** for up to half a second while it is still the old text, and
+  once more 200 ms after the new one shows. A field can write `1,934` for `1934`, empty itself after
+  `a lot`, or refuse what it does not want, some a moment later, and all of them answer as if they
+  had taken it.
+- **What else has changed is told:** a text of the user's that is gone, and a cursor that is in the
+  field now or somewhere else, where they did not have it. An element that had it can be gone by
+  then, and an app's own field cannot give it to nobody.
+- **What stays.** The field that the user is in hears that they have left it and are back, as after
+  the Tab key. A click of theirs in these milliseconds can be undone, and a letter between the
+  cursor's coming back and its mark takes the place of the whole text. Of two pages in one window
+  only that of the field has its cursor back, unless the typing goes to the other one. A letter in a
+  mail app is a page that has the typing itself. Behind other apps nobody names it, so there the
+  answer says that the cursor is in the field.
+- **Times.** Each of the steps takes 1 to 30 ms on GitHub's Macs, in `AppKit`, SwiftUI and Safari's
+  pages, with macOS 15, 26 and 27. A field of Safari's page is filled in after 0.3 to 1 s while the
+  user is in its address field or at another app, because the page takes and loses the cursor by and
+  by.
 - **Read** in code: cua
   ([what an app does not hear of](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/document_edit.rs#L1-L24),
   [letters typed instead, and a field of several lines that is never done](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs#L736-L765),
@@ -1449,7 +1457,9 @@ Nobody's keyboard is taken for it, and their own cursor is where it was.
   MIT), Peekaboo
   ([what it holds, before and after](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ActionInputDriver.swift#L612-L724),
   MIT) and WebKit
-  ([where a text goes](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebCore/accessibility/AccessibilityRenderObject.cpp#L1917-L1950),
+  ([where a value goes](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebCore/accessibility/AccessibilityRenderObject.cpp#L1917-L1950),
+  [how a part of a field is replaced](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebCore/accessibility/AccessibilityObject.cpp#L3207-L3269),
+  [what of a page is found at once](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebCore/accessibility/AXSearchManager.cpp#L100-L190),
   [which field has the cursor](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebCore/accessibility/AccessibilityNodeObject.cpp#L4894-L4946),
   [whom the app names](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebKit/WebProcess/cocoa/WebProcessCocoa.mm#L252-L325),
   ideas only).
@@ -1460,61 +1470,12 @@ Nobody's keyboard is taken for it, and their own cursor is where it was.
   the text. By then the text can stand in the field that the user is in. Into an app's own field of
   one line it types the letters, and after a text in a document a space that it takes back, so that
   the app counts it as an edit. The cursor stays where all that has left it. Here one way does for
-  every field, no key is sent, and the user can write on where they were.
-- **Tests** fill in the fields of an app of their own and of a page while another app is in front.
-  They compare what the app has heard with what it hears when somebody types, and look where its own
-  cursor is.
-
-**Which apps there are, and opening one** are for `desktop_launch_app`. `eileen-desktop` decides which
-app a said name means. Here is what it chooses from, and what macOS does then.
-
-- **Where they are.** In the folders in which macOS and the user keep apps, and up to two folders
-  down, where Adobe and Native Instruments have theirs. Nobody looks into a place that macOS asks
-  the user about, such as another disk: an app to which only a link leads there goes by the link's
-  name, and the user's own folder for apps is left out when it is such a link itself. Safari is
-  reached by three paths, and is there once. The list is made anew each time, in 28 to 63 ms for
-  about 100 apps on GitHub's Macs, and in 101 to 221 ms the first time.
-- **What people call them.** Each app is in the list once for every name that somebody may say: the one
-  that the system shows, those that it has in the user's language, its English ones, those that Apple
-  still lists for it, such as System Preferences for System Settings, that of its file, and `Apple
-  Notes` for `Notes`. A name that its maker has left open is none, such as `ALTERNATE_NAME_1` in
-  Apple's own Maps on macOS 27. macOS gives a program without a bundle the English name as the one that
-  it shows, on a German Mac too, so the user's language is asked for by itself.
-- **Copies** of one app have the same identifier. The one with the plainest name comes first, and of
-  equal ones the newest, so `Xcode` is before `Xcode_16` and `Xcode-beta`.
-- **Opened as from the Dock,** by `user_launch`: an app that runs comes to the front as it is, out
-  of the Dock and out of being hidden too. One that was downloaded and never opened has macOS ask
-  the user first, and there is no answer before they have. After four seconds the answer is that
-  nobody knows whether it was opened. Why macOS did not open one is passed on in quotation marks,
-  because the sentence has the app's own name in it, and without the app's place on the disk.
-- **Nothing opens while macOS asks for the user's finger or password,** since the app would come to
-  the front and get what they type. The window server shows that question also to a program without
-  the permission for Accessibility.
-- **Its process** is the one that runs from that folder, because `open` names none. It was known 40
-  to 80 ms after Calculator or TextEdit was asked for, and 0.5 to 1.3 s after Notes was. An app that
-  is reached by a link runs from where the link leads, so it is looked for there, also where nobody
-  may look into the folder itself. One without an identifier is looked for among the apps that have
-  a window. One that hands over to another app and ends, as Mission Control does, has none.
-- **Its main window** is the one that the app names as such, or else the one with the typing or the
-  first. A picture that an app shows while it starts has no kind and no button to close it, so it is
-  none. The same goes for a game whose window has no frame.
-- **Without the permission** for Accessibility an app opens all the same. Only its window is not known.
-- **Times.** Calculator had its window 1.1 to 1.4 s after it was asked for, Safari 1.7 to 2.8 s and
-  System Settings 2.7 to 5.2 s, with macOS 15, 26 and 27. While a large app starts for the first time,
-  the window server itself can take 1.5 to 2.2 s to say which windows there are, so a look at such a
-  moment can come to nothing.
-- **Read** in code: cua
-  ([its list of apps](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/apps/names.rs#L46-L170),
-  [a helper that asks for the app](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/apps/launch_helper.rs#L4-L24),
-  MIT) and Peekaboo
-  ([how it finds an app](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/System/ApplicationService%2BLifecycle.swift#L1221-L1336),
-  MIT).
-- **Taken.** From cua, that an app is known by the names in its bundle and that some are a folder
-  further down.
-- **Better here.** Peekaboo looks for a file of exactly that name in five folders, then asks Spotlight
-  for up to two seconds and takes what holds the name. cua looks one folder down, where Kontakt is not,
-  and refuses two equally good copies. An app that Peekaboo opens gets Peekaboo's own variables. cua
-  starts a helper with variables that it puts together, and `open` with none at all does the same.
-- **Tests** open an app of their own that shows a picture before its window, minimize it, ask for it
-  again and end it, and have one that ends at once, one that cannot open and one that has to wait
-  for a question for the person.
+  every field, no key is sent, and the user can write on where they were. Neither asks a page to
+  replace a part of a field, or says what else has changed.
+- **Tests.** The rules run against a made-up app with a page of each kind, where one thing goes wrong
+  at every single question in turn: it is silent for a while, sends the cursor somewhere, loses an
+  element, or the user writes or clicks. In each of these cases the user's own text, cursor and mark
+  have to be as they were, or the answer has to say what is not. On the screen the tests fill in the
+  fields of an app of their own and of its pages, behind another app and in front, while a key is
+  pressed, and with a page that fetches its cursor back. They compare what the app has heard with
+  what it hears when somebody types, and look where its own cursor is.

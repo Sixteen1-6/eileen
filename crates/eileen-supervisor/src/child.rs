@@ -106,7 +106,7 @@ pub enum ChildClass {
 }
 
 impl ChildClass {
-    pub(crate) const fn as_str(self) -> &'static str {
+    const fn as_str(self) -> &'static str {
         match self {
             Self::Sidecar => "sidecar",
             Self::ClaudeSession => "claude_session",

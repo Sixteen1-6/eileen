@@ -2,12 +2,9 @@ use std::collections::BTreeMap;
 
 use eileen_contracts::desktop::{Rect, WindowInfo};
 
-use super::{
-    App, DIALOG, FLOATING, ORDINARY, Place, asks_for_the_person, main_window, owners, places, rect,
-    unnamed,
-};
+use super::{App, DIALOG, FLOATING, ORDINARY, owners, rect};
 use crate::browsers::Browser;
-use crate::ffi::{Described, Frame, Marks, Said, SaidWindow, Silence};
+use crate::ffi::{Described, Frame, Said, SaidWindow, Silence};
 use crate::seen::Seen;
 
 const FRAME: Frame = Frame { x: 100.0, y: 50.0, w: 800.0, h: 600.0 };
@@ -40,7 +37,7 @@ fn windows(
     front: Option<u32>,
     apps: &BTreeMap<u32, App>,
 ) -> Vec<WindowInfo> {
-    super::windows(everywhere, on_screen, front, apps, &Seen::new(), &BTreeMap::new())
+    super::windows(everywhere, on_screen, front, apps, &Seen::new())
 }
 
 /// The windows while no app says anything.
@@ -58,7 +55,7 @@ fn look(
     let mut apps = BTreeMap::from([(10, app.clone())]);
     seen.complete(&mut apps, |_, window| ask(window.number));
     let on_screen: Vec<_> = all.iter().filter(|window| window.is_on_screen).cloned().collect();
-    let listed = super::windows(all, &on_screen, Some(10), &apps, seen, &BTreeMap::new());
+    let listed = super::windows(all, &on_screen, Some(10), &apps, seen);
     seen.keep(&listed, &apps);
     listed
 }
@@ -122,22 +119,6 @@ fn a_question_for_the_person_is_listed_on_any_level() {
     assert_eq!(listed, [("loginwindow", false), ("SecurityAgent", true), ("coreautha", false)]);
     let asked: Vec<_> = apps.values().map(App::is_asked).collect();
     assert_eq!(asked, [false, false, false, true]);
-}
-
-#[test]
-fn a_question_for_the_person_is_seen_without_a_list_of_the_windows() {
-    let program = |pid| {
-        let programs = ["/usr/libexec/loginwindow", "/System/Y/coreautha", "/Applications/A/A"];
-        programs.get(usize::try_from(pid).unwrap()).map(|&program| program.to_owned())
-    };
-    let is_asked = |windows: &[Described]| asks_for_the_person(windows, program);
-    let [login, finger, app, gone] = [0, 1, 2, 3].map(|pid| window(pid, pid, 1_000));
-    for asks in [&login, &finger] {
-        assert!(is_asked(&[app.clone(), asks.clone()]), "{asks:?}");
-        // A helper that shows nothing.
-        assert!(!is_asked(&[Described { alpha: 0.0, ..asks.clone() }]), "{asks:?}");
-    }
-    assert!(!is_asked(&[app, gone]) && !is_asked(&[]));
 }
 
 #[test]
@@ -366,109 +347,6 @@ fn a_window_on_another_desktop_is_listed_until_it_has_closed() {
     assert_eq!((titles(&silent), states(&silent)), (vec![(1, ""), (3, "")], states(&listed)));
 }
 
-/// Its app says nothing of it, and nobody has listed it before.
-#[test]
-fn a_window_that_was_on_another_desktop_from_the_start_is_listed_too() {
-    let minimized = SaidWindow { is_minimized: true, ..said(2, "Plan") };
-    let here = App {
-        unnamed: vec![said(3, "Seen before")],
-        ..app("Pages", None, &[said(1, "Budget"), minimized])
-    };
-    let browser = App { browser: Some(Browser::Other), ..app("Firefox", None, &[]) };
-    let apps = BTreeMap::from([(10, here), (20, browser)]);
-    let small = Frame { w: 39.0, ..FRAME };
-    let all = [
-        window(1, 10, ORDINARY),
-        away(2, 10),
-        away(3, 10),
-        // Two of which one is there, and the other kept by its app for later.
-        away(4, 10),
-        away(5, 10),
-        away(6, 20),
-        // Of a helper, which nobody asks.
-        away(7, 30),
-        Described { level: 101, ..away(8, 10) },
-        Described { frame: small, ..away(9, 10) },
-        Described { alpha: 0.0, ..away(10, 10) },
-        window(11, 30, 25),
-    ];
-    let (on_screen, seen) = ([all[0].clone(), all[10].clone()], Seen::new());
-    let unnamed: Vec<_> = unnamed(&all, &on_screen, &apps, &seen).collect();
-    assert_eq!(unnamed, [4, 5, 6, 7]);
-    let places = BTreeMap::from([(4, Place::Elsewhere), (6, Place::Elsewhere)]);
-    let listed = super::windows(&all, &on_screen, Some(10), &apps, &seen, &places);
-    let expected = [(1, "Budget"), (2, "Plan"), (3, "Seen before"), (4, ""), (6, "")];
-    assert_eq!(titles(&listed), expected);
-    let states: Vec<_> = listed.iter().map(|w| (w.is_minimized, w.is_cloaked)).collect();
-    assert_eq!(
-        states,
-        [(false, false), (true, false), (false, true), (false, true), (false, true)]
-    );
-    let is_private = |window: &WindowInfo| window.is_private;
-    assert_eq!(listed.iter().filter(|window| is_private(window)).count(), 1);
-    assert!(is_private(&listed[4]), "a browser that says nothing of a window");
-}
-
-/// Whoever has an app opened that is busy would take a window of the user's for a new one, and close it
-/// again.
-#[test]
-fn what_the_user_has_put_away_is_listed_also_when_its_app_says_nothing() {
-    let all = [window(1, 10, ORDINARY), away(2, 10), away(3, 10), away(4, 10), away(5, 10)];
-    let places = BTreeMap::from([(2, Place::Minimized), (3, Place::Hidden), (4, Place::Elsewhere)]);
-    let states = |app: &App| {
-        let (apps, seen) = (BTreeMap::from([(10, app.clone())]), Seen::new());
-        states(&super::windows(&all, &all[..1], Some(10), &apps, &seen, &places))
-    };
-    let answers = app("Pages", None, &[said(1, "Budget")]);
-    let put_away = [(1, false, false), (2, true, false), (3, false, true), (4, false, true)];
-    for silent in [App { says: None, ..answers.clone() }, app("Pages", None, &[])] {
-        assert_eq!(states(&silent), put_away);
-    }
-    // One that answers would name both.
-    assert_eq!(states(&answers), [(1, false, false), (4, false, true)]);
-    // Its own word counts more than a mark.
-    let other = App { says: None, unnamed: vec![said(2, "Plan")], ..answers };
-    assert_eq!(states(&other)[1], (2, false, true));
-}
-
-/// The marks are those that macOS 15, 26 and 27 gave.
-#[test]
-fn a_window_that_the_user_can_get_back_is_told_from_what_an_app_has_put_away() {
-    let marks = |number, parent, attributes, tags| Marks { number, parent, attributes, tags };
-    let there = [
-        ("an ordinary window", marks(1, 0, 3, 0x0300_0001_0048_2001)),
-        ("one that a sheet stands in", marks(2, 0, 3, 0x0200_0001_0048_2001)),
-        (
-            "one without a frame, as many an app shows while it starts",
-            marks(3, 0, 3, 0x0001_0008_2001),
-        ),
-        ("one in full-screen mode", marks(4, 0, 3, 0x0300_0401_0008_2401)),
-        ("a dialog that its app waits for", marks(5, 0, 3, 0x0001_804c_2002)),
-    ];
-    let put_away = [
-        ("one in the Dock", marks(6, 0, 1, 0x1300_0001_0048_0001), Place::Minimized),
-        ("one with other marks", marks(7, 0, 1, 0x1000_0001_0048_0001), Place::Minimized),
-        ("one that is hidden with its app", marks(8, 0, 1, 0x0081_0048_0001), Place::Hidden),
-    ];
-    let not_there = [
-        ("one that its app has put away", marks(11, 0, 1, 0x0300_0001_0048_0001)),
-        ("a sheet", marks(13, 65, 3, 0x0001_000c_2082)),
-        ("a window that belongs to another one", marks(14, 66, 3, 0x0001_400c_2081)),
-        ("a popover", marks(15, 61, 3, 0x0001_400c_2481)),
-        ("the bar over an app in full-screen mode", marks(16, 0, 3, 0x0804_0401_400c_2080)),
-        ("what Stage Manager shows of a window", marks(17, 0, 3, 0x0484_2041_0001_1400)),
-        ("the mark beside the cursor in a field", marks(18, 0, 1, 0x2041_0008_0420)),
-        ("a palette", marks(19, 0, 3, 0x2001_004d_2002)),
-    ];
-    let there = there.map(|(what, marks)| (what, marks, Place::Elsewhere));
-    for (what, marks, place) in there.into_iter().chain(put_away) {
-        assert_eq!(places(&[marks]), BTreeMap::from([(marks.number, place)]), "{what}");
-    }
-    for (what, marks) in not_there {
-        assert_eq!(places(&[marks]), BTreeMap::new(), "{what}");
-    }
-}
-
 /// So it is for half a second while one leaves full-screen mode.
 #[test]
 fn a_window_that_its_app_leaves_out_stays_on_the_screen() {
@@ -581,27 +459,4 @@ fn windows_that_touch_still_do_in_whole_points() {
     assert_eq!((below.y, below.h), (641, 640));
     assert_eq!(place(-1_440.0, 1_440.0), Rect { x: -1_440, y: 0, w: 1_440, h: 100 });
     assert_eq!(place(1e300, 10.0).w, 0);
-}
-
-/// Many a large app shows one while it starts. A window without a kind that can be closed is a window.
-#[test]
-fn the_picture_that_an_app_starts_with_is_not_its_main_window() {
-    let picture = |number| SaidWindow {
-        kind: "AXUnknown".to_owned(),
-        closes: false,
-        ..said(number, "Studio")
-    };
-    let main = |main, focused, windows: &[SaidWindow]| {
-        main_window(&Said { focused, main, windows: windows.to_vec() })
-    };
-    assert_eq!(main(None, None, &[]), None);
-    assert_eq!(main(Some(1), Some(1), &[picture(1)]), None);
-    let all = [picture(1), said(2, "Tools"), said(3, "Film"), said(4, "Save it?")];
-    assert_eq!(main(Some(3), Some(4), &all), Some(3));
-    assert_eq!(main(Some(1), Some(4), &all), Some(4));
-    assert_eq!(main(None, None, &all), Some(2));
-    // One of its windows is on its way, and the app has not said yet what it is.
-    assert_eq!(main(Some(9), None, &all), Some(2));
-    let own = SaidWindow { closes: true, ..picture(5) };
-    assert_eq!(main(Some(5), None, &[said(6, ""), own]), Some(5));
 }

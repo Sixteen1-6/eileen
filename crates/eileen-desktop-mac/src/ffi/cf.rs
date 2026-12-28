@@ -10,9 +10,9 @@ pub(super) type Ref = *const c_void;
 
 /// `CFRange`.
 #[repr(C)]
-struct Range {
-    start: isize,
-    length: isize,
+pub(super) struct Range {
+    pub(super) start: isize,
+    pub(super) length: isize,
 }
 
 // CoreFoundation/CFBase.h, CFString.h, CFNumber.h, CFArray.h and CFDictionary.h.
@@ -36,18 +36,29 @@ unsafe extern "C" {
     fn CFArrayGetCount(array: Ref) -> isize;
     fn CFArrayGetValueAtIndex(array: Ref, index: isize) -> Ref;
     fn CFDictionaryGetTypeID() -> usize;
+    fn CFDictionaryCreate(
+        allocator: Ref,
+        keys: *const Ref,
+        values: *const Ref,
+        count: isize,
+        key_calls: *const c_void,
+        value_calls: *const c_void,
+    ) -> Ref;
     fn CFDictionaryGetValue(dictionary: Ref, key: Ref) -> Ref;
 
     /// A `CFArrayCallBacks`, for an array that keeps its objects.
     static kCFTypeArrayCallBacks: c_void;
+    /// The same for the names and for the objects of a dictionary.
+    static kCFTypeDictionaryKeyCallBacks: c_void;
+    static kCFTypeDictionaryValueCallBacks: c_void;
     static kCFBooleanTrue: NonNull<c_void>;
     static kCFBooleanFalse: NonNull<c_void>;
 }
 
-/// `kCFNumberDoubleType`.
-const DOUBLE: isize = 13;
 /// `kCFNumberSInt64Type`.
 const INTEGER: isize = 4;
+/// `kCFNumberDoubleType`.
+const DOUBLE: isize = 13;
 
 /// One reference to an object, given back when this goes.
 #[derive(Debug, PartialEq)]
@@ -234,26 +245,39 @@ pub(super) fn string(text: &str) -> Option<Owned> {
     Owned::new(unsafe { CFStringCreateWithCharacters(ptr::null(), units.as_ptr(), count) })
 }
 
-/// A whole number, such as the one of a window.
-pub(super) fn integer(number: i64) -> Option<Owned> {
-    let value = (&raw const number).cast();
-    // SAFETY: a number of the type that this names, which the object copies.
-    Owned::new(unsafe { CFNumberCreate(ptr::null(), INTEGER, value) })
-}
-
 pub(super) fn number(number: f64) -> Option<Owned> {
     let value = (&raw const number).cast();
     // SAFETY: a number of the type that this names, which the object copies.
     Owned::new(unsafe { CFNumberCreate(ptr::null(), DOUBLE, value) })
 }
 
-/// An array of these texts.
-pub(super) fn strings(texts: &[&str]) -> Option<Owned> {
-    array(&texts.iter().map(|text| string(text)).collect::<Option<Vec<_>>>()?)
+pub(super) fn integer(number: i64) -> Option<Owned> {
+    let value = (&raw const number).cast();
+    // SAFETY: a number of the type that this names, which the object copies.
+    Owned::new(unsafe { CFNumberCreate(ptr::null(), INTEGER, value) })
 }
 
-pub(super) fn array(objects: &[Owned]) -> Option<Owned> {
+/// A dictionary with these objects under these names, or `None` when one of them is none.
+pub(super) fn dictionary(entries: &[(&str, Option<Owned>)]) -> Option<Owned> {
+    let names = entries.iter().map(|(name, _)| string(name)).collect::<Option<Vec<_>>>()?;
+    let objects = entries.iter().map(|(_, object)| object.as_ref()).collect::<Option<Vec<_>>>()?;
+    let keys: Vec<Ref> = names.iter().map(|name| name.value().as_ptr()).collect();
     let values: Vec<Ref> = objects.iter().map(|object| object.value().as_ptr()).collect();
+    let count = isize::try_from(entries.len()).ok()?;
+    let (keeps_keys, keeps_values) =
+        (&raw const kCFTypeDictionaryKeyCallBacks, &raw const kCFTypeDictionaryValueCallBacks);
+    let (keys, values) = (keys.as_ptr(), values.as_ptr());
+    // SAFETY: `count` names and as many objects, each of which the dictionary keeps by the calls that are
+    // made for that.
+    Owned::new(unsafe {
+        CFDictionaryCreate(ptr::null(), keys, values, count, keeps_keys, keeps_values)
+    })
+}
+
+/// An array of these texts.
+pub(super) fn strings(texts: &[&str]) -> Option<Owned> {
+    let texts = texts.iter().map(|text| string(text)).collect::<Option<Vec<_>>>()?;
+    let values: Vec<Ref> = texts.iter().map(|text| text.value().as_ptr()).collect();
     let count = isize::try_from(values.len()).ok()?;
     let calls = &raw const kCFTypeArrayCallBacks;
     // SAFETY: `count` objects, each of which the array keeps by the calls that are made for that.
@@ -262,7 +286,7 @@ pub(super) fn array(objects: &[Owned]) -> Option<Owned> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Owned, Value, array, flag, integer, number, string, strings};
+    use super::{Owned, Value, dictionary, flag, integer, number, string, strings};
 
     fn text_of(text: &str) -> Owned {
         string(text).unwrap()
@@ -304,9 +328,20 @@ mod tests {
         let half = number(-0.5).unwrap();
         assert_eq!((half.value().number(), half.value().text()), (Some(-0.5), None));
         assert_eq!(number(30.0).unwrap().value().integer(), Some(30));
-        let whole = array(&[integer(-7).unwrap(), integer(1 << 40).unwrap()]).unwrap();
-        let whole: Vec<_> = whole.value().items().filter_map(Value::integer).collect();
-        assert_eq!(whole, [-7, 1 << 40]);
+        let whole = integer(1 << 40).unwrap();
+        assert_eq!(whole.value().integer(), Some(1 << 40));
+    }
+
+    #[test]
+    fn a_dictionary_keeps_what_it_has_under_each_name() {
+        let entries = [("AXSearchKey", string("fields")), ("AXResultsLimit", integer(256))];
+        let whole = dictionary(&entries).unwrap();
+        drop(entries);
+        let whole = whole.value();
+        assert_eq!(whole.get("AXSearchKey").and_then(Value::text).as_deref(), Some("fields"));
+        assert_eq!(whole.get("AXResultsLimit").and_then(Value::integer), Some(256));
+        assert!(whole.get("AXDirection").is_none());
+        assert!(dictionary(&[("AXSearchKey", None)]).is_none());
     }
 
     #[test]

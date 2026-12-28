@@ -20,10 +20,12 @@ const PRESS: Deadline = Deadline::after(Duration::from_secs(2));
 /// A guard against a hang, never a measurement.
 pub(super) const HANG: Deadline = Deadline::after(Duration::from_secs(20));
 
-/// An app with things to press or to fill in, behind another one that the user is at.
+/// An app with things to press or to fill in, and another one. The user is at the other one, if nothing
+/// else is said.
 pub(super) struct Behind {
     pub(super) app: App,
-    used: App,
+    other: App,
+    is_in_front: bool,
     pub(super) mac: MacAutomation,
 }
 
@@ -39,8 +41,15 @@ impl Behind {
 
     /// The same for an app that is open.
     pub(super) async fn beside(app: App) -> Self {
-        let used = App::open("Used", &["window:300,200,500,400"]).await;
-        Self { app, used, mac: MacAutomation::system() }
+        let other = App::open("Used", &["window:300,200,500,400"]).await;
+        Self { app, other, is_in_front: false, mac: MacAutomation::system() }
+    }
+
+    /// The same for an app that the user is at themselves.
+    pub(super) async fn in_front(name: &str, windows: &[&str]) -> Self {
+        let other = App::open("Behind It", &["window:300,200,500,400"]).await;
+        let app = App::open(name, windows).await;
+        Self { app, other, is_in_front: true, mac: MacAutomation::system() }
     }
 
     pub(super) fn read(&self) -> ElementTree {
@@ -72,8 +81,9 @@ impl Behind {
     }
 
     pub(super) async fn quit(self) {
-        assert_eq!(front(), Some(WindowRef { hwnd: self.used.windows[0], pid: self.used.pid }));
-        self.used.quit().await;
+        let there = if self.is_in_front { &self.app } else { &self.other };
+        assert_eq!(front(), Some(WindowRef { hwnd: there.windows[0], pid: there.pid }));
+        self.other.quit().await;
         self.app.quit().await;
     }
 }

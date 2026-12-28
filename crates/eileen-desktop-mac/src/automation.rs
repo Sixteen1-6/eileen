@@ -1,6 +1,6 @@
 //! What is in a window, for `eileen-platform`'s `Automation`.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -13,18 +13,24 @@ use eileen_platform::{
 use eileen_stdx::clock::system;
 
 use crate::control::{GONE, Target};
+use crate::cursor::{App, Cursor, Order, Place, Search};
 use crate::documents::has_documents;
 use crate::elements::Said;
-use crate::ffi::{Cursor, Element, Silence, bundle_id, edits_documents, folder};
-use crate::filling::{Filled, Held, Room, Written, fill};
+use crate::ffi::{
+    Element, Silence, bundle_id, edits_documents, folder, front_process, seconds_since_key,
+};
+use crate::filling::{Held, Room, Written, fill};
 use crate::grounding::not_yet;
 use crate::kept::{Kept, Known, called};
 use crate::pages::{Blank, Paged, whole};
 use crate::patience::Patience;
 use crate::pressing::{Pressed, Shows, State, Way, press, way};
 use crate::reading::{Found, Read, read};
-use crate::roles::PAGE;
-use crate::within::{CHANGED, COVERED, Deed, Inside, MISSING, has_to_wait, is_covered, way_up};
+use crate::roles::{PAGE, SHEET};
+use crate::within::{
+    Busy, CHANGED, COVERED, Deed, Inside, MISSING, TAKEN, TYPING, Turn, comes, has_to_wait,
+    is_covered, is_typing, way_up,
+};
 
 const READING: &str = "reading that window";
 
@@ -35,28 +41,32 @@ const SETTLED: Duration = Duration::from_millis(250);
 const DOCUMENT: &str =
     "it can be a document, whose app would neither save the text nor ask about it";
 
-/// How long a field may take to have the cursor, and then to hold what was put there. Chromium does both
-/// by and by.
-const FILLED: Duration = Duration::from_millis(500);
-
 /// What is in this Mac's windows: their buttons, fields, lists and texts, by what each app says of its
 /// own, what a click on them does, and putting a text into a field.
 ///
 /// It takes the permission for Accessibility. An app that hangs has no elements, but an error. A change
 /// needs neither the pointer, nor the keyboard, nor the window in front, and one whose app asks the user
 /// something first is not waited for. What stands behind such a question cannot be changed until it is
-/// answered. The cursor goes back to where the user has it in that app.
+/// answered. In each app one change is made after the other. A text waits for a pause while the user
+/// types in its app, and the cursor goes back to where they have it there.
 ///
 /// The [`Verification`] of a press is of the kind `is_on` with a flag for what can be on or off, `gone`
 /// for an element that is not there any more, `begun` for one whose app is not done with it, with the
-/// flag too, and else `answered`. That of a text is `holds` with what the field holds now, `kept` when
-/// that is what it held before and not what was put there, `gone`, `begun`, and `answered` when nobody
-/// can read it. What the crate does not do yet has the answer `Unavailable`.
+/// flag too, and else `answered`.
+///
+/// That of a text is `holds` with what the field holds now, `kept` when that is what it held before and
+/// not what was put there, `gone`, `begun`, and `answered` when nobody can read it. When something else
+/// has changed, `observed` is an object with what the field holds under `now` and a list under `also`:
+/// `replaced` for a text of the user's that is gone, `here` when the cursor is in the field now, and
+/// `moved` when it is neither there nor where the user had it.
+///
+/// What the crate does not do yet has the answer `Unavailable`.
 #[derive(Debug)]
 pub struct MacAutomation {
     kept: Mutex<Kept<Element>>,
     blank: Blank<Element>,
     written: Mutex<Written<Element>>,
+    busy: Busy,
 }
 
 impl MacAutomation {
@@ -64,15 +74,11 @@ impl MacAutomation {
     #[must_use]
     pub fn system() -> Self {
         let (kept, written) = (Mutex::new(Kept::new()), Mutex::new(Written::new()));
-        Self { kept, blank: Blank::new(), written }
+        Self { kept, blank: Blank::new(), written, busy: Busy::new() }
     }
 
     fn kept(&self) -> MutexGuard<'_, Kept<Element>> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn written(&self) -> MutexGuard<'_, Written<Element>> {
-        self.written.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// An element as it was read last.
@@ -80,14 +86,14 @@ impl MacAutomation {
         self.kept().get(*handle.runtime_id.first()?)
     }
 
-    /// The element that something is to be done with, once it is still in its window, nothing is in front
-    /// of it, and it is still what its caller was told.
+    /// The element that something is to be done with, once nothing else is done in its app, it is still in
+    /// its window, nothing is in front of it, and it is still what its caller was told.
     fn reach(
         &self,
         handle: &ElementHandle,
         deed: Deed,
         patience: &Patience<'_>,
-    ) -> Result<Reached, PlatformError> {
+    ) -> Result<Reached<'_>, PlatformError> {
         let hwnd = handle.hwnd;
         let undone = |silence| deed.undone(silence);
         let Known { element, holder, called: before, .. } = self.known(handle).ok_or(MISSING)?;
@@ -96,27 +102,34 @@ impl MacAutomation {
                 let is_late = matches!(error, PlatformError::DeadlineExceeded { .. });
                 if is_late { deed.undone(Silence::Late) } else { error }
             })?;
-        let window = Element::from(target.window.clone());
+        let pid = target.pid;
+        // What is looked at from here on has to be so when the change is made.
+        let waits = patience.half();
+        let turn = self.busy.turn(pid, || waits.rest()).ok_or_else(|| deed.refused(TAKEN))?;
+        let pauses = || !is_typing(pid, &front_process(), seconds_since_key());
+        if deed == Deed::Fill && !comes(pauses, || waits.rest()) {
+            return Err(deed.refused(TYPING));
+        }
+        let window = Element::from(target.window);
         let up = way_up(&element, |it| *it == window, |it| it.around(patience));
         let up = up.map_err(undone)?.ok_or(MISSING)?;
         let is_covered = is_covered(&window, &up, |it| it.sheets(patience)).map_err(undone)?;
-        let windows = Element::windows(target.pid, patience).map_err(undone)?;
+        let windows = Element::windows(pid, patience).map_err(undone)?;
         if is_covered || has_to_wait(&window, &windows) {
             return Err(deed.refused(COVERED));
         }
         // Asked last, because its app can have given it to something else since its caller saw it.
         let said = element.said(holder, false, patience).map_err(undone)?.ok_or(MISSING)?;
-        let pid = target.pid;
         let info = said.info(holder, WindowRef { hwnd, pid });
         if called(&info) != before {
             return Err(deed.refused(CHANGED));
         }
-        Ok(Reached { element, said, patterns: info.patterns, pid, window, up })
+        Ok(Reached { element, said, patterns: info.patterns, pid, window, up, _turn: turn })
     }
 }
 
 /// An element that something can be done with, as its app says right before that.
-struct Reached {
+struct Reached<'a> {
     element: Element,
     said: Said<Element>,
     /// What can be done with it.
@@ -126,19 +139,35 @@ struct Reached {
     window: Element,
     /// The element and all that it is in, up to the window.
     up: Vec<Element>,
+    /// For as long as this lives, nothing else is done in the app.
+    _turn: Turn<'a>,
 }
 
-impl Reached {
-    /// The page that it is in, if it is in one. Each frame that a page shows is one too, and all of them
-    /// are told.
-    fn pages(&self, patience: &Patience<'_>) -> Result<Vec<Element>, Silence> {
-        let mut pages = Vec::new();
+impl Reached<'_> {
+    /// Those that it is in with this role, the innermost first.
+    fn around(&self, role: &str, patience: &Patience<'_>) -> Result<Vec<Element>, Silence> {
+        let mut found = Vec::new();
         for around in &self.up {
-            if around.is_a(PAGE, patience)? {
-                pages.push(around.clone());
+            if around.is_a(role, patience)? {
+                found.push(around.clone());
             }
         }
-        Ok(pages)
+        Ok(found)
+    }
+
+    /// Where a text for it goes. `fields` are those of its window.
+    fn place(
+        &self,
+        fields: Vec<Element>,
+        patience: &Patience<'_>,
+    ) -> Result<Place<Element>, Silence> {
+        let field = self.element.clone();
+        let mut windows = self.around(SHEET, patience)?;
+        windows.push(self.window.clone());
+        // Each frame that a page shows is one too.
+        let pages = self.around(PAGE, patience)?;
+        let replaces = !pages.is_empty() && field.replaces(patience)?;
+        Ok(Place { field, windows, pages, fields, replaces })
     }
 }
 
@@ -190,96 +219,48 @@ impl Pressed for Aimed<'_> {
     }
 }
 
-/// A field that a text goes into, as far as its caller has time for it.
-struct Field<'a> {
-    reached: &'a Reached,
-    /// The page that it is in, and all the fields of its window that were read then.
-    pages: Vec<Element>,
-    fields: Vec<Element>,
-    patience: &'a Patience<'a>,
-    was: OnceCell<Before>,
-    /// From the first look on that did not show the cursor, and then the text.
-    settles: RefCell<Option<Patience<'a>>>,
-}
+/// An app that a text goes into, by its process.
+struct Asked(u32);
 
-/// Who had the cursor before a field got it.
-#[derive(Default)]
-struct Before {
-    /// Whether a field of the same page was among them.
-    is_in_the_page: bool,
-    /// What the app named is the last, because the typing goes there.
-    cursors: Vec<Cursor>,
-}
+impl App for Asked {
+    type One = Element;
 
-impl Field<'_> {
-    fn is_in_the_page(&self, element: &Element) -> Result<bool, Silence> {
-        let is_one = |it: &Element| self.pages.contains(it);
-        way_up(element, is_one, |it| it.around(self.patience)).map(|way| way.is_some())
-    }
-}
-
-impl Filled for Field<'_> {
-    fn held(&self) -> Result<Option<Held>, Silence> {
-        self.reached.element.held(self.patience)
+    fn held(&self, one: &Element, patience: &Patience<'_>) -> Result<Option<Held>, Silence> {
+        one.held(patience)
     }
 
-    fn has_cursor(&self) -> Result<Option<bool>, Silence> {
-        let Reached { element, pid, window, .. } = self.reached;
-        if element.has_cursor(self.patience)? {
-            return Ok(Some(true));
-        }
-        // `AppKit` has a field say so only in the window that the app has the typing in. A page always
-        // does, and the one with the cursor would get the text there.
-        if self.pages.is_empty() {
-            let [typed_in, _] = Element::typed_in(*pid, self.patience)?;
-            return Ok((typed_in.as_ref() == Some(window)).then_some(false));
-        }
-        Ok(Some(false))
+    fn cursor(&self, one: &Element, patience: &Patience<'_>) -> Result<Option<Cursor>, Silence> {
+        one.cursor(patience)
     }
 
-    /// A page has a cursor of its own. While its app is behind others that can name nobody who has it,
-    /// or whoever had it before, so each field is asked, and only its own word counts.
-    fn take_cursor(&self) -> Result<bool, Silence> {
-        let Reached { element, pid, .. } = self.reached;
-        let mut before = Before::default();
-        for field in &self.fields {
-            if field.has_cursor(self.patience)? {
-                before.is_in_the_page |= self.is_in_the_page(field)?;
-                before.cursors.push(Cursor::at(field.clone(), self.patience)?);
-            }
-        }
-        let [_, named] = Element::typed_in(*pid, self.patience)?;
-        let named = named.map(|named| Cursor::at(named, self.patience)).transpose()?;
-        before.cursors.extend(named.filter(|named| named.is_told || self.pages.is_empty()));
-        self.was.get_or_init(|| before);
-        element.take_cursor(self.patience)
+    fn is_edited(&self, one: &Element, patience: &Patience<'_>) -> Result<bool, Silence> {
+        one.is_edited(patience)
     }
 
-    fn give_back(&self) -> bool {
-        self.settles.take();
-        let Some(before) = self.was.get() else { return true };
-        let element = &self.reached.element;
-        let nobody_had_it = !self.pages.is_empty() && !before.is_in_the_page;
-        if nobody_had_it && element.has_cursor(self.patience) == Ok(true) {
-            // A page keeps its cursor when the typing goes elsewhere, and hears that the text is done once
-            // that has left the field.
-            element.lose_cursor(self.patience);
-        }
-        let mut is_back = true;
-        for was in &before.cursors {
-            is_back &= was.go_back(self.patience, || self.rest());
-        }
-        is_back
+    fn typed_in(&self, patience: &Patience<'_>) -> Result<[Option<Element>; 2], Silence> {
+        Element::typed_in(self.0, patience)
     }
 
-    fn put(&self, held: &Held) -> Result<i32, Silence> {
-        self.settles.take();
-        self.reached.element.hold(held, self.patience)
+    fn found(
+        &self,
+        page: &Element,
+        what: Search,
+        patience: &Patience<'_>,
+    ) -> Result<Vec<Element>, Silence> {
+        page.found(what, patience)
     }
 
-    fn rest(&self) -> bool {
-        let mut settles = self.settles.borrow_mut();
-        settles.get_or_insert_with(|| Patience::until(system(), FILLED)).rest()
+    fn does(
+        &self,
+        one: &Element,
+        order: Order<'_>,
+        patience: &Patience<'_>,
+    ) -> Result<i32, Silence> {
+        one.does(order, patience)
+    }
+
+    fn rest(&self, patience: &Patience<'_>) -> bool {
+        patience.rest()
     }
 }
 
@@ -341,10 +322,9 @@ impl Automation for MacAutomation {
     ) -> Result<Verification, PlatformError> {
         let patience = Patience::until(system(), deadline.budget()).briefly();
         let reached = self.reach(element, Deed::Press, &patience)?;
-        let Reached { element, said, patterns, .. } = reached;
-        let (way, shows) = way(&said, &patterns)?;
+        let (way, shows) = way(&reached.said, &reached.patterns)?;
         let settles = OnceCell::new();
-        press(&Aimed { element: &element, shows, patience: &patience, settles }, way)
+        press(&Aimed { element: &reached.element, shows, patience: &patience, settles }, way)
     }
 
     fn set_value(
@@ -356,24 +336,17 @@ impl Automation for MacAutomation {
         let patience = Patience::until(system(), deadline.budget()).briefly();
         let reached = self.reach(element, Deed::Fill, &patience)?;
         let room = Room::of(&reached.said, &reached.patterns)?;
-        let pages = reached.pages(&patience).map_err(|silence| Deed::Fill.undone(silence))?;
+        let fields = self.kept().fields(element.hwnd);
+        let place = reached.place(fields, &patience);
+        let place = place.map_err(|silence| Deed::Fill.undone(silence))?;
         let edits = || {
             let (id, folder) = (bundle_id(reached.pid), folder(reached.pid));
             has_documents(id.as_deref(), folder.as_deref(), edits_documents)
         };
-        if room == Room::Lines && pages.is_empty() && edits() {
+        if room == Room::Lines && !place.is_in_a_page() && edits() {
             return Err(Deed::Fill.refused(DOCUMENT));
         }
-        let fields = if pages.is_empty() { Vec::new() } else { self.kept().fields(element.hwnd) };
-        let (was, settles) = (OnceCell::new(), RefCell::new(None));
-        let field = Field { reached: &reached, pages, fields, patience: &patience, was, settles };
-        let is_known = |text: &str| self.written().has(&reached.element, text);
-        let checked = fill(&field, room, value, is_known)?;
-        if room == Room::Lines {
-            let holds = checked.observed.get().as_str().unwrap_or(value);
-            self.written().note(&reached.element, holds);
-        }
-        Ok(checked)
+        fill(&Asked(reached.pid), &place, (room, value), &self.written, &patience)
     }
 
     fn find(

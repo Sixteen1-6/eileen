@@ -1,0 +1,210 @@
+//! What becomes of the user's cursor while a field has it.
+
+use std::time::Duration;
+
+use eileen_platform::PlatformError;
+
+use super::made_up::{Did, Happens, Kind, Odd, One, Way, World};
+use super::{Back, Loan, Marked};
+use crate::ffi::Silence;
+use crate::patience::Patience;
+use crate::within::Deed;
+
+use One::{Address, Field, Link, Mine, Next, Page};
+
+const WAITS: Duration = Duration::from_secs(2);
+
+/// Has the field take the cursor and give it back, and says what came of both, and all that was asked
+/// for between them.
+fn lend(world: &World) -> (Result<(), PlatformError>, Back, Vec<(One, Did)>) {
+    let patience = Patience::until(&world.clock, WAITS);
+    let place = world.place();
+    let loan = Loan::of(world, &place, &patience).unwrap();
+    assert_eq!(world.did(), [], "to find out who has it changes nothing");
+    let taken = loan.take(&patience).and_then(|()| loan.stays(&patience));
+    let back = loan.give_back(&patience);
+    // Chromium marks a text by and by.
+    world.pass(Duration::from_millis(100));
+    (taken, back, world.did())
+}
+
+const TAKE: (One, Did) = (Field, Did::Take);
+const LEAVE: (One, Did) = (Field, Did::Leave);
+/// The user's field gets the cursor back, and then its mark.
+const MINE: [(One, Did); 2] = [(Mine, Did::Take), (Mine, Did::Mark(5, 4))];
+
+#[test]
+fn the_user_has_the_cursor_back_with_what_they_had_marked() {
+    let address = [(Address, Did::Take), (Address, Did::Mark(2, 3))];
+    let of = |parts: &[&[(One, Did)]]| parts.concat();
+    for (kind, cursor, typing, steps) in [
+        (Kind::Own, Some(Mine), None, of(&[&[TAKE], &MINE])),
+        (Kind::WebKit, Some(Mine), None, of(&[&[TAKE], &MINE])),
+        (Kind::Chromium, Some(Mine), None, of(&[&[TAKE], &MINE])),
+        // The page keeps its own while the user types an address.
+        (Kind::WebKit, Some(Mine), Some(Address), of(&[&[TAKE], &MINE, &address])),
+        // Where nobody has it, the page hears that the field has lost it.
+        (Kind::WebKit, None, None, vec![TAKE, LEAVE]),
+        (Kind::WebKit, None, Some(Address), of(&[&[TAKE, LEAVE], &address])),
+        (Kind::WebKit, Some(Link), None, vec![TAKE, (Link, Did::Take)]),
+        // A letter below its subject, once in a field of its page and once in the page itself.
+        (Kind::Letter, Some(Mine), None, of(&[&[TAKE], &MINE])),
+        (Kind::Letter, None, None, vec![TAKE, (Page, Did::Take)]),
+    ] {
+        let world = World::new(kind, cursor);
+        let world = world.with(|inside| inside.window = typing.or(inside.window));
+        let before = world.cursor_of_all();
+        assert_eq!(lend(&world), (Ok(()), Back::There, steps), "{kind:?} {cursor:?} {typing:?}");
+        assert_eq!(world.cursor_of_all(), before, "{kind:?} {cursor:?} {typing:?}");
+    }
+}
+
+/// The app names nobody of its page then, and in its other window nobody says that they have the cursor.
+#[test]
+fn a_window_that_the_user_does_not_type_in_has_its_own_cursor_back() {
+    for (kind, typing) in [
+        (Kind::Own, None),
+        (Kind::WebKit, None),
+        (Kind::Chromium, None),
+        (Kind::WebKit, Some(Address)),
+    ] {
+        for (is_typed_in, is_in_front) in [(true, false), (false, true), (false, false)] {
+            let world = World::new(kind, Some(Mine)).with(|inside| {
+                (inside.is_typed_in, inside.is_in_front) = (is_typed_in, is_in_front);
+                inside.window = typing.or(inside.window);
+            });
+            let before = world.cursor_of_all();
+            let (taken, back, _) = lend(&world);
+            assert_eq!((taken, back), (Ok(()), Back::There), "{kind:?} {typing:?}");
+            assert_eq!(world.cursor_of_all(), before, "{kind:?} {typing:?}");
+        }
+    }
+}
+
+#[test]
+fn a_cursor_that_nobody_had_stays_in_the_field_of_an_app_s_own_window() {
+    let world = World::new(Kind::Own, None);
+    assert_eq!(lend(&world), (Ok(()), Back::Here, vec![TAKE]));
+    // Who has it in another window is not known when several say so.
+    let world = World::new(Kind::Own, Some(Mine)).with(|inside| {
+        (inside.is_typed_in, inside.odd) = (false, vec![Odd::AllEdited]);
+    });
+    assert_eq!(lend(&world).1, Back::Here);
+}
+
+/// It has the cursor already, so nothing is borrowed.
+#[test]
+fn a_field_that_the_user_is_in_is_known() {
+    for (kind, typing) in [(Kind::Own, None), (Kind::WebKit, None), (Kind::WebKit, Some(Address))] {
+        let world = World::new(kind, Some(Field));
+        let world = world.with(|inside| inside.window = typing.or(inside.window));
+        let (patience, place) = (Patience::until(&world.clock, WAITS), world.place());
+        assert!(Loan::of(&world, &place, &patience).unwrap().is_theirs(), "{kind:?}");
+    }
+    let world = World::new(Kind::Own, Some(Mine));
+    let (patience, place) = (Patience::until(&world.clock, WAITS), world.place());
+    assert!(!Loan::of(&world, &place, &patience).unwrap().is_theirs());
+}
+
+#[test]
+fn nobody_moves_the_cursor_while_the_user_enters_a_password() {
+    let secret = "the user is entering a password in that app";
+    for (kind, one, is_typed_in) in [
+        (Kind::Own, Mine, true),
+        (Kind::Own, Mine, false),
+        (Kind::Own, One::Theirs, false),
+        (Kind::WebKit, Mine, true),
+        (Kind::WebKit, Mine, false),
+        (Kind::WebKit, One::Theirs, false),
+    ] {
+        let world = World::new(kind, Some(Mine)).with(|inside| {
+            inside.is_typed_in = is_typed_in;
+            inside.secret = Some(one);
+        });
+        let (patience, place) = (Patience::until(&world.clock, WAITS), world.place());
+        let refused = Loan::of(&world, &place, &patience).map(|_| ());
+        assert_eq!(refused, Err(Deed::Fill.refused(secret)), "{kind:?} {one:?}");
+        assert_eq!(world.did(), []);
+    }
+}
+
+/// A text would go there instead.
+#[test]
+fn a_page_that_fetches_its_cursor_back_does_not_let_the_field_have_it() {
+    let refused = Err(Deed::Fill.refused("the cursor does not go there"));
+    for kind in [Kind::WebKit, Kind::Chromium] {
+        for happens in [Happens::Insists, Happens::Ticks] {
+            let world = World::new(kind, Some(Mine)).at(0, happens);
+            let before = world.cursor_of_all();
+            let (taken, back, _) = lend(&world);
+            assert_eq!((taken, back), (refused.clone(), Back::There), "{kind:?} {happens:?}");
+            assert_eq!(world.cursor_of_all(), before, "{kind:?} {happens:?}");
+        }
+    }
+}
+
+#[test]
+fn a_cursor_that_cannot_go_back_is_told() {
+    // From the order to take it on.
+    let world = World::new(Kind::Own, Some(Mine)).at(6, Happens::Loses(Mine));
+    assert_eq!(lend(&world).1, Back::Here);
+    // A page is told to let go of it then.
+    let world = World::new(Kind::WebKit, Some(Mine)).at(9, Happens::Loses(Mine));
+    let (_, back, did) = lend(&world);
+    assert_eq!((back, did), (Back::Elsewhere, vec![TAKE, (Mine, Did::Take), LEAVE]));
+    for kind in [Kind::Own, Kind::WebKit, Kind::Chromium] {
+        let world = World::new(kind, Some(Mine)).field("new");
+        let world = world.with(|inside| inside.way = Way::Keeps);
+        let (taken, back, did) = lend(&world);
+        assert_eq!((taken, back), (Ok(()), Back::Kept), "{kind:?}");
+        let tries = did.iter().filter(|(one, did)| (*one, did) == (Mine, &Did::Take));
+        assert_eq!(tries.count(), 1, "{kind:?}");
+    }
+}
+
+/// It does all that it was asked once it goes on.
+#[test]
+fn an_app_that_says_nothing_is_asked_for_the_cursor_all_the_same() {
+    for (kind, typing) in [(Kind::Own, None), (Kind::WebKit, None), (Kind::WebKit, Some(Address))] {
+        let world = World::new(kind, Some(Mine));
+        let world = world.with(|inside| inside.window = typing.or(inside.window));
+        let before = world.cursor_of_all();
+        let patience = Patience::until(&world.clock, WAITS);
+        let place = world.place();
+        let loan = Loan::of(&world, &place, &patience).unwrap();
+        loan.take(&patience).unwrap();
+        world.inside.borrow_mut().is_silent_for(10_000);
+        assert_eq!(loan.give_back(&patience), Back::Unknown);
+        assert_ne!(world.cursor_of_all(), before);
+        world.pass(Duration::from_secs(10));
+        assert_eq!(world.cursor_of_all(), before, "{kind:?} {typing:?}");
+    }
+    // One that never heard of the text is told apart from one that has begun with something.
+    let world = World::new(Kind::Own, Some(Mine));
+    let (patience, place) = (Patience::until(&world.clock, WAITS), world.place());
+    let loan = Loan::of(&world, &place, &patience).unwrap();
+    world.pass(WAITS);
+    assert_eq!(loan.take(&patience), Err(Deed::Fill.undone(Silence::Unasked)));
+    assert_eq!(world.did(), []);
+}
+
+#[test]
+fn a_text_is_counted_as_apps_count_it() {
+    assert_eq!(Marked::all("Zoë 👩‍🚀"), Marked { start: 0, length: 9 });
+}
+
+/// The one after the field is where a page sends the cursor from there.
+#[test]
+fn a_page_that_sends_the_cursor_on_gives_it_back() {
+    for kind in [Kind::Own, Kind::WebKit, Kind::Chromium] {
+        let world = World::new(kind, Some(Mine));
+        let before = world.cursor_of_all();
+        let (patience, place) = (Patience::until(&world.clock, WAITS), world.place());
+        let loan = Loan::of(&world, &place, &patience).unwrap();
+        loan.take(&patience).unwrap();
+        world.inside.borrow_mut().go_to(Next, true);
+        assert_eq!(loan.give_back(&patience), Back::There, "{kind:?}");
+        world.pass(Duration::from_millis(100));
+        assert_eq!(world.cursor_of_all(), before, "{kind:?}");
+    }
+}

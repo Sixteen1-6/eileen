@@ -180,8 +180,8 @@ mod tests {
     use eileen_contracts::desktop::{Rect, WindowInfo};
     use eileen_contracts::ids::Untrusted;
     use eileen_platform::{
-        FakeApps, FakeAutomation, FakeGrounding, FakeInput, FakeSystemVolume, FakeWindow,
-        FakeWindowControl, VolumeState,
+        FakeAutomation, FakeGrounding, FakeInput, FakeSystemVolume, FakeWindow, FakeWindowControl,
+        VolumeState,
     };
     use eileen_stdx::clock::SystemClock;
     use eileen_trace::redact::Redactor;
@@ -225,7 +225,6 @@ mod tests {
             control: Arc::new(control),
             volume: Arc::new(FakeSystemVolume::new(VolumeState { percent: 40, muted: true })),
             input: Arc::new(FakeInput { idle_ms: idle_ms.into(), ..FakeInput::default() }),
-            apps: Arc::new(FakeApps::default()),
             clock: Arc::new(SystemClock::new()),
             redactor: Arc::new(Redactor::new()),
             private_apps: Vec::new(),

@@ -20,6 +20,14 @@ pub(crate) fn seconds_since_input() -> f64 {
     unsafe { CGEventSourceSecondsSinceLastEventType(HARDWARE, ANY) }
 }
 
+/// How many seconds ago the user last pressed a key.
+pub(crate) fn seconds_since_key() -> f64 {
+    /// `kCGEventKeyDown`.
+    const KEY_DOWN: u32 = 10;
+    // SAFETY: a state and a kind of the headers'.
+    unsafe { CGEventSourceSecondsSinceLastEventType(HARDWARE, KEY_DOWN) }
+}
+
 /// Whether the user holds a mouse button, or a key that changes what the others do. To hold one makes no
 /// event: it is a drag that has come to rest, or the list of apps that Command and Tab show.
 pub(crate) fn holds_something() -> bool {

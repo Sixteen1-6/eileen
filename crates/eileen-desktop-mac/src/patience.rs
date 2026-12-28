@@ -22,6 +22,10 @@ const ALL: Duration = Duration::from_millis(1_500);
 /// milliseconds.
 const LEAST: Duration = Duration::from_millis(100);
 
+/// The same for a question that has to be asked, because the app does what it says also when nobody hears
+/// that any more. The system takes no time at all for its own limit.
+const PART: Duration = Duration::from_millis(10);
+
 /// How long it takes from one look at a window that is on its way to the next.
 const LOOK: Duration = Duration::from_millis(20);
 
@@ -64,8 +68,19 @@ impl<'a> Patience<'a> {
 
     /// For what has to leave time for what comes after it: half of what is left.
     pub(crate) fn half(&self) -> Self {
+        self.up_to(self.left(self.now()) / 2)
+    }
+
+    /// For what has this long from now on, and no longer than the caller does.
+    pub(crate) fn up_to(&self, most: Duration) -> Self {
         let from = self.now();
-        Self { from, all: self.left(from) / 2, ..*self }
+        Self { from, all: self.left(from).min(most), ..*self }
+    }
+
+    /// For as many questions as this, each of which is to be asked, whatever comes of those before it.
+    pub(crate) fn in_parts(&self, questions: u32) -> Self {
+        let each = (self.left(self.now()) / questions).clamp(PART, self.each);
+        Self { each, least: each.min(self.least), ..*self }
     }
 
     /// For what has this long from another moment on.
@@ -143,7 +158,7 @@ mod tests {
     use eileen_contracts::ids::WallTime;
     use eileen_stdx::clock::{Clock as _, ManualClock};
 
-    use super::{ALL, EACH, Hung, PAUSE, Patience};
+    use super::{ALL, EACH, Hung, LEAST, PART, PAUSE, Patience};
 
     #[test]
     fn each_question_has_a_short_time_and_all_have_a_limit() {
@@ -220,6 +235,44 @@ mod tests {
         assert_eq!(whole.ask(|wait| wait), Some((Duration::from_millis(500), false)));
         let since = [1_500, 1_501].map(|all| whole.since(early, Duration::from_millis(all)));
         assert_eq!(since.map(|time| time.is_over()), [true, false]);
+    }
+
+    #[test]
+    fn a_part_of_the_time_ends_with_the_whole_of_it() {
+        let clock = ManualClock::new(WallTime(0));
+        let whole = Patience::until(&clock, Duration::from_secs(1));
+        let long = Duration::from_millis(600);
+        for left in [long, Duration::from_millis(400)] {
+            let part = whole.up_to(long);
+            assert_eq!(part.ask(|wait| wait), Some((left, false)));
+            clock.advance(left);
+            assert!(part.is_over());
+        }
+        assert!(whole.is_over() && whole.up_to(long).is_over());
+    }
+
+    /// An app that has taken a question does what it says, whether anybody still waits for that or not.
+    #[test]
+    fn each_of_some_questions_is_asked_whatever_comes_of_the_others() {
+        let clock = ManualClock::new(WallTime(0));
+        let whole = Patience::until(&clock, Duration::from_millis(400)).briefly();
+        let silent = |wait| {
+            clock.advance(wait);
+            wait
+        };
+        let parts = whole.in_parts(8);
+        for _ in 0..8 {
+            assert_eq!(parts.ask(silent), Some((Duration::from_millis(50), true)));
+        }
+        assert!(parts.ask(silent).is_none());
+        // With little time left each is still sent, and with much none waits longer than any other does.
+        let late = Patience::until(&clock, Duration::from_millis(24)).in_parts(8);
+        assert_eq!([(); 2].map(|()| late.ask(silent)), [Some((PART, true)); 2]);
+        assert!(late.ask(silent).is_none());
+        let early = Patience::until(&clock, Duration::from_secs(20)).briefly().in_parts(8);
+        assert_eq!(early.ask(silent), Some((EACH, true)));
+        clock.advance(Duration::from_secs(20).saturating_sub(EACH + LEAST));
+        assert!(early.ask(silent).is_some() && early.ask(silent).is_none());
     }
 
     #[test]

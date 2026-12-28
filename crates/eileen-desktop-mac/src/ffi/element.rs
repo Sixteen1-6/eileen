@@ -3,9 +3,10 @@
 use std::hash::{Hash, Hasher};
 use std::ptr;
 
-use super::accessibility::{Silence, answers, app, ask, is_element, put};
-use super::cf::{Owned, Ref, Value, flag, number, string};
-use super::window::{FAILED, Window, frame, holds_nothing, perform, set};
+use super::accessibility::{Silence, answers, app, ask, ended, is_element, put};
+use super::cf::{Owned, Ref, Value, dictionary, flag, integer, number, string};
+use super::window::{FAILED, Window, frame, holds_nothing, marked, perform, range, set};
+use crate::cursor::{Cursor, Order, PASSWORD, Search, is_line};
 use crate::elements::Said;
 use crate::filling::Held;
 use crate::pages::Lacks;
@@ -19,6 +20,12 @@ unsafe extern "C" {
     fn AXUIElementGetAttributeValueCount(element: Ref, name: Ref, count: *mut isize) -> i32;
     fn AXUIElementCopyActionNames(element: Ref, names: *mut Ref) -> i32;
     fn AXUIElementCopyParameterizedAttributeNames(element: Ref, names: *mut Ref) -> i32;
+    fn AXUIElementCopyParameterizedAttributeValue(
+        element: Ref,
+        name: Ref,
+        with: Ref,
+        value: *mut Ref,
+    ) -> i32;
     fn AXUIElementIsAttributeSettable(element: Ref, name: Ref, is: *mut u8) -> i32;
 }
 
@@ -55,6 +62,12 @@ const MOST: isize = 4_096;
 
 /// How much of what a field holds is taken, in UTF-16 units. Whoever puts a text there puts fewer.
 const MOST_HELD: isize = 1 << 15;
+
+/// The question by which a page puts a text where a part of another one is.
+const REPLACE: &str = "AXReplaceRangeWithText";
+
+/// How much of a page is found at most.
+const MOST_FOUND: i64 = 256;
 
 /// An element of an app's window. Two that stand for the same one are equal, whoever gave them.
 #[derive(Debug, Clone)]
@@ -273,48 +286,117 @@ impl Element {
         Ok(role.and_then(Value::text).map(|_| State::new(shows, number)))
     }
 
-    /// What a field holds, or nothing when it is gone.
+    /// What a field holds, or nothing when it is gone. Nobody looks at what is in one for a password.
     pub(crate) fn held(&self, patience: &Patience<'_>) -> Result<Option<Held>, Silence> {
-        let names = ["AXRole", "AXValue", "AXNumberOfCharacters"];
+        let names = ["AXRole", "AXSubrole", "AXValue", "AXNumberOfCharacters"];
         let Some(answer) = ask(self.0.value(), &names, patience)? else { return Ok(None) };
-        let [role, value, count] = answers(&answer);
-        let text = || value.and_then(|value| value.start(MOST_HELD)).map(Held::Text);
+        let [role, subrole, value, count] = answers(&answer);
+        let is_secret = subrole.and_then(Value::text).as_deref() == Some(PASSWORD);
+        let value = value.filter(|_| !is_secret);
+        let text = value.and_then(|value| value.start(MOST_HELD));
+        let text = text.map(|text| Held::read(text, MOST_HELD.unsigned_abs()));
         let number = || value.and_then(Value::number).map(Held::Number);
         // An app can have no answer for a text that is empty, as Notes has none.
         let is_empty = value.is_some_and(holds_nothing);
         let is_empty = is_empty && count.and_then(Value::number) == Some(0.0);
         let nothing = || is_empty.then(|| Held::Text(String::new()));
-        let held = || text().or_else(number).or_else(nothing).unwrap_or(Held::Untold);
-        Ok(role.and_then(Value::text).map(|_| held()))
+        let held = text.or_else(number).or_else(nothing).unwrap_or(Held::Untold);
+        Ok(role.and_then(Value::text).map(|_| held))
     }
 
-    /// Has it hold this and nothing else, and answers as [`Self::click`] does.
-    pub(crate) fn hold(&self, held: &Held, patience: &Patience<'_>) -> Result<i32, Silence> {
-        let value = match held {
-            Held::Text(text) => string(text),
-            Held::Number(value) => number(*value),
-            Held::Untold => None,
+    /// What it says of the cursor, or nothing when it is gone.
+    pub(crate) fn cursor(&self, patience: &Patience<'_>) -> Result<Option<Cursor>, Silence> {
+        let names =
+            ["AXRole", "AXSubrole", "AXFocused", "AXSelectedTextRange", "AXNumberOfCharacters"];
+        let Some(answer) = ask(self.0.value(), &names, patience)? else { return Ok(None) };
+        let [role, subrole, is_here, part, count] = answers(&answer);
+        Ok(role.and_then(Value::text).map(|role| Cursor {
+            role,
+            subrole: subrole.and_then(Value::text).unwrap_or_default(),
+            is_here: is_here.and_then(Value::flag),
+            marked: part.and_then(marked),
+            count: count.and_then(Value::integer),
+        }))
+    }
+
+    /// Whether it is a field of one line, in no page, that is being edited. `AppKit` has nothing to say of
+    /// what is marked in any other one. A page's always do, and have a name of their own for that.
+    pub(crate) fn is_edited(&self, patience: &Patience<'_>) -> Result<bool, Silence> {
+        let names = ["AXRole", "AXSelectedText", "AXDOMIdentifier"];
+        let Some(answer) = ask(self.0.value(), &names, patience)? else { return Ok(false) };
+        let [role, text, page_identifier] = answers(&answer);
+        let is_line = role.and_then(Value::text).is_some_and(|role| is_line(&role));
+        let is_text = |value: Option<Value<'_>>| value.and_then(|value| value.start(1)).is_some();
+        Ok(is_line && is_text(text) && !is_text(page_identifier))
+    }
+
+    /// Whether it takes a text for a part of its own, wherever the cursor is, as the fields in a page of
+    /// `WebKit`'s do. Those of `AppKit` name the question too, and do nothing.
+    pub(crate) fn replaces(&self, patience: &Patience<'_>) -> Result<bool, Silence> {
+        self.can_say(REPLACE, patience)
+    }
+
+    /// What of a page the user can write in, or can put the cursor in at all. It takes one question.
+    pub(crate) fn found(
+        &self,
+        what: Search,
+        patience: &Patience<'_>,
+    ) -> Result<Vec<Self>, Silence> {
+        let key = match what {
+            Search::Fields => "AXTextFieldSearchKey",
+            Search::All => "AXKeyboardFocusableSearchKey",
         };
-        value.map_or(Ok(FAILED), |value| set(self.0.value(), "AXValue", value.value(), patience))
+        let with = [
+            ("AXSearchKey", string(key)),
+            ("AXDirection", string("AXDirectionNext")),
+            ("AXResultsLimit", integer(MOST_FOUND)),
+        ];
+        let (_, found) = self.says("AXUIElementsForSearchPredicate", &with, patience)?;
+        let found = found.iter().flat_map(|found| found.value().items());
+        let found = found.filter(|value| is_element(*value)).filter_map(Value::keep);
+        Ok(found.map(Self).collect())
     }
 
-    /// Whether it says that the cursor is in it.
-    pub(crate) fn has_cursor(&self, patience: &Patience<'_>) -> Result<bool, Silence> {
-        let Some(answer) = ask(self.0.value(), &["AXFocused"], patience)? else {
-            return Ok(false);
+    /// Does what it is told with its cursor and its text, and answers as [`Self::click`] does. Whether an
+    /// app that takes this does it shows later, if at all.
+    pub(crate) fn does(&self, order: Order<'_>, patience: &Patience<'_>) -> Result<i32, Silence> {
+        let element = self.0.value();
+        let (name, value) = match order {
+            Order::Take => return set(element, "AXFocused", flag(true), patience),
+            Order::Leave => return set(element, "AXFocused", flag(false), patience),
+            Order::Mark(part) => ("AXSelectedTextRange", range(part)),
+            Order::Hold(Held::Text(text)) => ("AXValue", string(text)),
+            Order::Hold(Held::Number(value)) => ("AXValue", number(*value)),
+            Order::Hold(Held::Untold) => return Ok(FAILED),
+            Order::Replace(part, text) => {
+                let with =
+                    [("AXReplacementRange", range(part)), ("AXReplacementText", string(text))];
+                return self.says(REPLACE, &with, patience).map(|(error, _)| error);
+            }
         };
-        let [has_cursor] = answers(&answer);
-        Ok(has_cursor.and_then(Value::flag) == Some(true))
+        value.map_or(Ok(FAILED), |value| set(element, name, value.value(), patience))
     }
 
-    /// Has its app put the cursor there, and answers whether the app takes that.
-    pub(crate) fn take_cursor(&self, patience: &Patience<'_>) -> Result<bool, Silence> {
-        set(self.0.value(), "AXFocused", flag(true), patience).map(|error| error == 0)
-    }
-
-    /// Has a page take the cursor out of it. Whether that does it shows later, if at all.
-    pub(crate) fn lose_cursor(&self, patience: &Patience<'_>) {
-        let _ignored = set(self.0.value(), "AXFocused", flag(false), patience);
+    /// Puts a question to it that takes more than a name, and gives the error that this ended with and
+    /// the answer.
+    fn says(
+        &self,
+        name: &str,
+        with: &[(&str, Option<Owned>)],
+        patience: &Patience<'_>,
+    ) -> Result<(i32, Option<Owned>), Silence> {
+        let (Some(name), Some(with)) = (string(name), dictionary(with)) else {
+            return Ok((FAILED, None));
+        };
+        let (name, with, mut answer) = (name.value().as_ptr(), with.value().as_ptr(), ptr::null());
+        let error = ended(self.0.value(), patience, |element| {
+            // SAFETY: an element, a text and a dictionary, each of which lives until this is over, and
+            // room for the answer, which is the caller's.
+            unsafe {
+                AXUIElementCopyParameterizedAttributeValue(element, name, with, &raw mut answer)
+            }
+        })?;
+        Ok((error, Owned::new(answer)))
     }
 
     /// The window and the element that get the typing while the app that a process is is in front, as
@@ -390,58 +472,17 @@ impl Element {
 
     /// Whether `WebKit` shows a page in it. Of all views only its own name this question.
     fn shows_pages(&self, patience: &Patience<'_>) -> Result<bool, Silence> {
+        self.can_say("AXConvertRelativeFrame", patience)
+    }
+
+    /// Whether it names this among the questions that take more than a name.
+    fn can_say(&self, name: &str, patience: &Patience<'_>) -> Result<bool, Silence> {
         let mut names = ptr::null();
         let is_answered = put(self.0.value(), patience, |element| {
             // SAFETY: an element, and room for the answer, which is the caller's.
             unsafe { AXUIElementCopyParameterizedAttributeNames(element, &raw mut names) }
         })?;
-        Ok(is_answered && has(Owned::new(names), "AXConvertRelativeFrame"))
-    }
-}
-
-/// The cursor that an element has.
-#[derive(Debug, PartialEq)]
-pub(crate) struct Cursor {
-    element: Element,
-    /// Whether that says so itself. Not every app has its elements tell.
-    pub(crate) is_told: bool,
-    /// Which part of a text there is marked, or before which letter the cursor is.
-    marked: Option<Owned>,
-}
-
-impl Cursor {
-    pub(crate) fn at(element: Element, patience: &Patience<'_>) -> Result<Self, Silence> {
-        let answer = ask(element.0.value(), &["AXFocused", "AXSelectedTextRange"], patience)?;
-        let [has_cursor, marked] = answer.as_ref().map(answers).unwrap_or_default();
-        let is_told = has_cursor.and_then(Value::flag) == Some(true);
-        Ok(Self { element, is_told, marked: marked.and_then(Value::keep) })
-    }
-
-    /// Puts it back there, with what was marked, unless it has never left. Answers `false` when it is
-    /// somewhere else all the same, which `rest` waits for a moment at a time.
-    ///
-    /// That it has left says the element itself: a browser goes on naming it for up to 600 ms after the
-    /// cursor has gone to another one.
-    pub(crate) fn go_back(&self, patience: &Patience<'_>, rest: impl Fn() -> bool) -> bool {
-        let element = &self.element;
-        let is_there = || element.has_cursor(patience) != Ok(false);
-        if is_there() {
-            return true;
-        }
-        let is_known = element.take_cursor(patience) == Ok(true) && self.is_told;
-        while is_known && !is_there() {
-            if !rest() {
-                return false;
-            }
-        }
-        let is_marked = self.marked.as_ref().is_none_or(|marked| {
-            set(element.0.value(), "AXSelectedTextRange", marked.value(), patience) == Ok(0)
-        });
-        if is_marked {
-            // A page can send it elsewhere again as soon as it is there.
-            rest();
-        }
-        !is_known || is_there()
+        Ok(is_answered && has(Owned::new(names), name))
     }
 }
 

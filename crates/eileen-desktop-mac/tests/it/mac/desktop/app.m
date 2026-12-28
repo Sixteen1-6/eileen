@@ -1,9 +1,7 @@
 // The app that the desktop tests open, and whose windows they look at and change.
 //
 // Its arguments are its folder and then its windows, each as "<kind>:<x>,<y>,<width>,<height>" in
-// points from the upper left corner of the first screen. An app that is opened as from the Dock has no
-// arguments, and finds them in its bundle, each on a line of the file "arguments". The kind is its title
-// too:
+// points from the upper left corner of the first screen. The kind is its title too:
 //
 //   window    an ordinary one
 //   palette   one that floats above the windows of its app
@@ -15,7 +13,6 @@
 //   inside    one that its app keeps on the first screen as a whole
 //   late      one that is a point too wide for a tenth of a second after each change of its size
 //   bare      one that has no buttons
-//   picture   one without a frame, as many an app shows while it starts
 //   grey      one whose button to close it is greyed out
 //   sheet     one that asks before it closes, in a sheet
 //   question  one that asks before it closes, and does nothing else until it has an answer
@@ -30,6 +27,9 @@
 //   writes    one with a page to fill in, which says what is in its fields and where the cursor is
 //   form      the same, where nobody has begun yet
 //   address   the same under a field of the app that has the cursor, as in a browser
+//   clings    the same as "writes", with a page that has the cursor back in "Mine" whenever it leaves that
+//   signs     the same as "form", with a field for a password, where the cursor is
+//   letter    one with a field "Subject" above a page that is a letter, where the user has marked a word
 //
 // The first is in front. While the folder holds a file called "open" it keeps a file "state" there:
 // its process, whether it is the app in front, how many orders it has carried out and the numbers of
@@ -40,7 +40,8 @@
 //
 // With "hold" for its only window it opens nothing. It holds the Shift key down until "open" is gone, as
 // a hand on the keyboard does. With "send" it presses that key for as long, as a program does that types
-// for the user, and with "listen" it has the microphone open, as a call does.
+// for the user, with "type" it presses F20 as the user does who writes something, and with "listen" it has
+// the microphone open, as a call does.
 
 #import <AudioToolbox/AudioToolbox.h>
 #import <Cocoa/Cocoa.h>
@@ -57,12 +58,17 @@ static BOOL isWanted(void) {
     return [NSFileManager.defaultManager fileExistsAtPath:file(@"open")] && end.timeIntervalSinceNow > 0;
 }
 
+// F20 is on hardly any keyboard, and does nothing.
+static const CGKeyCode shift = 56, f20 = 90;
+
 static void takeAnEvent(void) {
     NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
                                         untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]
                                            inMode:NSDefaultRunLoopMode
                                           dequeue:YES];
-    if (event) [NSApp sendEvent:event];
+    BOOL isKey = event.type == NSEventTypeKeyDown || event.type == NSEventTypeKeyUp;
+    // An app beeps at a key that it has no use for.
+    if (event && !(isKey && event.keyCode == f20)) [NSApp sendEvent:event];
 }
 
 static NSWindow *opened(NSString *description);
@@ -330,7 +336,7 @@ static NSView *controls(BOOL areMore) {
 }
 
 static NSString *begun = @"what the user has begun";
-static NSTextField *mine;
+static NSTextField *mine, *password;
 static NSTextView *note;
 
 // Hears what is in a field once nobody writes there any more, and where the slider stands.
@@ -370,14 +376,15 @@ static NSView *fields(void) {
     format.numberStyle = NSNumberFormatterDecimalStyle;
     number.formatter = format;
     note = paper(@"");
+    password = [NSSecureTextField textFieldWithString:@"hunter2"];
     NSSlider *slider = [NSSlider sliderWithValue:30
                                         minValue:0
                                         maxValue:100
                                           target:reads
                                           action:@selector(slide:)];
     NSArray<NSView *> *all = @[
-        mine, [NSTextField textFieldWithString:@"Boston"], number,
-        [NSSecureTextField textFieldWithString:@"hunter2"], paper(@"Dear Kim"), note, slider
+        mine, [NSTextField textFieldWithString:@"Boston"], number, password, paper(@"Dear Kim"), note,
+        slider
     ];
     NSArray<NSString *> *names = @[ @"Mine", @"Town", @"Number", @"Secret", @"Letter", @"Note", @"Loudness" ];
     for (NSUInteger nth = 0; nth < all.count; nth++) {
@@ -413,11 +420,11 @@ static NSView *page(void) {
                    "<label>How many <input type=number value=3></label>");
 }
 
-// The page has the cursor back in "Count" as long as there is no number.
-static NSView *writes(NSString *mine) {
+// The page has the cursor back in "Count" as long as there is no number. "more" is what else it does.
+static NSView *writes(NSString *mine, NSString *more) {
     NSString *first = [NSString stringWithFormat:
         @"<body id=nobody><input id=mine aria-label=Mine value='%@'>", mine];
-    return loaded([first stringByAppendingString:
+    NSString *html = [first stringByAppendingString:
         @"<input id=town aria-label=Town value=Boston><input id=count aria-label=Count value=3>"
          "<textarea aria-label=Story></textarea><p id=says>-</p><script>"
          "const [mine, town, count, says] ="
@@ -427,21 +434,45 @@ static NSView *writes(NSString *mine) {
          "count.addEventListener('blur', () => {"
          " if (isNaN(count.value)) setTimeout(() => count.focus()); });"
          "if (mine.value) { mine.focus(); mine.setSelectionRange(5, 9); }"
+         "MORE"
          "setInterval(() => {"
          " const now = [mine.value, town.value, count.value, 'heard ' + heard,"
          " 'cursor in ' + document.activeElement.id, mine.selectionStart, mine.selectionEnd].join(', ');"
-         " if (says.textContent !== now) says.textContent = now; }, 50);</script>"]);
+         " if (says.textContent !== now) says.textContent = now; }, 50);</script>"];
+    return loaded([html stringByReplacingOccurrencesOfString:@"MORE" withString:more]);
+}
+
+static NSString *const clings = @"mine.addEventListener('blur', () => setTimeout(() => mine.focus()));";
+
+static NSString *const signs =
+    @"const secret = document.createElement('input');"
+     "[secret.type, secret.id, secret.value] = ['password', 'secret', 'hunter2'];"
+     "secret.setAttribute('aria-label', 'Secret'); document.body.append(secret); secret.focus();";
+
+// One above the other.
+static NSStackView *stacked(NSView *field, NSView *page) {
+    NSArray<NSView *> *both = @[ field, page ];
+    for (NSView *each in both) [each.widthAnchor constraintEqualToConstant:500].active = YES;
+    [page.heightAnchor constraintEqualToConstant:200].active = YES;
+    NSStackView *stack = [NSStackView stackViewWithViews:both];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    return stack;
 }
 
 static NSView *address(void) {
     mine = [NSTextField textFieldWithString:begun];
     mine.accessibilityLabel = @"Mine";
-    NSArray<NSView *> *both = @[ mine, writes(@"") ];
-    for (NSView *each in both) [each.widthAnchor constraintEqualToConstant:500].active = YES;
-    [both[1].heightAnchor constraintEqualToConstant:200].active = YES;
-    NSStackView *stack = [NSStackView stackViewWithViews:both];
-    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
-    return stack;
+    return stacked(mine, writes(@"", @""));
+}
+
+// As in a mail app: all of the page can be written in, and it has no field for that.
+static NSStackView *letter(void) {
+    NSTextField *subject = [NSTextField textFieldWithString:@""];
+    subject.accessibilityLabel = @"Subject";
+    return stacked(subject, loaded(@"<body contenteditable><p id=words>Dear Kim</p><script>"
+                                    "document.body.focus();"
+                                    "const words = document.getElementById('words').firstChild;"
+                                    "getSelection().setBaseAndExtent(words, 5, words, 8);</script>"));
 }
 
 static NSWindow *opened(NSString *description) {
@@ -460,7 +491,6 @@ static NSWindow *opened(NSString *description) {
     if (isPalette) style |= NSWindowStyleMaskUtilityWindow;
     if ([kind isEqualToString:@"fixed"]) style &= ~NSWindowStyleMaskResizable;
     if ([kind isEqualToString:@"bare"]) style = NSWindowStyleMaskTitled;
-    if ([kind isEqualToString:@"picture"]) style = NSWindowStyleMaskBorderless;
     if ([kind isEqualToString:@"grey"]) style &= ~NSWindowStyleMaskClosable;
     Class class = isPalette ? NSPanel.class : isWhole ? Whole.class : NSWindow.class;
     NSWindow *window = [[class alloc] initWithContentRect:frame
@@ -486,9 +516,16 @@ static NSWindow *opened(NSString *description) {
     if ([kind isEqualToString:@"fields"]) window.contentView = fields();
     if ([kind isEqualToString:@"page"]) window.contentView = page();
     if ([kind isEqualToString:@"address"]) window.contentView = address();
-    BOOL isForm = [kind isEqualToString:@"form"];
-    if (isForm || [kind isEqualToString:@"writes"]) {
-        window.contentView = writes(isForm ? @"" : begun);
+    if ([kind isEqualToString:@"letter"]) {
+        NSStackView *both = letter();
+        window.contentView = both;
+        [window makeFirstResponder:both.arrangedSubviews[1]];
+    }
+    BOOL isSignIn = [kind isEqualToString:@"signs"], isForm = isSignIn || [kind isEqualToString:@"form"];
+    BOOL isClinging = [kind isEqualToString:@"clings"];
+    if (isForm || isClinging || [kind isEqualToString:@"writes"]) {
+        NSString *more = isSignIn ? signs : isClinging ? clings : @"";
+        window.contentView = writes(isForm ? @"" : begun, more);
         [window makeFirstResponder:window.contentView];
     }
     if ([kind isEqualToString:@"inside"]) window.delegate = inside;
@@ -499,16 +536,12 @@ static NSWindow *opened(NSString *description) {
     return window;
 }
 
-static void carryOut(NSString *order, NSMutableArray<NSWindow *> *windows) {
+static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
     NSArray<NSString *> *words = [order componentsSeparatedByString:@" "];
     NSString *verb = words[0];
     int number = words[1].intValue;
     NSWindow *window = number < (int)windows.count ? windows[number] : nil;
-    if ([verb isEqualToString:@"open"]) {
-        // One more window, which the word after it describes.
-        [windows addObject:opened(words[1])];
-        [windows.lastObject makeKeyAndOrderFront:nil];
-    } else if ([verb isEqualToString:@"minimize"]) {
+    if ([verb isEqualToString:@"minimize"]) {
         [window miniaturize:nil];
     } else if ([verb isEqualToString:@"restore"]) {
         [window deminiaturize:nil];
@@ -517,9 +550,6 @@ static void carryOut(NSString *order, NSMutableArray<NSWindow *> *windows) {
     } else if ([verb isEqualToString:@"close"]) {
         // The app keeps the window, as for the next time that somebody opens it.
         [window close];
-    } else if ([verb isEqualToString:@"put"]) {
-        // Away, until the app shows it again.
-        [window orderOut:nil];
     } else if ([verb isEqualToString:@"undock"]) {
         // The app has no place in the Dock any more.
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -558,6 +588,24 @@ static void carryOut(NSString *order, NSMutableArray<NSWindow *> *windows) {
     } else if ([verb isEqualToString:@"take"]) {
         // The button "Save" out of its window. The app keeps it, as for the next time.
         [save removeFromSuperview];
+    } else if ([verb isEqualToString:@"leave"]) {
+        // The cursor is nowhere in it from now on.
+        [window makeFirstResponder:nil];
+    } else if ([verb isEqualToString:@"secret"]) {
+        // The user goes on to their password.
+        [window makeFirstResponder:password];
+    } else if ([verb isEqualToString:@"letter"]) {
+        // Says whether the user would write on in the page of it, and what is marked there.
+        __block NSString *says = nil;
+        if ([window.firstResponder isKindOfClass:WKWebView.class]) {
+            [(WKWebView *)window.firstResponder
+                evaluateJavaScript:@"document.hasFocus() + ', ' + getSelection()"
+                 completionHandler:^(id now, NSError *error) {
+                     says = now ? now : error.localizedDescription;
+                 }];
+            while (!says && isWanted()) takeAnEvent();
+        }
+        hear([@"cursor in the letter: " stringByAppendingString:says ?: @"no"]);
     } else if ([verb isEqualToString:@"cursor"]) {
         // Says where the user would write on in it, and how much is marked there.
         NSTextView *writes = (NSTextView *)window.firstResponder;
@@ -579,9 +627,9 @@ static void carryOut(NSString *order, NSMutableArray<NSWindow *> *windows) {
     }
 }
 
-// Presses the Shift key or lets go of it: as if the keyboard had said so, or in the session alone.
-static void press(CGEventTapLocation at, BOOL isDown) {
-    CGEventRef event = CGEventCreateKeyboardEvent(NULL, 56, isDown);
+// Presses a key or lets go of it: as if the keyboard had said so, or in the session alone.
+static void press(CGEventTapLocation at, CGKeyCode key, BOOL isDown) {
+    CGEventRef event = CGEventCreateKeyboardEvent(NULL, key, isDown);
     CGEventPost(at, event);
     CFRelease(event);
 }
@@ -613,40 +661,27 @@ static BOOL listens(void) {
     return AudioQueueStart(queue, NULL) == 0;
 }
 
-// Its folder and its windows.
-static NSArray<NSString *> *given(int count, const char **arguments) {
-    if (count < 2) {
-        NSString *path = [NSBundle.mainBundle pathForResource:@"arguments" ofType:nil];
-        NSString *lines = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
-        return [lines componentsSeparatedByString:@"\n"];
-    }
-    NSMutableArray<NSString *> *given = [NSMutableArray array];
-    for (int nth = 1; nth < count; nth++) [given addObject:@(arguments[nth])];
-    return given;
-}
-
 int main(int count, const char **arguments) {
     @autoreleasepool {
-        NSArray<NSString *> *words = given(count, arguments);
-        if (!words.count) return 2;
-        folder = words[0];
+        folder = @(arguments[1]);
         end = [NSDate dateWithTimeIntervalSinceNow:60];
-        NSString *deed = words.count == 2 ? words[1] : nil;
-        if ([deed isEqualToString:@"listen"]) {
+        if (count == 3 && [@(arguments[2]) isEqualToString:@"listen"]) {
             if (!listens()) return 1;
             while (isWanted()) [NSThread sleepForTimeInterval:0.02];
             return 0;
         }
-        if ([deed isEqualToString:@"hold"]) {
-            press(kCGHIDEventTap, YES);
+        if (count == 3 && [@(arguments[2]) isEqualToString:@"hold"]) {
+            press(kCGHIDEventTap, shift, YES);
             while (isWanted()) [NSThread sleepForTimeInterval:0.02];
-            press(kCGHIDEventTap, NO);
+            press(kCGHIDEventTap, shift, NO);
             return 0;
         }
-        if ([deed isEqualToString:@"send"]) {
+        BOOL isHand = count == 3 && [@(arguments[2]) isEqualToString:@"type"];
+        if (isHand || (count == 3 && [@(arguments[2]) isEqualToString:@"send"])) {
+            CGEventTapLocation at = isHand ? kCGHIDEventTap : kCGSessionEventTap;
             for (; isWanted(); [NSThread sleepForTimeInterval:0.02]) {
-                press(kCGSessionEventTap, YES);
-                press(kCGSessionEventTap, NO);
+                press(at, isHand ? f20 : shift, YES);
+                press(at, isHand ? f20 : shift, NO);
             }
             return 0;
         }
@@ -662,8 +697,8 @@ int main(int count, const char **arguments) {
         [app finishLaunching];
         [app activate];
         NSMutableArray<NSWindow *> *windows = [NSMutableArray array];
-        for (NSUInteger nth = words.count - 1; nth > 0; nth--) {
-            [windows insertObject:opened(words[nth]) atIndex:0];
+        for (int nth = count - 1; nth > 1; nth--) {
+            [windows insertObject:opened(@(arguments[nth])) atIndex:0];
             [windows[0] makeKeyAndOrderFront:nil];
             beginIn(windows[0]);
         }

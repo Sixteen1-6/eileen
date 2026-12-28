@@ -5,8 +5,10 @@
 //! a question of its own what nobody could click there. So both are looked at right before anything is
 //! done with one.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::hash::Hash;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use eileen_platform::PlatformError;
 
@@ -29,6 +31,16 @@ pub(crate) const CHANGED: &str = "it is called something else by now, so nothing
 /// the app says each time that it did.
 pub(crate) const COVERED: &str =
     "its app has put a question in front of it, which has to be answered first";
+
+/// Two things that are done in an app at once would take the cursor from each other.
+pub(crate) const TAKEN: &str = "its app is not done with another change yet, so nothing was done";
+
+/// The letters that the user types would go where the text goes.
+pub(crate) const TYPING: &str = "the user is typing in its app, so nothing was done";
+
+/// How long the user has to have pressed no key before the cursor is taken from them. Between the letters
+/// of a word it is less.
+const PAUSED: Duration = Duration::from_millis(500);
 
 /// What is done with an element, for the errors of whoever wanted it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +84,64 @@ impl Deed {
             }
             Silence::Forbidden => silence.error(self.call()),
         }
+    }
+}
+
+/// Looks again and again whether something is so, until it is, or `rest` says that there is no time for
+/// another look.
+pub(crate) fn comes(is_so: impl Fn() -> bool, rest: impl Fn() -> bool) -> bool {
+    loop {
+        if is_so() {
+            return true;
+        }
+        if !rest() {
+            return false;
+        }
+    }
+}
+
+/// Whether the user can be in the middle of a word in the app that a process is, by the process in front,
+/// if anybody knows it, and the seconds since their last key.
+pub(crate) fn is_typing(
+    pid: u32,
+    front: &Result<Option<u32>, PlatformError>,
+    seconds_since_key: f64,
+) -> bool {
+    let is_in_front = front.as_ref().map_or(true, |front| *front == Some(pid));
+    is_in_front && seconds_since_key < PAUSED.as_secs_f64()
+}
+
+/// The apps in which something is done now, by their processes.
+#[derive(Debug, Default)]
+pub(crate) struct Busy(Mutex<BTreeSet<u32>>);
+
+/// Something that is done in an app while nothing else is.
+#[derive(Debug)]
+pub(crate) struct Turn<'a> {
+    busy: &'a Busy,
+    pid: u32,
+}
+
+impl Busy {
+    pub(crate) const fn new() -> Self {
+        Self(Mutex::new(BTreeSet::new()))
+    }
+
+    /// Waits until nothing is done in an app, and has all others wait for as long as the answer lives.
+    /// Nothing, when there is no time for that.
+    pub(crate) fn turn(&self, pid: u32, rest: impl Fn() -> bool) -> Option<Turn<'_>> {
+        // One that is made and dropped would end the turn of whoever has it.
+        comes(|| self.apps().insert(pid), rest).then(|| Turn { busy: self, pid })
+    }
+
+    fn apps(&self) -> MutexGuard<'_, BTreeSet<u32>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.busy.apps().remove(&self.pid);
     }
 }
 
@@ -158,11 +228,13 @@ pub(crate) fn has_to_wait<E: PartialEq>(window: &E, windows: &[(E, bool)]) -> bo
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use eileen_platform::PlatformError;
 
-    use super::{Deed, Inside, has_to_wait, is_covered, once_it_answers, way_up};
+    use super::{
+        Busy, Deed, Inside, comes, has_to_wait, is_covered, is_typing, once_it_answers, way_up,
+    };
     use crate::ffi::Silence;
 
     /// Whoever hears that nothing was done can try again.
@@ -190,6 +262,66 @@ mod tests {
         assert_eq!(asked(vec![late, late, Ok(1), Ok(2)]), (Ok(1), 1));
         for last in [Err(Silence::Unasked), Err(Silence::Forbidden)] {
             assert_eq!(asked(vec![late, last, Ok(2)]), (last, 1));
+        }
+    }
+
+    #[test]
+    fn one_thing_is_done_in_an_app_at_a_time() {
+        let busy = Busy::new();
+        let never = || panic!("nothing is done in that app");
+        let first = busy.turn(1, never).unwrap();
+        let _other = busy.turn(2, never).unwrap();
+        // One that has no time to wait leaves the turn to whoever has it.
+        for _ in 0..2 {
+            assert!(busy.turn(1, || false).is_none());
+        }
+        let (first, rests) = (Cell::new(Some(first)), Cell::new(0));
+        let second = busy.turn(1, || {
+            rests.set(rests.get() + 1);
+            if rests.get() == 3 {
+                first.take();
+            }
+            rests.get() < 9
+        });
+        assert!(second.is_some());
+        assert_eq!(rests.get(), 3);
+        assert!(busy.turn(1, || false).is_none());
+        drop(second);
+        assert!(busy.turn(1, never).is_some());
+    }
+
+    #[test]
+    fn what_comes_is_looked_for_until_no_time_is_left() {
+        let (looks, rests) = (Cell::new(0), Cell::new(0));
+        let look = |comes_at| {
+            looks.set(looks.get() + 1);
+            looks.get() == comes_at
+        };
+        let rest = || {
+            rests.set(rests.get() + 1);
+            rests.get() < 4
+        };
+        assert!(comes(|| look(3), rest));
+        assert_eq!((looks.take(), rests.take()), (3, 2));
+        assert!(!comes(|| look(9), rest));
+        assert_eq!((looks.take(), rests.take()), (4, 4));
+    }
+
+    /// Nobody waits for the user to have done with another app. When nobody can tell which one is in front,
+    /// it can be this one.
+    #[test]
+    fn the_user_types_in_an_app_when_that_is_in_front_and_the_last_key_was_just_now() {
+        let unknown = Err(PlatformError::Unavailable { what: "which app is in front" });
+        for (front, seconds, is) in [
+            (Ok(Some(1)), 0.0, true),
+            (Ok(Some(1)), 0.49, true),
+            (Ok(Some(1)), 0.5, false),
+            (Ok(Some(2)), 0.0, false),
+            (Ok(None), 0.0, false),
+            (unknown.clone(), 0.3, true),
+            (unknown, 0.6, false),
+        ] {
+            assert_eq!(is_typing(1, &front, seconds), is, "{front:?} {seconds}");
         }
     }
 

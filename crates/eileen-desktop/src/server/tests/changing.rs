@@ -3,7 +3,6 @@
 use super::*;
 
 mod close;
-mod launching;
 mod leave;
 mod pressing;
 mod sound;
@@ -35,7 +34,7 @@ impl Desktop {
 }
 
 /// What it is asked to change.
-const CHANGES: [&str; 10] = [
+const CHANGES: [&str; 9] = [
     "bring forward",
     "minimize",
     "maximize",
@@ -43,7 +42,6 @@ const CHANGES: [&str; 10] = [
     "place",
     "close",
     "set volume",
-    "launch",
     "press",
     "write",
 ];
@@ -52,16 +50,6 @@ impl Screen {
     /// What it was asked to change since the last time.
     fn changes(&self) -> Vec<&'static str> {
         self.asked().into_iter().filter(|asked| CHANGES.contains(asked)).collect()
-    }
-
-    /// This happens whenever this is asked, with how often it was asked by then.
-    fn upon(&self, question: &'static str, mut happens: impl FnMut(&Self, usize) + Send + 'static) {
-        self.always(move |screen, _| {
-            let asked = lock(&screen.asked).clone();
-            if asked.last() == Some(&question) {
-                happens(screen, asked.iter().filter(|asked| **asked == question).count());
-            }
-        });
     }
 
     fn placement_of(&self, hwnd: i64) -> WindowPlacement {
