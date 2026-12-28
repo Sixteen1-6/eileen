@@ -4,9 +4,9 @@
 //! **What a field hides can stand in the name of another object.** GTK 4 makes the name of a button,
 //! a cell, a row or a plain widget from all that is in it, a password field's text included, and as
 //! that is, not as the dots that it displays (`gtk_at_context_get_text_accumulate` and `naming` in
-//! `gtk/gtkatcontext.c`, 4.14.5 and 4.22.2). It goes through what its lists of children leave out
-//! without a word too: a widget of the role `presentation`, with all that is in it. Chromium does the
-//! same with the dots, whose number is the length. So:
+//! `gtk/gtkatcontext.c`, 4.14.5 and 4.22.2). That takes in what its lists of children leave out
+//! without saying so: a widget of the role `presentation`, with all that is in it. Chromium makes its
+//! names of the dots, whose number is the length. So:
 //!
 //! - an object that hides its text and has no text field's role has no name, and neither has anything
 //!   that is in one that hides its text;
@@ -18,9 +18,10 @@
 //!   (`gtk_at_context_is_nested_button`): the one in a `GtkMenuButton`, beside its popover;
 //! - a row of one mask character is told as a single one, in every name.
 //!
-//! What this does not see is a field that hides its text and that a GTK 4 app names another object
-//! after (`labelled-by`) which is not in [`NAMED_BY_CONTENTS`], or is a control without words, and a
-//! field in a presentational widget in such a control, which no app is known to have.
+//! Two cases are not seen, and no app is known to have either. A GTK 4 app can name an object after a
+//! field that hides its text, or what holds one, elsewhere in the window (`labelled-by`): the name is
+//! told where the object is not in [`NAMED_BY_CONTENTS`], or is a control of [`SMALL`] without words.
+//! And such a control can have the field in it, in a presentational widget.
 
 use eileen_contracts::desktop::sanitize;
 use eileen_contracts::ids::Untrusted;

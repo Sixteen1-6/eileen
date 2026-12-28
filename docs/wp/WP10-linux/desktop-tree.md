@@ -33,7 +33,8 @@ What the three calls say:
   actions, asked one by one with `GetName`, against a table of 17 names in `src/controls.rs`, each with
   the toolkits' sources that have it. An action of any other name is told as nothing. A control has one
   only while it is `SHOWING` and `SENSITIVE`, and a text field, a document and a window never do.
-- **What a field hides** is in no value and no name, and its length is not either (below).
+- **What a field hides** is in no value, its length in nothing, and its text in no name but where the
+  known limits below say so.
 - **`refresh` and `states`** ask each element anew, eight at a time. `None` is one that its app no longer
   has or shows, `NotFound` a window that is gone, `DeadlineExceeded` an app that left any question
   unanswered. A handle of another app's object is `Invalid`. The handles name a bus and a path, so
@@ -45,8 +46,18 @@ What names can tell of a hidden text, and the rule for each:
 
 - GTK 4 makes the name of a button, a cell, a row, a label or a plain widget from all that is in it, a
   password field's text included, and as that is, not as the dots (`gtk/gtkatcontext.c`, the same in
-  4.14.5 and 4.22.2). In an app that calls itself GTK, or does not say what it is, such an object has no
-  name while something in it hides its text or was not read.
+  4.14.5 and 4.22.2). Its lists of children leave out a widget of the role `presentation` with all that
+  is in it, and do not say so, but its names do not. So in an app of GTK 4, or one that does not say
+  what it is of:
+  - such an object keeps its name only while nothing in it hides its text, all of it was read, and the
+    names in it, one after the other, are the whole of its own;
+  - a single control or a label (a button, a link, a check box, a switch, a tab, a menu's item) in
+    which there are no words keeps it too. It is mostly a button with an icon, whose name is its tooltip
+    or what its author calls it. One that opens, as an expander does, is not such a control. A label
+    that serves the text it displays keeps its name, which is that text;
+  - a button right in another one, as in every `GtkMenuButton`, has the name of that one
+    (`gtk_at_context_is_nested_button`), popover and all, so it goes by it.
+- GTK 3 calls itself `gtk` where GTK 4 says `GTK`, and makes its names from labels alone, so they stay.
 - Chromium does the same with the dots, whose number is the length. A row of one mask character is told
   as a single one, in every name.
 - What is in a field that hides its text has no name, and neither has an object that hides its text and
@@ -74,7 +85,10 @@ What names can tell of a hidden text, and the rule for each:
 
 - GTK 4 never says `ENABLED`, only `SENSITIVE` (`collect_states` in `gtk/a11y/gtkatspicontext.c`), so a
   rule that asks for both, as this piece was meant to have, leaves every GTK 4 button without a press.
-  GTK 3, Qt, Chromium and Firefox say both or neither, so `SENSITIVE` alone is asked for.
+  So `SENSITIVE` alone is asked for. Qt, Chromium and Firefox say both or neither. GTK 3 parts the two
+  for a half ticked button, which can be pressed, and for the icon in an entry that cannot be activated
+  (`gtktogglebuttonaccessible.c` and `gtkentryaccessible.c` in `gtk/a11y/`, 3.24.49). That icon gives
+  its action no name while that is so, so it is offered no press either.
 - `GetActions` gives GTK 4's names translated and leaves out the actions that are off, so its places are
   not those of `DoAction`. `GetName` is translated by no toolkit that was read.
 - Every cell of a GTK 3 tree has the action `expand or contract`, also one that has nothing in it.
@@ -89,11 +103,16 @@ What names can tell of a hidden text, and the rule for each:
   a press on an `Edit`.
 - Every list, tree and table is told as one that can have more rows, also where all are there.
 - A name that a password field's text may be in is dropped whole, and not searched for the text: that
-  would mean reading it.
+  would mean reading it. The cost is a GTK 4 button with words in it that its author gave another name,
+  a cell with a field in it, and an open menu button with an icon: they are told without a name, and
+  what is in them is told.
+- A button that lists nothing with words in it keeps its name, though GTK 4 could have made it from a
+  field in a presentational widget. Nothing on the bus tells the two apart. Without this rule every
+  button with an icon would have no name, and a field in a button cannot well be typed in.
 - The desktop server's `crates/eileen-desktop/src/backend.rs` takes Linux's `Automation`, and
   `tree.rs` prints no place that nobody knows. Both are WP5's.
 
-All five are WP10's choices, merged under the owner's word of 2026-12-20 that an amendment may merge
+All six are WP10's choices, merged under the owner's word of 2026-12-20 that an amendment may merge
 once its checks pass; not an owner decision, and open to the owner's word.
 
 ## Measured, and not yet verified
@@ -112,14 +131,25 @@ once its checks pass; not an owner decision, and open to the owner's word.
   backend, where the three session tests pass. Text got into the password field through
   `EditableText.SetTextContents`, which any program on the bus can call, since weston has no keyboard
   there. With the rule for hidden text switched off, no name in zenity held the text either: that GTK 4
-  puts it into names was read in its source, and seen only with the fake app.
+  puts it into names was read in its source, and seen with the fake app and as the next point says.
+- A window of GTK 4.14.5's own widgets, made in Python for this and read by the program on 2026-12-28:
+  an expander over a presentational box with a password field is `Button` with no name, where it was
+  `Button "Account hunter2 secret"` before; three menu buttons whose open popovers hold such a field,
+  one of them in a presentational box, have none, and nor do the buttons in them, where four of those
+  six had the text in their names before; and the names of buttons with a label, an icon or both, of a
+  check box, a switch, a link, a tab, a label with a link and closed menu buttons are all told. The
+  text of a field is nowhere. The button in a `GtkColorDialogButton` has lost its name, which the group
+  around it still has.
 - With 24 busy loops on the machine the 39 tests of the tree and the client passed 3 times of 3. The
-  crate's 117 tests take 4 s.
+  crate's 118 tests take 4 s.
 - Not seen on a GNOME 50 desktop: any of it. So not checked are how much of Ubuntu's own apps, of
   Firefox, Chrome and Qt apps comes within the limits and the time, what their controls call their
   actions, and how they mark what is out of sight.
-- Known limits, read in the toolkits' sources: an object that a GTK app names after another one which is
-  not in it, and which holds a password field, has that field's text in its name. An empty field with
-  the role `text`, as GTK 4.14 gives a password entry, is told as no password field until something is
-  typed in it. Qt drops the states of what has scrolled away, so it is not told, and the window says
-  that something is out of sight.
+- Known limits, read in the toolkits' sources. A field's hidden text is told as a name in two cases,
+  neither of which is known of any app. One is an object that a GTK 4 app names after (`labelled-by`)
+  something that is not in it and that is or holds such a field, when the object is of a role that takes
+  no name from its contents, as a text field, or is a button without words. The other is a field in a
+  presentational widget in a button that lists nothing with words in it (Decisions).
+- An empty field with the role `text`, as GTK 4.14 gives a password entry, is told as no password field
+  until something is typed in it. Qt drops the states of what has scrolled away, so it is not told, and
+  the window says that something is out of sight.

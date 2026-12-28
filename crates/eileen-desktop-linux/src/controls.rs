@@ -130,8 +130,9 @@ pub(crate) fn press(name: &str) -> Option<&'static str> {
 /// Whether `element` can be pressed if one of its actions is a press.
 ///
 /// - It is on the screen and can be used: `SHOWING` and `SENSITIVE`. `ENABLED` is not asked for,
-///   because GTK 4 never says it (`collect_states` in `gtk/a11y/gtkatspicontext.c`), and every other
-///   toolkit says both or neither.
+///   because GTK 4 never says it (`collect_states` in `gtk/a11y/gtkatspicontext.c`). Qt, Chromium and
+///   Firefox say both or neither. GTK 3 leaves it out for a half ticked button, which can be pressed,
+///   and for an entry's icon that cannot be activated, whose action then has no name.
 /// - It is no text field, no document and no window. The `activate` of a field is what Enter does in
 ///   it, which can send a message or a form, and the server asks for no yes before a press on an
 ///   `Edit`. A window's actions are its title bar's.

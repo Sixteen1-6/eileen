@@ -2525,9 +2525,11 @@ endpoints of `wp10/audio-endpoints-defaults`, #94's window list, the focus and m
 3.4's trait methods each OS answers. A method counts for an OS when the implementation
 `main` has there answers something other than `PlatformError::Unavailable` where the service it
 reads runs, whether or not anything composes it (nothing did then, on either OS; since #641
-and #657 `eileen run` composes `WinPathProbe`, the list above). Of the 71
-methods of the traits in `crates/eileen-platform/src/` (69 then, and `Automation`'s `refresh` and
-`states`), 69 are counted: `AppHost::app` only
+and #657 `eileen run` composes `WinPathProbe`, the list above). The traits in
+`crates/eileen-platform/src/` had 69 methods that day. `Automation`'s `refresh` and `states`, which
+came later, are added to them here. What else has come since is not (`WindowControl`, `PersonCheck`,
+`CheckQuestion` and `TextMeasure`, and more of `Grounding` and `HudSurface`), so this is no count of
+today's traits. Of those 71, 69 are counted: `AppHost::app` only
 names the app and `HudSurface::next_input` returns an `Option`, so neither can answer
 `Unavailable`, and neither counts on either OS. The neutral `FileMachineIdentity`
 (`eileen-platform`'s `machine.rs`; #73, D74) counts for Linux, since it is Linux's machine id
@@ -2552,10 +2554,11 @@ streams, and `Unavailable` to opting back in (`eileen-audio-linux`'s `endpoints.
 | `SecretStore` (3), `SystemVolume` (2), `Capture` (1), `TextInsertion` (1), `AppHost` (2), `HudSurface` (2) | 0 | 0: `SecretStore` is the draft #111, `LinuxDesktop` refuses `SystemVolume` (#94), and there is no Linux `AppHost` type, nor an `eileen-hud-linux` crate |
 | All (69) | 7 | 43 |
 
-Linux answers every method Windows answers, and 33 more. Each trait it serves but `Input` and
-`Grounding` runs its conformance suite in CI's `logic-linux` (Acceptance records); `Input` is
-tested against a fake idle monitor (`eileen-desktop-linux::it::input`) and `Grounding` against
-fake apps (`eileen-desktop-linux::it::grounding`); Windows' crates run no conformance
+Linux answers every method Windows answers, and 36 more. Each trait it serves but `Input`,
+`Grounding` and `Automation` runs its conformance suite in CI's `logic-linux` (Acceptance records);
+`Input` is tested against a fake idle monitor (`eileen-desktop-linux::it::input`), `Grounding`
+against fake apps (`eileen-desktop-linux::it::grounding`), and so is `Automation`
+(`eileen-desktop-linux::it::grounding::tree`); Windows' crates run no conformance
 suite, though since #626 the `PathProbe` suite's case of another host's network mount checks
 the rule each stage declares (CS21), so `WinPathProbe` could keep it too; the missing-file case
 still asks `NotFound`, which Windows answers as `Refused` (CS22). Two leads Windows had on
