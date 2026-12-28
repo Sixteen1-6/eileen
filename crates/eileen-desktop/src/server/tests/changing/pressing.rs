@@ -1,4 +1,4 @@
-//! What is pressed, what is not, and what comes of it.
+//! What is pressed, and what is not.
 
 use eileen_contracts::jobs::Tier;
 use eileen_contracts::tools::desktop::{ClickElementOutput, TreeOutput};
@@ -8,9 +8,7 @@ use super::leave::{callers, company};
 use super::*;
 use crate::tiers::Reason;
 
-mod front;
 mod judged;
-mod setting;
 mod shown;
 
 /// Somebody other than the user, who may control both apps.
@@ -66,6 +64,18 @@ impl Desktop {
     }
 }
 
+impl Screen {
+    /// This happens whenever this is asked, with how often it was asked by then.
+    fn upon(&self, question: &'static str, mut happens: impl FnMut(&Self, usize) + Send + 'static) {
+        self.always(move |screen, _| {
+            let asked = lock(&screen.asked).clone();
+            if asked.last() == Some(&question) {
+                happens(screen, asked.iter().filter(|asked| **asked == question).count());
+            }
+        });
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_button_is_pressed_where_it_stands_and_the_answer_says_so() {
     let desktop = with_buttons();
@@ -78,10 +88,19 @@ async fn a_button_is_pressed_where_it_stands_and_the_answer_says_so() {
         (Some(Rung::Uia), Some(ObservedSource::Tree))
     );
     let ClickElementOutput { selector, foreground_changed } = output(answer);
-    assert_eq!(
-        (selector.unwrap().name.unwrap().get().as_str(), foreground_changed),
-        ("Play", false)
-    );
+    assert_eq!(selector.unwrap().name.unwrap().get(), "Play");
+    assert!(!foreground_changed);
+
+    // One that brings another window to the front says that much.
+    let args = desktop.aim(&SOMEBODY, 2, "Play").await;
+    let (notes, film) = (window(1, "notepad.exe", "Notes"), window(2, "film.exe", "Film"));
+    desktop.screen.always(move |screen, _| {
+        if lock(&screen.asked).last() == Some(&"press") {
+            screen.show(&[window(3, "film.exe", "Save as"), notes.clone(), film.clone()]);
+        }
+    });
+    let answer = desktop.press(&SOMEBODY, &args, None).await;
+    assert!(output::<ClickElementOutput>(answer).foreground_changed);
 }
 
 #[tokio::test(start_paused = true)]

@@ -214,10 +214,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
   answer. A restart takes three apps whose calls never came back, or 32 such calls, and does not
   come within three minutes of the start. Abandoning the worker, saying that its call came back, and
   the heartbeat need the backend and the server.
-- `eileen_desktop::app_name` finds the app that a said name means. How a name is written counts for
-  nothing, an app is called by the words at its end (`chrome`, `photoshop`), and one that a name
-  only resembles, or two that it fits equally well, are suggestions. `desktop_launch_app` goes by
-  it.
 - The input schemas carry the desktop caps as bounds, from consts in
   `eileen_contracts::tools::desktop`: `text` of `desktop_type_text` and `desktop_insert_text` at
   most 2,000 characters (`TEXT_MAX_CHARS`), `desktop_launch_app`'s `wait_main_window_ms` at most
@@ -240,20 +236,19 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `Automation::refresh` reads a few elements again, and `desktop_click_element` goes by all this.
 - `eileen_desktop::server` answers calls over the platform's traits, and `eileen_desktop::specs`
   lists the tools it has. Five only look: `desktop_state`, `desktop_windows`, `desktop_tree`,
-  `desktop_selection` and `desktop_wait_for`. Five act: `desktop_window`, `desktop_volume`,
-  `desktop_click_element`, `desktop_set_value` and `desktop_launch_app`. An answer is text for the
-  model, within the tool's budget, and the tool's result struct. Each call reads the desktop anew,
-  and what it tells was so at one moment. A private window shows its app and its place alone, and
-  what could not be read is named. A property test compares it with a user who turns to other
-  windows, pages and fields while it reads. A state has a number, and a caller who gives it back
-  learns whether anything has changed. What was read of a window is kept for its caller, and an app
-  that hangs is left alone for a while. A wait goes on listing the windows meanwhile. A window that
-  is moved, snapped, brought forward or closed is read back, and the answer says what came of it. A
-  control is pressed, and a text put into a field, only while that still reads as its caller saw it.
-  Closing a window whose work could be lost, and pressing what sends or deletes, bring back what to
-  ask the user, and are done with their yes. An app opens by its name, once, and the answer comes
-  with its main window. Next comes the sidecar's wire. Until then the binary answers one call at a
-  time: `eileen-desktop call`, on a Mac so far.
+  `desktop_selection` and `desktop_wait_for`. Three act: `desktop_window`, `desktop_volume` and
+  `desktop_click_element`. An answer is text for the model, within the tool's budget, and the tool's
+  result struct. Each call reads the desktop anew, and what it tells was so at one moment. A private
+  window shows its app and its place alone, and what could not be read is named. A property test
+  compares it with a user who turns to other windows, pages and fields while it reads. A state has a
+  number, and a caller who gives it back learns whether anything has changed. What was read of a
+  window is kept for its caller, and an app that hangs is left alone for a while. A wait goes on
+  listing the windows meanwhile. A window that is moved, snapped, brought forward or closed is read
+  back, and the answer says what came of it. A control is pressed only while it still reads as its
+  caller saw it. Closing a window whose work could be lost, and pressing what sends or deletes,
+  bring back what to ask the user, and are done with their yes. Next come opening an app and filling
+  in a field, and the sidecar's wire. Until then the binary answers one call at a time:
+  `eileen-desktop call`, on a Mac so far.
 
 ## Surprises
 
@@ -1213,8 +1208,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
     ([whether a control is greyed out, asked right before the press](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/input/ax_actions.rs#L300-L311),
     [errors that apps report for a press that they made](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs#L708-L723),
     [by what it decides whether a person has to agree](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/authorization.rs#L4-L9),
-    [the user's app put back after another one came to the front](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/focus_steal.rs#L83-L124),
-    [but not when they have just clicked](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/focus_guard.rs#L163-L176),
     MIT) and Peekaboo
     ([errors after which a press may have been made](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ActionInputDriver.swift#L480-L487),
     [a model that is told to ask first](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooCore/Sources/PeekabooAgentRuntime/Agent/Tools/AgentSystemPrompt.swift#L183-L184),
@@ -1258,22 +1251,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
     while somebody speaks waits as well. When nobody has judged the words within a second, nothing
     is pressed. A word counts until the press begins, also while the app says once more what the
     control is after the wait.
-  - **They keep the window that they are at.** An app can bring a window forward for a press all the
-    same. For 300 ms after it the server looks which window is in front, and puts the user's back.
-    The idea is cua's, which watches which app comes to the front. Here it is their very window that
-    comes back and not only its app, and the answer says whether it did, or that nobody knows. What
-    stays in front: in the app that the user is at, a window of that app, and any other when they
-    asked for the press or said yes to it; a question for their finger or password; and what they
-    can have turned to themselves, a window that was open before or a new one of the app that they
-    are at, when their last key or click is no older than the last look before the press. The window
-    of the press itself goes back even then, because a user who goes on typing looks the same as one
-    who has clicked on it.
-  - **Such a press needs the screen from then on.** The control is remembered by its app, type, name
-    and id, and the next press on it by anybody but the user waits for a pause of theirs, like all
-    that comes forward.
-  - **What has begun is seen through,** whether anybody waits for the answer or not, and whether the
-    app gives one. So neither a stop in that moment nor an app that has just hung leaves another
-    window in front.
   - **How it stands since.** The answer says what the platform saw of the control after the press:
     that it is on, off or chosen, that it is gone, or that its app is not done with the press, as
     when it asks the user something first. A recipe takes that as the check of its step (section
@@ -1291,142 +1268,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Stays open.** A recorded step names its control by a selector, which no call can press yet.
     Which page of the system's settings shows is not read, so each press there counts as one on a
     page about security. A server that lives for one call has no read to name a control in, and
-    nobody can say yes to it. A window that comes forward later than 300 ms after the press stays
-    there, and so does one that came while another change of Eileen's was under way or had begun
-    since. What a press has brought forward is forgotten with the sidecar.
-
-- How the server puts a text into a field (`wp5/server-set`), after reading how the same two
-  projects do it:
-  - **Read.** cua
-    ([what a program does not hear of a value that is only set](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs#L17-L20),
-    [numbers compared as such in a control that has numbers, and nowhere else](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs#L1541-L1560),
-    [a page's own word for a value not taken](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs#L1119-L1128),
-    MIT) and Peekaboo
-    ([no value for a password field](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ActionInputDriver.swift#L434-L447),
-    [a value that cannot be read back is an error](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ActionInputDriver.swift#L872-L880),
-    MIT). Ideas only; no code was copied.
-  - **Taken.** From both, that the field is read again after the write and that the answer goes by
-    what it holds then. From cua, that `50` and `50.0` are the same for a slider, while `02134` and
-    `2134` are not for a field.
-  - **Better here.** Both put any text into any field but one for a password. Here a text that holds
-    a secret or a card number goes nowhere, whoever asks and whatever they have said yes to: the
-    answer has the model ask the user to type it. A text that can send something, because it has a
-    line break and the app sends messages, needs the user's yes, and so do the first one in an app,
-    and each one in a terminal or in the system's settings. The yes is for that text in that field.
-  - **All else is as for a press** (`wp5/server-press`), in the same code: the field has to be the
-    one that the caller saw, the user sees which one it is and can stop it, and the window that they
-    are at stays in front. What they are shown does not say the text.
-  - **A text goes in as it can be shown,** without the characters that nobody sees, since the user
-    could not have agreed to those. It has at most 10,000 characters.
-  - **What the answer says.** That the field holds the text now, or what it holds instead, such as
-    `1,934` where `1934` was asked for. `verified` is true for the text itself alone. What the field
-    held before is the user's, so a field that did not take the text is said to hold what it held
-    before and no more, and a text that is much longer than the one that was put there is not shown.
-  - **What else it says.** That a text of the user's is gone, and that the cursor is in the field
-    now, or somewhere else, where the user did not have it. A field needs the cursor to take a text,
-    and an app can keep it there or send it on.
-  - **What a caller has written is no reason to refuse its next call.** The field is remembered with
-    the read that it was named in, so a form can be filled in and sent by one read, also when an app
-    calls a field by what stands in it. The field itself can be filled in again by that read,
-    whatever its app calls it by then, as long as it is the same element.
-  - **A model is not offered what only a replay may give.** A recorded step knows its element by a
-    selector, and a model never may. So the list of tools leaves that out where a tool acts on an
-    element, and asks for the element. The whole list is an eighth shorter for it.
-  - For the backend: `set_value` has 3 s, and refuses before it writes. What it says is a
-    `Verification` of the kind `holds`, with the text that is there now, or a number where the
-    control has numbers; `kept` when that is what was there before and not what was asked for; or
-    `gone`, `begun` or `answered` as after a press. When something else has changed, `observed` is
-    an object, with what the field holds under `now` and a list of `replaced`, `here` and `moved`
-    under `also`. A field of several lines that holds a text which Eileen has not put there is
-    refused, because all of that would be gone, and only the backend can see it. The docs of
-    `Automation::set_value` are to say so, which is an amendment. On Windows it marks the window
-    first (`wp5/unsaved`), and the server has to learn of the mark before it closes one. On a Mac no
-    app says that all is saved, so that needs none.
-  - **Stays open.** A line break asks for a yes in a mail or chat app, as typed text does, though no
-    app that was tried on a Mac sent anything by it.
-- Which app a said name means (`wp5/app-name`):
-  - **Read.** cua
-    ([every name that an app has, and a tie that is refused](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/app_names.rs#L1-L15),
-    MIT), Peekaboo
-    ([100 for a name, 80 for its beginning, 50 for a part, and the best one opens](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/System/ApplicationService+Lifecycle.swift#L1336-L1402),
-    MIT), Talon's community scripts
-    ([words that no app is called by alone](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/core/app_switcher/app_switcher.py#L40-L65),
-    MIT) and PowerToys
-    ([more for the start of a word, nothing for accents and signs](https://github.com/microsoft/PowerToys/blob/0aadbb8c8229ad86d92aa143fc94b909ee47d173/src/modules/cmdpal/Microsoft.CmdPal.Common/Text/PrecomputedFuzzyMatcher.cs#L286-L305),
-    MIT). Ideas only; no code was copied.
-  - **Taken.** From cua, that an app counts under every name it has, that copies of it are one app,
-    and that a tie is refused with a few names to choose from. From PowerToys, what counts for
-    nothing. From Talon, that people call an app by a part of its name, and that some parts say
-    little.
-  - **Better here.** cua and Peekaboo go by how a name begins, but it begins with its maker. With
-    WordPress installed `word` opens that by the rules of both. Here the words at the end of a name
-    count for more than those at its beginning, and more than the beginning of a word, so `word` is
-    Microsoft Word and `photoshop` Adobe Photoshop 2026. Talon has a list of words that never stand
-    alone, such as `studio`. Here what is installed decides: `studio` opens the one app whose name
-    ends so, and where there are two, somebody is asked.
-  - **What was said, and what it is like.** The name comes from speech, and nobody looks at a list
-    before the app opens. So a name that was said opens an app: all of it, words of it, first
-    letters (`vs code`, `fcp`), or the beginning of a word (`calc`), whatever is installed: `word`
-    is WordPress on a computer without Word. Two letters do it only at the end of a name, as for
-    Adobe XD, and one letter never, since speech is full of such short words. One wrong letter, more
-    words than the name has, or letters with others left out make a suggestion at most. Peekaboo
-    opens the best of whatever holds what was said.
-  - **Two that fit.** The first has to be ahead of the next by 100 of 1,000 points, else both are
-    suggestions. The share of a name that was said decides within a kind, so among `OBS Studio` and
-    `Android Studio` nobody guesses, and `code` is Visual Studio Code although CodeEdit is there.
-    Where two apps have one name, their identifiers tell them apart, and one in place of a name
-    means its app and no other. Two versions of an app can share their identifier, so a path does
-    the same.
-  - **Uninstallers.**
-    [Uninstall Resolve](https://www.blackmagicdesign.com/us/support/content/readme/dfbb6e4233c144d1b328c109c7ebc11e)
-    comes with DaVinci Resolve, and its name ends the way people call the app: 787 points against
-    800, so nobody would know which one is meant. Flow Launcher (MIT)
-    [can leave such apps out](https://github.com/Flow-Launcher/Flow.Launcher/blob/603d3bfe99fae217e812324ee55d4979e8290afd/Plugins/Flow.Launcher.Plugin.Program/Main.cs#L41-L75)
-    by how their names begin in many languages. Here one has a tenth of its points wherever the word
-    stands, unless it was said. So it never opens for the app's own name and never leaves that one
-    open, and somebody can still ask for it. `Remove` counts too, and so does `UnInstall`.
-  - **The same in another form.** `one password` is 1Password, `seven zip` is 7-Zip, and
-    `visual studio` is Visual Studio 2022: a number is the same as its word, and the numbers at the
-    end of a name need not be said.
-  - **For the backends.** An app has an entry in the index for each of its names, all with its
-    identifier and path, and is shown under the first, so that one comes in the user's language. The
-    entry of the copy that is to open comes before those of the others.
-  - **Stays open.** What only the user calls an app is not known here, such as `my editor`. That is
-    a thing to remember, not a name to match.
-- Opening an app (`wp5/launch-app`):
-  - **Read.** cua
-    ([it looks for windows for half a second, whichever they are](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/launch_app.rs#L296-L310),
-    MIT) and Peekaboo
-    ([it waits for one when it is told to, and fails when none comes in time](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/System/ApplicationService+Lifecycle.swift#L734-L755),
-    MIT). Ideas only; no code was copied.
-  - **Taken.** From Peekaboo, a look every 100 ms, which ends early when the app has ended.
-  - **Better here: it is opened once.** With Peekaboo a slow app is a failed call, and a model that
-    reads of a failure asks again, which in many an app opens a second window. Here no look for the
-    window makes a call fail once the system has taken the request. The answer says then that the
-    app was started, why its window is not known, and that it is not to be started again.
-  - **Better here: the window is the app's main one.** With cua it is whatever shows after half a
-    second, which can be the picture that an app shows while it starts. Here the wait takes as long
-    as the call says, ten seconds by itself, and the window that it brings can be moved or snapped
-    at once.
-  - **Whose screen it is.** An opened app comes forward over all that the user has there. What they
-    have just asked for opens at once. Anybody else's idea waits for a pause of theirs, and not in a
-    call or a presentation. Nothing opens while the system asks for their password, also when they
-    have turned to something else meanwhile.
-  - **Where nobody may look at windows,** as on a Mac without the permission for Accessibility, what
-    the user has just asked for opens all the same. Nobody else opens anything then, because what
-    the user is at cannot be seen.
-  - **What an undo may close.** The answer says whether the window is new, by the windows that were
-    there before. An app that ran already brings back one of the user's own, which no undo may
-    close. When nobody could look before, no window counts as new.
-  - **Two versions of an app** can share its identifier, which means the first of them. A suggestion
-    for any other goes by its place, so whoever asks for it with that gets the version that they
-    were told of.
-  - **What the model is offered.** With this tool the list of tools grew past the 18,000 bytes that
-    a test allows, so the places of a snap and the reasons to show a window are served by their
-    names. The contracts still say what each means.
-  - **Stays open.** To say "Opening Premiere Pro." before that happens, the core asks first which
-    app a name means, with `dry_run`. That, and saying so when a window takes more than three
-    seconds, come with its side of the wire.
+    nobody can say yes to it.
 
 - A command that asks one tool (`eileen-desktop call desktop_state '{"detail":"full"}'`):
   - **Read.** cua

@@ -98,8 +98,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
   was heard (greyed when not addressed, with "Not for me? Click if it was" and a `RunHeardLine`
   hit when the user sees all of it, or else with the phrase that runs it; live words keep their
   newest part), and the watched window's label and 16:9 DWM thumbnail slot (`Item::Thumbnail`).
-  The overlay adds who holds the input lock, what Eileen is saying in up to three lines, and up to
-  three suggestions under "Try saying". The sweep's crowded state carries all of them.
+  The overlay adds who holds the input lock, Eileen's short note, what she is saying in up to three
+  lines, and up to three suggestions under "Try saying". The sweep's crowded state carries all of
+  them.
 - The machine panel and chip (toward acceptance 11): panels sit on the strip after the other
   controls, because each has Close (`DismissPanel`), as a title row and blocks read top to bottom,
   in pages on a short work area (below). The machine panel shows the summary, what the live re-check
@@ -236,11 +237,12 @@ is still open. The platform-neutral parts that need no window are built ahead of
   ends, so that the core starts another. A frame that the surface has no way to draw does not count,
   since another process could not draw it either, but a bar that it cannot draw does. The process
   also ends once the core has closed one of the pipes, since the buttons of a HUD that the core does
-  not hear do nothing. A click that only stops something, as one that mutes does, counts by where
-  its button was when the click was made, however late the HUD hears of it. The loop is tested on a
-  surface that a test plays, also with what the core, the user and the windows do in a random order.
-  On a Mac the binary runs it in the windows of `eileen-hud-mac` ([WP13-macos.md](WP13-macos.md),
-  "The HUD's program on a Mac"); elsewhere it says that it is not built yet.
+  not hear do nothing, and it does so when its windows hang too (Decisions). A click that only stops
+  something, as one that mutes does, counts by where its button was when the click was made, however
+  late the HUD hears of it. The loop is tested on a surface that a test plays, also with what the
+  core, the user and the windows do in a random order. On a Mac the binary runs it in the windows of
+  `eileen-hud-mac` ([WP13-macos.md](WP13-macos.md), "The HUD's program on a Mac"); elsewhere it says
+  that it is not built yet.
 
 ## Surprises
 
@@ -860,6 +862,107 @@ is still open. The platform-neutral parts that need no window are built ahead of
     state answers it too, because another process could show no more
     (`a_hud_that_hides_or_cannot_draw_a_state_answers_it`), and an answer that finds the pipe full
     is sent later and not lost (`a_core_that_was_busy_gets_the_last_answer_later`).
+- A HUD whose windows hang ends itself three seconds after the core has closed its pipe. The core
+  ends such a process while it is there. When it crashes nobody else does, and its last picture
+  would stay on the screen until the user looks for the process.
+  - **Read.** How the processes of Chromium end when the browser is gone,
+    [child_thread_impl.cc](https://github.com/chromium/chromium/blob/140.0.7339.80/content/child/child_thread_impl.cc)
+    (BSD-3-Clause). No code was copied.
+  - **The same.** The thread that reads the pipe ends the process, because the one that hangs would
+    not hear of it. Chromium's comment also says why the browser cannot be the one: it may be what
+    failed.
+  - **Better here.** Chromium ends at once, whatever its process does. Here the windows can go in
+    good order, and only those that hang are aborted, so that macOS writes a report that says where
+    (`a_hud_whose_windows_hang_ends_once_the_core_is_gone`). The thread that has to see the pipe's
+    end is there before the windows, which can hang as they are made
+    (`a_hud_that_hangs_as_it_makes_its_windows_ends_once_the_core_is_gone`), and always comes to
+    that end: what a core says to windows that hang finds room until it would have ended the
+    process.
+- Eileen's short notes have a field of their own (`HudState::hint`) and a box of their own, near the
+  strip, after who holds the mouse and keyboard. The core had put what came of a lookup that nobody
+  asked for among the suggestions, so the HUD offered it as something to say: "Try saying 'Also
+  looked up lunch prices.'" And a click on "Muted", or on words that were not for Eileen, did
+  nothing at all when nothing told that it was the user's own, as on Linux and so far on a Mac. The
+  buttons seemed broken.
+  - **Read.** The script mode of rofi,
+    [rofi-script.5.markdown](https://github.com/davatorium/rofi/blob/1.7.5/doc/rofi-script.5.markdown)
+    (MIT), and what Android 6 did with a press on a permission's switch while another app's window
+    covered it,
+    [OverlayTouchActivity.java](https://github.com/LineageOS/android_packages_apps_PackageInstaller/blob/cm-13.0/src/com/android/packageinstaller/permission/ui/OverlayTouchActivity.java)
+    and the dialog that it opened,
+    [OverlayWarningDialog.java](https://github.com/LineageOS/android_packages_apps_PackageInstaller/blob/cm-13.0/src/com/android/packageinstaller/permission/ui/OverlayWarningDialog.java)
+    (Apache-2.0). No code was copied.
+  - **The same.** A rofi script sends its message apart from the rows to choose from, so nothing has
+    to guess which of the two a line is. Android's dialog says why the press did not count and what
+    to do about it.
+  - **Better here.** The dialog takes the screen until somebody closes it. The note stands beside
+    all else, for as long as the HUD shows what the click was on: until that mute ends
+    (`a_click_on_muted_that_may_be_a_programs_says_why_nothing_happens`), the words go
+    (`greyed_words_leave_after_thirty_seconds_and_the_users_click_runs_them`) or the question is
+    over (`a_click_that_may_be_a_programs_says_what_answers_for_as_long_as_she_asks`). It goes
+    before what a lookup found, which is there again after it
+    (`why_a_click_did_nothing_goes_before_what_a_lookup_found`). The console prints it too, so a run
+    in a terminal says it in both places.
+  - **What to do instead** is the next step that works in that very run and at that moment. For a
+    mute that is the hotkey where the system's shell has one, `m` in a terminal that `--console` can
+    read, or else a new start (`CoreConfig::mute_key`,
+    `a_refused_click_sends_the_user_to_the_key_that_this_run_has`). For her question about paid
+    credits it is yes or no while she listens for that, and once she no longer does, what has her
+    ask again (`what_a_refused_click_has_the_user_say_is_the_answer_that_they_clicked`). "Go on"
+    would do for that at any time, but while she listens it is a yes to paying, and the click may
+    have been a no. So the note has them say yes or no with her name, and "go on" only for a job's
+    own question, where a yes would go to the brain
+    (`a_refused_click_on_a_jobs_question_has_the_user_get_it_asked_again`). Whoever is muted reads
+    first what turns the microphone on. In a call, or while other audio plays, the note says that
+    no spoken answer counts (`a_refused_click_says_so_when_no_voice_counts_either`). Without a
+    speaker no pause has her ask, and "go on" brings her question, where it brought the answer
+    that nobody heard, each time again
+    (`without_a_speaker_go_on_brings_the_question_and_not_the_unheard_answer`). In random
+    histories, whoever does what the note says gives the answer that they clicked, also when it
+    has changed since they read it
+    (`whoever_does_what_the_note_says_gives_the_answer_that_they_clicked`).
+  - **Its room.** Nothing else tells of the note, or of a job that uses the mouse and keyboard, and
+    the strip can be full just then: whoever has a long answer open clicks on "Muted" in vain. So
+    the strip leaves these two their room while they show, and a panel goes into pages that much
+    earlier, at the page with the words that the user was reading
+    (`a_long_panel_leaves_the_notices_room_and_shows_what_the_user_was_reading`). Only what the user
+    can answer goes before them: the first question
+    (`the_question_to_answer_first_goes_before_the_notices`), and beside it the row about a job, a
+    page of an open panel with its answers, the other questions that are short, and the first run's
+    row (`what_can_be_answered_beside_that_question_goes_before_the_notices`).
+- The core decides when the HUD's process starts, ends and starts again, by the rules that it has
+  for the speech process and with limits of its own: 30 s until its first answer, and 10 s from one
+  answer to the next (`eileen_core`'s `life`, BUILD.md section 6.4).
+  - **Read.** Chromium's
+    [gpu_process_host.cc](https://github.com/chromium/chromium/blob/140.0.7339.80/content/browser/gpu/gpu_process_host.cc)
+    and
+    [gpu_watchdog_thread.h](https://github.com/chromium/chromium/blob/140.0.7339.80/gpu/ipc/service/gpu_watchdog_thread.h)
+    (BSD-3-Clause), Firefox's
+    [GPUProcessManager.cpp](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_142_0_RELEASE/gfx/ipc/GPUProcessManager.cpp)
+    (MPL-2.0), the client that VS Code has for language servers,
+    [client.ts](https://github.com/microsoft/vscode-languageserver-node/blob/release/client/9.0.1/client/src/common/client.ts)
+    (MIT), i3bar's [child.c](https://github.com/i3/i3/blob/4.24/i3bar/src/child.c)
+    (BSD-3-Clause), and how Erlang's nodes find that another one is gone,
+    [dist_util.erl](https://github.com/erlang/otp/blob/OTP-28.0/lib/kernel/src/dist_util.erl)
+    (Apache-2.0). Ideas only; no code was copied.
+  - **The same.** A process that has stayed up for a while is forgiven its earlier ends, as in both
+    browsers. A time in which the core did not run itself, because the computer slept or something
+    held it up, is not held against a process. Chromium's watch passes over a look that comes more
+    than five seconds late, and an Erlang node counts its own ticks in place of the time. The core
+    looks twice, which is the second way: what counts as late is a guess, and a healthy process whose
+    look is a little less late is killed all the same
+    (`a_core_that_did_not_run_ends_no_process_for_that`). That now holds for the speech process too,
+    which had been killed after each sleep on a clock that goes on meanwhile.
+  - **Better here.** Each of the first four gives up: i3bar when its program ends once, VS Code's
+    client at the fifth end within three minutes, and the browsers go on without that process.
+    Nothing can stand in for the HUD, and without it nobody sees a question. So the core tries again
+    for as long as Eileen runs, after 1 s at first and never more than 60 s apart
+    (`each_process_has_its_own_steps_between_restarts`). i3bar and VS Code's client see only a
+    program that has ended. One that hangs goes on showing what it last said, so here it is ended as
+    well (`a_hud_that_hangs_is_killed_10_s_after_its_last_heartbeat`).
+  - Nothing waits for the HUD. While it is gone Eileen listens, speaks and works, and the end of its
+    process touches neither what she hears nor what she says
+    (`a_hud_that_ends_takes_nothing_else_with_it`).
 
 - On the strip, the rows that change most often come last: controls first (the mic, approvals,
   the lease, queued jobs, the open panel, Back and "Save a test"), then the heard words, which

@@ -6,10 +6,8 @@ use std::time::Duration;
 use eileen_contracts::core_io::Rung;
 use eileen_contracts::ids::ConnectorId;
 use eileen_contracts::jobs::{ObservedSource, Tier};
-use eileen_contracts::tools::desktop::LAUNCH_WAIT_MAX_MS;
 use eileen_contracts::tools::{ObservesRule, ResultBudget, TierRule, ToolSpec};
 use eileen_mcp::catalogue::{self, CatalogueError, Op, Tool};
-use serde_json::Value;
 
 use crate::intent::{ANSWER_MS, MAX_WAIT_MS};
 use crate::{tree, wait};
@@ -37,12 +35,8 @@ const ONE_APP_MS: u32 = 8_000;
 const LAST_READS_MS: u32 = 3 * ONE_APP_MS;
 
 /// How long a press can take: the user sees it between two looks at its app, and may say something
-/// then, and what comes to the front after it is looked at.
-const PRESS_MS: u32 = 3 * ONE_APP_MS + MAX_WAIT_MS as u32 + ANSWER_MS;
-
-/// How long a launch can take: three times something is asked of the system, before the wait, for
-/// the launch itself and at the end of it.
-const LAUNCH_MS: u32 = LAUNCH_WAIT_MAX_MS + 3 * ONE_APP_MS;
+/// then.
+const PRESS_MS: u32 = 2 * ONE_APP_MS + MAX_WAIT_MS as u32 + ANSWER_MS;
 
 /// How much text an answer may hold that shows an outline under a line of its own: of what was
 /// waited for, or of what is there now in place of what was to be pressed.
@@ -55,40 +49,9 @@ const OUTLINE_TOKENS: u16 = tree::BUDGET.tokens() + 100;
 /// [`CatalogueError`] for a tool that does not match its contract, which this crate's tests rule
 /// out.
 pub fn specs(connector: &ConnectorId) -> Result<Vec<ToolSpec>, CatalogueError> {
-    let tools = [looking(), pressing(), changing()].into_iter().flatten().collect();
-    let mut specs = catalogue::specs(connector, tools)?;
-    for spec in &mut specs {
-        hide_selector(&mut spec.input_schema);
-        shorten_choices(&mut spec.input_schema);
-    }
-    Ok(specs)
-}
-
-/// Takes the element as a recorded step knows it out of what a model reads of a tool that names one
-/// by its index. Only a replay may give it, and it is longer than all else that the tool takes.
-fn hide_selector(schema: &mut Value) {
-    if schema.pointer("/properties/element").is_none() {
-        return;
-    }
-    let of_a_replay =
-        [("properties", "selector"), ("$defs", "Selector"), ("$defs", "SelectorStep")];
-    for (part, name) in of_a_replay {
-        schema.get_mut(part).and_then(Value::as_object_mut).and_then(|part| part.remove(name));
-    }
-    if let Some(Value::Array(required)) = schema.get_mut("required") {
-        required.push("element".into());
-    }
-}
-
-/// Leaves of a list of choices their names, where those say it all.
-fn shorten_choices(schema: &mut Value) {
-    for list in ["/$defs/SnapZone", "/$defs/ShowReason"] {
-        let Some(Value::Object(list)) = schema.pointer_mut(list) else { continue };
-        if let Some(Value::Array(choices)) = list.remove("oneOf") {
-            let names = choices.iter().filter_map(|choice| choice.get("const").cloned());
-            list.insert("enum".to_owned(), names.collect());
-        }
-    }
+    let mut tools = looking();
+    tools.extend(acting());
+    catalogue::specs(connector, tools)
 }
 
 /// What only looks.
@@ -147,8 +110,8 @@ fn looking() -> Vec<Tool> {
     ]
 }
 
-/// What does something to an element of a window.
-fn pressing() -> Vec<Tool> {
+/// What changes something.
+fn acting() -> Vec<Tool> {
     vec![
         Tool {
             name: "desktop_click_element",
@@ -165,30 +128,6 @@ fn pressing() -> Vec<Tool> {
             budget: OUTLINE_TOKENS,
             rung: Rung::Uia,
         },
-        Tool {
-            name: "desktop_set_value",
-            description: "Puts a text into a field of a window, or a number into a slider. It takes the \
-                          place of all that was there. The window stays where it is behind others. \
-                          Name the field as desktop_click_element does; those with \"set\" can be \
-                          set. When it, or what stands around it, reads differently by now, \
-                          nothing is done and the answer shows what is there. The user sees it \
-                          first and can stop it, and is asked where that is needed. A password, a \
-                          secret and a card number only they type. The answer says whether the \
-                          field holds that text now, and what else has changed.",
-            ops: vec![Op {
-                idempotent: true,
-                ..Op::new("", TierRule::ByArgs, ObservesRule::ByTarget)
-            }],
-            timeout_ms: PRESS_MS,
-            budget: OUTLINE_TOKENS,
-            rung: Rung::Uia,
-        },
-    ]
-}
-
-/// What changes the desktop itself.
-fn changing() -> Vec<Tool> {
-    vec![
         changes(
             "desktop_window",
             "Moves, sizes, snaps, minimizes, maximizes, restores, focuses or closes a window. Name \
@@ -210,21 +149,6 @@ fn changing() -> Vec<Tool> {
                 Op { idempotent: true, inverse: FRONT, ..action("show") },
             ],
         ),
-        Tool {
-            timeout_ms: LAUNCH_MS,
-            budget: BUDGET.tokens(),
-            ..changes(
-                "desktop_launch_app",
-                "Opens an app by its name, as the user said it, and brings it to the front. The \
-                 answer comes when its main window is there, and names it. One that runs already \
-                 comes forward. When the name means no single app, nothing opens and the answer \
-                 has the likeliest: ask the user which one. When the answer says that the app was \
-                 started and showed no window yet, wait for that and never start it twice. What \
-                 the user has not just asked for themselves opens only while they pause, and not in \
-                 a call or a presentation.",
-                vec![Op { inverse: OPENED, observes: ObservesRule::ByTarget, ..action("") }],
-            )
-        },
         changes(
             "desktop_volume",
             "Reads how loud the computer is, sets it, turns it up or down, or mutes it. set takes 0 \
@@ -249,7 +173,6 @@ const OBSERVE: TierRule = TierRule::Fixed(Tier::Observe);
 const FRONT: Option<&str> = Some("restore previous foreground");
 const STATE: Option<&str> = Some("restore previous window state");
 const PLACE: Option<&str> = Some("restore previous window rect and state");
-const OPENED: Option<&str> = Some("close the window that it opened");
 const VOLUME: Option<&str> = Some("restore previous volume");
 
 /// How much text the answer to an action may hold: a line or two.
@@ -282,9 +205,7 @@ const fn action(tag: &'static str) -> Op {
 #[cfg(test)]
 mod tests {
     use eileen_contracts::ids::ConnectorId;
-    use eileen_contracts::jobs::Tier;
     use eileen_contracts::tools::{ObservesRule, TierRule};
-    use serde_json::json;
 
     use super::{CONNECTOR, specs};
 
@@ -299,9 +220,7 @@ mod tests {
             "desktop_selection",
             "desktop_wait_for",
             "desktop_click_element",
-            "desktop_set_value",
             "desktop_window",
-            "desktop_launch_app",
             "desktop_volume",
         ];
         assert_eq!(names, expected, "what is built, and nothing else");
@@ -313,49 +232,6 @@ mod tests {
             read += spec.input_schema.to_string().len();
         }
         assert!(read < 18_000, "every model reads the whole list: {read} bytes");
-    }
-
-    #[test]
-    fn what_only_a_replay_may_give_is_offered_to_no_model() {
-        let specs = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
-        let schema = |name: &str| {
-            &specs.iter().find(|spec| spec.name.as_str() == name).unwrap().input_schema
-        };
-        for name in ["desktop_click_element", "desktop_set_value"] {
-            let schema = schema(name);
-            let told = schema.to_string();
-            assert!(!told.contains("Selector") && !told.contains("\"selector\""), "{told}");
-            assert!(schema["$defs"]["ElementRef"].is_object(), "{told}");
-            let needs = schema["required"].as_array().unwrap();
-            assert!(needs.contains(&"hwnd".into()) && needs.contains(&"element".into()), "{told}");
-        }
-        assert!(schema("desktop_wait_for").to_string().contains("\"selector\""));
-        assert!(!schema("desktop_window")["required"].to_string().contains("element"));
-    }
-
-    #[test]
-    fn a_choice_that_its_name_explains_is_offered_by_that_alone() {
-        let specs = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
-        let window = specs.iter().find(|spec| spec.name.as_str() == "desktop_window").unwrap();
-        let lists = &window.input_schema["$defs"];
-        let names = |list: &str| {
-            assert!(lists[list].get("oneOf").is_none(), "{list}");
-            lists[list]["enum"].clone()
-        };
-        let zones = [
-            "left",
-            "right",
-            "top",
-            "bottom",
-            "top_left",
-            "top_right",
-            "bottom_left",
-            "bottom_right",
-            "center",
-        ];
-        assert_eq!(names("SnapZone"), json!(zones));
-        assert_eq!(names("ShowReason"), json!(["approval", "result", "question"]));
-        assert!(lists["WindowAction"]["oneOf"].is_array(), "what each does is told");
     }
 
     #[test]
@@ -389,24 +265,5 @@ mod tests {
             "get: Observe, can be repeated, nothing",
         ];
         assert_eq!(told, expected);
-        let others = specs.iter().filter(|spec| !spec.ops[0].read_only && spec.ops.len() == 1);
-        let others: Vec<_> = others
-            .map(|spec| {
-                let op = &spec.ops[0];
-                assert_eq!(op.observes, ObservesRule::ByTarget, "{}", spec.name);
-                (spec.name.as_str(), op.tier, op.idempotent, op.inverse.as_deref())
-            })
-            .collect();
-        let expected = [
-            ("desktop_click_element", TierRule::ByArgs, false, None),
-            ("desktop_set_value", TierRule::ByArgs, true, None),
-            (
-                "desktop_launch_app",
-                TierRule::Fixed(Tier::Reversible),
-                false,
-                Some("close the window that it opened"),
-            ),
-        ];
-        assert_eq!(others, expected);
     }
 }

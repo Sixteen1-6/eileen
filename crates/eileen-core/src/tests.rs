@@ -683,6 +683,7 @@ mod cancels;
 mod credits;
 mod fan_out;
 mod folders;
+mod hud_life;
 mod ignored;
 mod job_credits;
 mod job_service;

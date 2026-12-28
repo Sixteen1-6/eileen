@@ -12,6 +12,7 @@ use eileen_contracts::speech::VoiceEvent;
 use serde_json::json;
 
 use super::jobs::{BRAIN, addressed, dispatch, dispatch_from, tool_reply};
+use super::screen::hint;
 use super::steering::{control, job_args, row};
 use super::{Harness, ask_brain, brain_turn, cli, delta, done, events, spoken, timer_set, typed};
 use crate::CoreConfig;
@@ -733,11 +734,20 @@ fn greyed_words_leave_after_thirty_seconds_and_the_users_click_runs_them() {
     let mut h = talking();
     let (turn, _) = ignore(&mut h);
     assert!(h.step(click(TurnId::from_parts(9, 9))).is_empty(), "another line's click");
+    assert_eq!(hint(&h), None);
     assert!(h.step(clicked(turn, false)).is_empty(), "a click no mouse made");
     assert_eq!(h.greyed(), Some((turn, "and streams")), "runs nothing and keeps the line");
-    let effects = h.step(click(turn));
+    let why = "I can't tell that this click was yours, so I leave those words alone. If they were \
+               for me, say them again with my name.";
+    assert_eq!(hint(&h), Some(why));
+    let (next, _) = ignore(&mut h);
+    assert_eq!(h.greyed(), Some((next, "and streams")));
+    assert_eq!(hint(&h), None, "nobody has clicked on these");
+    h.step(clicked(next, false));
+    assert_eq!(hint(&h), Some(why));
+    let effects = h.step(click(next));
     let (again, message) = brain_turn(&effects).expect("asked again");
-    assert_ne!(again, turn);
+    assert_ne!(again, next);
     assert!(message.contains("[heard] and streams") && !message.contains(MARK), "{message}");
     assert_eq!(heard(&effects), ["and streams"]);
     assert!(
@@ -746,5 +756,6 @@ fn greyed_words_leave_after_thirty_seconds_and_the_users_click_runs_them() {
             .any(|e| matches!(e, BusEvent::TurnStarted { source: TurnSource::Hud, .. }))
     );
     assert!(h.greyed().is_none(), "no longer greyed");
-    assert!(h.step(click(turn)).is_empty(), "a double click runs it once");
+    assert_eq!(hint(&h), None, "nor is there anything to tell of");
+    assert!(h.step(click(next)).is_empty(), "a double click runs it once");
 }

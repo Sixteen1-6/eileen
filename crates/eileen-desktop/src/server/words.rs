@@ -7,21 +7,18 @@ use std::fmt::{self, Display, Write as _};
 
 use eileen_contracts::core_io::Verification;
 use eileen_contracts::desktop::{
-    ElementInfo, Monitor, PresentationState, Rect, Selection, WindowInfo, WindowRef,
+    ElementInfo, Monitor, PresentationState, Rect, Selection, WindowInfo,
 };
 use eileen_contracts::tools::ResultBudget;
 use eileen_contracts::tools::brain::Detail;
 use eileen_contracts::tools::desktop::{
-    LaunchCandidate, SelectionOutput, SnapshotId, VolumeGetOutput, WaitMatch, WindowState,
-    WindowUnknown,
+    SelectionOutput, SnapshotId, VolumeGetOutput, WaitMatch, WindowState,
 };
 use eileen_platform::WindowPlacement;
 
 use super::Failure;
 use super::consent::Question;
 use super::desk::Look;
-use super::press::{After, Came};
-use super::value::{Also, Holds};
 use crate::selection::MAX_SELECTION_CHARS;
 use crate::specs::BUDGET;
 use crate::state::Field;
@@ -246,85 +243,6 @@ pub(super) fn shown(hwnd: i64, line: &str) -> String {
     format!("hwnd {hwnd} is in front, and the user is told: {}\n", quoted(line, SHORT))
 }
 
-/// A name as the caller gave it.
-pub(super) fn said(name: &str) -> String {
-    quoted(name, SHORT)
-}
-
-/// An app by the name that it is shown under.
-fn app(app: &LaunchCandidate) -> String {
-    quoted(app.name.get(), SHORT)
-}
-
-/// Which app a launch would open.
-pub(super) fn would_open(one: &LaunchCandidate) -> String {
-    format!("That would open {}. Nothing was opened yet.\n", app(one))
-}
-
-/// Which apps a name can mean, when that is no single one. Those that have one name are told by
-/// their identifiers too, unless that is where they are.
-pub(super) fn could_be(said: &str, likely: &[LaunchCandidate]) -> String {
-    let is_twin =
-        |one: &LaunchCandidate| likely.iter().filter(|it| it.name == one.name).count() > 1;
-    let named = likely.iter().map(|one| {
-        let id = one.id.get();
-        let tells = is_twin(one) && !id.contains(['/', '\\']);
-        app(one) + &if tells { format!(" ({})", word(id)) } else { String::new() }
-    });
-    let named = named.collect::<Vec<_>>().join(", ");
-    format!(
-        "No single app here is called {}, so nothing was opened. It may be one of these: {named}. \
-         Ask the user which one they mean.\n",
-        self::said(said)
-    )
-}
-
-/// That an app was opened, or came forward when it was open already, and how its window stands.
-pub(super) fn opened(one: &LaunchCandidate, window: &WindowInfo, is_new: bool) -> String {
-    let what = if is_new { "is open now" } else { "was open already" };
-    let how = if window.is_foreground {
-        "in front"
-    } else if window.is_minimized {
-        "minimized"
-    } else {
-        "but not in front"
-    };
-    format!("{} {what}. Its window is hwnd {}, {how}.\n", app(one), window.hwnd)
-}
-
-/// That an app was started, and why its window is not known.
-pub(super) fn started(
-    one: &LaunchCandidate,
-    (reason, failed): (WindowUnknown, Option<&Failure>),
-    waited_ms: u32,
-) -> String {
-    // Those two ask for another try, which is what must not come of this.
-    let failed = failed.filter(|why| !matches!(why, Failure::Slow | Failure::NoAnswer));
-    let failed = failed.map(Failure::told);
-    let app = app(one);
-    match reason {
-        WindowUnknown::NotInTime => {
-            let failed = failed.map(|why| format!(" The last look for it failed: {why}."));
-            format!(
-                "{app} was started and showed no window within {waited_ms} ms.{} One can still \
-                 come, so wait for it and do not start the app again.\n",
-                failed.unwrap_or_default()
-            )
-        }
-        WindowUnknown::NotReadable => {
-            let why = failed.unwrap_or_else(|| "nothing answered in time".to_owned());
-            format!(
-                "{app} was started. Which window is its own is not known: {why}. Do not start the \
-                 app again.\n"
-            )
-        }
-        WindowUnknown::Ended => format!(
-            "{app} was started, and no process of it was found after that. It may have handed over \
-             to another app, so look at the windows, and do not start it again.\n"
-        ),
-    }
-}
-
 /// What came of asking a window to close.
 pub(super) fn closed(hwnd: i64, is_closed: bool) -> String {
     let what = if is_closed {
@@ -342,74 +260,10 @@ pub(super) fn reasons(question: &Question) -> String {
     reasons.join(", and ")
 }
 
-/// What was pressed, and what came of it as far as anybody knows.
-pub(super) fn pressed(
-    own: (&str, &str),
-    hwnd: i64,
-    checked: &Verification,
-    after: Option<After>,
-) -> String {
-    let now = stands(own.0, checked);
-    let what = control(own);
-    format!("Pressed {what} in hwnd {hwnd}.{now}{}\n", front_since(after))
-}
-
-/// What a text was put into, what that holds since, and what else has changed.
-pub(super) fn set(
-    own: (&str, &str),
-    hwnd: i64,
-    (text, holds, also): (&str, &Holds, &[Also]),
-    after: Option<After>,
-) -> String {
-    let now = match holds {
-        Holds::It if text.is_empty() => "It is empty now".to_owned(),
-        Holds::It => "It holds that now".to_owned(),
-        Holds::Another(Some(now)) if now.is_empty() => "It is empty now".to_owned(),
-        Holds::Another(Some(now)) => format!("It holds {} now", quoted(now, SHORT)),
-        Holds::Another(None) => "It holds something longer now".to_owned(),
-        Holds::WhatItHeld => "It did not take that, and holds what it held before".to_owned(),
-        Holds::Gone => "It is gone now".to_owned(),
-        Holds::Begun => "Its app is not done with that yet".to_owned(),
-        Holds::Unknown => "Nothing says what it holds now".to_owned(),
-    };
-    let also = also.iter().map(|also| match also {
-        Also::Replaced => " What it held before is gone.",
-        Also::Here => " The cursor is in it now.",
-        Also::Moved => " The user's cursor is not where it was.",
-    });
-    let also = also.collect::<String>();
-    format!("Set {} in hwnd {hwnd}. {now}.{also}{}\n", control(own), front_since(after))
-}
-
-/// An element by its type and its name.
-fn control((kind, name): (&str, &str)) -> String {
-    format!("{} {}", word(kind), quoted(name, SHORT))
-}
-
-/// What is in front after something was done in a window, and whether that window is still there.
-fn front_since(after: Option<After>) -> String {
-    let Some(After { came, is_closed, is_asked }) = after else {
-        return " What is in front now is not known.".to_owned();
-    };
-    let window = |now: Option<WindowRef>| {
-        now.map_or_else(|| "no window".to_owned(), |now| format!("hwnd {}", now.hwnd))
-    };
-    let came = match came {
-        Came::Nothing => String::new(),
-        Came::Other(now) => format!(" In front now: {}.", window(now)),
-        Came::InTheWay { now, is_back } => {
-            let back = match is_back {
-                Some(true) => "The user's window is back there",
-                Some(false) => "The user's window did not come back",
-                None => "Whether the user's window is back is not known",
-            };
-            format!(" That put {} in front. {back}.", window(now))
-        }
-    };
-    let closed = if is_closed { " That window is closed now." } else { "" };
-    let asked = " The system asks the user for their finger or password now.";
-    let asked = if is_asked { asked } else { "" };
-    format!("{closed}{came}{asked}")
+/// What was pressed, and how that stands since.
+pub(super) fn pressed((kind, name): (&str, &str), hwnd: i64, checked: &Verification) -> String {
+    let now = stands(kind, checked);
+    format!("Pressed {} {} in hwnd {hwnd}.{now}\n", word(kind), quoted(name, SHORT))
 }
 
 /// How a control stands once it was pressed, as far as the platform says ([`super::press`]).

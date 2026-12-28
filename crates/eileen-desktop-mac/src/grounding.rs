@@ -56,8 +56,7 @@ impl MacGrounding {
         let front = ffi::front_process()?;
         let app = front.and_then(|pid| Some((pid, App::new(&ffi::program(pid)?))));
         let apps = self.asked(app.into_iter().collect(), patience)?;
-        let (on_screen, nobody) = (ffi::on_screen()?, Seen::new());
-        let windows = listing::windows(&[], &on_screen, front, &apps, &nobody, &BTreeMap::new());
+        let windows = listing::windows(&[], &ffi::on_screen()?, front, &apps, &Seen::new());
         let front = windows.into_iter().find(|window| window.is_foreground);
         Ok(front.map(|WindowInfo { hwnd, pid, .. }| WindowRef { hwnd, pid }))
     }
@@ -124,7 +123,7 @@ impl MacGrounding {
 }
 
 /// The answer to what this crate does not read yet.
-pub(crate) const fn not_yet<T>(what: &'static str) -> Result<T, PlatformError> {
+const fn not_yet<T>(what: &'static str) -> Result<T, PlatformError> {
     Err(PlatformError::Unavailable { what })
 }
 
@@ -161,16 +160,12 @@ impl Grounding for MacGrounding {
         let mut apps = self.asked(apps, &patience)?;
         seen.complete(&mut apps, |pid, window| self.answer(pid, || window.again(&patience)));
         let on_screen = ffi::on_screen()?;
-        let unnamed = listing::unnamed(&everywhere, &on_screen, &apps, &seen);
-        let places = listing::places(&ffi::marks(unnamed));
         // An app that has windows on other levels alone is not asked, but known by its name: macOS asks
-        // for the user's finger or password there, also while another app is in front. So is a helper whose
-        // only window is on another desktop.
-        let away = everywhere.iter().filter(|window| places.contains_key(&window.number));
-        for pid in on_screen.iter().chain(away).map(|window| window.pid) {
+        // for the user's finger or password there, also while another app is in front.
+        for pid in on_screen.iter().map(|window| window.pid) {
             apps.entry(pid).or_insert_with(|| app(pid).map(|(_, app)| app).unwrap_or_default());
         }
-        let mut windows = listing::windows(&everywhere, &on_screen, front, &apps, &seen, &places);
+        let mut windows = listing::windows(&everywhere, &on_screen, front, &apps, &seen);
         seen.keep(&windows, &apps);
         drop(seen);
         windows.retain(|window| include_minimized || !window.is_minimized);

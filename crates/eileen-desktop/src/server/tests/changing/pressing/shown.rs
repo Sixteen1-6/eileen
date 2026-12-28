@@ -266,8 +266,7 @@ async fn nothing_is_shown_of_a_window_that_the_user_cannot_see() {
     let desktop = with_buttons();
     let began = Instant::now();
     desktop.press_in(&SOMEBODY, 2, "Play").await;
-    // That is how long it looks for what comes to the front.
-    assert_eq!((began.elapsed().as_millis(), desktop.pressed()), (300, vec![(2, 2)]));
+    assert_eq!((began.elapsed().as_millis(), desktop.pressed()), (0, vec![(2, 2)]));
     assert_eq!(*lock(&desktop.screen.shown), []);
     // Beside the one in front they can.
     let beside =
@@ -277,7 +276,7 @@ async fn nothing_is_shown_of_a_window_that_the_user_cannot_see() {
     desktop.screen.fill(&beside, &[button]);
     desktop.screen.show(&[window(1, "a.exe", "A"), beside]);
     desktop.press_in(&SOMEBODY, 2, "Play").await;
-    assert_eq!((began.elapsed().as_millis(), desktop.pressed()), (1_000, vec![(2, 1)]));
+    assert_eq!((began.elapsed().as_millis(), desktop.pressed()), (400, vec![(2, 1)]));
     assert_eq!(*lock(&desktop.screen.shown), [(place, "Click \"Play\"".to_owned(), 400)]);
 }
 

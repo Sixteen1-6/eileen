@@ -16,11 +16,10 @@ use eileen_contracts::jobs::{CallOrigin, ObservedSource};
 use eileen_contracts::tools::ResultBudget;
 use eileen_contracts::tools::desktop::WindowState;
 use eileen_platform::{
-    AppEntry, AppKind, Apps, Automation, Deadline, ElementCandidate, ElementHandle, ElementNode,
-    ElementTree, FakeApps, FakeAutomation, FakeGrounding, FakeWindow, FakeWindowControl,
-    ForegroundGuard, ForegroundOutcome, Grounding, Input, InputEvent, PlatformError, RestoreToken,
-    SendOutcome, Subscription, SystemVolume, TreeLimits, VolumeState, WindowControl,
-    WindowPlacement,
+    Automation, Deadline, ElementCandidate, ElementHandle, ElementNode, ElementTree,
+    FakeAutomation, FakeGrounding, FakeWindow, FakeWindowControl, ForegroundGuard,
+    ForegroundOutcome, Grounding, Input, InputEvent, PlatformError, RestoreToken, SendOutcome,
+    Subscription, SystemVolume, TreeLimits, VolumeState, WindowControl, WindowPlacement,
 };
 use eileen_stdx::clock::Clock;
 use eileen_trace::redact::Redactor;
@@ -29,7 +28,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use super::{Answer, Call, Control, Deed, LONGEST_TEXT, Question, Server, Setup, Yes, lock};
+use super::{Answer, Call, Control, Deed, Question, Server, Setup, Yes, lock};
 use crate::specs::{CONNECTOR, LONGEST, specs};
 use crate::state::reference_to;
 
@@ -70,8 +69,6 @@ struct Screen {
     inside: FakeAutomation,
     /// Where they are and how they stand.
     control: FakeWindowControl,
-    /// The apps that can be opened.
-    apps: FakeApps,
     /// What every change of a window ends in, when its app has a mind of its own.
     ends_in: Mutex<Option<WindowPlacement>>,
     /// How loud the computer is, and whether it is muted.
@@ -297,20 +294,16 @@ impl Automation for Screen {
     ) -> Result<Verification, PlatformError> {
         assert!(deadline.budget() * 3 < LONGEST, "the caller still waits");
         lock(&self.pressed).push(element.clone());
-        let pressed = self.in_time(deadline, ());
-        self.answer("press", pressed.and_then(|()| self.inside.invoke(element, deadline)))
+        self.answer("press", self.inside.invoke(element, deadline))
     }
 
     fn set_value(
         &self,
-        element: &ElementHandle,
-        value: &str,
-        deadline: Deadline,
+        _: &ElementHandle,
+        _: &str,
+        _: Deadline,
     ) -> Result<Verification, PlatformError> {
-        assert!(deadline.budget() * 2 < LONGEST, "the caller still waits");
-        let written = self.in_time(deadline, ());
-        let written = written.and_then(|()| self.inside.set_value(element, value, deadline));
-        self.answer("write", written)
+        panic!("what only looks writes nothing")
     }
 
     fn find(
@@ -331,13 +324,7 @@ impl WindowControl for Screen {
 
     fn focus(&self, hwnd: i64, deadline: Deadline) -> Result<bool, PlatformError> {
         assert!(deadline.budget() < LONGEST, "the caller still waits");
-        let is_in_front = self.control.focus(hwnd, deadline);
-        if is_in_front == Ok(true) {
-            let mut windows = lock(&self.fake.windows).clone();
-            windows.sort_by_key(|window| window.hwnd != hwnd);
-            self.show(&windows);
-        }
-        self.answer("bring forward", is_in_front)
+        self.answer("bring forward", self.control.focus(hwnd, deadline))
     }
 
     fn minimize(&self, hwnd: i64, deadline: Deadline) -> Result<WindowPlacement, PlatformError> {
@@ -380,37 +367,6 @@ impl SystemVolume for Screen {
             *lock(&self.sound) = (state.percent, state.muted);
         }
         self.answer("set volume", Ok(()))
-    }
-}
-
-impl Apps for Screen {
-    fn index(&self) -> Result<Vec<AppEntry>, PlatformError> {
-        self.answer("apps", self.apps.index())
-    }
-
-    fn launch(&self, app: &AppEntry) -> Result<u32, PlatformError> {
-        self.answer("launch", self.apps.launch(app))
-    }
-
-    fn main_window(
-        &self,
-        pid: u32,
-        deadline: Deadline,
-    ) -> Result<Option<WindowRef>, PlatformError> {
-        assert!(deadline.budget() * 3 < LONGEST, "the caller still waits");
-        self.answer("main window", self.apps.main_window(pid, deadline))
-    }
-
-    fn open_url(&self, _: &str) -> Result<(), PlatformError> {
-        panic!("pages are for another server")
-    }
-
-    fn open_uri(&self, _: &str) -> Result<(), PlatformError> {
-        panic!("so are links")
-    }
-
-    fn open_path(&self, _: &str, _: Option<&AppEntry>) -> Result<(), PlatformError> {
-        panic!("and files")
     }
 }
 
@@ -467,7 +423,6 @@ impl Desktop {
             control: Arc::<Screen>::clone(&screen),
             volume: Arc::<Screen>::clone(&screen),
             input: Arc::<Screen>::clone(&screen),
-            apps: Arc::<Screen>::clone(&screen),
             clock: Arc::new(TokioClock(Instant::now(), Arc::clone(&screen))),
             redactor: Arc::clone(&redactor),
             private_apps: private_apps.iter().map(|app| (*app).to_owned()).collect(),
@@ -558,11 +513,6 @@ fn output<T: DeserializeOwned>(answer: Answer) -> T {
     serde_json::from_value(output.into_inner()).unwrap()
 }
 
-/// An app under this identifier and name.
-fn app(id: &str, name: &str) -> AppEntry {
-    AppEntry { id: id.to_owned(), name: name.to_owned(), kind: AppKind::Desktop, path: None }
-}
-
 fn window(hwnd: i64, process: &str, title: &str) -> WindowInfo {
     WindowInfo {
         hwnd,
@@ -601,13 +551,9 @@ const PLACE: Rect = Rect { x: 110, y: 60, w: 90, h: 30 };
 
 /// An element. A type with `*` can be pressed as a button can, and one with `+` can be chosen.
 fn element(window: &WindowInfo, kind: &str, name: &str) -> ElementInfo {
-    let (written, kind) = (kind, kind.trim_end_matches(['*', '+', '=']));
-    let can = [
-        (written.contains('*') || kind == "Button", "Invoke"),
-        (written.contains('+'), "SelectionItem"),
-        (written.contains('='), "Value"),
-    ];
-    let can = can.into_iter();
+    let (written, kind) = (kind, kind.trim_end_matches(['*', '+']));
+    let can = [(written.contains('*') || kind == "Button", "Invoke")];
+    let can = can.into_iter().chain([(written.contains('+'), "SelectionItem")]);
     ElementInfo {
         control_type: kind.to_owned(),
         name: Untrusted::new(name.to_owned()),
@@ -656,11 +602,9 @@ async fn every_tool_that_is_listed_is_answered_and_no_other() {
     let desktop = Desktop::new();
     let notes = window(1, "notepad.exe", "Notes");
     desktop.screen.show(std::slice::from_ref(&notes));
-    let inside = [element(&notes, "Button", "New"), element(&notes, "Edit=", "Body")];
-    desktop.screen.fill(&notes, &inside);
+    desktop.screen.fill(&notes, &[element(&notes, "Button", "New")]);
     desktop.screen.focus(element(&notes, "Edit", "Body"), "milk");
     *lock(&desktop.screen.inside.verification) = Some(found("answered", Value::Null));
-    desktop.screen.apps.set_index(vec![app("notepad", "Notepad")]);
     let calls = [
         ("desktop_state", summary()),
         ("desktop_windows", every_window()),
@@ -671,12 +615,7 @@ async fn every_tool_that_is_listed_is_answered_and_no_other() {
             "desktop_click_element",
             json!({ "hwnd": 1, "element": { "snapshot_id": FIRST, "index": 1 } }),
         ),
-        (
-            "desktop_set_value",
-            json!({ "hwnd": 1, "element": { "snapshot_id": FIRST, "index": 2 }, "value": "eggs" }),
-        ),
         ("desktop_window", json!({ "hwnd": 1, "action": "minimize" })),
-        ("desktop_launch_app", json!({ "name": "notepad", "wait_main_window_ms": 0 })),
         ("desktop_volume", json!({ "action": "get" })),
     ];
     let listed = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
@@ -688,7 +627,7 @@ async fn every_tool_that_is_listed_is_answered_and_no_other() {
         let text = "\u{202e}x".repeat(5_000);
         let wrong = json!({
             "detail": text, "include_minimized": text, "hwnd": text, "allow_clipboard": text,
-            "conditions": text, "action": text, "name": 7,
+            "conditions": text, "action": text,
         });
         for args in [json!(text), wrong] {
             let why = desktop.refuse(tool, args).await;

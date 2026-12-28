@@ -21,9 +21,8 @@ use eileen_contracts::record::{HookAnswerRecord, RecordLine};
 use eileen_contracts::speech::{SpeechCmd, SpeechCommandFrame, VoiceEvent};
 use eileen_contracts::tools::apps::{AppsMedia, AppsResolve, MediaAction, ResolveOp};
 use eileen_contracts::tools::desktop::{
-    DesktopWindow, LaunchAppOutput, StateOutput, UnverifiedLaunch, VolumeGetOutput,
-    VolumeMuteOutput, VolumeSetOutput, VolumeStepOutput, WaitForOutput, WaitMatch, WindowAction,
-    WindowUnknown, WindowsOutput,
+    DesktopWindow, LaunchAppOutput, StateOutput, VolumeGetOutput, VolumeMuteOutput,
+    VolumeSetOutput, VolumeStepOutput, WaitForOutput, WaitMatch, WindowAction, WindowsOutput,
 };
 use eileen_contracts::tools::worker::{Approve, ApproveReply, PendingAsk};
 use eileen_contracts::tools::{
@@ -280,43 +279,26 @@ fn desktop_results_clear_only_private_window_hosts() {
 
 #[test]
 fn desktop_launch_distinguishes_new_and_reused_windows() {
-    let notes = json!({ "id": "com.example.notes", "name": "Notes", "score": 1_000 });
     for newly_opened in [true, false] {
         let wire = json!({
-            "app": notes,
             "window": { "hwnd": 12, "pid": 34 },
             "newly_opened": newly_opened,
             "previous_foreground": { "hwnd": 56, "pid": 78 },
-            "candidates": [],
-            "unverified": null,
+            "candidates": []
         });
         let result: LaunchAppOutput = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(serde_json::to_value(result).unwrap(), wire, "newly opened: {newly_opened}");
     }
-}
-
-#[test]
-fn desktop_launch_says_why_no_window_is_known() {
-    let nothing = json!({
-        "app": null,
-        "window": null,
-        "newly_opened": false,
-        "previous_foreground": null,
-        "candidates": [],
-        "unverified": null,
-    });
-    let dry_run: LaunchAppOutput = serde_json::from_value(nothing.clone()).unwrap();
-    round_trip(&dry_run, &nothing);
-    for (reason, named) in [
-        (WindowUnknown::NotInTime, "not_in_time"),
-        (WindowUnknown::NotReadable, "not_readable"),
-        (WindowUnknown::Ended, "ended"),
-    ] {
-        let mut wire = nothing.clone();
-        wire["unverified"] = json!({ "pid": 34, "reason": named });
-        let unverified = Some(UnverifiedLaunch { pid: 34, reason });
-        round_trip(&LaunchAppOutput { unverified, ..dry_run.clone() }, &wire);
-    }
+    let dry_run = LaunchAppOutput {
+        window: None,
+        newly_opened: false,
+        previous_foreground: None,
+        candidates: vec![],
+    };
+    round_trip(
+        &dry_run,
+        &json!({ "window": null, "newly_opened": false, "previous_foreground": null, "candidates": [] }),
+    );
 }
 
 #[test]

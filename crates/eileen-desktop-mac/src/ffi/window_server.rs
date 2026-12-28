@@ -2,11 +2,11 @@
 //! screen, front to back, and which process is in front.
 
 use std::ffi::{CStr, c_char, c_void};
-use std::{iter, mem, ptr};
+use std::{mem, ptr};
 
 use eileen_platform::PlatformError;
 
-use super::cf::{Owned, Ref, Value, array, integer};
+use super::cf::{Owned, Ref, Value};
 
 /// A place on the screen, in points from the upper left corner of the display with the menu bar: a
 /// `CGRect`.
@@ -129,68 +129,6 @@ pub(crate) fn front_process() -> Result<Option<u32>, PlatformError> {
     // SAFETY: a serial number, and room for a process id.
     let error = unsafe { pid_of(&raw const process, &raw mut pid) };
     Ok(if is_there("GetProcessPID", error)? { u32::try_from(pid).ok() } else { None })
-}
-
-/// What the window server keeps of a window beside what its list has.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Marks {
-    pub(crate) number: u32,
-    /// The window that it is a sheet, a popover or a child of, or 0.
-    pub(crate) parent: u32,
-    pub(crate) attributes: u64,
-    pub(crate) tags: u64,
-}
-
-/// A function of the window server's by its name and type, or nothing on a macOS without it.
-macro_rules! looked_up {
-    ($name:literal: fn($($takes:ty),*) -> $gives:ty) => {{
-        type Function = unsafe extern "C" fn($($takes),*) -> $gives;
-        // SAFETY: null, or the function of this name, whose type this is.
-        unsafe { mem::transmute::<*mut c_void, Option<Function>>(found($name)) }
-    }};
-}
-
-/// The marks of these windows. One that has gone has none.
-///
-/// macOS has no public function for them. These are on macOS 15, 26 and 27. They are looked up, and a
-/// macOS without them tells of no window.
-pub(crate) fn marks(windows: impl Iterator<Item = u32>) -> Vec<Marks> {
-    let numbers: Vec<_> = windows.filter_map(|number| integer(number.into())).collect();
-    if numbers.is_empty() { Vec::new() } else { kept(&numbers).unwrap_or_default() }
-}
-
-fn kept(numbers: &[Owned]) -> Option<Vec<Marks>> {
-    let connection = looked_up!(c"SLSMainConnectionID": fn() -> i32)?;
-    let ask = looked_up!(c"SLSWindowQueryWindows": fn(i32, Ref, i32) -> Ref)?;
-    let answers = looked_up!(c"SLSWindowQueryResultCopyWindows": fn(Ref) -> Ref)?;
-    let has_next = looked_up!(c"SLSWindowIteratorAdvance": fn(Ref) -> u8)?;
-    let number = looked_up!(c"SLSWindowIteratorGetWindowID": fn(Ref) -> u32)?;
-    let parent = looked_up!(c"SLSWindowIteratorGetParentID": fn(Ref) -> u32)?;
-    let attributes = looked_up!(c"SLSWindowIteratorGetAttributes": fn(Ref) -> u64)?;
-    let tags = looked_up!(c"SLSWindowIteratorGetTags": fn(Ref) -> u64)?;
-    let (windows, count) = (array(numbers)?, i32::try_from(numbers.len()).ok()?);
-    // SAFETY: it takes nothing.
-    let connection = unsafe { connection() };
-    // SAFETY: this process's connection, and an array of so many numbers. The answer is the caller's.
-    let asked = Owned::new(unsafe { ask(connection, windows.value().as_ptr(), count) })?;
-    // SAFETY: the answer from above. What it gives is the caller's.
-    let answers = Owned::new(unsafe { answers(asked.value().as_ptr()) })?;
-    let at = answers.value().as_ptr();
-    let next = || {
-        // SAFETY: the answers, which this function alone goes through.
-        let is_there = unsafe { has_next(at) } != 0;
-        is_there.then(|| Marks {
-            // SAFETY: the answers, which are at a window.
-            number: unsafe { number(at) },
-            // SAFETY: as above.
-            parent: unsafe { parent(at) },
-            // SAFETY: as above.
-            attributes: unsafe { attributes(at) },
-            // SAFETY: as above.
-            tags: unsafe { tags(at) },
-        })
-    };
-    Some(iter::from_fn(next).collect())
 }
 
 /// Whether somebody takes a film of the screen or of a window, for a recording or for a call that shares

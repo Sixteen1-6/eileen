@@ -43,7 +43,7 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-trace` | lib | neutral | Tracing setup, span names and their parent table, redaction and the scenario privacy rules, the flight recorder ring |
 | `eileen-rt` | lib | neutral | The named task wrappers, bounded channels |
 | `eileen-platform` | lib | neutral | The traits each operating system implements, including app hooks, secrets, system volume and path probes; the shell component's rules, over any of their shells |
-| `eileen-supervisor` | lib | neutral, Windows module | Spawning children in kill-on-close Job Objects it makes itself; having the system open an app for the user (`user_launch`, macOS); process QoS; the pipes, caller checks, Job Object registry and user-only token files (`ipc`) |
+| `eileen-supervisor` | lib | neutral, Windows module | Spawning children in kill-on-close Job Objects it makes itself; process QoS; the pipes, caller checks, Job Object registry and user-only token files (`ipc`) |
 | `eileen-buildguard` | lib | neutral, Windows module | Build slots admitted by free memory, shared by `cargo xtask` and build-heavy coding jobs |
 | `eileen-core` | lib | neutral | The sans-IO state machine that makes every decision |
 | `eileen-record` | lib | neutral | Recordings, checkpoints, the blob store, trimming |
@@ -67,7 +67,7 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-dictation` | lib | neutral | Dictation cleanup rules |
 | `eileen-desktop` | lib and bin | neutral logic | The desktop sidecar's tools and safety rules |
 | `eileen-desktop-win` | lib | Windows | UI Automation, capture, input, app index, text insertion and system volume on Windows |
-| `eileen-desktop-mac` | lib | macOS | The open windows with their titles, what is in them, a click on it and filling in a field, the app in front and the screens, moving, minimizing and closing a window, the volume, which apps there are and opening one, and whether the user presents, is in a call or is away |
+| `eileen-desktop-mac` | lib | macOS | The open windows with their titles, the app in front and the screens, moving, minimizing and closing a window, the volume, and whether the user presents, is in a call or is away |
 | `eileen-apps` | lib and bin | neutral logic | The apps sidecar's tools |
 | `eileen-apps-win` | lib | Windows | SMTC, the app hooks (COM targets, the Resolve process gate), recent-work sources |
 | `eileen-intent` | lib | neutral | The layered intent resolver, the grammar, the skill matcher, introspection |

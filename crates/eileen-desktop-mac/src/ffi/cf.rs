@@ -10,9 +10,9 @@ pub(super) type Ref = *const c_void;
 
 /// `CFRange`.
 #[repr(C)]
-pub(super) struct Range {
-    pub(super) start: isize,
-    pub(super) length: isize,
+struct Range {
+    start: isize,
+    length: isize,
 }
 
 // CoreFoundation/CFBase.h, CFString.h, CFNumber.h, CFArray.h and CFDictionary.h.
@@ -27,7 +27,6 @@ unsafe extern "C" {
     fn CFStringCreateWithCharacters(allocator: Ref, units: *const u16, count: isize) -> Ref;
     fn CFNumberGetTypeID() -> usize;
     fn CFNumberGetValue(number: Ref, kind: isize, value: *mut c_void) -> u8;
-    fn CFNumberCreate(allocator: Ref, kind: isize, value: *const c_void) -> Ref;
     fn CFBooleanGetTypeID() -> usize;
     fn CFBooleanGetValue(flag: Ref) -> u8;
     fn CFArrayGetTypeID() -> usize;
@@ -36,39 +35,20 @@ unsafe extern "C" {
     fn CFArrayGetCount(array: Ref) -> isize;
     fn CFArrayGetValueAtIndex(array: Ref, index: isize) -> Ref;
     fn CFDictionaryGetTypeID() -> usize;
-    fn CFDictionaryCreate(
-        allocator: Ref,
-        keys: *const Ref,
-        values: *const Ref,
-        count: isize,
-        key_calls: *const c_void,
-        value_calls: *const c_void,
-    ) -> Ref;
     fn CFDictionaryGetValue(dictionary: Ref, key: Ref) -> Ref;
 
     /// A `CFArrayCallBacks`, for an array that keeps its objects.
     static kCFTypeArrayCallBacks: c_void;
-    /// The same for the names and for the objects of a dictionary.
-    static kCFTypeDictionaryKeyCallBacks: c_void;
-    static kCFTypeDictionaryValueCallBacks: c_void;
     static kCFBooleanTrue: NonNull<c_void>;
     static kCFBooleanFalse: NonNull<c_void>;
 }
-
-/// `kCFNumberSInt64Type`.
-const INTEGER: isize = 4;
-/// `kCFNumberDoubleType`.
-const DOUBLE: isize = 13;
 
 /// One reference to an object, given back when this goes.
 #[derive(Debug, PartialEq)]
 pub(super) struct Owned(NonNull<c_void>);
 
-// SAFETY: any thread may hold an object of Core Foundation's and give it back, and none of them changes
-// here but for an element of Accessibility's, which has the time that its next question may take. Two
-// calls can ask the same one at once. The headers do not say whether they may. An engineer of Apple's
-// accessibility wrote that it is no trouble:
-// https://lists.apple.com/archives/accessibility-dev/2012/Dec/msg00025.html
+// SAFETY: any thread may hold an object of Core Foundation's and give it back. None of them changes here,
+// and a window that is kept is asked by one thread at a time.
 unsafe impl Send for Owned {}
 
 impl Owned {
@@ -132,17 +112,14 @@ impl<'a> Value<'a> {
 
     /// The text, or as much of a long one as anybody here reads.
     pub(super) fn text(self) -> Option<String> {
-        self.start(1 << 16)
-    }
-
-    /// The text up to `most` UTF-16 units of it.
-    pub(super) fn start(self, most: isize) -> Option<String> {
+        /// In UTF-16 units.
+        const MOST: isize = 1 << 16;
         // SAFETY: it takes nothing.
         if self.kind() != unsafe { CFStringGetTypeID() } {
             return None;
         }
         // SAFETY: a string.
-        let length = unsafe { CFStringGetLength(self.as_ptr()) }.min(most);
+        let length = unsafe { CFStringGetLength(self.as_ptr()) }.min(MOST);
         let mut units = vec![0; usize::try_from(length).ok()?];
         let range = Range { start: 0, length };
         // SAFETY: a string, a range inside it, and room for as many units.
@@ -151,12 +128,16 @@ impl<'a> Value<'a> {
     }
 
     pub(super) fn integer(self) -> Option<i64> {
+        /// `kCFNumberSInt64Type`.
+        const INTEGER: isize = 4;
         let mut integer = 0_i64;
         // SAFETY: room for an integer, which this type is.
         unsafe { self.read(INTEGER, (&raw mut integer).cast()) }.then_some(integer)
     }
 
     pub(super) fn number(self) -> Option<f64> {
+        /// `kCFNumberDoubleType`.
+        const DOUBLE: isize = 13;
         let mut number = 0.0_f64;
         // SAFETY: room for a number, which this type is.
         unsafe { self.read(DOUBLE, (&raw mut number).cast()) }.then_some(number)
@@ -181,23 +162,19 @@ impl<'a> Value<'a> {
         is_number && unsafe { CFNumberGetValue(self.as_ptr(), kind, room) } != 0
     }
 
-    /// What the array holds, in order. What is no array holds nothing.
+    /// What the array holds, in order.
     pub(super) fn items(self) -> impl Iterator<Item = Self> {
-        self.list().into_iter().flatten()
-    }
-
-    /// What the array holds, in order, or `None` for what is no array.
-    pub(super) fn list(self) -> Option<impl Iterator<Item = Self>> {
         // SAFETY: it takes nothing.
-        if self.kind() != unsafe { CFArrayGetTypeID() } {
-            return None;
-        }
-        // SAFETY: an array.
-        let count = unsafe { CFArrayGetCount(self.as_ptr()) };
-        Some((0..count).filter_map(move |nth| {
+        let count = if self.kind() == unsafe { CFArrayGetTypeID() } {
+            // SAFETY: an array.
+            unsafe { CFArrayGetCount(self.as_ptr()) }
+        } else {
+            0
+        };
+        (0..count).filter_map(move |nth| {
             // SAFETY: the array, which holds more than `nth` objects and does not change.
             self.inside(unsafe { CFArrayGetValueAtIndex(self.as_ptr(), nth) })
-        }))
+        })
     }
 
     /// What the dictionary has under this name.
@@ -245,43 +222,10 @@ pub(super) fn string(text: &str) -> Option<Owned> {
     Owned::new(unsafe { CFStringCreateWithCharacters(ptr::null(), units.as_ptr(), count) })
 }
 
-/// A whole number, such as the one of a window.
-pub(super) fn number(number: f64) -> Option<Owned> {
-    let value = (&raw const number).cast();
-    // SAFETY: a number of the type that this names, which the object copies.
-    Owned::new(unsafe { CFNumberCreate(ptr::null(), DOUBLE, value) })
-}
-
-pub(super) fn integer(number: i64) -> Option<Owned> {
-    let value = (&raw const number).cast();
-    // SAFETY: a number of the type that this names, which the object copies.
-    Owned::new(unsafe { CFNumberCreate(ptr::null(), INTEGER, value) })
-}
-
-/// A dictionary with these objects under these names, or `None` when one of them is none.
-pub(super) fn dictionary(entries: &[(&str, Option<Owned>)]) -> Option<Owned> {
-    let names = entries.iter().map(|(name, _)| string(name)).collect::<Option<Vec<_>>>()?;
-    let objects = entries.iter().map(|(_, object)| object.as_ref()).collect::<Option<Vec<_>>>()?;
-    let keys: Vec<Ref> = names.iter().map(|name| name.value().as_ptr()).collect();
-    let values: Vec<Ref> = objects.iter().map(|object| object.value().as_ptr()).collect();
-    let count = isize::try_from(entries.len()).ok()?;
-    let (keeps_keys, keeps_values) =
-        (&raw const kCFTypeDictionaryKeyCallBacks, &raw const kCFTypeDictionaryValueCallBacks);
-    let (keys, values) = (keys.as_ptr(), values.as_ptr());
-    // SAFETY: `count` names and as many objects, each of which the dictionary keeps by the calls that are
-    // made for that.
-    Owned::new(unsafe {
-        CFDictionaryCreate(ptr::null(), keys, values, count, keeps_keys, keeps_values)
-    })
-}
-
 /// An array of these texts.
 pub(super) fn strings(texts: &[&str]) -> Option<Owned> {
-    array(&texts.iter().map(|text| string(text)).collect::<Option<Vec<_>>>()?)
-}
-
-pub(super) fn array(objects: &[Owned]) -> Option<Owned> {
-    let values: Vec<Ref> = objects.iter().map(|object| object.value().as_ptr()).collect();
+    let texts = texts.iter().map(|text| string(text)).collect::<Option<Vec<_>>>()?;
+    let values: Vec<Ref> = texts.iter().map(|text| text.value().as_ptr()).collect();
     let count = isize::try_from(values.len()).ok()?;
     let calls = &raw const kCFTypeArrayCallBacks;
     // SAFETY: `count` objects, each of which the array keeps by the calls that are made for that.
@@ -290,7 +234,7 @@ pub(super) fn array(objects: &[Owned]) -> Option<Owned> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Owned, Value, array, dictionary, flag, integer, number, string, strings};
+    use super::{Owned, Value, flag, string, strings};
 
     fn text_of(text: &str) -> Owned {
         string(text).unwrap()
@@ -301,10 +245,8 @@ mod tests {
         for text in ["", "TextEdit", "Kalender für März", "日本語 and 👩‍🚀"] {
             assert_eq!(text_of(text).value().text().as_deref(), Some(text));
         }
-        let long = text_of(&"x".repeat(70_000));
-        assert_eq!(long.value().text().map(|text| text.len()), Some(65_536));
-        assert_eq!(long.value().start(3).as_deref(), Some("xxx"));
-        assert_eq!(text_of("ok").value().start(3).as_deref(), Some("ok"));
+        let long = "x".repeat(70_000);
+        assert_eq!(text_of(&long).value().text().map(|text| text.len()), Some(65_536));
     }
 
     /// The system can answer with something of another kind than its documents say.
@@ -325,28 +267,6 @@ mod tests {
         let kept = array.value().items().next().and_then(Value::keep).unwrap();
         drop(array);
         assert_eq!(kept.value().text().as_deref(), Some("AXTitle"));
-    }
-
-    #[test]
-    fn a_number_comes_back_as_it_was() {
-        let half = number(-0.5).unwrap();
-        assert_eq!((half.value().number(), half.value().text()), (Some(-0.5), None));
-        assert_eq!(number(30.0).unwrap().value().integer(), Some(30));
-        let whole = array(&[integer(-7).unwrap(), integer(1 << 40).unwrap()]).unwrap();
-        let whole: Vec<_> = whole.value().items().filter_map(Value::integer).collect();
-        assert_eq!(whole, [-7, 1 << 40]);
-    }
-
-    #[test]
-    fn a_dictionary_keeps_what_it_has_under_each_name() {
-        let entries = [("AXSearchKey", string("fields")), ("AXResultsLimit", integer(256))];
-        let whole = dictionary(&entries).unwrap();
-        drop(entries);
-        let whole = whole.value();
-        assert_eq!(whole.get("AXSearchKey").and_then(Value::text).as_deref(), Some("fields"));
-        assert_eq!(whole.get("AXResultsLimit").and_then(Value::integer), Some(256));
-        assert!(whole.get("AXDirection").is_none());
-        assert!(dictionary(&[("AXSearchKey", None)]).is_none());
     }
 
     #[test]

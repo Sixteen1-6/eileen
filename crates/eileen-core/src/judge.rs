@@ -11,8 +11,8 @@
 //! The judge also reads the last few lines before the words. They are kept in memory only, and only
 //! while it can be asked, so a computer without it keeps none.
 //!
-//! Not here yet: the brake while the user's bypass mode is on, which the core is not told of, and
-//! the level that the voice is measured against when there is no calibration (rule 5).
+//! Not here yet: the brake while the user's bypass mode is on, since `eileen run` has no such mode
+//! yet, and the level that the voice is measured against when there is no calibration (rule 5).
 
 use std::collections::VecDeque;
 
@@ -174,15 +174,20 @@ impl Core {
             && !self.turns.muted()
     }
 
-    /// Why the name is needed although the judge should make it unnecessary, for the HUD.
+    /// Why the name is needed even in quiet, for the screen; `None` while it is not.
     pub(crate) fn name_needed(&self) -> Option<JudgeGap> {
-        if self.config.config.conversation.unnamed != UnnamedSpeech::Judge {
-            return None;
-        }
-        match self.judge.state? {
-            JudgeState::Ready => self.judge.rests_until.map(|_| JudgeGap::Late),
-            JudgeState::FilesMissing => Some(JudgeGap::FilesMissing),
-            JudgeState::NotLoaded => Some(JudgeGap::NotLoaded),
+        match self.config.config.conversation.unnamed {
+            UnnamedSpeech::Window => Some(JudgeGap::TurnedOff),
+            UnnamedSpeech::Brain | UnnamedSpeech::Judge if self.brain_waits() => {
+                Some(JudgeGap::Credits)
+            }
+            UnnamedSpeech::Brain => None,
+            UnnamedSpeech::Judge => match self.judge.state {
+                None => Some(JudgeGap::Unknown),
+                Some(JudgeState::Ready) => self.judge.rests_until.map(|_| JudgeGap::Late),
+                Some(JudgeState::FilesMissing) => Some(JudgeGap::FilesMissing),
+                Some(JudgeState::NotLoaded) => Some(JudgeGap::NotLoaded),
+            },
         }
     }
 

@@ -11,7 +11,6 @@ use super::cf::{Owned, Ref, Value, strings};
 use super::found;
 use super::window::Window;
 use crate::patience::Patience;
-use crate::within::NO_ELEMENT;
 
 // HIServices/AXUIElement.h.
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -128,7 +127,7 @@ fn described(
     let names = ["AXRole", "AXSubrole", "AXIdentifier", "AXTitle", "AXMinimized", "AXCloseButton"];
     let Some(answer) = ask(window, &names, patience)? else { return Ok(None) };
     let [role, kind, identifier, title, minimized, close] = answers(&answer);
-    if !is_window(role, minimized) {
+    if role.and_then(Value::text).as_deref() != Some("AXWindow") {
         return Ok(None);
     }
     Ok(Some(SaidWindow {
@@ -140,14 +139,6 @@ fn described(
         is_minimized: minimized.and_then(Value::flag).unwrap_or_default(),
         window: window.keep().map(Window),
     }))
-}
-
-/// Whether an element that an app names as a window is one. While the user is in Safari's address
-/// field, the first ones that Safari names are the pictures below it. A window can say that it is
-/// something else, as in Emacs 28, where it is a text field, but nothing else can be minimized.
-pub(super) fn is_window(role: Option<Value<'_>>, minimized: Option<Value<'_>>) -> bool {
-    let is_called_one = role.and_then(Value::text).as_deref() == Some("AXWindow");
-    is_called_one || minimized.and_then(Value::flag).is_some()
 }
 
 /// The element that stands for the app that a process is.
@@ -164,17 +155,8 @@ pub(super) fn put(
     patience: &Patience<'_>,
     question: impl FnOnce(Ref) -> i32,
 ) -> Result<bool, Silence> {
-    ended(element, patience, question).map(|error| error == 0)
-}
-
-/// The same with the error that it ended with, 0 for none.
-pub(super) fn ended(
-    element: Value<'_>,
-    patience: &Patience<'_>,
-    question: impl FnOnce(Ref) -> i32,
-) -> Result<i32, Silence> {
     if !is_element(element) {
-        return Ok(NO_ELEMENT);
+        return Ok(false);
     }
     let question = |wait: Duration| {
         let element = element.as_ptr();
@@ -183,11 +165,11 @@ pub(super) fn ended(
         question(element)
     };
     let (error, is_late) = patience.ask(question).ok_or(Silence::Unasked)?;
-    answered(error, is_late)
+    is_answered(error, is_late)
 }
 
 /// What came of a question, by the error that it ended with and whether it took all of its time.
-const fn answered(error: i32, is_late: bool) -> Result<i32, Silence> {
+const fn is_answered(error: i32, is_late: bool) -> Result<bool, Silence> {
     /// `kAXErrorCannotComplete`: there was no answer in time, or at once that there is nobody to ask.
     const NO_ANSWER: i32 = -25_204;
     /// `kAXErrorAPIDisabled`: the user has not allowed it. From macOS 27.3 on they can choose the apps
@@ -196,7 +178,7 @@ const fn answered(error: i32, is_late: bool) -> Result<i32, Silence> {
     match error {
         FORBIDDEN => Err(Silence::Forbidden),
         NO_ANSWER if is_late => Err(Silence::Late),
-        _ => Ok(error),
+        _ => Ok(error == 0),
     }
 }
 
@@ -261,17 +243,17 @@ impl Numbered {
 mod tests {
     use eileen_platform::PlatformError;
 
-    use super::{Silence, answered};
+    use super::{Silence, is_answered};
 
     /// Such an app would else count as one that has closed its window.
     #[test]
     fn an_app_that_nobody_may_ask_is_not_one_that_is_gone() {
-        assert_eq!(answered(-25_211, false), Err(Silence::Forbidden));
-        assert_eq!(answered(-25_204, true), Err(Silence::Late));
+        assert_eq!(is_answered(-25_211, false), Err(Silence::Forbidden));
+        assert_eq!(is_answered(-25_204, true), Err(Silence::Late));
         for gone in [-25_204, -25_202] {
-            assert_eq!(answered(gone, false), Ok(gone));
+            assert_eq!(is_answered(gone, false), Ok(false));
         }
-        assert_eq!(answered(0, true), Ok(0));
+        assert_eq!(is_answered(0, true), Ok(true));
     }
 
     #[test]

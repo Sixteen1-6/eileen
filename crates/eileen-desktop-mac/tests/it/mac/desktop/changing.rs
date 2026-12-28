@@ -91,22 +91,6 @@ async fn a_window_goes_where_it_is_asked_to_go() {
     app.quit().await;
 }
 
-/// Safari does while the user is in its address field, and the picture has the number of its window.
-#[tokio::test]
-async fn a_picture_that_an_app_names_as_a_window_is_not_taken_for_one() {
-    let windows = ["window:100,120,500,400", "text:160,180,500,400"];
-    let mut app = App::open("Names A Picture", &windows).await;
-    app.have("picture 0").await;
-    let there = Rect { x: 300, y: 200, w: 480, h: 360 };
-    for (window, title) in app.windows.clone().into_iter().zip(["window", "text"]) {
-        assert_eq!(CONTROL.place(window, there, HANG), Ok(normal(there)), "{title}");
-        shows(&app, window, there);
-        assert_eq!(listed(&app, window).unwrap().title.get(), title);
-    }
-    assert_eq!(of(&app).len(), 2);
-    app.quit().await;
-}
-
 /// Such an app shows a new place by and by, and until the window is there it grows only as far as the
 /// screen goes from the old one.
 #[tokio::test]

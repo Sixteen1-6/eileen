@@ -12,11 +12,7 @@ use app::{App, until};
 
 mod app;
 mod changing;
-mod filling;
-mod opening;
 mod presenting;
-mod pressing;
-mod reading;
 mod volume;
 
 static SCREEN: MacGrounding = MacGrounding::system();
@@ -204,55 +200,6 @@ async fn a_window_on_a_desktop_that_the_user_has_left_is_listed_until_it_closes(
     assert!(left.hwnd == app.windows[1] && is_hidden(&left), "{left:?}");
     other.quit().await;
     until(|| (states(&of(&app)) == [(left.hwnd, false, false)]).then_some(())).await;
-    app.quit().await;
-}
-
-/// No app names one that is there, and this is the first look at it. What an app has closed is no window
-/// any more, nor is what it has put away to show it again later.
-#[tokio::test]
-async fn a_window_that_was_on_another_desktop_from_the_start_is_listed_too() {
-    let windows = ["window:100,120,500,400", "window:160,180,500,400", "window:220,240,500,400"];
-    let mut app = App::open("Was There", &windows).await;
-    app.have("close 0").await;
-    app.have("put 2").await;
-    let mut other = App::open("Goes Away First", &["window:280,300,500,400"]).await;
-    other.have("fill 0").await;
-    let first_look = || {
-        let mut windows = MacGrounding::system().windows(true).unwrap();
-        windows.retain(|window| window.pid == app.pid);
-        windows
-    };
-    let left = [(app.windows[1], false, true)];
-    until(|| Some(first_look()).filter(|listed| states(listed) == left)).await;
-    assert_eq!(titles(&first_look()), [""]);
-    other.quit().await;
-    // It can be in sight for a moment before its app names it.
-    until(|| Some(first_look()).filter(|listed| titles(listed) == ["window"])).await;
-    assert_eq!(states(&first_look()), [(app.windows[1], false, false)]);
-    app.quit().await;
-}
-
-/// It is busy at the first look, and what it had put away itself is no window.
-#[tokio::test]
-async fn what_the_user_has_put_away_is_listed_while_its_app_hangs() {
-    let windows = ["window:100,120,500,400", "window:160,180,500,400", "window:220,240,500,400"];
-    let mut app = App::open("Put Away", &windows).await;
-    app.have("put 2").await;
-    app.have("minimize 0").await;
-    app.have("hide 0").await;
-    let in_order = |listed: &[WindowInfo]| {
-        let mut states = states(listed);
-        states.sort_unstable();
-        states
-    };
-    let mut put_away = [(app.windows[0], true, false), (app.windows[1], false, true)];
-    put_away.sort_unstable();
-    until(|| (in_order(&of(&app)) == put_away).then_some(())).await;
-    app.hang(4).await;
-    let mut listed = MacGrounding::system().windows(true).unwrap();
-    listed.retain(|window| window.pid == app.pid);
-    assert_eq!(titles(&listed), ["", ""], "its app has said nothing");
-    assert_eq!(in_order(&listed), put_away);
     app.quit().await;
 }
 

@@ -28,11 +28,11 @@ mod outputs;
 pub use outputs::{
     ClickElementOutput, ClickOutput, DragOutput, ImageMapping, IndexedElement, InsertTextOutput,
     LaunchAppOutput, LaunchCandidate, LookOutput, PressKeysOutput, ScreenshotOutput, ScrollOutput,
-    SelectionOutput, SetValueOutput, StateOutput, TreeOutput, TypeTextOutput, UnverifiedLaunch,
-    VolumeGetOutput, VolumeMuteOutput, VolumeSetOutput, VolumeStepOutput, WaitForOutput, WaitMatch,
+    SelectionOutput, SetValueOutput, StateOutput, TreeOutput, TypeTextOutput, VolumeGetOutput,
+    VolumeMuteOutput, VolumeSetOutput, VolumeStepOutput, WaitForOutput, WaitMatch,
     WindowCloseOutput, WindowFocusOutput, WindowMaximizeOutput, WindowMinimizeOutput,
     WindowMoveOutput, WindowRestoreOutput, WindowShowOutput, WindowSnapOutput, WindowState,
-    WindowUnknown, WindowsOutput, output_schemas,
+    WindowsOutput, output_schemas,
 };
 
 const MODULE: &str = "tools/desktop";
@@ -277,9 +277,9 @@ pub enum WindowAction {
         /// How much of the monitor, percent.
         fraction_pct: Option<u8>,
     },
-    /// Close it.
+    /// Close it (`WM_CLOSE` through `SendMessageTimeout`).
     Close,
-    /// Bring it forward because the user should look.
+    /// Bring it forward because the user should look (section 2.6).
     Show {
         /// Why.
         reason: ShowReason,
@@ -325,12 +325,12 @@ pub enum ShowReason {
 /// `desktop_launch_app`. Tier 1; an ambiguous name returns candidates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DesktopLaunchApp {
-    /// The app, as the user said it, or the id of a candidate.
+    /// The app, as the user said it.
     pub name: String,
     /// Only resolve the name.
     #[serde(default)]
     pub dry_run: bool,
-    /// Wait for its main window, ms, 60,000 at most. 10,000 when not given.
+    /// Wait for its main window, ms, 60,000 at most.
     // One schema serves the desktop and act toolsets. BUILD.md section 2.3 gives the brain a
     // shorter wait, 10 s, which its path is to clamp, so a turn cannot hang on a slow app.
     #[schemars(range(max = LAUNCH_WAIT_MAX_MS))]

@@ -20,15 +20,6 @@ pub(crate) fn seconds_since_input() -> f64 {
     unsafe { CGEventSourceSecondsSinceLastEventType(HARDWARE, ANY) }
 }
 
-/// How many seconds ago the user last pressed a key or a mouse button.
-pub(crate) fn seconds_since_press() -> f64 {
-    /// `kCGEventKeyDown`, `...LeftMouseDown`, `...RightMouseDown` and `...OtherMouseDown`.
-    const PRESSES: [u32; 4] = [10, 1, 3, 25];
-    // SAFETY: a state and a kind of the headers'.
-    let since = |kind| unsafe { CGEventSourceSecondsSinceLastEventType(HARDWARE, kind) };
-    PRESSES.into_iter().map(since).fold(f64::INFINITY, f64::min)
-}
-
 /// Whether the user holds a mouse button, or a key that changes what the others do. To hold one makes no
 /// event: it is a drag that has come to rest, or the list of apps that Command and Tab show.
 pub(crate) fn holds_something() -> bool {

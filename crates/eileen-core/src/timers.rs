@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use eileen_contracts::connectors::SidecarId;
 use eileen_contracts::core_io::{Effect, TimerId};
 use eileen_contracts::ids::{MonoTime, TraceCtx};
 
@@ -20,8 +21,8 @@ pub(crate) enum TimerKind {
     Announce,
     /// The earliest deadline of a hook waiting for its session's first init.
     WorkerHooks,
-    /// The speech process: its load deadline, its heartbeat check, or its restart.
-    Speech,
+    /// A process beside the core: its load deadline, its heartbeat check, or its restart.
+    Sidecar(SidecarId),
     /// The primary brain's restart after it exited.
     Brain,
     /// The greyed words leaving the HUD.

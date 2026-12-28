@@ -263,36 +263,10 @@ pub struct LaunchCandidate {
     pub score: u16,
 }
 
-/// Why nobody can say which window is the main one of an app that was started.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum WindowUnknown {
-    /// It showed none while the call waited. One can still come, and some apps have none.
-    NotInTime,
-    /// The system does not let Eileen look, as macOS does not without the user's permission.
-    NotReadable,
-    /// Nobody found a process of it after that. It may have handed over to another app and ended.
-    Ended,
-}
-
-/// An app that was started, and whose main window is not known. It is not to be started again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct UnverifiedLaunch {
-    /// Its process.
-    pub pid: u32,
-    /// Why its window is not known.
-    pub reason: WindowUnknown,
-}
-
 /// What `desktop_launch_app` returns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LaunchAppOutput {
-    /// The app that was opened, or that a launch would open. `None` when the name means no single
-    /// one, and then nothing was opened.
-    #[serde(default)]
-    pub app: Option<LaunchCandidate>,
-    /// The main window once ready, or `None` for a dry run, an ambiguous match or an app that was
-    /// started and is `unverified`.
+    /// The main window once ready, or `None` for a dry run or an ambiguous match.
     pub window: Option<WindowRef>,
     /// True only if this call opened the window. Undo must never close a reused window.
     pub newly_opened: bool,
@@ -300,9 +274,6 @@ pub struct LaunchAppOutput {
     pub previous_foreground: Option<WindowRef>,
     /// Ranked choices when resolving a name without launching.
     pub candidates: Vec<LaunchCandidate>,
-    /// That the app was started, when its main window is not known.
-    #[serde(default)]
-    pub unverified: Option<UnverifiedLaunch>,
 }
 
 /// What ended a wait.
@@ -508,8 +479,6 @@ pub(super) fn register(r: &mut Registry) {
     r.add::<WindowShowOutput>();
     r.add::<LaunchAppOutput>();
     r.add::<LaunchCandidate>();
-    r.add::<UnverifiedLaunch>();
-    r.add::<WindowUnknown>();
     r.add::<WaitForOutput>();
     r.add::<WaitMatch>();
     r.add::<SelectionOutput>();

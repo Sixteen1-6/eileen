@@ -1,8 +1,8 @@
-// A window for the program to change, all of which is one button. It is at 100,120 on the first
-// screen, 500 by 400 points large, and stays behind the others. Once it shows, its number is
-// printed. It closes when standard input ends, and after a minute in any case, so that a test which
-// is killed leaves nothing on the screen. The app has no icon in the Dock: a full Dock gets smaller
-// for one more, and then the window has more room to fill than it had a moment before.
+// A window for the program to change. It is at 100,120 on the first screen, 500 by 400 points
+// large, and stays behind the others. Once it shows, its number is printed. It closes when standard
+// input ends, and after a minute in any case, so that a test which is killed leaves nothing on the
+// screen. The app has no icon in the Dock: a full Dock gets smaller for one more, and then the
+// window has more room to fill than it had a moment before.
 
 #import <Cocoa/Cocoa.h>
 
@@ -19,7 +19,6 @@ int main(void) {
                                                          backing:NSBackingStoreBuffered
                                                            defer:NO];
         window.title = @"To change";
-        window.contentView = [NSButton buttonWithTitle:@"Do it" target:nil action:nil];
         [window setFrame:frame display:YES];
         [window orderFrontRegardless];
         dispatch_async(dispatch_get_main_queue(), ^{

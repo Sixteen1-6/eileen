@@ -8,11 +8,16 @@
 //! stub that a sentence is over. So the same file works with a recorded WAV and, in a quiet room,
 //! with a real microphone; noise over that level is heard as someone speaking.
 //!
+//! A line may begin with what the judge of unnamed speech says of it, `@no`, `@unsure` or `@yes`, as
+//! in `@no want coffee?`, which is not heard. It holds for the line's words, so the same words later
+//! in the file need no other. A file without such a mark has no judge.
+//!
 //! Everything from there on is the real process. The stub stands in for the models only: [`Lines`]
-//! is a [`Decoder`] on the recognizer's own thread (`asr`), and [`Tone`] a [`Synth`] on the voice's
-//! (`voice`), so the turns, the partials, the speaking rules, the threads, the pipe and its
-//! heartbeat are the ones the models run under. A turn that is lost before its words were whole,
-//! by a break in capture say, gives its line back to the next one.
+//! is a [`Decoder`] on the recognizer's own thread (`asr`), [`Tone`] a [`Synth`] on the voice's
+//! (`voice`) and [`Marked`] the judge's model on its own (`judge`), so the turns, the partials, the
+//! speaking rules, the threads, the pipe and its heartbeat are the ones the models run under. A turn
+//! that is lost before its words were whole, by a break in capture say, gives its line back to the
+//! next one.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -21,9 +26,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use std::{fs, io};
 
-use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, LanguageSupport};
+use eileen_contracts::speech::{
+    AUDIO_FRAME_SAMPLES, JUDGE_CHARS, Judgement, LanguageSupport, SaidBefore,
+};
 
 use crate::decoder::{DecodeError, Decoder, Flushed};
+use crate::judge::Verdicts;
 use crate::lane::Beat;
 use crate::listen::{Heard, VoiceActivity, level_below_full_scale};
 use crate::synth::{Clause, Stop, Synth, SynthError};
@@ -50,7 +58,10 @@ const CLAUSE_MAX: usize = 20 * 24_000;
 
 /// What the next turns say, shared by every source's recognizer, on whichever thread it runs.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Script(Arc<Mutex<VecDeque<String>>>);
+pub(crate) struct Script {
+    lines: Arc<Mutex<VecDeque<String>>>,
+    marked: Marked,
+}
 
 impl Script {
     /// Reads the lines of the file at `path`.
@@ -78,12 +89,27 @@ impl Script {
         if let Some(long) = lines.clone().position(|line| line.len() > LINE_MAX) {
             return Err(long + 1);
         }
-        let said = lines.filter(|line| !line.is_empty()).map(str::to_owned).collect();
-        Ok(Self(Arc::new(Mutex::new(said))))
+        let (mut said, mut marked) = (VecDeque::new(), Vec::new());
+        for line in lines.filter(|line| !line.is_empty()) {
+            let mark = line.split_once(char::is_whitespace);
+            let mark = mark.and_then(|(mark, line)| Some((judgement(mark)?, line.trim_start())));
+            let line = mark.map_or(line, |(_, line)| line).to_owned();
+            // The judge hears the end of a long line only.
+            let unheard = line.chars().count().saturating_sub(JUDGE_CHARS);
+            let heard = || line.chars().skip(unheard).collect();
+            marked.extend(mark.map(|(verdict, _)| (heard(), verdict)));
+            said.push_back(line);
+        }
+        Ok(Self { lines: Arc::new(Mutex::new(said)), marked: Marked(marked.into()) })
+    }
+
+    /// The judge of the lines that have a mark, when any has one.
+    pub(crate) fn marked(&self) -> Option<Marked> {
+        (!self.marked.0.is_empty()).then(|| self.marked.clone())
     }
 
     fn lines(&self) -> MutexGuard<'_, VecDeque<String>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.lines.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn next(&self) -> String {
@@ -96,6 +122,29 @@ impl Script {
     /// Gives back the line of a turn that was lost, for the turn that comes instead.
     fn give_back(&self, line: String) {
         self.lines().push_front(line);
+    }
+}
+
+/// What the mark `mark` has the judge say.
+fn judgement(mark: &str) -> Option<Judgement> {
+    match mark {
+        "@no" => Some(Judgement::No),
+        "@unsure" => Some(Judgement::Unsure),
+        "@yes" => Some(Judgement::Yes),
+        _ => None,
+    }
+}
+
+/// The lines with a mark, and what the judge says of words that end with one. It is not sure of any
+/// other.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Marked(Arc<[(String, Judgement)]>);
+
+impl Verdicts for Marked {
+    fn verdict(&mut self, said: &str, _before: &[SaidBefore]) -> Result<Judgement, String> {
+        let ends = self.0.iter().filter(|(line, _)| said.ends_with(line.as_str()));
+        let longest = ends.max_by_key(|(line, _)| line.len());
+        Ok(longest.map_or(Judgement::Unsure, |&(_, verdict)| verdict))
     }
 }
 

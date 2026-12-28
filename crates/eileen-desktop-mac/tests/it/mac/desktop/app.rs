@@ -16,9 +16,8 @@ const HANG: Duration = Duration::from_secs(20);
 pub(super) struct App {
     folder: PathBuf,
     /// The app itself, in a folder of its own.
-    pub(super) bundle: PathBuf,
-    /// What waits for its end, unless a test opened it by itself.
-    opened: Option<Child>,
+    bundle: PathBuf,
+    opened: Child,
     /// What it was told to do, each on a line.
     orders: String,
     pub(super) pid: u32,
@@ -57,14 +56,6 @@ impl App {
         Self::open_in(&temp_dir(), name, windows, &information(None, "")).await
     }
 
-    /// The same for an app that says of itself that it edits documents.
-    pub(super) async fn open_editor(name: &str, windows: &[&str]) -> Self {
-        let edits = "<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeRole</key>\
-                     <string>Editor</string><key>LSItemContentTypes</key><array>\
-                     <string>dev.eileen.letter</string></array></dict></array>";
-        Self::open_in(&temp_dir(), name, windows, &information(Some(Self::ID), edits)).await
-    }
-
     /// The same for an app that can open web pages, by what it says of itself.
     pub(super) async fn open_browser(name: &str, windows: &[&str]) -> Self {
         let opens = "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array>\
@@ -79,36 +70,7 @@ impl App {
         Self::open_in(place, name, windows, &information(Some(&id), opens)).await
     }
 
-    /// The app as it is before anybody has opened it. It finds in its bundle what windows it is to have.
-    pub(super) async fn installed(name: &str, windows: &[&str]) -> Self {
-        let app = Self::built(&temp_dir(), name, &information(Some(Self::ID), "")).await;
-        let resources = app.bundle.join("Contents/Resources");
-        std::fs::create_dir_all(&resources).unwrap();
-        let lines = [&[app.folder.to_str().unwrap()], windows].concat().join("\n");
-        std::fs::write(resources.join("arguments"), lines).unwrap();
-        app
-    }
-
     async fn open_in(place: &Path, name: &str, windows: &[&str], information: &str) -> Self {
-        let mut app = Self::built(place, name, information).await;
-        // It starts as a click in the Dock starts one: macOS lets no other app come to the front by
-        // itself.
-        let (bundle, folder) = (app.bundle.to_str().unwrap(), app.folder.to_str().unwrap());
-        let line = ["-n", "-W", bundle, "--args", folder];
-        let open = ChildSpec::new("open", "/usr/bin/open").args(line).args(windows);
-        app.opened = Some(spawn(&open.class(ChildClass::Tool)).unwrap());
-        app.comes_up(windows.len()).await;
-        app
-    }
-
-    /// Waits until it is in front and shows this many windows.
-    pub(super) async fn comes_up(&mut self, windows: usize) {
-        let is_open = |state: &State| state.is_front && state.shown.len() == windows;
-        let State { pid, shown, .. } = until(|| self.state().filter(is_open)).await;
-        (self.pid, self.windows) = (pid, shown);
-    }
-
-    async fn built(place: &Path, name: &str, information: &str) -> Self {
         let own = format!("eileen-{name}-{}", std::process::id());
         let (folder, bundle) =
             (temp_dir().join(&own), place.join(&own).join(format!("{name}.app")));
@@ -119,11 +81,20 @@ impl App {
         let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/it/mac/desktop/app.m");
         // The program is not called what the app is, as in many an app of the user's.
         let program = bundle.join("Contents/MacOS/program");
-        let frameworks = ["Cocoa", "AudioToolbox", "WebKit"].map(|name| ["-framework", name]);
-        let line = ["-fobjc-arc"].into_iter().chain(frameworks.into_iter().flatten());
-        let line = line.chain(["-o", program.to_str().unwrap(), source]);
+        let line = ["-fobjc-arc", "-framework", "Cocoa", "-framework", "AudioToolbox", "-o"];
+        let line = line.into_iter().chain([program.to_str().unwrap(), source]);
         ended(ChildSpec::new("cc", "/usr/bin/cc").args(line)).await;
-        Self { folder, bundle, opened: None, orders: String::new(), pid: 0, windows: Vec::new() }
+        // It starts as a click in the Dock starts one: macOS lets no other app come to the front by
+        // itself.
+        let line = ["-n", "-W", bundle.to_str().unwrap(), "--args", folder.to_str().unwrap()];
+        let open = ChildSpec::new("open", "/usr/bin/open").args(line).args(windows);
+        let opened = spawn(&open.class(ChildClass::Tool)).unwrap();
+        let orders = String::new();
+        let mut app = Self { folder, bundle, opened, orders, pid: 0, windows: Vec::new() };
+        let is_open = |state: &State| state.is_front && state.shown.len() == windows.len();
+        let State { pid, shown, .. } = until(|| app.state().filter(is_open)).await;
+        (app.pid, app.windows) = (pid, shown);
+        app
     }
 
     /// Has it do something (`app.m` says what it can do), and does not wait for it.
@@ -136,7 +107,8 @@ impl App {
     /// Has it do something, and waits until it has begun to.
     pub(super) async fn have(&mut self, order: &str) {
         self.order(order);
-        self.is_idle().await;
+        let given = self.orders.lines().count();
+        until(|| self.state().filter(|state| state.done == given)).await;
     }
 
     /// Has it do nothing at all for this many seconds, and waits until that has begun.
@@ -145,20 +117,14 @@ impl App {
         until(|| self.folder.join("hangs").exists().then_some(())).await;
     }
 
-    /// Waits until it has carried out all that it was told to do.
-    pub(super) async fn is_idle(&self) {
-        let given = self.orders.lines().count();
-        until(|| self.state().filter(|state| state.done == given)).await;
-    }
-
     /// Waits until it asks before it closes a window.
     pub(super) async fn asks(&self) {
         until(|| self.folder.join("asks").exists().then_some(())).await;
     }
 
-    /// Has a hand hold a key down ("hold") or press one again and again ("type"), a program send one
-    /// ("send") or an ear at the microphone ("listen"). It is a child of the test, which may do that
-    /// where the test may ask other apps for their windows. The app itself may do neither.
+    /// Has a hand hold a key down ("hold"), a program send one ("send") or an ear at the microphone
+    /// ("listen"). It is a child of the test, which may do that where the test may ask other apps for
+    /// their windows. The app itself may do neither.
     pub(super) fn hold(&self, what: &str) -> Held {
         let folder = self.folder.join(what);
         std::fs::create_dir_all(&folder).unwrap();
@@ -166,12 +132,6 @@ impl App {
         let hand = ChildSpec::new("hand", self.bundle.join("Contents/MacOS/program"));
         let hand = hand.args([folder.to_str().unwrap(), what]).class(ChildClass::Tool);
         Held { folder, hand: spawn(&hand).unwrap() }
-    }
-
-    /// What was pressed in its windows so far.
-    pub(super) fn heard(&self) -> Vec<String> {
-        let heard = std::fs::read_to_string(self.folder.join("heard")).unwrap_or_default();
-        heard.lines().map(str::to_owned).collect()
     }
 
     fn state(&self) -> Option<State> {
@@ -184,16 +144,10 @@ impl App {
         Some(State { pid, is_front, done, shown })
     }
 
-    /// Has it end, now or as soon as somebody opens it.
-    pub(super) fn end(&self) {
-        std::fs::remove_file(self.folder.join("open")).unwrap();
-    }
-
     /// Closes it and waits until it has ended.
     pub(super) async fn quit(mut self) {
-        self.end();
-        let opened = self.opened.as_mut().expect("the test opened it by itself");
-        let status = timeout(HANG, opened.wait()).await.expect("a hang").unwrap();
+        std::fs::remove_file(self.folder.join("open")).unwrap();
+        let status = timeout(HANG, self.opened.wait()).await.expect("a hang").unwrap();
         assert!(status.success(), "{status:?}");
     }
 }

@@ -149,26 +149,6 @@ async fn a_call_changes_a_window_and_leaves_closing_it_to_the_user() {
     window.close().await;
 }
 
-#[tokio::test]
-async fn a_call_shows_what_is_in_a_window() {
-    let window = Window::open().await;
-    let told = call("desktop_tree", json!({ "hwnd": window.hwnd })).await.unwrap();
-    let lines = "0 Window \"To change\"\n 1 Button \"Do it\" click";
-    assert!(told.contains(lines), "{told}");
-    window.close().await;
-}
-
-/// Nothing opens: it is somebody else's app.
-#[tokio::test]
-async fn a_call_finds_an_app_by_its_name() {
-    let find =
-        async |name| call("desktop_launch_app", json!({ "name": name, "dry_run": true })).await;
-    let told = find("the finder app").await.unwrap();
-    assert_eq!(told, "That would open \"Finder\". Nothing was opened yet.\n");
-    let nobody = find("qqqq zzzz").await.unwrap_err();
-    assert!(nobody.contains("no app here is called \"qqqq zzzz\""), "{nobody}");
-}
-
 /// Only GitHub's Mac is changed for it, whose output nobody hears.
 #[tokio::test]
 async fn a_call_sets_the_volume() {

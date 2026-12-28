@@ -270,7 +270,7 @@ impl Shared {
 }
 
 /// What is checked after a window was brought to the front.
-pub(super) const IN_FRONT: &str = "window_in_front";
+const IN_FRONT: &str = "window_in_front";
 
 impl Changed {
     /// Whether the user sees nothing of it.

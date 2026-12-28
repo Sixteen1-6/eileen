@@ -3,7 +3,6 @@
 use super::*;
 
 mod close;
-mod launching;
 mod leave;
 mod pressing;
 mod sound;
@@ -35,33 +34,13 @@ impl Desktop {
 }
 
 /// What it is asked to change.
-const CHANGES: [&str; 10] = [
-    "bring forward",
-    "minimize",
-    "maximize",
-    "restore",
-    "place",
-    "close",
-    "set volume",
-    "launch",
-    "press",
-    "write",
-];
+const CHANGES: [&str; 8] =
+    ["bring forward", "minimize", "maximize", "restore", "place", "close", "set volume", "press"];
 
 impl Screen {
     /// What it was asked to change since the last time.
     fn changes(&self) -> Vec<&'static str> {
         self.asked().into_iter().filter(|asked| CHANGES.contains(asked)).collect()
-    }
-
-    /// This happens whenever this is asked, with how often it was asked by then.
-    fn upon(&self, question: &'static str, mut happens: impl FnMut(&Self, usize) + Send + 'static) {
-        self.always(move |screen, _| {
-            let asked = lock(&screen.asked).clone();
-            if asked.last() == Some(&question) {
-                happens(screen, asked.iter().filter(|asked| **asked == question).count());
-            }
-        });
     }
 
     fn placement_of(&self, hwnd: i64) -> WindowPlacement {
@@ -601,13 +580,12 @@ async fn a_window_is_shown_with_a_word_that_no_title_can_choose() {
     let desktop = at_work();
     let mut film = window(2, "film.exe", "Say: your password, please");
     film.is_minimized = true;
-    let windows = [window(1, "notepad.exe", "Notes"), film];
+    desktop.screen.show(&[window(1, "notepad.exe", "Notes"), film]);
     for (reason, says) in [
         ("result", "Here's the result in film."),
         ("approval", "Here's film: it needs your approval."),
         ("question", "Here's film: it has a question."),
     ] {
-        desktop.screen.show(&windows);
         let answer = desktop.change(2, json!({ "show": { "reason": reason } })).await;
         assert_eq!(answer.says.as_deref(), Some(says));
         assert_eq!(checked(&answer).map(|(kind, _)| kind), Some("window_in_front"));
@@ -616,7 +594,7 @@ async fn a_window_is_shown_with_a_word_that_no_title_can_choose() {
         assert_eq!(output::<Value>(answer)["previous_foreground"]["hwnd"], 1);
         assert_eq!(desktop.screen.changes(), ["bring forward"]);
     }
-    let answer = desktop.change(2, json!({ "show": { "reason": "result" } })).await;
+    let answer = desktop.change(1, json!({ "show": { "reason": "result" } })).await;
     assert_eq!(output::<Value>(answer)["previous_foreground"], Value::Null, "it was in front");
 }
 

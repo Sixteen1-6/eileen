@@ -24,17 +24,13 @@
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::{Content, Rung, ToolResult, Verification};
 use eileen_contracts::desktop::{WindowInfo, sanitize};
 use eileen_contracts::ids::{MonoTime, ToolName, TurnId, Untrusted};
 use eileen_contracts::jobs::{CallOrigin, ObservedSource};
-use eileen_contracts::tools::desktop::{DesktopClickElement, DesktopSetValue, LAUNCH_WAIT_MAX_MS};
-use eileen_platform::{
-    Apps, Automation, Grounding, Input, PlatformError, SystemVolume, WindowControl,
-};
+use eileen_platform::{Automation, Grounding, Input, PlatformError, SystemVolume, WindowControl};
 use eileen_rt::task;
 use eileen_stdx::clock::Clock;
 use eileen_trace::redact::Redactor;
@@ -54,29 +50,25 @@ use crate::send_like::{SendLikeWords, WordsError};
 use crate::show::ShowRefusal;
 use crate::snapshots::{SnapshotError, Snapshots};
 use crate::specs::LONGEST;
-use crate::tiers::{Reason, TierRules};
+use crate::tiers::TierRules;
 use crate::tree::{self, TreeError};
 use crate::wait::{Cannot, WaitError};
 
 mod consent;
 mod desk;
 mod inside;
-mod launch;
 mod look;
 mod notice;
 mod press;
-mod value;
 mod volume;
 mod waiting;
 mod window;
 mod words;
 
-use consent::{Asker, Changes};
+use consent::Asker;
 pub use consent::{Control, Deed, Question, Yes};
 use desk::Desk;
 use notice::Notices;
-use press::Raisers;
-use value::LONGEST_TEXT;
 
 /// How much of why a call has no answer the model reads, in characters. It can repeat an argument,
 /// or what the system says.
@@ -97,8 +89,6 @@ pub struct Setup {
     pub volume: Arc<dyn SystemVolume>,
     /// Asked for one thing alone: since when the user has touched neither keyboard nor mouse.
     pub input: Arc<dyn Input>,
-    /// The apps of the computer, and what opens one.
-    pub apps: Arc<dyn Apps>,
     /// The time.
     pub clock: Arc<dyn Clock>,
     /// The process's own, which knows the secrets that are registered with it.
@@ -231,12 +221,6 @@ enum Failure {
     Stale(#[from] Stale),
     #[error("that element cannot be pressed, at least not now: those with \"click\" can")]
     NotPressable,
-    #[error("that element cannot be set, at least not now: those with \"set\" can")]
-    NotSettable,
-    #[error("{}, so nothing was done: ask the user to type it themselves", .0.why())]
-    TheirsToType(Reason),
-    #[error("at most {LONGEST_TEXT} characters go into a field at once")]
-    TooLong,
     #[error("{}", .0.text)]
     LookAgain(Box<Again>),
     #[error("the user said stop when they saw it, so nothing was done: ask them what they want")]
@@ -246,15 +230,6 @@ enum Failure {
          done: try again"
     )]
     Unheard,
-    #[error("no app here is called {}: ask the user what it is called", words::said(.0))]
-    NoApp(String),
-    #[error("a launch waits at most {LAUNCH_WAIT_MAX_MS} ms, and this one asks for {0} ms")]
-    TooPatient(u32),
-    #[error(
-        "the system has not said whether it opened that app: it may be asking the user about it, so \
-         look at the windows, and do not ask for the app again before they have answered"
-    )]
-    Unopened,
     #[error("the volume goes from 0 to 100, not to {0}")]
     TooLoud(u8),
     #[error("the computer is muted, and only the user has it sound again: ask them")]
@@ -384,7 +359,6 @@ struct Shared {
     /// Held while the volume is changed.
     volume_turn: tokio::sync::Mutex<()>,
     input: Arc<dyn Input>,
-    apps: Arc<dyn Apps>,
     clock: Arc<dyn Clock>,
     redactor: Arc<Redactor>,
     categories: AppCategories,
@@ -397,9 +371,6 @@ struct Shared {
     snapshots: Mutex<Snapshots>,
     /// What the user is being shown before it is pressed.
     notices: Arc<Notices>,
-    /// What has brought a window forward when it was pressed.
-    raisers: Mutex<Raisers>,
-    changes: Arc<Changes>,
 }
 
 impl Server {
@@ -411,7 +382,7 @@ impl Server {
     pub fn new(setup: Setup) -> Result<Self, SetupError> {
         let Setup { grounding, automation, control, volume, input, .. } = setup;
         let Setup { clock, redactor, private_apps, desktop_apps, .. } = setup;
-        let Setup { apps, events, visible_intent_ms, first, .. } = setup;
+        let Setup { events, visible_intent_ms, first, .. } = setup;
         let guard = Guard::new(&private_apps);
         let desk = Desk::new(grounding, Arc::clone(&clock), Arc::clone(&redactor), guard, first);
         // No tool sends keys yet, so nobody asks for the hotkeys in the settings.
@@ -425,14 +396,11 @@ impl Server {
             desktop_apps: desktop_apps.iter().map(|app| process_key(app)).collect(),
             snapshots: Mutex::new(Snapshots::new(first)),
             notices: Arc::new(Notices::new(Arc::clone(&clock), events, visible_intent_ms)),
-            raisers: Mutex::default(),
-            changes: Arc::default(),
             automation,
             control,
             volume,
             volume_turn: tokio::sync::Mutex::default(),
             input,
-            apps,
             clock,
             redactor,
         })))
@@ -513,19 +481,11 @@ impl Server {
                 self.0.apart(move |shared| shared.selection(args)).await
             }
             "desktop_wait_for" => self.0.wait_for(caller, read(args)?).await,
-            "desktop_click_element" => {
-                let args: DesktopClickElement = read(args)?;
-                self.0.act_on(caller, yes, args.into()).await
-            }
-            "desktop_set_value" => {
-                let args: DesktopSetValue = read(args)?;
-                self.0.act_on(caller, yes, args.try_into()?).await
-            }
+            "desktop_click_element" => self.0.press(caller, yes, read(args)?).await,
             "desktop_window" => {
                 let args = read(args)?;
                 self.0.act(caller, yes, move |shared, by| shared.window(args, by)).await
             }
-            "desktop_launch_app" => self.0.launch(caller, read(args)?).await,
             "desktop_volume" => {
                 let args = read(args)?;
                 self.0.act(caller, yes, move |shared, by| shared.volume(args, by)).await
@@ -597,10 +557,6 @@ const NOTHING: Seen = (None, Rung::AppApi);
 /// A lock whose holder panicked still guards whole values: each change here is made at once.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn nanos(time: Duration) -> u64 {
-    u64::try_from(time.as_nanos()).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]
