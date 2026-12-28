@@ -9,9 +9,10 @@
 //!   the screens (`screens`) with what the menu bar and the Dock leave free. `beside_the_screens` does
 //!   a program's work so that these can be read. `MacAutomation`: what is in a window and what can be
 //!   done with it (`reading`, `pages`, `roles`, `elements`), with a number for each (`kept`), a click
-//!   on it (`within`, `pressing`) and a text put into it (`filling`). `MacWindowControl`: where a
-//!   window goes and how it stands (`standing`), bringing one to the front and closing one.
-//!   `MacSystemVolume`: how loud the Mac is. `MacInput`: how long the user is away.
+//!   on it (`within`, `pressing`), a text put into it (`filling`, `documents`), and the user's cursor,
+//!   lent to it for that (`cursor`, `astray`). `MacWindowControl`: where a window goes and how it
+//!   stands (`standing`), bringing one to the front and closing one. `MacSystemVolume`: how loud the
+//!   Mac is. `MacInput`: how long the user is away.
 //! - Which of the window server's windows are windows to the user (`listing`), which of a browser's may
 //!   be private (`browsers`), what a process is called (`names`) and how long an app or a service of
 //!   macOS is waited for (`patience`, `aside`).
@@ -19,10 +20,9 @@
 //!
 //! # Does not own
 //!
-//! - The traits (`eileen-platform`), or the tools, their rules and the numbers of the screens
-//!   (`eileen-desktop`).
-//! - Asking the user for a permission, or for a finger or password (`eileen-shell-mac`); the list of
-//!   those who use the microphone (`eileen-audio-mac`).
+//! - The traits (`eileen-platform`); the tools, their rules and the screens' numbers (`eileen-desktop`).
+//! - Asking the user for a permission, a finger or a password (`eileen-shell-mac`), or who uses the
+//!   microphone (`eileen-audio-mac`).
 //!
 //! # Invariants
 //!
@@ -30,6 +30,7 @@
 //!   dependencies. `logic-macos` in CI builds and tests it.
 //! - Unsafe code only in the private `ffi` module, one operation per block (check 10).
 //! - Nothing here moves the pointer or presses a key, or changes what is behind a question of its app.
+//!   One change is made in an app at a time, and the user has their cursor back after it.
 //! - No call makes macOS ask the user for something, a look at an app's files included.
 //! - A window in which macOS asks for the user's finger or password is always listed
 //!   (`listing::tests::a_question_for_the_person_is_listed_on_any_level`), and never changed.
@@ -48,9 +49,8 @@
 //!
 //! # Testing
 //!
-//! - Fast command: `cargo xtask test -p eileen-desktop-mac` on a Mac; elsewhere it runs no test. From
-//!   Linux, `cargo xtask clippy -p eileen-desktop-mac --all-targets --target aarch64-apple-darwin`
-//!   checks it.
+//! - Fast command: `cargo xtask test -p eileen-desktop-mac` on a Mac; elsewhere it runs no test. Linux
+//!   checks it with `cargo xtask clippy` and `--all-targets --target aarch64-apple-darwin`.
 //! - Layers: unit tests of the rules on made-up lists, and `tests/it`, whose app of its own opens
 //!   windows on the real screen. They touch no other app. nextest runs those one at a time.
 //! - A bug here starts as a window that Eileen does not see, or as one that she takes for another.

@@ -1,4 +1,4 @@
-# Tries on the hosted Macs what comes of a text that is put into a field. It never merges.
+# Tries on the hosted Macs what comes of the cursor in a letter. It never merges.
 name: Trial
 on:
   push:
@@ -9,15 +9,13 @@ jobs:
   look:
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         include:
-          - { image: xcode-27, part: crate looks }
-          - { image: macos-15, part: crate looks }
-          - { image: macos-26, part: crate looks }
-          - { image: macos-26, part: mistakes }
+          - { image: macos-15, part: letters crate chrome }
+          - { image: xcode-27, part: letters crate chrome }
     runs-on: ${{ matrix.image }}
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
