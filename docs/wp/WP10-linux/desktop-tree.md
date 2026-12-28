@@ -123,7 +123,7 @@ these too, and beside them:
 |---|---|---|
 | Qt widgets (5.15.2 to 6.10.1) | an editable `QComboBox` is named by what is in its line edit, hidden or not, and any other by its chosen item (`QAccessibleComboBox::text`); no other widget is | 6 |
 | GTK 3 (3.24.49) | a `GtkComboBox` without a name of its own by the first text of its chosen row (`gtk_combo_box_accessible_get_name`), and a hidden entry can hold the same | 6 |
-| LibreOffice (26.2.7), which says `Qt` where Qt draws it and `gtk` where GTK does | a field that has no label and no quick help by its text, a password field too (`Window::getDefaultAccessibleName`) | 7 |
+| LibreOffice (26.2.7), which says `Qt` where Qt draws it and `gtk` where GTK does | a field that has no label and no quick help by its text, a password field too (`Window::getDefaultAccessibleName`), as seen where Qt draws it; GTK 3 drew the same dialog with fields of its own, without a name | 7 |
 | Chromium, Firefox, WebKitGTK | what is in a page's object, or what that is named after: of a hidden field the dots, but Chromium takes the text itself of a password field that it does not draw (`AXNodeObject::GetValueForControl`) | told as it is, which is a limit |
 | one that nobody knows | taken to be as GTK 3 and LibreOffice | 6 and 7 |
 | an app that does not say what it is made with | all of the above | a field by 1, 2 or 7; anything else by what counts in GTK 4, and a combo box by 6 beside it |
