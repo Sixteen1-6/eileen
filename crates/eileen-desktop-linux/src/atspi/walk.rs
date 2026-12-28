@@ -70,7 +70,7 @@ impl Atspi {
         let (root, is_gtk_4) = tokio::try_join!(self.accessible(root), async {
             Ok(self.is_gtk_4(root, until).await)
         })?;
-        Ok(self.walk_from(self.element(root).await?, limits, is_gtk_4, until).await)
+        Ok(self.walk_from(self.element(root, is_gtk_4).await?, limits, is_gtk_4, until).await)
     }
 
     /// [`Self::walk`] from `root`, which was read already and is the first node. `is_gtk_4` is what
@@ -92,6 +92,7 @@ impl Atspi {
         };
         let mut reading = Reading {
             search,
+            is_gtk_4,
             walk: Walk { nodes: Vec::new(), truncated: false, out_of_sight: false },
             held: HashMap::new(),
         };
@@ -107,6 +108,7 @@ impl Atspi {
 /// A walk under way.
 struct Reading<'a> {
     search: Search<'a>,
+    is_gtk_4: bool,
     walk: Walk,
     /// Where each object is among the nodes, and whether what it holds is a document's.
     held: HashMap<ObjectRef, (u32, bool)>,
@@ -145,10 +147,12 @@ impl Reading<'_> {
     /// Reads `children`, whose parents are at level `depth`, [`AT_ONCE`] at a time, and adds those to
     /// `next` that are to be entered.
     async fn add(&mut self, children: &[Child], depth: u16, next: &mut Vec<Accessible>) {
-        let (atspi, until) = (self.search.atspi, self.search.until);
+        let (atspi, until, is_gtk_4) = (self.search.atspi, self.search.until, self.is_gtk_4);
         for some in children.chunks(AT_ONCE) {
             let asked = some.iter().map(|child| {
-                answer(until, async { atspi.element(atspi.accessible(&child.object).await?).await })
+                answer(until, async {
+                    atspi.element(atspi.accessible(&child.object).await?, is_gtk_4).await
+                })
             });
             for (child, read) in some.iter().zip(side_by_side(asked).await) {
                 let Some(element) = read else {
@@ -156,11 +160,11 @@ impl Reading<'_> {
                     continue;
                 };
                 let states = element.accessible.states;
-                if states.contains(State::DEFUNCT) {
-                    continue;
-                }
-                if !is_shown(states) {
-                    self.walk.out_of_sight = true;
+                let is_defunct = states.contains(State::DEFUNCT);
+                if is_defunct || !is_shown(states) {
+                    self.walk.out_of_sight |= !is_defunct;
+                    // It can have given its parent's name something, and is not looked at for that.
+                    self.search.missed.holders.insert(child.parent.clone());
                     continue;
                 }
                 let (parent, in_page) = self.held.get(&child.parent).copied().unwrap_or_default();

@@ -64,6 +64,8 @@ pub(super) trait Accessible {
     fn get_interfaces(&self) -> zbus::Result<Vec<String>>;
     /// All its children.
     fn get_children(&self) -> zbus::Result<Vec<Reference>>;
+    /// What it has to do with other objects: the kind of each relation, and the objects.
+    fn get_relation_set(&self) -> zbus::Result<Vec<(u32, Vec<Reference>)>>;
     /// Its child at `index`.
     fn get_child_at_index(&self, index: i32) -> zbus::Result<Reference>;
 }

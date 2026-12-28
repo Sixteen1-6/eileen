@@ -216,6 +216,7 @@ async fn value(
 ) -> Result<Option<Untrusted<String>>, DbusError> {
     let holds = |interface| element.interfaces.contains(interface);
     if !holds(Interfaces::TEXT) && !holds(Interfaces::VALUE)
+        || element.role == Role::PASSWORD_TEXT
         || atspi.is_in_hidden(&element.object).await?
     {
         return Ok(None);

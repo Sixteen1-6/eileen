@@ -250,6 +250,10 @@ pub(crate) struct Node {
     pub(crate) text: Option<String>,
     /// The marked ranges of it.
     pub(crate) marked: Vec<(i32, i32)>,
+    /// What it is named after, as `GetRelationSet` gives it.
+    pub(crate) labelled_by: Vec<Reference>,
+    /// `GetRelationSet` answers this error name.
+    pub(crate) relation_error: Option<&'static str>,
     /// `Parent` answers with an error, as an app does that has none to tell.
     pub(crate) orphan: bool,
     /// `AccessibleId`; `None` answers as an app from before it does.
@@ -384,6 +388,18 @@ impl Object {
 
     fn get_interfaces(&self) -> Result<Vec<String>, Failure> {
         self.0.read().map(|()| self.0.interfaces.clone())
+    }
+
+    /// GTK 4 gives what an object is described by (18) beside what it is named after (2).
+    fn get_relation_set(&self) -> Result<Vec<(u32, Vec<Reference>)>, Failure> {
+        if let Some(name) = self.0.relation_error {
+            return Err(Failure(name));
+        }
+        let mut relations = vec![(18, vec![(String::new(), NULL.try_into().unwrap())])];
+        if !self.0.labelled_by.is_empty() {
+            relations.push((2, self.0.labelled_by.clone()));
+        }
+        self.0.read().map(|()| relations)
     }
 
     async fn get_children(&self) -> Result<Vec<Reference>, Failure> {

@@ -17,7 +17,7 @@ pub(super) struct Missed {
     pub(super) unanswered: bool,
     /// Something is past a limit, or is an object of another app's connection.
     pub(super) left_out: bool,
-    /// The objects that hold what was missed.
+    /// The objects that hold what was missed, or fewer than they said.
     pub(super) holders: HashSet<ObjectRef>,
 }
 
@@ -86,7 +86,9 @@ impl Search<'_> {
         let mut children = Vec::new();
         for (parent, listing) in side_by_side(asked.into_iter()).await {
             match listing {
-                Some(Some(listed)) => self.keep_new(parent, listed, &mut children),
+                Some(Some(listed)) => {
+                    self.keep_new(parent, listed, parent.child_count, &mut children);
+                }
                 Some(None) => by_index(parent),
                 None => self.miss(&parent.object, true),
             }
@@ -124,25 +126,31 @@ impl Search<'_> {
         }
         let found = read.iter().flatten().filter_map(|(bus, path)| ObjectRef::new(bus, path));
         let mut children = Vec::new();
-        self.keep_new(parent, found, &mut children);
+        self.keep_new(parent, found, end - first, &mut children);
         children
     }
 
     /// Adds to `children` those of `parent`'s `listed` that were not found before, that are its own
-    /// app's, and that there is room for.
+    /// app's, and that there is room for. `asked` is how many there should be.
     fn keep_new(
         &mut self,
         parent: &Accessible,
         listed: impl IntoIterator<Item = ObjectRef>,
+        asked: u32,
         children: &mut Vec<Child>,
     ) {
         let parent = &parent.object;
+        let mut found = 0;
         for object in listed {
+            found += 1;
             if object.bus != parent.bus || self.room() == 0 && !self.seen.contains(&object) {
                 self.miss(parent, false);
             } else if self.seen.insert(object.clone()) {
                 children.push(Child { parent: parent.clone(), object });
             }
+        }
+        if found < asked {
+            self.missed.holders.insert(parent.clone());
         }
     }
 

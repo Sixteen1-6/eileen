@@ -20,6 +20,8 @@ impl Role {
     pub const DIALOG: Self = Self(16);
     /// A top-level window with a frame, as most apps' main windows are.
     pub const FRAME: Self = Self(23);
+    /// A text that is only shown, as the label of a field.
+    pub const LABEL: Self = Self(29);
     /// A text field that hides its text: a password field, whose text is never read.
     pub const PASSWORD_TEXT: Self = Self(40);
     /// A button, and what a button opens in GTK 4: an expander, and a menu button.

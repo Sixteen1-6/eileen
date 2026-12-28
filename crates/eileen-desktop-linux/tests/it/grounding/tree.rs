@@ -16,13 +16,14 @@ use tokio::time::Instant;
 
 use super::{FRAME, TEXT, World, root, window};
 use crate::fake::{
-    App, CHECKED, Calls, EDITABLE, ENABLED, EXPANDABLE, EXPANDED, INDETERMINATE, NO_REPLY,
-    NOT_SUPPORTED, Node, PRESSED, READ_ONLY, ROOT, SELECTABLE, SELECTED, SENSITIVE, SHOWING,
-    VISIBLE, count, words,
+    App, CHECKED, Calls, DEFUNCT, EDITABLE, ENABLED, EXPANDABLE, EXPANDED, INDETERMINATE,
+    MANAGES_DESCENDANTS, NO_REPLY, NOT_SUPPORTED, NULL, Node, PRESSED, READ_ONLY, ROOT, SELECTABLE,
+    SELECTED, SENSITIVE, SHOWING, VISIBLE, count, words,
 };
 
 /// AT-SPI2's role numbers, written out.
 const CHECK_BOX: u32 = 7;
+const COMBO_BOX: u32 = 11;
 const LABEL: u32 = 29;
 const LIST: u32 = 31;
 const LIST_ITEM: u32 = 32;
@@ -36,6 +37,7 @@ const FILLER: u32 = 20;
 const LINK: u32 = 88;
 const IMAGE: u32 = 27;
 const DOCUMENT_WEB: u32 = 95;
+const ENTRY: u32 = 79;
 
 const LIMITS: TreeLimits = TreeLimits { max_depth: 64, max_nodes: 2_000 };
 /// The states of a control that can be used, as GTK 4 gives them.
@@ -56,6 +58,16 @@ fn app(world: &mut World, top: usize, nodes: impl FnOnce(&App) -> Vec<(&'static 
         let root = Node { toolkit: Some("GTK"), ..root(app, &["/window"]) };
         let own = [(ROOT, root), ("/window", front)];
         own.into_iter().chain(nodes).map(|(path, node)| (path.to_owned(), node)).collect()
+    });
+}
+
+/// Has the first app say that it is made with `toolkit`.
+fn made_with(world: &World, toolkit: Option<&'static str>) {
+    world.runtime.block_on(async {
+        let app = &world.apps[0];
+        let root = Node { toolkit, ..Node::showing("app", app.references(&["/window"])) };
+        app.remove(ROOT).await;
+        app.add(ROOT, root).await;
     });
 }
 
@@ -306,7 +318,7 @@ fn a_control_can_be_pressed_only_by_an_action_that_a_toolkit_names() {
             &["click"],
             "Invoke",
         ),
-        ("GTK 3's combo box", 11, sure, &["press"], "Invoke"),
+        ("GTK 3's combo box", COMBO_BOX, sure, &["press"], "Invoke"),
         ("Qt's check box", CHECK_BOX, sure, &["Toggle", "Press", "SetFocus"], "Toggle Invoke"),
         ("Qt's menu button", 129, sure, &["ShowMenu", "SetFocus"], "ExpandCollapse"),
         ("Chromium's link", LINK, sure, &["jump", "showContextMenu"], "Invoke"),
@@ -508,6 +520,119 @@ fn a_gtk_name_is_told_only_if_it_is_made_of_what_was_read() {
     }
 }
 
+/// GTK 4 can name an object after any other (`labelled-by`), with what that holds. The button of
+/// libadwaita's `AdwSplitButton` goes by the whole of it, its open popover included.
+#[test]
+fn a_gtk_name_that_is_anothers_is_told_only_if_that_is_a_label() {
+    // Its path, its role, its name, what it is named after, and whether the name is told.
+    type After = (&'static str, u32, &'static str, &'static [&'static str], bool);
+    const NAMES: [After; 10] = [
+        ("/action", BUTTON, "1234", &["/split"], false),
+        ("/save", BUTTON, "Save", &["/split"], true),
+        ("/mail", ENTRY, "Mail", &["/label"], true),
+        ("/second", ENTRY, "Mail 1234", &["/label", "/shown"], false),
+        ("/lost", ENTRY, "1234", &["/nowhere"], false),
+        ("/many", ENTRY, "Mail", &["/label", "/label", "/label", "/label", "/label"], false),
+        ("/inner", ENTRY, "1234", &["/split"], false),
+        ("/cell", TABLE_CELL, "1234", &[], false),
+        ("/choice", COMBO_BOX, "1234", &["/split"], false),
+        ("/arrow", TOGGLE_BUTTON, "1234", &[], false),
+    ];
+    let label = |name: &str| Node { text: Some(name.to_owned()), ..node(LABEL, name, &[SHOWING]) };
+    let serve = |world: &mut World| {
+        app(world, 8, |app| {
+            let of = |path: &'static str, held: &[&str]| {
+                let (_, role, name, after, _) =
+                    NAMES.into_iter().find(|row| row.0 == path).unwrap();
+                let labelled_by = app.references(after);
+                let held = Node::showing(name, app.references(held));
+                (path, Node { role, states: words(&USABLE), labelled_by, ..held })
+            };
+            let split = Node::showing("", app.references(&["/action", "/save", "/field"]));
+            vec![
+                ("/split", Node { role: PANEL, ..split }),
+                ("/label", label("Mail")),
+                of("/mail", &[]),
+                of("/second", &[]),
+                of("/lost", &[]),
+                of("/many", &[]),
+                of("/cell", &["/inner"]),
+                of("/choice", &["/arrow"]),
+                of("/action", &[]),
+                of("/save", &["/words"]),
+                ("/words", label("Save")),
+                ("/field", node(PASSWORD_TEXT, "", &USABLE)),
+                // A label that hides its text, and is none of the window's.
+                ("/shown", Node { role: LABEL, ..password("1234") }),
+                of("/inner", &[]),
+                of("/arrow", &[]),
+            ]
+        });
+    };
+    for toolkit in ["GTK", "Chromium"] {
+        let mut world = World::new();
+        serve(&mut world);
+        made_with(&world, Some(toolkit));
+        let (desktop, window) = look(&mut world);
+        let tree = desktop.tree(window.hwnd, LIMITS, Deadline::UIA).unwrap();
+        assert!(!tree.truncated, "nothing is missing");
+        for (path, _, name, _, is_told) in NAMES {
+            let name = if is_told || toolkit != "GTK" { name } else { "" };
+            let handle = handle_of(window.hwnd, &world.apps[0].object(path));
+            let told = tree.nodes.iter().find(|node| node.handle == handle).unwrap();
+            assert_eq!(*told.info.name.get(), name, "{toolkit}: {path}");
+            let again = desktop.refresh(&[handle], Deadline::UIA).unwrap().remove(0).unwrap();
+            assert_eq!(*again.name.get(), name, "{toolkit}: {path}, by itself");
+        }
+    }
+    // What an app does not say of a name is not taken for harmless.
+    for (error, expected) in [(NOT_SUPPORTED, Ok("")), (NO_REPLY, Err(LATE))] {
+        let mut world = World::new();
+        app(&mut world, 1, |_| {
+            vec![("/mail", Node { relation_error: Some(error), ..node(ENTRY, "Mail", &USABLE) })]
+        });
+        let (desktop, window) = look(&mut world);
+        let tree = desktop.tree(window.hwnd, LIMITS, Deadline::UIA).unwrap();
+        assert_eq!(tree.truncated, expected.is_err(), "{error}");
+        assert_eq!(names(&tree)[1..], expected.clone().into_iter().collect::<Vec<_>>(), "{error}");
+        let handle = handle_of(window.hwnd, &world.apps[0].object("/mail"));
+        let again = desktop.refresh(&[handle], Deadline::UIA);
+        let again = again.map(|found| found[0].as_ref().unwrap().name.get().clone());
+        assert_eq!(again, expected.map(str::to_owned), "{error}, by itself");
+    }
+}
+
+/// What a button says that it holds and is not told can have been a field, which is gone by now.
+#[test]
+fn a_gtk_button_with_something_in_it_that_is_not_told_has_no_name() {
+    let image = |states: &[u32]| node(IMAGE, "", states);
+    for (case, count, is_listed, is_by_index, child, expected) in [
+        ("its icon", 1, true, false, image(&[SHOWING]), "Buy"),
+        ("one that is gone", 1, true, false, image(&[SHOWING, DEFUNCT]), ""),
+        ("one that is not shown", 1, true, false, image(&[]), ""),
+        ("one that is not listed", 1, false, false, image(&[]), ""),
+        ("one that is null", 1, false, true, image(&[]), ""),
+    ] {
+        let mut world = World::new();
+        app(&mut world, 1, |app| {
+            let mut states = USABLE.to_vec();
+            let mut children = if is_listed { app.references(&["/x"]) } else { vec![] };
+            if is_by_index {
+                states.push(MANAGES_DESCENDANTS);
+                children.push((String::new(), NULL.try_into().unwrap()));
+            }
+            let buy = Node { child_count: count, children, ..node(BUTTON, "Buy", &states) };
+            vec![("/buy", buy), ("/x", child)]
+        });
+        let (desktop, window) = look(&mut world);
+        let tree = desktop.tree(window.hwnd, LIMITS, Deadline::UIA).unwrap();
+        assert_eq!(names(&tree)[1], expected, "{case}");
+        let handle = tree.nodes[1].handle.clone();
+        let again = desktop.refresh(&[handle], Deadline::UIA).unwrap().remove(0).unwrap();
+        assert_eq!(*again.name.get(), expected, "{case}, by itself");
+    }
+}
+
 /// Only GTK 4's names come from the field's own text, and a list of thousands is never read whole.
 #[test]
 fn a_name_is_kept_where_no_field_can_have_given_it() {
@@ -521,18 +646,15 @@ fn a_name_is_kept_where_no_field_can_have_given_it() {
             let held = Node { child_count: 1, children: app.references(&["/x"]), ..button };
             vec![("/buy", held), ("/x", silent)]
         });
-        world.runtime.block_on(async {
-            let app = &world.apps[0];
-            let root = Node { toolkit, ..Node::showing("app", app.references(&["/window"])) };
-            app.remove(ROOT).await;
-            app.add(ROOT, root).await;
-        });
+        made_with(&world, toolkit);
         let patience = Duration::from_secs(9);
         let desktop = world.desktop(LinuxDesktopSettings { patience, ..Default::default() });
         let hwnd = desktop.windows(true).unwrap()[0].hwnd;
-        let limits = TreeLimits { max_depth: 1, ..LIMITS };
-        let tree = desktop.tree(hwnd, limits, Deadline::UIA).unwrap();
-        assert_eq!(names(&tree), ["Form", expected], "{toolkit:?}, whose button was not entered");
+        for limits in [TreeLimits { max_depth: 1, ..LIMITS }, TreeLimits { max_nodes: 2, ..LIMITS }]
+        {
+            let tree = desktop.tree(hwnd, limits, Deadline::UIA).unwrap();
+            assert_eq!(names(&tree), ["Form", expected], "{toolkit:?}, not entered: {limits:?}");
+        }
         let tree = desktop.tree(hwnd, LIMITS, Deadline::after(Duration::from_secs(1))).unwrap();
         assert_eq!(names(&tree), ["Form", expected], "{toolkit:?}, whose time was up in it");
     }
@@ -649,6 +771,7 @@ fn how_an_element_stands_is_told_by_its_states() {
         (field(&[SHOWING, SENSITIVE, EDITABLE]), state(Some("Dear"), false, None, None)),
         (field(&[SHOWING, READ_ONLY]), state(Some("Dear"), false, None, None)),
         (password("Password"), state(None, false, None, None)),
+        (Node { value: Some(1.0), ..on(PASSWORD_TEXT, &[]) }, state(None, false, None, None)),
         (Node { value: Some(0.5), ..on(SLIDER, &[]) }, state(Some("0.5"), false, None, None)),
         (node(BUTTON, "", &[SHOWING]), state(None, true, None, None)),
         (on(CHECK_BOX, &[CHECKED]), state(None, false, Some(true), None)),
