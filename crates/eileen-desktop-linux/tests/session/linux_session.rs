@@ -160,9 +160,11 @@ async fn field(title: &str) -> (zbus::Connection, ObjectRef) {
 }
 
 /// The lane's compositor has no keyboard, so the text comes over the accessibility bus, as a screen
-/// reader's would. The product itself has no way to do that.
+/// reader's would. The product itself has no way to do that. GTK 4.14 gives every program the text
+/// back, and 4.22 its dots.
 #[tokio::test]
 async fn what_somebody_types_into_a_password_field_is_told_nowhere() {
+    const TYPED: &str = "hunter2 correct";
     for kind in [&["--password"][..], &["--entry", "--hide-text", "--text", "Your pin"]] {
         let (_app, title, line, _) = open(kind).await;
         let hwnd = number(&line);
@@ -172,11 +174,12 @@ async fn what_somebody_types_into_a_password_field_is_told_nowhere() {
             zbus::Proxy::new(&bus, field.bus.clone(), field.path.clone(), interface).await.unwrap()
         };
         let editable = of("org.a11y.atspi.EditableText").await;
-        let set: bool = editable.call("SetTextContents", &("hunter2 correct",)).await.unwrap();
+        let set: bool = editable.call("SetTextContents", &(TYPED,)).await.unwrap();
         assert!(set, "{kind:?}: the field takes the text");
         let text = of("org.a11y.atspi.Text").await;
         let held: String = text.call("GetText", &(0_i32, 15_i32)).await.unwrap();
-        assert_eq!(held, "hunter2 correct", "{kind:?}: and any program can read it there");
+        let dots = "\u{25CF}".repeat(TYPED.len());
+        assert!([TYPED, &*dots].contains(&&*held), "{kind:?}: and it is there: {held}");
 
         let told = tree(hwnd, |told| told.contains(" set password")).await;
         for hidden in ["hunter", "correct", "\u{25CF}\u{25CF}", "\u{2022}\u{2022}"] {

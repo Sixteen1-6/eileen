@@ -98,6 +98,9 @@ What names can tell of a hidden text, and the rule for each:
   not those of `DoAction`. `GetName` is translated by no toolkit that was read.
 - Every cell of a GTK 3 tree has the action `expand or contract`, also one that has nothing in it.
 - Chromium and Firefox call a press on something else's behalf `clickAncestor`.
+- GTK 4.14's `GetText` gives every program on the bus the text that a password field holds, and 4.22's
+  gives its dots (`gtk_text_accessible_text_get_contents` in `gtk/gtktext.c`). The names that both make
+  hold the text (`gtk_editable_get_text` in `gtk/gtkatcontext.c`).
 - zenity's whole tree is on the bus under weston without a seat, and without accessibility turned on.
 
 ## Decisions to record
@@ -167,7 +170,7 @@ once its checks pass; not an owner decision, and open to the owner's word.
   in a presentational widget in a button that lists nothing with words in it (Decisions). It was made
   in that window and seen there. A field whose app gives it a mask of its own (`invisible-char`) is not
   known for one, as `Atspi::hides_text` says. Its text is in no name, but it is told without `password`,
-  and `states`, which nothing calls yet, would give its text.
+  and `states`, which nothing calls yet, would give its text on GTK 4.14.
 - An empty field with the role `text`, as GTK 4.14 gives a password entry, is told as no password field
   until something is typed in it. Qt drops the states of what has scrolled away, so it is not told, and
   the window says that something is out of sight.
