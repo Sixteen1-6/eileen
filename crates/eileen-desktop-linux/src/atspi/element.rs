@@ -20,15 +20,15 @@
 //! The other toolkits put the text of a field into the names of two roles alone ([`Toolkit`]): Qt and
 //! GTK 3 into that of the combo box that it is in, and `LibreOffice` into its own. There 1 to 4 count, and
 //!
-//! 6. the field that is right in the combo box displays it. Where a combo box has no field in it, or a
-//!    text field hides nothing, the name is told if it is the same once that is known.
+//! 6. the field that is right in the combo box displays it or, where there is none, an item in its list
+//!    is called so;
+//! 7. the text field hides nothing, and its name is the same once that is known.
 //!
-//! In 1 to 4, and by the field of 6, the name is text that is told or displayed elsewhere, spaces
-//! aside, so it says nothing more, whatever was read first. In any other case what is told in its place
-//! is `Description`, which is made of descriptions and tooltips alone, but nothing where something else
-//! in the object can have the focus: then it can be the tooltip of that. A window's title is told by 1,
-//! 2 and 5 or not at all. `docs/wp/WP10-linux/desktop-tree.md` has the toolkits' steps, what covers
-//! each, and the cost.
+//! In 1 to 4 and 6 the name is text that is told or displayed elsewhere, spaces aside, so it says
+//! nothing more, whatever was read first. In any other case what is told in its place is `Description`,
+//! which is made of descriptions and tooltips alone, but nothing where something else in the object can
+//! have the focus: then it can be the tooltip of that. A window's title is told by 1, 2 and 5 or not at
+//! all. `docs/wp/WP10-linux/desktop-tree.md` has the toolkits' steps, what covers each, and the cost.
 //!
 //! In every app, an object that hides its text and has no text field's role has no name, and neither
 //! has anything that is in one that hides its text. A row of one mask character is told as a single
@@ -67,6 +67,8 @@ const FIELDS: [Role; 3] = [Role::PASSWORD_TEXT, Role::TEXT, Role::ENTRY];
 /// The most parts of a combo box that are looked at. A toolkit gives it one or two: its list, and the
 /// field in it.
 const PARTS: u32 = 8;
+/// The most items of such a list that are asked for their names.
+const ITEMS: u32 = 256;
 /// How much of an object that is read by itself is looked through for what its name is made of.
 const CONTENTS: TreeLimits = TreeLimits { max_depth: 16, max_nodes: 64 };
 /// How far above an object that is read by itself a field that hides its text is looked for. No
@@ -229,7 +231,7 @@ impl Atspi {
     }
 
     /// Whether the name of `element` needs no proof in an app of `toolkit`, or has one without what is
-    /// around it: 1, 2, 5 or 6 of the module's doc. Only an app that does not answer is an error.
+    /// around it: 1, 2 or 5 to 7 of the module's doc. Only an app that does not answer is an error.
     async fn is_proven(&self, element: &Accessible, toolkit: Toolkit) -> Result<bool, DbusError> {
         if !toolkit.asks_a_proof(element.role) {
             return Ok(true);
@@ -244,10 +246,13 @@ impl Atspi {
         {
             return Ok(true);
         }
-        if toolkit != Toolkit::Gtk4 && is_of_its_text(element.role) {
-            return Ok(self.hides_nothing(element, &name).await? && self.keeps_name(element).await?);
+        if toolkit == Toolkit::Gtk4 || !is_of_its_text(element.role) {
+            return Ok(after.is_none() && self.is_authors_word(element).await?);
         }
-        Ok(after.is_none() && self.is_authors_word(element).await?)
+        if element.role == Role::COMBO_BOX {
+            return self.is_in_its_parts(element, &name).await;
+        }
+        Ok(!self.is_password(element).await && self.keeps_name(element).await?)
     }
 
     /// What `labels`, which the app of `object` names it after, display one after the other, as
@@ -271,27 +276,29 @@ impl Atspi {
         Ok(Some(texts))
     }
 
-    /// Whether `name`, that of a combo box or a text field, is not what a field hides: the field that is
-    /// right in the combo box, if there is one, displays the same now, and the text field hides nothing.
-    async fn hides_nothing(&self, element: &Accessible, name: &str) -> Result<bool, DbusError> {
-        if element.role != Role::COMBO_BOX {
-            return Ok(!self.is_password(element).await);
-        }
-        let Some(parts) = answered(self.all_children(element, PARTS).await)? else {
-            return Ok(false);
-        };
-        let listed = u32::try_from(parts.len()).unwrap_or(PARTS);
-        if listed < element.child_count || listed >= PARTS {
-            return Ok(false);
-        }
-        for part in parts {
+    /// Whether `name`, that of the combo box `element`, is what the field right in it displays or, where
+    /// it has no field, what an item in its list is called.
+    async fn is_in_its_parts(&self, element: &Accessible, name: &str) -> Result<bool, DbusError> {
+        let mut lists = Vec::new();
+        for part in answered(self.children(element, PARTS).await)?.unwrap_or_default() {
             let Some(part) = answered(self.accessible(&part).await)? else { return Ok(false) };
             if FIELDS.contains(&part.role) || part.interfaces.contains(Interfaces::EDITABLE_TEXT) {
                 let text = answered(self.text(&part.object, NAME_CHARS).await)?;
                 return Ok(text.is_some_and(|text| back_to_front(&text) == name));
             }
+            lists.push(part);
         }
-        Ok(true)
+        for list in lists {
+            let items = answered(self.children(&list, ITEMS).await)?.unwrap_or_default();
+            for some in items.chunks(AT_ONCE) {
+                for item in side_by_side(some.iter().map(|item| self.name(item))).await {
+                    if item?.is_some_and(|item| back_to_front(&item) == name) {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// The text that `element` displays, as [`back_to_front`] gives it, where it is one that shows its
@@ -340,12 +347,16 @@ impl Atspi {
 
     /// Whether `element` has the same name now.
     async fn keeps_name(&self, element: &Accessible) -> Result<bool, DbusError> {
-        let again = async {
-            let proxy: AccessibleProxy<'_> = proxies::of(&self.conn, &element.object).await?;
+        Ok(self.name(&element.object).await?.is_some_and(|name| name == element.name))
+    }
+
+    /// What `object` is called now, and `None` where its app does not say.
+    async fn name(&self, object: &ObjectRef) -> Result<Option<Untrusted<String>>, DbusError> {
+        let name = async {
+            let proxy: AccessibleProxy<'_> = proxies::of(&self.conn, object).await?;
             proxy.name().await
         };
-        let again = said(again.await)?.map(|again| sanitize(&again, NAME_CHARS));
-        Ok(again.is_some_and(|again| again == element.name))
+        Ok(said(name.await)?.map(|name| sanitize(&name, NAME_CHARS)))
     }
 
     /// What the app of `element` says of it beside its name, as it may be told.

@@ -330,43 +330,46 @@ fn a_combo_box_has_the_text_of_a_field_only_while_that_displays_it() {
     let editable = vec!["org.a11y.atspi.EditableText".to_owned()];
     let unknown = Node { role: PANEL, interfaces: editable, ..password("") };
     let named = |name: &str| node(COMBO_BOX, name, &[]);
-    let counts = Node { child_count: 1, ..named(SECRET) };
-    let listing = |error| Node { listing_error: Some(error), ..named(SECRET) };
-    let mut turns = named(SECRET);
-    turns.later = Some((Arc::clone(&turns.asked_after), "Red".to_owned(), words(&USABLE)));
-    let crowd = |n| (&*format!("/p{n}").leak(), node(PANEL, "", &[SHOWING]));
+    let silent = Node { error_name: Some(NOT_SUPPORTED), ..node(PANEL, "", &[SHOWING]) };
+    let unlisted = Node { listing_error: Some(NOT_SUPPORTED), ..named("Red") };
     let described = Node { description: Some("Where to"), ..named(SECRET) };
-    let rows: [(&str, Node, Parts, &str); 15] = [
-        ("a password field", named(SECRET), with(node(PASSWORD_TEXT, "", &USABLE)), ""),
+    let rows: [(&str, Node, Parts, &str); 13] = [
+        ("a password field", named("Red"), with(node(PASSWORD_TEXT, "", &USABLE)), ""),
         ("a field that hides its text", named("hunter2"), with(password("")), ""),
         ("one by what it can do", named("hunter2"), with(unknown), ""),
         ("a field with another text by now", named(SECRET), with(field("Berlin")), ""),
         ("a field without a text by now", named(SECRET), with(field("")), ""),
         ("a field that displays it", named("Berlin"), with(field("Berlin")), "Berlin"),
-        ("no field, and what is chosen", named("Red"), vec![list()], "Red"),
-        ("no field any more", turns, vec![list()], ""),
-        ("what it does not say", listing(NOT_SUPPORTED), vec![list()], ""),
-        ("nothing, and says that there is something", counts.clone(), vec![], ""),
-        ("more than it says and has", counts, (0..9).map(crowd).collect(), ""),
-        ("more than a combo box has", named(SECRET), (0..9).map(crowd).collect(), ""),
-        (
-            "a part that is not told",
-            named(SECRET),
-            vec![("/x", Node { error_name: Some(NOT_SUPPORTED), ..node(PANEL, "", &[SHOWING]) })],
-            "",
-        ),
+        ("an item of its list", named("Dark red"), vec![list()], "Dark red"),
+        ("its last one", named("Red"), vec![list()], "Red"),
+        ("no field any more", named(SECRET), vec![list()], ""),
+        ("what it does not say", unlisted, vec![list()], ""),
+        ("a part that is not told", named("Red"), vec![list(), ("/field", silent)], ""),
         ("nothing", named(""), with(password("")), ""),
         ("what describes it", described, with(password("")), "Where to"),
     ];
     for toolkit in [Some("Qt"), Some("gtk"), Some("Toolkit of its own"), None] {
         for (case, combo, parts, expected) in rows.clone() {
             let told = told_of(toolkit, |app| {
+                let holds = |node: Node, held: &[&str]| {
+                    let held = Node::showing("", app.references(held));
+                    Node { child_count: held.child_count, children: held.children, ..node }
+                };
                 let held: Vec<_> = parts.iter().map(|(path, _)| *path).collect();
-                let Node { child_count, children, .. } = Node::showing("", app.references(&held));
-                let child_count =
-                    if combo.child_count == 0 { child_count } else { combo.child_count };
-                let combo = Node { child_count, children, ..combo };
-                std::iter::once(("/combo", combo)).chain(parts).collect()
+                let mut nodes = vec![("/combo", holds(combo, &held))];
+                // More items than are asked at once, one of them gone, and none of them shown.
+                let items = [&["/gone"][..], &["/blue"; 9], &["/dark", "/red"]].concat();
+                nodes.extend(parts.into_iter().map(|(path, part)| match path {
+                    "/list" => (path, holds(part, &items)),
+                    _ => (path, part),
+                }));
+                let item = |path, name| (path, node(LIST_ITEM, name, &[]));
+                nodes.extend([
+                    item("/blue", "Blue"),
+                    item("/dark", "Dark  red"),
+                    item("/red", "Red"),
+                ]);
+                nodes
             });
             assert_eq!(told, [expected; 3], "{toolkit:?}, {case}");
         }
