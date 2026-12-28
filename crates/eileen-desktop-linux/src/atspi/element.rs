@@ -109,9 +109,8 @@ impl Toolkit {
     fn asks_a_proof(self, role: Role) -> bool {
         match self {
             Self::Gtk4 | Self::Unsaid => true,
-            Self::Qt => role == Role::COMBO_BOX || role == Role::PASSWORD_TEXT,
             Self::Web => false,
-            Self::Other => is_of_its_text(role),
+            Self::Qt | Self::Other => is_of_its_text(role),
         }
     }
 }
@@ -262,7 +261,12 @@ impl Atspi {
         if element.role == Role::COMBO_BOX {
             return self.is_in_its_parts(element, &name).await;
         }
-        Ok(!self.is_password(element).await && self.keeps_name(element).await?)
+        // Qt tells of a field that hides its text by the role, and before 6.5 by nothing else.
+        let hides = match toolkit {
+            Toolkit::Qt => answered(self.has_password_role(&element.object).await)?.unwrap_or(true),
+            _ => self.is_password(element).await,
+        };
+        Ok(!hides && self.keeps_name(element).await?)
     }
 
     /// What `labels`, which the app of `object` names it after, display one after the other, as

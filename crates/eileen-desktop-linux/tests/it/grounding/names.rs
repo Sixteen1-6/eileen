@@ -424,6 +424,13 @@ fn a_field_is_not_named_by_what_it_hides() {
         let told = told_of(Some(toolkit), |_| vec![("/field", password("Password"))]);
         assert_eq!(told, ["Password"; 3], "{toolkit}: its names of fields are their authors'");
     }
+    // One of Qt's can hide its text as it is asked, or be another by then.
+    let told = |field: Node| told_of(Some("Qt"), |_| vec![("/field", field)]);
+    assert_eq!(told(turns()), [""; 3], "it is called something else by now");
+    let field = node(TEXT, SECRET, &USABLE);
+    let hides =
+        Node { read: Arc::clone(&field.asked_after), turns: Some((PASSWORD_TEXT, "")), ..field };
+    assert_eq!(told(hides), [""; 3], "it is a password field by now");
 }
 
 /// `LibreOffice` can be drawn by Qt, which it then says that it is made with.
