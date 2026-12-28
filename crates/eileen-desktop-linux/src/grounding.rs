@@ -65,6 +65,8 @@ impl Grounding for LinuxDesktop {
     ///   one, which only Firefox's, Chrome's and Chromium's can, and for one whose app is not known.
     /// - `is_minimized` is true only where the toolkit says so. GTK does not on Wayland, which tells
     ///   an app nothing of it, so such a window is listed as any other.
+    /// - `title` is empty for a GTK 4 window whose title may be of another object's text
+    ///   (`src/atspi/element.rs`).
     /// - `is_cloaked` is never true, `url_host` and `exe_version` are `None`: nothing says.
     ///
     /// An app that does not answer in time is listed as it was, with empty titles, and then nobody
