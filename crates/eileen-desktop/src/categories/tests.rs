@@ -166,6 +166,29 @@ fn names_the_apps_of_a_mac_by_their_bundle_identifiers() {
 }
 
 #[test]
+fn names_the_apps_of_linux_by_their_programs() {
+    let categories = builtin();
+    for (category, processes) in [
+        (Some(Category::Terminal), &["ptyxis", "gnome-terminal-server", "kgx", "konsole"][..]),
+        (Some(Category::Terminal), &["ghostty", "tilix", "xfce4-terminal", "alacritty"]),
+        (Some(Category::System), &["gnome-control-center", "gnome-disks", "resources"]),
+        (Some(Category::System), &["seahorse", "gpartedbin", "dconf-editor", "snap-store"]),
+        (Some(Category::System), &["xdg-desktop-portal-gnome", "prompting_client_ui"]),
+        (Some(Category::Mail), &["thunderbird", "evolution", "geary", "kmail"]),
+        (Some(Category::Chat), &["telegram-desktop", "Telegram", "signal-desktop", "slack"]),
+        (Some(Category::Chat), &["element-desktop", "pidgin", "neochat", "Discord"]),
+        (None, &["nautilus", "gnome-text-editor", "zenity", "gnome-shell", "ptyxis-agent"]),
+    ] {
+        for process in processes {
+            assert_eq!(categories.classify(&app(process)), category, "{process}");
+        }
+    }
+    let settings = app("systemsettings");
+    assert_eq!(categories.classify(&settings), None, "Windows' own Settings has this name too");
+    assert!(categories.is_settings(&settings));
+}
+
+#[test]
 fn a_page_that_a_browser_installed_as_an_app_is_a_page_of_that_browser() {
     let categories = builtin();
     let chrome = "com.google.Chrome.app.cinhimbnkkaeohfgghhklpknlkffjgod";

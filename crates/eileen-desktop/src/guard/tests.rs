@@ -98,6 +98,38 @@ fn some_windows_take_no_input() {
 }
 
 #[test]
+fn the_programs_that_ask_for_a_password_on_linux_take_no_input_and_gnome_shell_does() {
+    for process in [
+        "polkit-gnome-authentication-agent-1",
+        "polkit-kde-authentication-agent-1",
+        "polkit-mate-authentication-agent-1",
+        "hyprpolkitagent",
+        "lxpolkit",
+        "lxqt-policykit-agent",
+        "xfce-polkit",
+        "gcr-prompter",
+        "pinentry-fltk",
+        "pinentry-gtk-2",
+        "pinentry-qt",
+        "gnome-ssh-askpass",
+        "ksshaskpass",
+        "lxqt-openssh-askpass",
+        "ssh-askpass",
+        "ssh-askpass-fullscreen",
+        "kwalletd6",
+        "ksecretd",
+        "kscreenlocker_greet",
+    ] {
+        let asks = guard().protects(&window(1, 10, process));
+        assert_eq!(asks, Some(Refusal::PersonCheck), "{process}");
+    }
+    // Its window is always there, so as one of these it would keep every other from being pressed.
+    for process in ["gnome-shell", "seahorse", "pinentry-qt-editor"] {
+        assert_eq!(guard().protects(&window(1, 10, process)), None, "{process}");
+    }
+}
+
+#[test]
 fn an_app_is_the_one_that_the_user_named_when_it_reads_the_same() {
     for (named, process) in [
         ("Signal", "\u{200e}Signal.exe"),

@@ -816,7 +816,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "frame_rect": {
           "$ref": "#/$defs/Rect",
-          "description": "Its frame."
+          "description": "Its frame, all zeros when the system does not say where the window is. Then `z_order` does not\nsay either which window covers which."
         },
         "hwnd": {
           "description": "Its handle (an `i64`, because `HWND` is not `Send`).",

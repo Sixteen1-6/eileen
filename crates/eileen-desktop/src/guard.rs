@@ -45,6 +45,39 @@ const CLAUDE: &str = "claude";
 const ASK_FOR_THE_PERSON: [&str; 6] =
     ["consent", "credentialuibroker", "logonui", "securityagent", "coreautha", "loginwindow"];
 
+/// The same on Linux: the agents that ask for polkit, the prompts for the keys of GnuPG, of SSH and of
+/// a keyring, KDE's wallet and its lock screen.
+///
+/// GNOME's own questions are a part of `gnome-shell`, which must not be here. Its one window is there
+/// for as long as the session is, and nothing is pressed while a window of one of these shows. It is
+/// for the platform to list that window only while the shell has the keyboard.
+const ASK_FOR_THE_PERSON_ON_LINUX: [&str; 19] = [
+    "gcr-prompter",
+    "gnome-ssh-askpass",
+    "hyprpolkitagent",
+    "kscreenlocker_greet",
+    "ksecretd",
+    "ksshaskpass",
+    "kwalletd6",
+    "lxpolkit",
+    "lxqt-openssh-askpass",
+    "lxqt-policykit-agent",
+    "pinentry-fltk",
+    "pinentry-gtk-2",
+    "pinentry-qt",
+    "polkit-gnome-authentication-agent-1",
+    "polkit-kde-authentication-agent-1",
+    "polkit-mate-authentication-agent-1",
+    "ssh-askpass",
+    "ssh-askpass-fullscreen",
+    "xfce-polkit",
+];
+
+/// Whether the system asks for the user's finger or password in the windows of a process.
+fn asks_for_the_person(process: &str) -> bool {
+    ASK_FOR_THE_PERSON.contains(&process) || ASK_FOR_THE_PERSON_ON_LINUX.contains(&process)
+}
+
 /// How an event reaches its window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery<'a> {
@@ -155,7 +188,7 @@ impl Guard {
             Some(Refusal::EileensWindow)
         } else if process.is_empty() {
             Some(Refusal::UnknownApp)
-        } else if ASK_FOR_THE_PERSON.contains(&process.as_str()) {
+        } else if asks_for_the_person(&process) {
             Some(Refusal::PersonCheck)
         } else if process == CLAUDE {
             Some(Refusal::ClaudesWindow)
