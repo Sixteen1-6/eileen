@@ -336,7 +336,7 @@ fn a_combo_box_has_the_text_of_a_field_only_while_that_displays_it() {
     let rows: [(&str, Node, Parts, &str); 13] = [
         ("a password field", named("Red"), with(node(PASSWORD_TEXT, "", &USABLE)), ""),
         ("a field that hides its text", named("hunter2"), with(password("")), ""),
-        ("one by what it can do", named("hunter2"), with(unknown), ""),
+        ("one by what it can do", named("Red"), with(unknown), ""),
         ("a field with another text by now", named(SECRET), with(field("Berlin")), ""),
         ("a field without a text by now", named(SECRET), with(field("")), ""),
         ("a field that displays it", named("Berlin"), with(field("Berlin")), "Berlin"),
