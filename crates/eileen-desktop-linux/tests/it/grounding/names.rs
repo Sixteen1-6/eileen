@@ -77,7 +77,7 @@ fn says(path: &str, app: &App) -> Node {
     }
 }
 
-const ROWS: [Row; 76] = [
+const ROWS: [Row; 77] = [
     ("/empty", "a label without text, over a field", LABEL, SECRET, &["/empty_popover"], ""),
     ("/empty_popover", "its popover", PANEL, "", &["/empty_field"], ""),
     ("/empty_field", "the field", PASSWORD_TEXT, "", &[], ""),
@@ -102,6 +102,7 @@ const ROWS: [Row; 76] = [
     ),
     ("/drop_toggle", "the button in it", TOGGLE_BUTTON, "Colour", &["/red"], "Colour"),
     ("/red", "what is chosen", LABEL, "Red", &[], "Red"),
+    ("/bare_drop", "a drop-down that lists nothing", COMBO_BOX, "Size", &[], "Size"),
     ("/find", "a toggle button by itself", TOGGLE_BUTTON, "Search", &[], "Search"),
     ("/word", "one named after a label", TOGGLE_BUTTON, "Mail", &[], "Mail"),
     (
@@ -412,7 +413,7 @@ fn a_field_is_not_named_by_what_it_hides() {
     let label = |name: &str| Some(node(LABEL, name, &[SHOWING]));
     let silent = |name: &str| Some(Node { text: None, ..node(LABEL, name, &[SHOWING]) });
     let hidden_label = Some(Node { role: LABEL, ..password(SECRET) });
-    let rows: [(&str, Node, Option<Node>, &str); 15] = [
+    let rows: [(&str, Node, Option<Node>, &str); 16] = [
         ("by what it hides, by its role", by_role(SECRET), None, ""),
         ("by what it hides, by its dots", password("hunter2"), None, ""),
         ("by that, and described", described, None, "Once more"),
@@ -425,6 +426,12 @@ fn a_field_is_not_named_by_what_it_hides() {
         ("by the label of one that hides its text", password("Pin"), label("Pin"), "Pin"),
         ("by more than its label", by_role("Pin 1234"), label("Pin"), "Pin"),
         ("by what it hides, beside a label", by_role(SECRET), label("Pin"), "Pin"),
+        (
+            "by what it hides, beside a label with a row of dots",
+            by_role(SECRET),
+            label("Pin \u{25CF}\u{25CF}\u{25CF}"),
+            "Pin \u{25CF}",
+        ),
         ("by a label that hides that", by_role(SECRET), hidden_label, ""),
         ("by another field", by_role(SECRET), Some(by_role(SECRET)), ""),
         ("by a label that serves no text", by_role("Pin"), silent("Pin"), "Pin"),
