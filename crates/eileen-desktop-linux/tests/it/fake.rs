@@ -250,8 +250,15 @@ pub(crate) struct Node {
     pub(crate) text: Option<String>,
     /// The marked ranges of it.
     pub(crate) marked: Vec<(i32, i32)>,
+    /// `Description`; `None` answers with an error.
+    pub(crate) description: Option<&'static str>,
     /// What it is named after, as `GetRelationSet` gives it.
     pub(crate) labelled_by: Vec<Reference>,
+    /// `GetRelationSet` says that it is named after something, whether or not that is still there, as
+    /// GTK 4 does of a label that is gone.
+    pub(crate) label_gone: bool,
+    /// Set once `GetRelationSet` has answered.
+    pub(crate) asked_after: Arc<AtomicBool>,
     /// `GetRelationSet` answers this error name.
     pub(crate) relation_error: Option<&'static str>,
     /// `Parent` answers with an error, as an app does that has none to tell.
@@ -349,6 +356,12 @@ impl Object {
     }
 
     #[zbus(property)]
+    fn description(&self) -> fdo::Result<&'static str> {
+        self.0.property()?;
+        self.0.description.ok_or_else(|| fdo::Error::UnknownProperty("Description".to_owned()))
+    }
+
+    #[zbus(property)]
     fn parent(&self, #[zbus(header)] header: Option<Header<'_>>) -> fdo::Result<Reference> {
         if self.0.orphan {
             return Err(fdo::Error::Failed("the app has no parent".to_owned()));
@@ -396,9 +409,10 @@ impl Object {
             return Err(Failure(name));
         }
         let mut relations = vec![(18, vec![(String::new(), NULL.try_into().unwrap())])];
-        if !self.0.labelled_by.is_empty() {
+        if self.0.label_gone || !self.0.labelled_by.is_empty() {
             relations.push((2, self.0.labelled_by.clone()));
         }
+        self.0.asked_after.store(true, Ordering::SeqCst);
         self.0.read().map(|()| relations)
     }
 
@@ -566,10 +580,12 @@ impl App {
         Self::at(bus.address()).await
     }
 
-    /// An app with no objects yet on the bus at `address`, as another process reaches it.
+    /// An app with no objects yet on the bus at `address`, as another process reaches it. It says that
+    /// it is made with GTK 3 until it is given a root, which says that itself.
     pub(crate) async fn at(address: &str) -> Self {
         let builder = zbus::connection::Builder::address(address);
-        let conn = builder.serve_at("/started", Started).build().await.unwrap();
+        let builder = builder.serve_at("/started", Started).serve_at(ROOT, Application("gtk"));
+        let conn = builder.build().await.unwrap();
         Self { conn, parents: Parents::default() }
     }
 
@@ -609,6 +625,10 @@ impl App {
     pub(crate) async fn add(&self, path: &str, mut node: Node) -> Calls {
         let calls = node.calls.clone();
         let server = self.conn.object_server();
+        if path == ROOT {
+            // It is there from the start, and gone where this root was served before.
+            let _ignored = server.remove::<Application, _>(path).await;
+        }
         if node.text.is_some() {
             let text = Text(node.clone());
             assert!(server.at(path, text).await.unwrap().is_none(), "Text is served at {path}");

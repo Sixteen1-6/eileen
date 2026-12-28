@@ -47,6 +47,9 @@ pub(super) trait Accessible {
     /// Its name.
     #[zbus(property)]
     fn name(&self) -> zbus::Result<String>;
+    /// What its app says of it beside its name: in GTK 4 its descriptions and its tooltips.
+    #[zbus(property)]
+    fn description(&self) -> zbus::Result<String>;
     /// How many children it says it has.
     #[zbus(property)]
     fn child_count(&self) -> zbus::Result<i32>;

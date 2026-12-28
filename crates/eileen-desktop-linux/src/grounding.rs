@@ -36,7 +36,7 @@ pub(crate) fn element_info(
     window: WindowRef,
     also: Option<&'static str>,
 ) -> ElementInfo {
-    let Element { accessible, id, is_password, presses, is_named_after: _ } = element;
+    let Element { accessible, id, is_password, presses, unproven: _ } = element;
     let mut patterns = [presses, patterns(&accessible)].concat();
     patterns.extend(also.filter(|also| !patterns.contains(also)));
     ElementInfo {

@@ -1,28 +1,29 @@
 //! What an object is beyond [`Atspi::accessible`]: its id, whether it hides its text, how it can be
 //! pressed, how it stands, and which part of its name may be told.
 //!
-//! **What a field hides can stand in the name of another object.** GTK 4 makes the name of a button,
-//! a cell, a row or a plain widget from all that is in it, a password field's text included, and as
-//! that is, not as the dots that it displays (`gtk_at_context_get_text_accumulate` and `naming` in
-//! `gtk/gtkatcontext.c`, 4.14.5 and 4.22.2). That takes in what its lists of children leave out
-//! without saying so: a widget of the role `presentation`, with all that is in it. Chromium makes its
-//! names of the dots, whose number is the length. So:
+//! **What a field hides can stand in the name of another object.** GTK 4 makes many names of what an
+//! object holds or is named after, a password field's text included, and as that is, not as the dots
+//! that it displays (`gtk_at_context_get_text_accumulate` in `gtk/gtkatcontext.c`, 4.12 to 4.22). It
+//! says neither what a name is made of nor of all that is in an object, and a field can be emptied,
+//! hidden or gone before it is looked for. So a name of a GTK 4 app is told only where one of these
+//! proves it, and none of them is that a field was looked for and not found:
 //!
-//! - an object that hides its text and has no text field's role has no name, and neither has anything
-//!   that is in one that hides its text;
-//! - in a GTK 4 app, an object of [`NAMED_BY_CONTENTS`] keeps its name only while all that is in it was
-//!   read, nothing there hides its text, and the names there make up all of its own;
-//! - a control of [`SMALL`] in which there are no words keeps its name too, since that is mostly its
-//!   tooltip's or its author's: a button with an icon. One that opens, as a `GtkExpander`, does not;
-//! - a button that is right in another one goes by that one, whose name GTK 4 gives it
-//!   (`gtk_at_context_is_nested_button`): the one in a `GtkMenuButton`, beside its popover;
-//! - an object of any role that a GTK 4 app names after others (`labelled-by`), which are not all
-//!   labels, keeps its name only if what is in it makes that up. libadwaita names the button of an
-//!   `AdwSplitButton` after the whole of it, an open popover included;
-//! - a row of one mask character is told as a single one, in every name.
+//! 1. the object displays it: a label, whose text is read and is the same;
+//! 2. it is what the labels display, one after the other, that the app names the object after
+//!    (`labelled-by`);
+//! 3. it is made of the names that are told in it, one after the other;
+//! 4. it is the name told of what the object is right in, as of the button in a `GtkMenuButton`;
+//! 5. it is its author's word: the object's role is one that GTK 4 never names from what is in it
+//!    ([`AUTHORS`]), its app names it after nothing, and its name is the same once that is known.
 //!
-//! One case is not seen, and no app is known to have it: a control of [`SMALL`] without words that has
-//! the field in it, in a presentational widget.
+//! In 1 to 4 the name is text that is told or displayed elsewhere, spaces aside, so it says nothing
+//! more, whatever was read first. In any other case what is told in its place is `Description`, which
+//! GTK 4 makes of descriptions and tooltips alone. A window's title is told by 1, 2 and 5 or not at
+//! all. `docs/wp/WP10-linux/desktop-tree.md` has GTK's steps, each with what covers it, and the cost.
+//!
+//! In every app, an object that hides its text and has no text field's role has no name, and neither
+//! has anything that is in one that hides its text. A row of one mask character is told as a single
+//! one: Chromium makes its names of the dots, whose number is the length.
 
 use eileen_contracts::desktop::sanitize;
 use eileen_contracts::ids::Untrusted;
@@ -31,34 +32,36 @@ use eileen_platform::TreeLimits;
 use tokio::time::Instant;
 use zbus::ObjectPath;
 
-use super::proxies::{self, AccessibleProxy, ActionProxy, ApplicationProxy, ValueProxy};
+use super::proxies::{self, AccessibleProxy, ActionProxy, ApplicationProxy, Reference, ValueProxy};
 use super::search::answer;
 use super::walk::Walk;
 use super::{
-    Accessible, Atspi, Interfaces, MASKS, NAME_CHARS, OBJECT, ObjectRef, ROOT, Role, State,
-    object_failure,
+    Accessible, Atspi, Interfaces, MASKS, NAME_CHARS, OBJECT, ObjectRef, ROOT, Role, object_failure,
 };
 use crate::controls;
-use crate::toplevel::side_by_side;
+use crate::toplevel::{AT_ONCE, side_by_side};
 
-/// The roles whose names GTK 4 makes from what they hold, as its two versions above map them to
-/// AT-SPI's (`gtk/a11y/gtkatspiutils.c`): filler, which is what a plain widget and a column header
-/// have; label, heading, link and comment; the button, the check box, the switch and the radio button;
-/// a table's cell and row, a row's header, a list's option and a tree's item; a menu's items; the tab
-/// and the tooltip.
-const NAMED_BY_CONTENTS: [u32; 20] =
-    [20, 29, 83, 88, 97, 43, 7, 130, 44, 56, 90, 47, 58, 36, 91, 35, 8, 45, 37, 64];
-/// Those of them that are one control or one text, and hold no others: button, link, check box, switch,
-/// radio button, a menu's items, tab, label and heading.
-const SMALL: [u32; 11] = [43, 88, 7, 130, 44, 35, 8, 45, 37, 29, 83];
-/// How much of an object that is read by itself is looked through for a field that hides its text.
+/// The roles of objects whose own names GTK 4 never makes from what is in them (`naming` in
+/// `gtk/gtkatcontext.c`), as AT-SPI's numbers for them (`gtk/a11y/gtkatspiutils.c`, 4.14.5 and
+/// 4.22.2): alert, combo box, dialog, frame, image, list and its item, menu and menu bar, tab list,
+/// panel, progress bar, scroll bar, separator, slider, spin button, status bar, table, terminal, text,
+/// tool bar, tree, tree table, entry, form, document, list box, grouping and level bar. A number that
+/// it gives any other role is not here, nor are the two that it gives a widget of any role: scroll pane
+/// and password text.
+const AUTHORS: [u32; 29] = [
+    2, 11, 16, 23, 27, 31, 32, 33, 34, 38, 39, 42, 48, 50, 51, 52, 54, 55, 60, 61, 63, 65, 66, 79,
+    87, 94, 98, 99, 103,
+];
+/// The roles of a text field.
+const FIELDS: [Role; 3] = [Role::PASSWORD_TEXT, Role::TEXT, Role::ENTRY];
+/// How much of an object that is read by itself is looked through for what its name is made of.
 const CONTENTS: TreeLimits = TreeLimits { max_depth: 16, max_nodes: 64 };
 /// How far above an object that is read by itself a field that hides its text is looked for. No
 /// toolkit has a part of a field further down than three.
 const ABOVE: usize = 4;
 /// `ATSPI_RELATION_LABELLED_BY`: the relation of an object to those that it is named after.
 const LABELLED_BY: u32 = 2;
-/// The most objects that a name is after for it to be told.
+/// The most labels that a name is after for it to be told.
 const LABELS: usize = 4;
 /// The most of an object's actions that are asked for their names. The ones that press come first in
 /// every toolkit, and GTK 4 gives a text field all that its menu can do.
@@ -73,8 +76,9 @@ pub struct Element {
     pub id: Option<Untrusted<String>>,
     /// Whether it hides its text, as [`Atspi::is_password`] says.
     pub is_password: bool,
-    /// Whether a GTK 4 app names it after another object that is not a plain label, or does not say.
-    pub is_named_after: bool,
+    /// What is told in place of its name, which nothing proves that was read of this object alone.
+    /// `None` where its name can be told.
+    pub unproven: Option<Untrusted<String>>,
     /// The patterns by which it can be pressed, by UI Automation's names, from the names of its
     /// actions. An object that is not on the screen or cannot be used has none.
     pub presses: Vec<&'static str>,
@@ -86,34 +90,49 @@ impl Element {
         let is_full = |text: &Untrusted<String>| text.get().chars().count() >= NAME_CHARS;
         is_full(&self.accessible.name) || self.id.as_ref().is_some_and(is_full)
     }
+
+    fn hide_name(&mut self) {
+        self.accessible.name = nothing();
+        self.unproven = None;
+    }
+
+    /// Ends the question whether its name can be told: where nothing proved it, and `is_told` says that
+    /// what is around it does not either, what is told in its place is its name.
+    fn settle(&mut self, is_told: bool) {
+        if let Some(instead) = self.unproven.take().filter(|_| !is_told) {
+            self.accessible.name = instead;
+        }
+    }
 }
 
 impl Atspi {
     /// `accessible` with the rest of what is told of it. Where its app does not answer one of the
-    /// questions, that is the error, so that nothing is told for unknown. Whether its name is made
-    /// from what is in it is not looked at here. `is_gtk_4` is what [`Self::is_gtk_4`] says of its app.
+    /// questions, that is the error, so that nothing is told for unknown. `is_gtk_4` is what
+    /// [`Self::is_gtk_4`] says of its app: then the name may still have to be proven by [`hide_names`].
     pub(super) async fn element(
         &self,
         accessible: Accessible,
         is_gtk_4: bool,
     ) -> Result<Element, DbusError> {
-        let (id, is_password, presses, is_named_after) = tokio::join!(
+        let (id, is_password, presses, is_proven) = tokio::join!(
             self.accessible_id(&accessible.object),
             self.is_password(&accessible),
             self.presses(&accessible),
-            async { Ok(is_gtk_4 && self.is_named_after(&accessible).await?) },
+            async { Ok(!is_gtk_4 || self.is_proven(&accessible).await?) },
         );
-        let (id, presses, is_named_after) = (id?, presses?, is_named_after?);
-        let mut element = Element { accessible, id, is_password, is_named_after, presses };
+        let (id, presses, is_proven) = (id?, presses?, is_proven?);
+        let unproven = if is_proven { None } else { Some(self.described(&accessible).await?) };
+        let mut element = Element { accessible, id, is_password, unproven, presses };
         let name = &mut element.accessible.name;
-        let is_field =
-            [Role::PASSWORD_TEXT, Role::TEXT, Role::ENTRY].contains(&element.accessible.role);
-        *name = if is_password && !is_field { nothing() } else { without_masks(name) };
+        *name = without_masks(name);
+        if is_password && !FIELDS.contains(&element.accessible.role) {
+            element.hide_name();
+        }
         Ok(element)
     }
 
     /// `accessible`, read by itself, as [`Self::walk`] tells it. What it is in is looked at first, and
-    /// what is in it where its name can be made from that, until `until`.
+    /// what is in it, or in what goes by the same name, where that can prove its name, until `until`.
     pub(crate) async fn element_alone(
         &self,
         accessible: Accessible,
@@ -122,43 +141,136 @@ impl Atspi {
         let is_gtk_4 =
             !accessible.name.get().is_empty() && self.is_gtk_4(&accessible.object, until).await;
         let mut element = self.element(accessible, is_gtk_4).await?;
-        let Accessible { object, name, role, .. } = &element.accessible;
-        let is_made = is_gtk_4
-            && (element.is_named_after
-                || *role == Role::TOGGLE_BUTTON
-                || NAMED_BY_CONTENTS.contains(&role.0));
-        let is_kept = name.get().is_empty()
-            || !self.is_in_hidden(object).await?
-                && (!is_made || self.keeps_name(&element, until).await?);
-        if !is_kept {
-            element.accessible.name = nothing();
+        let Accessible { object, name, .. } = &element.accessible;
+        if name.get().is_empty() {
+            return Ok(element);
         }
-        Ok(element)
-    }
-
-    /// Whether `element` of a GTK 4 app has its name in a walk of what is in it, or of what is in the
-    /// button that it is right in.
-    async fn keeps_name(&self, element: &Element, until: Instant) -> Result<bool, DbusError> {
-        let Accessible { object, name, role, .. } = &element.accessible;
-        let mut top = element.clone();
-        if [Role::BUTTON, Role::TOGGLE_BUTTON].contains(role) {
+        if self.is_in_hidden(object).await? {
+            element.hide_name();
+        } else if element.unproven.is_some() {
             let over = async {
                 let Some(over) = self.over(object).await? else { return Ok(None) };
                 self.element(self.accessible(&over).await?, true).await.map(Some)
             };
-            match over.await {
-                Ok(Some(over)) if names_buttons(&over) => top = over,
-                Ok(_) if *role == Role::TOGGLE_BUTTON && !element.is_named_after => {
-                    return Ok(true);
+            let over = answered(over.await)?.flatten();
+            let top = over.filter(|over| over.accessible.name == *name);
+            let top = top.unwrap_or_else(|| element.clone());
+            let walk = self.walk_from(top, CONTENTS, true, until).await;
+            let read = walk.nodes.into_iter().map(|node| node.element.accessible);
+            let is_told = read.into_iter().any(|read| read.object == *object && read.name == *name);
+            element.settle(is_told);
+        }
+        Ok(element)
+    }
+
+    /// Takes the names out of `windows`, those of the app at `root`, that nothing proves by itself:
+    /// they are titles. An app that does not answer is the error.
+    pub(crate) async fn hide_titles(
+        &self,
+        root: &ObjectRef,
+        windows: &mut [Accessible],
+        until: Instant,
+    ) -> Result<(), DbusError> {
+        if windows.iter().all(|window| window.name.get().is_empty())
+            || !self.is_gtk_4(root, until).await
+        {
+            return Ok(());
+        }
+        for some in windows.chunks_mut(AT_ONCE) {
+            let proofs = side_by_side(some.iter().map(|window| self.is_proven(window))).await;
+            for (window, is_proven) in some.iter_mut().zip(proofs) {
+                if !is_proven? {
+                    window.name = nothing();
                 }
-                Ok(_) => {}
-                Err(error @ DbusError::DeadlineExceeded { .. }) => return Err(error),
-                Err(_) => return Ok(false),
             }
         }
-        let walk = self.walk_from(top, CONTENTS, true, until).await;
-        let mut read = walk.nodes.iter().map(|node| &node.element.accessible);
-        Ok(read.any(|read| read.object == *object && read.name == *name))
+        Ok(())
+    }
+
+    /// Whether the name of `element`, one of a GTK 4 app, is proven without what is around it: by 1, 2
+    /// or 5 of the module's doc. Only an app that does not answer is an error.
+    async fn is_proven(&self, element: &Accessible) -> Result<bool, DbusError> {
+        let name = back_to_front(&element.name);
+        if name.is_empty() || self.displayed(element).await?.is_some_and(|text| text == name) {
+            return Ok(true);
+        }
+        let Some(after) = self.named_after(&element.object).await? else {
+            return self.is_authors_word(element).await;
+        };
+        if after.len() > LABELS {
+            return Ok(false);
+        }
+        let mut texts = String::new();
+        for (bus, path) in after.iter().rev() {
+            let label = ObjectRef::new(bus, path).filter(|label| label.bus == element.object.bus);
+            let Some(label) = label else { return Ok(false) };
+            let Some(label) = answered(self.accessible(&label).await)? else { return Ok(false) };
+            let Some(text) = self.displayed(&label).await? else { return Ok(false) };
+            texts.push_str(&text);
+        }
+        Ok(texts == name)
+    }
+
+    /// The text that `element` displays, as [`back_to_front`] gives it, where it is one that shows its
+    /// text and takes none, as every label of GTK 4: `None` for any other, a text field first of all.
+    async fn displayed(&self, element: &Accessible) -> Result<Option<String>, DbusError> {
+        let Accessible { object, role, interfaces, .. } = element;
+        if !interfaces.contains(Interfaces::TEXT)
+            || interfaces.contains(Interfaces::EDITABLE_TEXT)
+            || FIELDS.contains(role)
+        {
+            return Ok(None);
+        }
+        Ok(answered(self.text(object, NAME_CHARS).await)?.map(|text| back_to_front(&text)))
+    }
+
+    /// What the app says that it names `object` after, and `None` where it says that it is nothing.
+    /// GTK 4 says so of what is gone too, without naming it. One that does not say names nothing either.
+    async fn named_after(&self, object: &ObjectRef) -> Result<Option<Vec<Reference>>, DbusError> {
+        let relations = async {
+            let proxy: AccessibleProxy<'_> = proxies::of(&self.conn, object).await?;
+            proxy.get_relation_set().await
+        };
+        let Some(relations) = said(relations.await)? else { return Ok(Some(Vec::new())) };
+        let after = relations.into_iter().filter(|(kind, _)| *kind == LABELLED_BY);
+        let after: Vec<_> = after.map(|(_, objects)| objects).collect();
+        Ok((!after.is_empty()).then(|| after.concat()))
+    }
+
+    /// Whether the name of `element`, which its app says that it names after nothing, is what its
+    /// author says, or its tooltip, by its role. A toggle button's is, but GTK 4 gives the one that is
+    /// right in a menu button or a drop-down the name of that.
+    async fn is_authors_word(&self, element: &Accessible) -> Result<bool, DbusError> {
+        let mut role = element.role;
+        if role == Role::TOGGLE_BUTTON {
+            let over = async {
+                let Some(over) = self.over(&element.object).await? else { return Ok(None) };
+                let is_after = self.named_after(&over).await?.is_some();
+                let over = self.accessible(&over).await?;
+                Ok((!is_after).then_some(over.role))
+            };
+            let Some(over) = answered(over.await)?.flatten() else { return Ok(false) };
+            role = over;
+        }
+        if !AUTHORS.contains(&role.0) {
+            return Ok(false);
+        }
+        let again = async {
+            let proxy: AccessibleProxy<'_> = proxies::of(&self.conn, &element.object).await?;
+            proxy.name().await
+        };
+        let again = said(again.await)?.map(|again| sanitize(&again, NAME_CHARS));
+        Ok(again.is_some_and(|again| again == element.name))
+    }
+
+    /// What the app of `element` says of it beside its name, as it may be told.
+    async fn described(&self, element: &Accessible) -> Result<Untrusted<String>, DbusError> {
+        let description = async {
+            let proxy: AccessibleProxy<'_> = proxies::of(&self.conn, &element.object).await?;
+            proxy.description().await
+        };
+        let description = said(description.await)?.unwrap_or_default();
+        Ok(without_masks(&sanitize(&description, NAME_CHARS)))
     }
 
     /// Whether `object` is in a field that hides its text, [`ABOVE`] levels up at most. An app that
@@ -191,31 +303,6 @@ impl Atspi {
         };
         let (bus, path) = over.await.map_err(|error| object_failure(OBJECT, &error))?;
         Ok(ObjectRef::new(&bus, &path).filter(|_| object.path.as_str() != ROOT))
-    }
-
-    /// Whether the app of `element`, one of GTK 4, names it after others that are not all labels, whose
-    /// names are the text that they display. One that does not say is taken to. Only one that does not
-    /// answer is an error.
-    async fn is_named_after(&self, element: &Accessible) -> Result<bool, DbusError> {
-        if element.name.get().is_empty() {
-            return Ok(false);
-        }
-        let relations = async {
-            let proxy: AccessibleProxy<'_> = proxies::of(&self.conn, &element.object).await?;
-            proxy.get_relation_set().await
-        };
-        let Some(relations) = said(relations.await)? else { return Ok(true) };
-        let after = relations.iter().filter(|(kind, _)| *kind == LABELLED_BY);
-        for (at, (bus, path)) in after.flat_map(|(_, objects)| objects).enumerate() {
-            let is_own = |label: &ObjectRef| at < LABELS && label.bus == element.object.bus;
-            let Some(label) = ObjectRef::new(bus, path).filter(is_own) else { return Ok(true) };
-            match self.accessible(&label).await {
-                Ok(label) if is_text(&label) && !self.is_password(&label).await => {}
-                Err(error @ DbusError::DeadlineExceeded { .. }) => return Err(error),
-                _ => return Ok(true),
-            }
-        }
-        Ok(false)
     }
 
     /// The patterns by which `element` can be pressed, of the first [`ACTIONS`] actions it has.
@@ -283,100 +370,64 @@ impl Atspi {
     }
 }
 
-/// Takes the names out of `walk` that may tell what a field hides, as the module's doc says. `unread`
-/// are the objects of which something was not read.
-pub(super) fn hide_names(walk: &mut Walk, is_gtk_4: bool, unread: impl Fn(&ObjectRef) -> bool) {
+/// Takes the names out of `walk` that may tell what a field hides, as the module's doc says: 3 and 4 of
+/// it are proven here.
+pub(super) fn hide_names(walk: &mut Walk) {
     // Every object comes after the one it is in.
     let parents: Vec<_> = (walk.nodes.iter())
         .map(|node| node.parent.and_then(|parent| usize::try_from(parent).ok()))
         .collect();
     let mut elements: Vec<_> = walk.nodes.iter_mut().map(|node| &mut node.element).collect();
-    let is_one = |of: &[bool], at: Option<usize>| at.and_then(|at| of.get(at)) == Some(&true);
-    let hides: Vec<_> = elements.iter().map(|element| element.is_password).collect();
-    let mut is_within = Vec::with_capacity(hides.len());
-    for (element, &parent) in elements.iter_mut().zip(&parents) {
-        is_within.push(is_one(&hides, parent) || is_one(&is_within, parent));
-        if is_within.last() == Some(&true) {
-            element.accessible.name = nothing();
+    let mut hides: Vec<_> = elements.iter().map(|element| element.is_password).collect();
+    for (at, element) in elements.iter_mut().enumerate() {
+        let parent = parents.get(at).copied().flatten();
+        if parent.and_then(|parent| hides.get(parent)) == Some(&true) {
+            element.hide_name();
+            if let Some(hides) = hides.get_mut(at) {
+                *hides = true;
+            }
         }
     }
-    if !is_gtk_4 {
-        return;
-    }
-    let is_button: Vec<_> = elements.iter().map(|element| names_buttons(element)).collect();
-    // The buttons right in another one, which have that one's name.
-    let is_nested: Vec<_> = (elements.iter().zip(&parents))
-        .map(|(element, &parent)| {
-            let role = element.accessible.role;
-            (role == Role::BUTTON || role == Role::TOGGLE_BUTTON) && is_one(&is_button, parent)
-        })
-        .collect();
-    // Of each object, whether something in it hides its text or is not known, and the names in it, one
-    // after the other. Those are kept back to front, since the last object comes first here.
-    let mut is_unsure: Vec<_> = (elements.iter())
-        .map(|element| element.is_password || unread(&element.accessible.object))
-        .collect();
+    // The names told in each object, one after the other, and back to front, since the last object
+    // comes first here.
     let mut names = vec![String::new(); elements.len()];
     for (at, element) in elements.iter_mut().enumerate().rev() {
-        let within = names.get_mut(at).map(std::mem::take).unwrap_or_default();
-        let own: String = back_to_front(&element.accessible.name).collect();
-        let mut is_unknown = is_one(&is_unsure, Some(at));
-        if !own.is_empty() && !is_sure(element, is_unknown, &own, &within) {
-            element.accessible.name = nothing();
-            is_unknown = true;
+        let mut within = names.get_mut(at).map(std::mem::take).unwrap_or_default();
+        let own = back_to_front(&element.accessible.name);
+        if own == within {
+            element.unproven = None;
         }
-        let is_told = !element.accessible.name.get().is_empty() && !is_one(&is_nested, Some(at));
-        if let Some(unsure) = is_unsure.get_mut(at) {
-            *unsure = is_unknown;
+        if element.unproven.is_none() && !own.is_empty() {
+            within = own;
         }
-        let Some(parent) = parents.get(at).copied().flatten() else { continue };
-        if let (Some(unsure), Some(names)) = (is_unsure.get_mut(parent), names.get_mut(parent)) {
-            *unsure |= is_unknown;
-            names.push_str(if is_told { &own } else { &within });
+        let parent = parents.get(at).copied().flatten();
+        if let Some(names) = parent.and_then(|parent| names.get_mut(parent)) {
+            names.push_str(&within);
         }
     }
-    for ((element, parent), is_nested) in elements.into_iter().zip(parents).zip(is_nested) {
-        if is_nested && is_one(&is_unsure, parent) {
-            element.accessible.name = nothing();
-        }
+    let mut told: Vec<Untrusted<String>> = Vec::with_capacity(elements.len());
+    for (element, parent) in elements.into_iter().zip(parents) {
+        let over = parent.and_then(|parent| told.get(parent));
+        element.settle(over == Some(&element.accessible.name));
+        told.push(element.accessible.name.clone());
     }
 }
 
-/// Whether `element` of a GTK 4 app can keep its name, which is `own`, when the names in it are
-/// `within`. `is_unknown` is whether something in it hides its text or was not read.
-fn is_sure(element: &Element, is_unknown: bool, own: &str, within: &str) -> bool {
-    let Accessible { role, states, interfaces, .. } = &element.accessible;
-    let is_own = !element.is_named_after;
-    let is_small = is_own && SMALL.contains(&role.0);
-    // A label serves the text that it displays, and its name is that.
-    let is_label = is_small && interfaces.contains(Interfaces::TEXT) && !element.is_password;
-    let is_wordless = within.is_empty() && is_small && !states.contains(State::EXPANDABLE);
-    is_own && !NAMED_BY_CONTENTS.contains(&role.0)
-        || is_label
-        || !is_unknown && (own == within || is_wordless)
-}
-
-/// Whether the buttons right in `element` of a GTK 4 app can have its name, and that can be more than
-/// its author's word for it.
-fn names_buttons(element: &Element) -> bool {
-    element.accessible.role == Role::BUTTON || element.is_named_after
-}
-
-/// Whether `element` is a label that serves the text that it displays.
-fn is_text(element: &Accessible) -> bool {
-    element.role == Role::LABEL && element.interfaces.contains(Interfaces::TEXT)
-}
-
-/// The characters of `name` from the last to the first, without the spaces, which GTK 4 puts between
+/// The characters of `text` from the last to the first, without the spaces, which GTK 4 puts between
 /// the names that it joins.
-fn back_to_front(name: &Untrusted<String>) -> impl Iterator<Item = char> {
-    name.get().chars().rev().filter(|shown| !shown.is_whitespace())
+fn back_to_front(text: &Untrusted<String>) -> String {
+    text.get().chars().rev().filter(|shown| !shown.is_whitespace()).collect()
 }
 
 /// What the object said, or `None` for an error it answered with: it has nothing of the kind to tell.
 /// One that did not answer is the error.
 fn said<T>(answer: zbus::Result<T>) -> Result<Option<T>, DbusError> {
-    match answer.map_err(|error| object_failure(OBJECT, &error)) {
+    answered(answer.map_err(|error| object_failure(OBJECT, &error)))
+}
+
+/// [`said`] of what this module's own questions bring.
+fn answered<T>(answer: Result<T, DbusError>) -> Result<Option<T>, DbusError> {
+    match answer {
         Ok(said) => Ok(Some(said)),
         Err(error @ DbusError::DeadlineExceeded { .. }) => Err(error),
         Err(_) => Ok(None),

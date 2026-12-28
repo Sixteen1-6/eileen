@@ -61,7 +61,12 @@ async fn read_app(atspi: &Atspi, root: ObjectRef, until: Instant) -> Option<AppR
         said => Some(said.ok().and_then(Result::ok)),
     };
     let pid = process().await?;
-    let windows = timeout_at(until, windows(atspi, &root)).await.ok().and_then(Result::ok);
+    let windows = async {
+        let mut windows = windows(atspi, &root).await?;
+        atspi.hide_titles(&root, &mut windows, until).await?;
+        Ok::<_, DbusError>(windows)
+    };
+    let windows = timeout_at(until, windows).await.ok().and_then(Result::ok);
     if windows.is_none() {
         process().await?;
     }

@@ -17,8 +17,6 @@ pub(super) struct Missed {
     pub(super) unanswered: bool,
     /// Something is past a limit, or is an object of another app's connection.
     pub(super) left_out: bool,
-    /// The objects that hold what was missed, or fewer than they said.
-    pub(super) holders: HashSet<ObjectRef>,
 }
 
 /// An object whose children are read by index, a few at a time.
@@ -87,10 +85,10 @@ impl Search<'_> {
         for (parent, listing) in side_by_side(asked.into_iter()).await {
             match listing {
                 Some(Some(listed)) => {
-                    self.keep_new(parent, listed, parent.child_count, &mut children);
+                    self.keep_new(parent, listed, &mut children);
                 }
                 Some(None) => by_index(parent),
-                None => self.miss(&parent.object, true),
+                None => self.missed.unanswered = true,
             }
         }
         children
@@ -104,7 +102,7 @@ impl Search<'_> {
         // An app can answer each index with the same child, which takes no room.
         let end = first.saturating_add(most).min(parent.child_count).min(self.limits.max_nodes);
         if end == first {
-            self.miss(&parent.object, false);
+            self.missed.left_out = true;
             list.next = parent.child_count;
             return Vec::new();
         }
@@ -121,45 +119,31 @@ impl Search<'_> {
         };
         if read.iter().any(Option::is_none) {
             // The rest of the list is not asked for, as one that has fewer than it says answers so.
-            self.miss(&parent.object, true);
+            self.missed.unanswered = true;
             list.next = parent.child_count;
         }
         let found = read.iter().flatten().filter_map(|(bus, path)| ObjectRef::new(bus, path));
         let mut children = Vec::new();
-        self.keep_new(parent, found, end - first, &mut children);
+        self.keep_new(parent, found, &mut children);
         children
     }
 
     /// Adds to `children` those of `parent`'s `listed` that were not found before, that are its own
-    /// app's, and that there is room for. `asked` is how many there should be.
+    /// app's, and that there is room for.
     fn keep_new(
         &mut self,
         parent: &Accessible,
         listed: impl IntoIterator<Item = ObjectRef>,
-        asked: u32,
         children: &mut Vec<Child>,
     ) {
         let parent = &parent.object;
-        let mut found = 0;
         for object in listed {
-            found += 1;
             if object.bus != parent.bus || self.room() == 0 && !self.seen.contains(&object) {
-                self.miss(parent, false);
+                self.missed.left_out = true;
             } else if self.seen.insert(object.clone()) {
                 children.push(Child { parent: parent.clone(), object });
             }
         }
-        if found < asked {
-            self.missed.holders.insert(parent.clone());
-        }
-    }
-
-    /// Notes that not all of what `holder` holds was read: the app did not answer, or the search does
-    /// not go there.
-    pub(super) fn miss(&mut self, holder: &ObjectRef, is_unanswered: bool) {
-        self.missed.unanswered |= is_unanswered;
-        self.missed.left_out |= !is_unanswered;
-        self.missed.holders.insert(holder.clone());
     }
 
     /// How many more objects the limits leave room for.

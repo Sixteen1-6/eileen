@@ -3,7 +3,8 @@
 //! apps on it (`fake`). The test's thread calls the desktop as the desktop server does, blocking;
 //! the fakes run on a runtime of their own. An app is a connection of the test's own process, or a
 //! program with a name of its own (`processes`) where that name matters. What has the focus is in
-//! `focus`, what is marked there in `marked`, and what is in a window in `tree`.
+//! `focus`, what is marked there in `marked`, what is in a window in `tree`, and which names of it are
+//! told in `names`.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -27,6 +28,7 @@ use crate::fake::{
 
 mod focus;
 mod marked;
+mod names;
 mod processes;
 mod tree;
 use processes::Program;

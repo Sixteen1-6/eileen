@@ -1,0 +1,251 @@
+//! Which names of a GTK 4 app are told: those that something proves to be displayed or their author's
+//! word, whatever a field in it holds, and whenever it held that. Each step by which GTK 4 makes a
+//! name of another object's text (`docs/wp/WP10-linux/desktop-tree.md`) has a row here.
+
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use eileen_desktop_linux::{LinuxDesktopSettings, handle_of};
+use eileen_platform::{Automation, Deadline, Grounding, PlatformError};
+
+use super::tree::{LIMITS, USABLE, app, look, made_with, node, password};
+use super::{DIALOG, FRAME, TEXT, World, root, window};
+use crate::fake::{NO_REPLY, NOT_SUPPORTED, Node, ROOT, SENSITIVE, SHOWING, VISIBLE, words};
+
+/// What a password field holds, or held.
+const SECRET: &str = "1234";
+
+const COLUMN_HEADER: u32 = 20;
+const IMAGE: u32 = 27;
+const LABEL: u32 = 29;
+const LIST_ITEM: u32 = 32;
+const PANEL: u32 = 39;
+const PASSWORD_TEXT: u32 = 40;
+const BUTTON: u32 = 43;
+const SLIDER: u32 = 51;
+const SPIN_BUTTON: u32 = 52;
+const TABLE_CELL: u32 = 56;
+const TOGGLE_BUTTON: u32 = 62;
+const COMBO_BOX: u32 = 11;
+const HEADING: u32 = 83;
+
+/// An object of a GTK 4 app: its path, what it is like, its role, its name, what is in it, and what is
+/// told for its name.
+type Row = (&'static str, &'static str, u32, &'static str, &'static [&'static str], &'static str);
+
+/// What each object says beside its [`Row`].
+fn says(path: &str, app: &crate::fake::App) -> Node {
+    let after = |paths: &[&str]| Node { labelled_by: app.references(paths), ..Node::default() };
+    let displays = |text: &str| Node { text: Some(text.to_owned()), ..Node::default() };
+    let described = |description| Node { description: Some(description), ..Node::default() };
+    match path {
+        // GTK 4's label displays nothing and serves that, and its popover has the field.
+        "/empty" | "/empty_box" => displays(""),
+        "/mail" => displays("Mail"),
+        "/two_lines" => displays("Two\nlines"),
+        "/title" => displays("Sign in"),
+        "/of_empty" => after(&["/empty"]),
+        "/of_mail" | "/word" => after(&["/mail"]),
+        "/of_both" => after(&["/mail", "/title"]),
+        "/of_field" => after(&["/seen"]),
+        "/of_box" => after(&["/seen_box"]),
+        "/of_slider" => after(&["/slider"]),
+        "/filed" | "/amount_name" => after(&["/mail"]),
+        "/seen" => {
+            Node { interfaces: vec!["org.a11y.atspi.EditableText".to_owned()], ..displays(SECRET) }
+        }
+        "/of_gone" => Node { label_gone: true, ..Node::default() },
+        "/close" => described("Close the window"),
+        "/said" => described("Open a file"),
+        "/more_toggle" => described("More"),
+        _ => Node::default(),
+    }
+}
+
+const ROWS: [Row; 53] = [
+    ("/empty", "a label without text, over a field", LABEL, SECRET, &["/empty_popover"], ""),
+    ("/empty_popover", "its popover", PANEL, "", &["/empty_field"], ""),
+    ("/empty_field", "the field", PASSWORD_TEXT, "", &[], ""),
+    ("/empty_box", "one whose field is in what nobody lists", HEADING, SECRET, &[], ""),
+    ("/of_empty", "a field named after the first of them", TEXT, SECRET, &[], ""),
+    ("/icon", "an icon button, whose field is gone by now", BUTTON, SECRET, &["/picture"], ""),
+    ("/picture", "its icon", IMAGE, "", &[], ""),
+    ("/bare", "one that lists nothing", BUTTON, SECRET, &[], ""),
+    ("/emptied", "one whose field is empty by now", BUTTON, SECRET, &["/cleared"], ""),
+    ("/cleared", "the field, whose role is `text`", TEXT, "", &[], ""),
+    ("/menu", "a menu button, whose popover had the field", BUTTON, SECRET, &["/toggle"], ""),
+    ("/toggle", "the button in it, which goes by it", TOGGLE_BUTTON, SECRET, &[], ""),
+    ("/more", "one that somebody gave a word", BUTTON, "More", &["/more_toggle"], ""),
+    ("/more_toggle", "the button in it, with a description", TOGGLE_BUTTON, "More", &[], "More"),
+    (
+        "/drop",
+        "a drop-down with its author's word",
+        COMBO_BOX,
+        "Colour",
+        &["/drop_toggle"],
+        "Colour",
+    ),
+    ("/drop_toggle", "the button in it", TOGGLE_BUTTON, "Colour", &["/red"], "Colour"),
+    ("/red", "what is chosen", LABEL, "Red", &[], "Red"),
+    ("/find", "a toggle button by itself", TOGGLE_BUTTON, "Search", &[], "Search"),
+    ("/word", "one named after a label", TOGGLE_BUTTON, "Mail", &[], "Mail"),
+    ("/close", "a button with a description", BUTTON, SECRET, &[], "Close the window"),
+    ("/said", "one whose name is that", BUTTON, "Open a file", &[], "Open a file"),
+    ("/mail", "a label", LABEL, "Mail", &[], "Mail"),
+    ("/two_lines", "one of two lines", LABEL, "Two lines", &[], "Two lines"),
+    ("/title", "a heading", HEADING, "Sign in", &[], "Sign in"),
+    ("/of_mail", "a password field named after a label", PASSWORD_TEXT, "Mail", &[], "Mail"),
+    ("/of_both", "a field named after two", TEXT, "Mail Sign in", &[], "Mail Sign in"),
+    ("/of_field", "one named after a field", TEXT, SECRET, &[], ""),
+    ("/seen", "that field, which displays its text", TEXT, "", &[], ""),
+    ("/of_gone", "one named after what is gone by now", TEXT, SECRET, &[], ""),
+    ("/worded", "a field with its author's word", TEXT, "Address", &[], "Address"),
+    ("/pin", "a field whose role tells nothing of its name", PASSWORD_TEXT, SECRET, &[], ""),
+    ("/row", "a list's row", LIST_ITEM, "Row", &[], "Row"),
+    ("/head", "a column's header", COLUMN_HEADER, SECRET, &[], ""),
+    ("/send", "a button with words", BUTTON, "Send  now", &["/send_box"], "Send  now"),
+    ("/send_box", "a box", PANEL, "", &["/send_word", "/now_word"], ""),
+    ("/send_word", "the first word", LABEL, "Send", &[], "Send"),
+    ("/now_word", "the second", LABEL, "now", &[], "now"),
+    ("/outer", "what holds one that is not told", BUTTON, SECRET, &["/inner"], ""),
+    ("/inner", "that one", BUTTON, SECRET, &["/deep"], ""),
+    ("/deep", "a word in it", LABEL, "Pin", &[], "Pin"),
+    ("/seen_box", "a box with a field in it", PANEL, "", &["/seen_deep"], ""),
+    ("/seen_deep", "the field", PASSWORD_TEXT, "", &[], ""),
+    ("/of_box", "a field named after that", TEXT, SECRET, &[], ""),
+    ("/slider", "a slider at 50", SLIDER, "", &[], ""),
+    ("/of_slider", "a field named after where that stands", TEXT, "50", &[], ""),
+    ("/filed", "a menu button named after a label", BUTTON, "Mail", &["/filed_toggle"], "Mail"),
+    ("/filed_toggle", "the button in it, which goes by it", TOGGLE_BUTTON, "Mail", &[], "Mail"),
+    (
+        "/amount",
+        "a cell with a field that has a label",
+        TABLE_CELL,
+        "Mail",
+        &["/amount_name"],
+        "Mail",
+    ),
+    ("/amount_name", "the field, whose text the cell does not have", TEXT, "Mail", &[], "Mail"),
+    ("/spun", "a cell with a number in it", TABLE_CELL, "Red 5", &["/spun_word", "/spin"], ""),
+    ("/spun_word", "a word beside it", LABEL, "Red", &[], "Red"),
+    ("/spin", "the number, which stands in its value", SPIN_BUTTON, "", &[], ""),
+    ("/tip", "a button that is off the screen", BUTTON, SECRET, &[], ""),
+];
+
+#[test]
+fn a_gtk_name_is_told_only_with_a_proof() {
+    let is_in_another = |path: &str| ROWS.iter().any(|(.., held, _)| held.contains(&path));
+    let (within, mut rows): (Vec<_>, Vec<_>) = ROWS.iter().partition(|row| is_in_another(row.0));
+    let top = rows.len();
+    rows.extend(within);
+    let mut world = World::new();
+    app(&mut world, top, |app| {
+        let nodes = rows.iter().map(|&&(path, _, role, name, held, _)| {
+            let states = if path == "/tip" { vec![VISIBLE, SENSITIVE] } else { USABLE.to_vec() };
+            let Node { child_count, children, .. } = Node::showing("", app.references(held));
+            let own = node(role, name, &states);
+            let says = says(path, app);
+            let text = says.text.clone().or(own.text);
+            let (name, role, states) = (own.name, own.role, own.states);
+            (path, Node { name, role, states, text, child_count, children, ..says })
+        });
+        nodes.collect()
+    });
+    let (desktop, window) = look(&mut world);
+    let tree = desktop.tree(window.hwnd, LIMITS, Deadline::UIA).unwrap();
+    assert!(!tree.truncated, "nothing says that something is missing");
+    let mut wrong = Vec::new();
+    for (path, case, .., expected) in ROWS {
+        let handle = handle_of(window.hwnd, &world.apps[0].object(path));
+        let read = tree.nodes.iter().find(|node| node.handle == handle).unwrap();
+        let again = desktop.refresh(&[handle], Deadline::UIA).unwrap().remove(0).unwrap();
+        let told = [read.info.name.get().as_str(), again.name.get()];
+        if told != [expected, expected] {
+            wrong.push(format!("{path}, {case}: {told:?}, and not {expected:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "in the tree and by itself:\n{}", wrong.join("\n"));
+}
+
+/// GTK 4 names a window after what its app says, which can be a box with a field in it.
+#[test]
+fn a_gtk_windows_title_is_told_only_with_a_proof() {
+    for (toolkit, expected) in [
+        (Some("GTK"), ["Form", "Mail", "", "", ""]),
+        (None, ["Form", "Mail", "", "", ""]),
+        (Some("gtk"), ["Form", "Mail", SECRET, SECRET, SECRET]),
+    ] {
+        let mut world = World::new();
+        world.serve(|app| {
+            let titled = |after: &[&str], name: &str| Node {
+                labelled_by: app.references(after),
+                ..window(FRAME, name, &[])
+            };
+            let paths = ["/form", "/of_label", "/of_box", "/of_gone", "/unsure"];
+            let gone = Node { label_gone: true, ..window(DIALOG, SECRET, &[]) };
+            let unsure = Node { relation_error: Some(NOT_SUPPORTED), ..window(FRAME, SECRET, &[]) };
+            let nodes = [
+                (ROOT, Node { toolkit, ..root(app, &paths) }),
+                ("/form", window(FRAME, "Form", &[])),
+                ("/of_label", titled(&["/mail"], "Mail")),
+                ("/of_box", titled(&["/box"], SECRET)),
+                ("/of_gone", gone),
+                ("/unsure", unsure),
+                ("/mail", node(LABEL, "Mail", &[SHOWING])),
+                ("/box", Node { role: PANEL, ..Node::showing("", app.references(&["/field"])) }),
+                ("/field", password("Pin")),
+            ];
+            nodes.into_iter().map(|(path, node)| (path.to_owned(), node)).collect()
+        });
+        let windows = world.desktop(LinuxDesktopSettings::default()).windows(true).unwrap();
+        let titles: Vec<_> = windows.iter().map(|window| window.title.get().as_str()).collect();
+        assert_eq!(titles, expected, "{toolkit:?}");
+    }
+    // An app that does not say in time what a window is named after did not answer.
+    let mut world = World::new();
+    world.serve(|app| {
+        let late = Node { relation_error: Some(NO_REPLY), ..window(FRAME, SECRET, &[]) };
+        let nodes =
+            [(ROOT, Node { toolkit: Some("GTK"), ..root(app, &["/late"]) }), ("/late", late)];
+        nodes.into_iter().map(|(path, node)| (path.to_owned(), node)).collect()
+    });
+    let windows = world.desktop(LinuxDesktopSettings::default()).windows(true);
+    assert_eq!(windows, Err(PlatformError::DeadlineExceeded { call: "desktop windows" }));
+}
+
+/// A name that changes between two reads is made of something that can change.
+#[test]
+fn an_authors_word_is_one_that_stays() {
+    let read = Arc::new(AtomicBool::new(false));
+    let mut world = World::new();
+    app(&mut world, 1, |_| {
+        let field = node(TEXT, SECRET, &USABLE);
+        let later = Some((Arc::clone(&read), "Address".to_owned(), words(&USABLE)));
+        vec![("/field", Node { later, asked_after: Arc::clone(&read), ..field })]
+    });
+    made_with(&world, Some("GTK"));
+    let (desktop, window) = look(&mut world);
+    let tree = desktop.tree(window.hwnd, LIMITS, Deadline::UIA).unwrap();
+    assert_eq!(
+        tree.nodes[1].info.name.get(),
+        "",
+        "it was named after a field, and is not any more"
+    );
+}
+
+/// What an object of another app displays is not what this one named its own after.
+#[test]
+fn a_label_of_another_app_proves_no_name() {
+    let mut world = World::new();
+    world.serve(|app| {
+        let label = node(LABEL, "Mail", &[SHOWING]);
+        vec![(ROOT.to_owned(), root(app, &[])), ("/label".to_owned(), label)]
+    });
+    let label = world.apps[0].reference("/label");
+    app(&mut world, 1, |_| {
+        vec![("/mail", Node { labelled_by: vec![label], ..node(TEXT, "Mail", &USABLE) })]
+    });
+    let (desktop, window) = look(&mut world);
+    let tree = desktop.tree(window.hwnd, LIMITS, Deadline::UIA).unwrap();
+    assert_eq!((tree.nodes.len(), tree.nodes[1].info.name.get().as_str()), (2, ""));
+}

@@ -345,7 +345,9 @@ async fn the_walk_reads_parents_before_children_within_the_limits() {
 async fn a_spent_budget_reads_the_root_alone_and_marks_the_walk_truncated() {
     let a11y = PrivateBus::start();
     let app = App::start(&a11y).await;
-    let root = app.add("/root", Node::showing("root", app.references(&["/a", "/b"]))).await;
+    // A frame's name is its author's word, for when there is no time to ask what the app is made with.
+    let frame = Node { role: 23, ..Node::showing("root", app.references(&["/a", "/b"])) };
+    let root = app.add("/root", frame).await;
     app.tree(&[("/a", &[]), ("/b", &[]), ("/leaf", &[])]).await;
     let atspi = Atspi::new(&a11y.connect().await);
     let spent =

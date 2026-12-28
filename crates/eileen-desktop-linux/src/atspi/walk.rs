@@ -100,7 +100,7 @@ impl Atspi {
         reading.read_below(top).await;
         let Reading { search: Search { missed, .. }, mut walk, .. } = reading;
         walk.truncated |= missed.unanswered || missed.left_out;
-        hide_names(&mut walk, is_gtk_4, |object| missed.holders.contains(object));
+        hide_names(&mut walk);
         walk
     }
 }
@@ -130,9 +130,7 @@ impl Reading<'_> {
                 }
                 self.add(&children, depth, &mut next).await;
             } else if depth >= self.search.limits.max_depth {
-                for holder in level.iter().filter(|object| object.child_count > 0) {
-                    self.search.miss(&holder.object, false);
-                }
+                self.search.missed.left_out |= level.iter().any(|object| object.child_count > 0);
             } else {
                 for some in level.chunks(AT_ONCE) {
                     let children = self.search.children(some, depth, &mut crowded).await;
@@ -156,15 +154,13 @@ impl Reading<'_> {
             });
             for (child, read) in some.iter().zip(side_by_side(asked).await) {
                 let Some(element) = read else {
-                    self.search.miss(&child.parent, true);
+                    self.search.missed.unanswered = true;
                     continue;
                 };
                 let states = element.accessible.states;
                 let is_defunct = states.contains(State::DEFUNCT);
                 if is_defunct || !is_shown(states) {
                     self.walk.out_of_sight |= !is_defunct;
-                    // It can have given its parent's name something, and is not looked at for that.
-                    self.search.missed.holders.insert(child.parent.clone());
                     continue;
                 }
                 let (parent, in_page) = self.held.get(&child.parent).copied().unwrap_or_default();
@@ -172,7 +168,6 @@ impl Reading<'_> {
                     next.push(element.accessible.clone());
                 } else if element.accessible.child_count > 0 {
                     self.walk.out_of_sight = true;
-                    self.search.missed.holders.insert(child.object.clone());
                 }
                 self.hold(element, Some(parent), depth.saturating_add(1), in_page);
             }
