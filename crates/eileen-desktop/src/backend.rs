@@ -3,29 +3,47 @@
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 use std::io;
 
+use eileen_platform::PlatformError;
+
 use crate::server::Setup;
 
 /// What a server on this computer works with, or `None` where nothing is built for its system yet.
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-pub(crate) const fn setup(_first: u32) -> Option<Setup> {
+#[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))))]
+pub(crate) const fn setup(_first: u32) -> Option<Result<Setup, PlatformError>> {
     None
+}
+
+/// What a server on this computer works with, or `None` where nothing is built for its system yet. It
+/// asks the desktop nothing yet, and fails only when its thread for that does not start.
+#[cfg(target_os = "linux")]
+#[expect(clippy::unnecessary_wraps, reason = "other systems have none yet")]
+pub(crate) fn setup(first: u32) -> Option<Result<Setup, PlatformError>> {
+    use std::sync::Arc;
+
+    use eileen_desktop_linux::{LinuxDesktop, system};
+
+    Some(system().map(|(desktop, input)| {
+        let desktop = Arc::new(desktop);
+        let shared = || Arc::<LinuxDesktop>::clone(&desktop);
+        with(shared(), shared(), shared(), Arc::new(input), first)
+    }))
 }
 
 /// What a server on this computer works with, or `None` where nothing is built for its system yet.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[expect(clippy::unnecessary_wraps, reason = "other systems have none yet")]
-pub(crate) fn setup(first: u32) -> Option<Setup> {
+pub(crate) fn setup(first: u32) -> Option<Result<Setup, PlatformError>> {
     use std::sync::Arc;
 
     use eileen_desktop_mac::{MacGrounding, MacInput, MacSystemVolume, MacWindowControl};
 
-    Some(with(
+    Some(Ok(with(
         Arc::new(MacGrounding::system()),
         Arc::new(MacWindowControl::system()),
         Arc::new(MacSystemVolume::system()),
         Arc::new(MacInput::system()),
         first,
-    ))
+    )))
 }
 
 /// Does the whole work of a program in the way that this system needs it done.
@@ -38,10 +56,10 @@ pub(crate) fn run<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(crate) use eileen_desktop_mac::beside_the_screens as run;
 
-#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(any(test, target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 pub(crate) use unbuilt::with;
 
-#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(any(test, target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 mod unbuilt {
     use std::sync::Arc;
 

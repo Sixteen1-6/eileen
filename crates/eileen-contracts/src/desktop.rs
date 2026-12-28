@@ -118,7 +118,8 @@ pub struct WindowInfo {
     pub class: String,
     /// The monitor it is mostly on.
     pub monitor_ordinal: Option<u8>,
-    /// Its frame.
+    /// Its frame, all zeros when the system does not say where the window is. Then `z_order` does not
+    /// say either which window covers which.
     pub frame_rect: Rect,
     /// Its z-order, 0 at the top.
     pub z_order: u32,

@@ -1,9 +1,12 @@
 //! Integration tests of `eileen-desktop` through its public API: the fuzz seed corpora, and on a Mac
-//! the program itself. Each module is `cfg(test)`, so clippy holds it to the test rules
+//! and on Linux the program itself. Each module is `cfg(test)`, so clippy holds it to the test rules
 //! (`clippy.toml`'s test allowances and `tests_outside_test_module`).
 
 #[cfg(test)]
 mod fuzz_corpus;
+#[cfg(test)]
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(test)]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod mac {

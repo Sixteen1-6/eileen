@@ -1177,6 +1177,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "eileen-contracts",
+ "eileen-desktop-linux",
  "eileen-desktop-mac",
  "eileen-mcp",
  "eileen-platform",

@@ -55,9 +55,9 @@ pub enum Category {
     Social,
     /// A terminal or console.
     Terminal,
-    /// The Run dialog, the registry editor, Task Manager or Windows Security. On macOS, a tool that
-    /// can change the system, run a script or show the user's passwords, or the system's question
-    /// whether an app may do something.
+    /// The Run dialog, the registry editor, Task Manager or Windows Security. On macOS and Linux, a
+    /// tool that can change the system, run a script or show the user's passwords, or the system's
+    /// question whether an app may do something.
     System,
     /// A screen recorder.
     Recorder,

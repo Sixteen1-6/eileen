@@ -45,8 +45,8 @@
 //!
 //! - Started by `eileen-runtime` through the supervisor; called over MCP.
 //! - May depend on `eileen-mcp`, `eileen-platform`, `eileen-supervisor`, `eileen-rt`,
-//!   `eileen-contracts`, `eileen-stdx` and `eileen-trace`; `eileen-desktop-win` under the
-//!   Windows target table.
+//!   `eileen-contracts`, `eileen-stdx` and `eileen-trace`; `eileen-desktop-win`, `-mac` and
+//!   `-linux` each under its own system's target table.
 //! - Must not depend on `eileen-core`, `eileen-runtime`, another sidecar's crate or rmcp (only
 //!   through `eileen-mcp`), nor know vendor CLI flags (section 3.1); nor on any other `-win` or
 //!   `-linux` crate, or on `eileen-desktop-win` outside the Windows target table (check 15).

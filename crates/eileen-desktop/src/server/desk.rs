@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eileen_contracts::desktop::{
-    DesktopState, ElementInfo, Monitor, PresentationState, Selection, WindowInfo, WindowRef,
+    DesktopState, ElementInfo, Monitor, PresentationState, Rect, Selection, WindowInfo, WindowRef,
 };
 use eileen_contracts::ids::{MonoTime, Personal, Untrusted, WallTime};
 use eileen_platform::{Deadline, Grounding, PlatformError};
@@ -337,13 +337,13 @@ impl Desk {
     }
 
     /// Gives the windows Eileen's numbers of the screens that they are on. A minimized one has none,
-    /// because its frame can be anywhere.
+    /// because its frame can be anywhere. Nor has one of which the system does not say where it is.
     pub(super) fn note_screens(&self, windows: &mut [WindowInfo]) -> Result<Vec<Monitor>, Gap> {
         let monitors = self.monitors().map_err(Gap::from);
         let known = monitors.as_deref().unwrap_or_default();
         for window in windows {
             let screen = monitor_of(window.frame_rect, known);
-            window.monitor_ordinal = screen.filter(|_| !window.is_minimized);
+            window.monitor_ordinal = screen.filter(|_| !window.is_minimized && has_place(window));
         }
         monitors
     }
@@ -360,6 +360,11 @@ impl Desk {
 
 pub(super) fn front(windows: &[WindowInfo]) -> Option<&WindowInfo> {
     windows.iter().find(|window| window.is_foreground)
+}
+
+/// Whether the system says where a window is.
+pub(super) fn has_place(window: &WindowInfo) -> bool {
+    window.frame_rect != Rect::default()
 }
 
 /// What the window in front says that it shows.

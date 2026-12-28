@@ -333,7 +333,7 @@ inventory() {
   for package in systemd libpam-systemd polkitd dbus-daemon weston xvfb pipewire wireplumber \
     pipewire-pulse pulseaudio-utils at-spi2-core xdg-desktop-portal xdg-desktop-portal-gtk \
     notification-daemon bubblewrap glycin-loaders gnome-keyring mpv mpv-mpris upower \
-    power-profiles-daemon tumbler; do
+    power-profiles-daemon tumbler zenity libgtk-4-1; do
     row "$package" "$(dpkg-query --show --showformat="\${Version}" "$package" 2>&1)"
   done
   echo

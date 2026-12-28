@@ -1,5 +1,5 @@
 //! Grounding, UI Automation or Accessibility, input, capture and text insertion
-//! (`eileen-desktop-win`, `eileen-desktop-mac`).
+//! (`eileen-desktop-win`, `eileen-desktop-mac`, `eileen-desktop-linux`).
 
 use eileen_contracts::core_io::Verification;
 use eileen_contracts::desktop::{

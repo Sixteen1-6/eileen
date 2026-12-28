@@ -68,7 +68,7 @@ Slice S1 comes before every feature but those that the table names. What is left
 | WP2 Runtime and slice S1 | In progress; joining the real parts, then the live run |
 | WP3 Claude harness and brain | In progress; mostly runs with real Claude on the owner's PC are left |
 | WP4 Voice | In progress; echo cancellation on the devices, dictation and the choice of voices are left |
-| WP5 Desktop | Ten direct actions on real windows are being built ahead of S1, on a Mac first (D112, #1337); the mouse, the keyboard and pictures of the screen wait for S1 |
+| WP5 Desktop | Ten direct actions on real windows are being built ahead of S1, on a Mac first (D112, #1337), and on Linux the list of windows is the first; the mouse, the keyboard and pictures of the screen wait for S1 |
 | WP6 Apps | Parts that need no live run are merged; the rest waits for S1 |
 | WP7 Intent, settings and learning | Waits for S1 |
 | WP8 Overlay | What it draws and when a click counts is merged; its windows on a Mac are being added ahead of S1 (#1405, #1449) |
