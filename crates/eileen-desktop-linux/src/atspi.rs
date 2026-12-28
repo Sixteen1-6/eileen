@@ -234,8 +234,8 @@ impl Atspi {
     /// (BUILD.md section 2.6): one of role `password text` before any `Text` call, and one that
     /// displays a mask, or nothing, for its text before `GetText`. So it does a field whose app does
     /// not say what it displays, as Qt's before 6.5. A field can turn into one before `GetText`
-    /// answers, so what that gave is told only if the field [`Self::displays`] it then, which one with
-    /// a mask that GTK does not use never does.
+    /// answers, so what that gave is told only if the field displays it then, which one with a mask
+    /// that GTK does not use never does.
     ///
     /// It asks for no more characters than `CharacterCount` says there are, since Firefox and Qt
     /// answer a range that ends past their text with nothing. An app whose count is negative or
