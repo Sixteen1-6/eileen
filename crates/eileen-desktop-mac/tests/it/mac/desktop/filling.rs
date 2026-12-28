@@ -84,14 +84,27 @@ async fn a_text_goes_in_as_if_it_was_typed_and_the_user_can_write_on() {
     // This one writes a number in its own way, and lets nobody go on with anything else in it.
     assert_eq!(behind.fill(&tree, "Number", "1934"), Ok(holds("1,934", GONE)));
     behind.refuses(&tree, "Number", "a lot");
-    assert_eq!(behind.fill(&tree, "Loudness", "45"), Ok(holds("45.0", &[])));
     assert_eq!(behind.fill(&tree, "Town", ""), Ok(holds("", &[])));
     hand.let_go().await;
     behind.app.have("cursor 0").await;
     let (town, number) = ("Town holds Rome", "Number holds 1,934");
-    let first = [LEFT, town, LEFT, number, LEFT, number, "Loudness is at 45"];
+    let first = [LEFT, town, LEFT, number, LEFT, number];
     let heard = [&first[..], &[LEFT, "Town holds ", CURSOR]].concat();
     assert_eq!(behind.app.heard(), heard);
+    behind.quit().await;
+}
+
+#[tokio::test]
+async fn a_slider_goes_where_it_is_put_and_its_app_hears_of_it() {
+    let mut behind = Behind::open_with("Slides", &[FIELDS]).await;
+    let tree = behind.read();
+    assert_eq!(behind.fill(&tree, "Loudness", "45"), Ok(holds("45.0", &[])));
+    assert_eq!(behind.fill(&tree, "Loudness", "120"), Ok(holds("100.0", &[])));
+    let text = behind.fill(&tree, "Loudness", "loud");
+    assert!(matches!(text, Err(PlatformError::Invalid { .. })), "{text:?}");
+    // The cursor stays where the user has it.
+    behind.app.have("cursor 0").await;
+    assert_eq!(behind.app.heard(), ["Loudness is at 45", "Loudness is at 100", CURSOR]);
     behind.quit().await;
 }
 
@@ -104,8 +117,9 @@ async fn in_the_app_that_the_user_is_at_a_text_waits_for_a_pause() {
     // It waits half of this for one.
     let short = Deadline::after(Duration::from_secs(4));
     let answer = behind.fill_within(short, &tree, "Town", "Rome");
-    let typing = "filling it in was refused: the user is typing in its app, so nothing was done";
-    assert_eq!(answer.map_err(|error| error.to_string()), Err(typing.to_owned()));
+    let used = "filling it in was refused: the user is typing or clicking in its app, so nothing was \
+                done";
+    assert_eq!(answer.map_err(|error| error.to_string()), Err(used.to_owned()));
     hand.let_go().await;
     assert_eq!(behind.fill(&tree, "Town", "Rome"), Ok(holds("Rome", GONE)));
     behind.app.have("cursor 0").await;
@@ -124,18 +138,18 @@ async fn in_the_app_that_the_user_is_at_a_text_waits_for_a_pause() {
 async fn of_two_texts_at_once_one_waits_for_the_other() {
     let behind = Arc::new(Behind::open_with("Has Two Texts", &[FIELDS]).await);
     let tree = Arc::new(behind.read());
-    let fill = |name: &'static str, text: &'static str| {
+    // Its app lets nobody go on anywhere else for a while.
+    let first = {
         let (behind, tree) = (Arc::clone(&behind), Arc::clone(&tree));
-        spawn_named(name, move || behind.fill(&tree, name, text)).unwrap()
+        spawn_named("number", move || behind.refuses(&tree, "Number", "a lot")).unwrap()
     };
-    let both = [fill("Town", "Rome"), fill("Number", "5")].map(|it| it.join().unwrap());
-    assert_eq!(both, [Ok(holds("Rome", GONE)), Ok(holds("5", GONE))]);
+    until(|| (behind.app.heard() == [LEFT]).then_some(())).await;
+    assert_eq!(behind.fill(&tree, "Town", "Rome"), Ok(holds("Rome", GONE)));
+    first.join().unwrap();
     let mut behind = Arc::into_inner(behind).unwrap();
     behind.app.have("cursor 0").await;
-    let (town, number) = ("Town holds Rome", "Number holds 5");
-    let heard = behind.app.heard();
-    let orders = [[LEFT, town, LEFT, number, CURSOR], [LEFT, number, LEFT, town, CURSOR]];
-    assert!(orders.iter().any(|order| heard == *order), "{heard:?}");
+    let heard = [LEFT, "Number holds 7", LEFT, "Town holds Rome", CURSOR];
+    assert_eq!(behind.app.heard(), heard);
     behind.quit().await;
 }
 
@@ -155,6 +169,21 @@ async fn nothing_goes_in_while_the_user_enters_a_password_in_that_app() {
     behind.quit().await;
 }
 
+/// The same where the field for it is in a page, and the text is for another window.
+#[tokio::test]
+async fn nothing_goes_in_while_the_user_enters_a_password_in_a_page_of_that_app() {
+    let mut behind = Behind::in_front("Signs In There", &[FIELDS, "signs:520,60,420,300"]).await;
+    until(|| behind.says(1, "cursor in secret")).await;
+    let tree = behind.read();
+    behind.app.have("front 1").await;
+    behind.refuses(&tree, "Town", "Rome");
+    behind.app.have("front 0").await;
+    assert_eq!(behind.fill(&tree, "Town", "Rome"), Ok(holds("Rome", GONE)));
+    behind.app.have("cursor 0").await;
+    assert_eq!(behind.app.heard(), [LEFT, "Town holds Rome", CURSOR]);
+    behind.quit().await;
+}
+
 #[tokio::test]
 async fn what_the_user_has_written_stays() {
     let mut behind = Behind::open_with("Keeps It", &[FIELDS]).await;
@@ -166,8 +195,11 @@ async fn what_the_user_has_written_stays() {
     assert_eq!(behind.fill(&tree, "Note", "Buy pens"), Ok(holds("Buy pens", &[])));
     behind.app.have("write 0").await;
     behind.refuses(&tree, "Note", "Buy ink");
+    // The app has a sign for each name here, and nobody can tell which one that is.
+    assert_eq!(behind.fill(&tree, "To", "Kim"), Ok(("answered".into(), "null".into(), vec![])));
+    behind.refuses(&tree, "To", "Ana");
     behind.app.have("cursor 0").await;
-    assert_eq!(behind.app.heard(), [LEFT, LEFT, CURSOR]);
+    assert_eq!(behind.app.heard(), [LEFT, LEFT, LEFT, "To holds Kim", CURSOR]);
     behind.quit().await;
 }
 

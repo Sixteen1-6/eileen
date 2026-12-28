@@ -25,7 +25,8 @@ const MOVED: Duration = Duration::from_millis(250);
 /// How often it is put back to one that had it.
 const TRIES: usize = 2;
 
-/// How long the last look at where it is may take.
+/// How long the last look at where it is may take. No other look takes any of that, so that all that has
+/// to be done is asked for in time.
 const LAST: Duration = Duration::from_millis(150);
 
 /// How many questions have to fit into the time that is left for putting it back to one.
@@ -139,10 +140,17 @@ impl Cursor {
         self.subrole == PASSWORD
     }
 
-    /// Where the cursor is when it stands behind the whole text.
-    fn end(&self) -> Option<Marked> {
-        let count = self.count.and_then(|count| usize::try_from(count).ok());
-        count.map(|start| Marked { start, length: 0 })
+    /// Where the user goes on writing when they have written in it since, so that its text is as long as
+    /// `now` says: behind what took the place of what was marked. When all of it was, that is the end.
+    fn after(&self, now: &Self) -> Option<Marked> {
+        let count = now.count?;
+        let of = |Marked { start, length }| {
+            let (start, length) = (i64::try_from(start).ok()?, i64::try_from(length).ok()?);
+            Some(start + count - (self.count? - length))
+        };
+        let start = self.marked.and_then(of).filter(|start| (0..=count).contains(start));
+        let start = usize::try_from(start.unwrap_or(count)).ok()?;
+        Some(Marked { start, length: 0 })
     }
 }
 
@@ -159,12 +167,15 @@ impl<'a, A: App> Loan<'a, A> {
         place: &'a Place<A::One>,
         patience: &Patience<'_>,
     ) -> Result<Self, PlatformError> {
-        let mut loan = Self { app, place, is_typed_in: false, page: None, window: None };
-        let is_secret = loan.find(patience).map_err(|silence| Deed::Fill.undone(silence))?;
-        if is_secret {
-            return Err(Deed::Fill.refused("the user is entering a password in that app"));
+        let ask = || {
+            let mut loan = Self { app, place, is_typed_in: false, page: None, window: None };
+            loan.find(patience).map(|is_secret| (loan, is_secret))
+        };
+        match once_it_answers(ask) {
+            Ok((loan, false)) => Ok(loan),
+            Ok((_, true)) => Err(Deed::Fill.refused("the user is entering a password in that app")),
+            Err(silence) => Err(Deed::Fill.undone(silence)),
         }
-        Ok(loan)
     }
 
     fn had(&self) -> impl Iterator<Item = &Had<A::One>> {
@@ -186,9 +197,7 @@ impl<'a, A: App> Loan<'a, A> {
             }
         }
         let mut is_secret = false;
-        eprintln!("    found: typed in {}, named {}", self.is_typed_in, named.is_some());
         if let Some(named) = named {
-            eprintln!("    named: {:?}", self.app.cursor(&named, patience));
             let says = self.app.cursor(&named, patience)?;
             is_secret = says.is_some_and(|says| says.is_password());
             if self.is_typed_in {
@@ -197,9 +206,6 @@ impl<'a, A: App> Loan<'a, A> {
         }
         if self.window.is_none() {
             self.window = self.unnamed(patience)?;
-        }
-        for had in self.had() {
-            eprintln!("    had: {:?} {}", had.cursor, had.is_in_a_page);
         }
         Ok(is_secret || self.had().any(|had| had.cursor.is_password()))
     }
@@ -230,8 +236,8 @@ impl<'a, A: App> Loan<'a, A> {
         patience: &Patience<'_>,
     ) -> Result<Option<Had<A::One>>, Silence> {
         let Some(cursor) = self.now(&one, is_in_a_page, patience)? else { return Ok(None) };
-        // These stand for all that is in them, so nobody has it there. Another page can be one that the
-        // user writes in, as in a letter.
+        // These stand for all that is in them, so nobody has it there. Another page can have the typing
+        // itself.
         let is_nobody = cursor.is_window() || self.place.pages.contains(&one);
         let has_it = cursor.is_here() && !is_nobody && self.had().all(|had| had.one != one);
         Ok(has_it.then_some(Had { one, cursor, is_in_a_page }))
@@ -283,15 +289,12 @@ impl<'a, A: App> Loan<'a, A> {
         if self.is_theirs() {
             return Ok(());
         }
-        let undone = |silence| Deed::Fill.undone(silence);
         // An app can call it an error and do it all the same, and one that is late does it as soon as it
         // goes on. So what counts is what the field says then.
-        match self.app.does(&self.place.field, Order::Take, patience) {
-            Ok(_) | Err(Silence::Late) => {}
-            Err(silence) => return Err(undone(silence)),
-        }
+        let _late = self.app.does(&self.place.field, Order::Take, patience);
         let ask = || once_it_answers(|| self.field(patience));
-        let comes = self.once(patience, Cursor::can_be_here, ask).map_err(undone)?;
+        let comes = self.once(patience, Cursor::can_be_here, ask);
+        let comes = comes.map_err(|silence| Deed::Fill.undone(silence))?;
         if comes.is_none() {
             return Err(Deed::Fill.refused(ELSEWHERE));
         }
@@ -316,19 +319,16 @@ impl<'a, A: App> Loan<'a, A> {
     /// Puts the cursor back where it was, and answers where it is then.
     pub(crate) fn give_back(&self, patience: &Patience<'_>) -> Back {
         if !self.is_theirs() {
-            let early = patience.but(LAST);
-            // The typing goes where the window has its cursor, so there has to be time for that one too.
-            let first = if self.window.is_some() { early.half() } else { early };
-            let first = first.in_parts(QUESTIONS);
-            let is_back = self.page.as_ref().is_some_and(|had| self.go_back_to(had, &first));
+            let is_back = self.page.as_ref().is_some_and(|had| self.go_back_to(had, patience));
             // The page hears that a text is done once the cursor has left it, and it keeps the cursor when
             // the typing goes back to the address field.
             let leaves = self.place.is_in_a_page() && !is_back;
             if leaves {
-                let _late = self.app.does(&self.place.field, Order::Leave, &first);
+                let in_parts = patience.in_parts(QUESTIONS);
+                let _late = self.app.does(&self.place.field, Order::Leave, &in_parts);
             }
             if let Some(had) = &self.window {
-                self.go_back_to(had, &early.in_parts(QUESTIONS));
+                self.go_back_to(had, patience);
             }
             if leaves {
                 let _late = self.once(patience, |now| !now.is_here(), || self.field(patience));
@@ -337,9 +337,15 @@ impl<'a, A: App> Loan<'a, A> {
         self.at(patience)
     }
 
-    /// Where the cursor is now.
+    /// Where the cursor is now. An app that was late can answer before it is where it was asked to go.
     pub(crate) fn at(&self, patience: &Patience<'_>) -> Back {
-        once_it_answers(|| self.where_it_is(patience)).unwrap_or(Back::Unknown)
+        let look = || once_it_answers(|| self.where_it_is(patience));
+        let mut back = look().unwrap_or(Back::Unknown);
+        let moves = patience.up_to(LAST);
+        while [Back::Kept, Back::Elsewhere].contains(&back) && self.app.rest(&moves) {
+            back = look().unwrap_or(back);
+        }
+        back
     }
 
     fn where_it_is(&self, patience: &Patience<'_>) -> Result<Back, Silence> {
@@ -364,19 +370,21 @@ impl<'a, A: App> Loan<'a, A> {
     }
 
     /// Puts it back to one that had it, and answers whether that has it then, as far as anybody can tell.
+    /// It is asked back also when no time is left to look for that.
     fn go_back_to(&self, had: &Had<A::One>, patience: &Patience<'_>) -> bool {
-        let again = || self.again(had, patience).map(|now| now.unwrap_or_else(Cursor::gone));
+        let early = patience.but(LAST).in_parts(QUESTIONS);
+        let again = || self.again(had, &early).map(|now| now.unwrap_or_else(Cursor::gone));
+        let has = |order| self.app.does(&had.one, order, &patience.in_parts(QUESTIONS));
         // A page can send it on from there, as from digit to digit of a code.
         for _ in 0..TRIES {
             // One in a page says that it has it also while the typing goes nowhere. So it takes it each
             // time.
             let before = again().unwrap_or_else(|_| Cursor::gone());
-            let taken = self.app.does(&had.one, Order::Take, patience);
-            eprintln!("    back to it: before {before:?}, taken {taken:?}");
+            let taken = has(Order::Take);
             if taken == Ok(NO_ELEMENT) {
                 return false;
             }
-            let now = taken.and_then(|_| self.once(patience, Cursor::can_be_here, again));
+            let now = taken.and_then(|_| self.once(&early, Cursor::is_here, again));
             let marked = match &now {
                 Ok(None) => return false,
                 Ok(Some(now)) => had.marked([&before, now]),
@@ -384,11 +392,10 @@ impl<'a, A: App> Loan<'a, A> {
                 Err(_) => had.cursor.marked,
             };
             if let Some(marked) = marked {
-                let _late = self.app.does(&had.one, Order::Mark(marked), patience);
+                let _late = has(Order::Mark(marked));
             }
-            self.app.rest(patience);
-            eprintln!("    marked {marked:?}: {:?}", again());
-            if again().map_or(true, |now| now.can_be_here()) {
+            self.app.rest(&early);
+            if again().map_or(true, |now| now.is_here()) {
                 return true;
             }
         }
@@ -418,17 +425,12 @@ impl<'a, A: App> Loan<'a, A> {
 
 impl<One> Had<One> {
     /// What is to be marked in it once it has the cursor back. An app marks something of its own as it
-    /// puts the cursor there. The first is what it said before that.
+    /// puts the cursor there, often all of the text, and the next letter that the user types would take
+    /// the place of that. The first is what it said before that.
     fn marked(&self, [before, now]: [&Cursor; 2]) -> Option<Marked> {
-        if now.count == self.cursor.count {
-            self.cursor.marked
-        } else if before.is_here() {
-            // The user has gone on in it.
-            before.marked
-        } else {
-            // With all of a text marked, the next letter that the user types takes its place.
-            now.end()
-        }
+        let is_written_in = now.count != self.cursor.count;
+        let last = if is_written_in && before.is_here() { before } else { &self.cursor };
+        if now.count == last.count { last.marked } else { last.after(now) }
     }
 }
 

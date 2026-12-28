@@ -39,7 +39,7 @@ use super::consent::{Asker, Control, Deed, Question, Touch, Yes};
 use super::desk::front;
 use super::inside::seen_in;
 use super::notice::Shown;
-use super::value::{Holds, text_of};
+use super::value::{Also, Holds, text_of};
 use super::{Again, Failure, Reply, Shared, clean, lock, nanos, unsure, words};
 use crate::categories::{WindowFacts, process_key};
 use crate::guard::Refusal;
@@ -60,6 +60,10 @@ const LOOK: Deadline = Deadline::after(Duration::from_millis(2_500));
 
 /// How long it has for the press.
 const PRESS: Deadline = Deadline::after(Duration::from_secs(2));
+
+/// How long it has for a text. The cursor goes into the field for that and back after it, and what the
+/// app has made of the text shows a while later.
+const SET: Deadline = Deadline::after(Duration::from_secs(3));
 
 /// How long the user's window has to come back to the front.
 const BACK: Deadline = Deadline::after(Duration::from_secs(1));
@@ -429,7 +433,8 @@ impl Shared {
             Act::Press => self.automation.invoke(&found.handle, patience),
             Act::Set(text) => self.automation.set_value(&found.handle, text, patience),
         };
-        let checked = match self.desk.put(aim.window, PRESS, act)?.map_err(unsure) {
+        let patience = if matches!(aim.act, Act::Press) { PRESS } else { SET };
+        let checked = match self.desk.put(aim.window, patience, act)?.map_err(unsure) {
             // It can have been pressed all the same, so what comes of that is seen to.
             Err(Failure::Unsure(why)) => Err(why),
             checked => Ok(checked?),
@@ -524,7 +529,8 @@ impl Aim {
             Act::Set(text) => {
                 let holds = Holds::after(text, checked);
                 let output = SetValueOutput { selector, verified: holds == Holds::It };
-                let told = words::set(own, window.hwnd, (text, &holds), after);
+                let also = Also::after(checked);
+                let told = words::set(own, window.hwnd, (text, &holds, &also), after);
                 (Reply::new(told, &output, seen)?, holds.seen(text))
             }
         };

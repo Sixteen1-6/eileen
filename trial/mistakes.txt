@@ -1,0 +1,159 @@
+automation.rs
+==
+self.busy.turn(pid, || waits.rest())
+==
+self.busy.turn(handle.runtime_id[0].unsigned_abs(), || waits.rest())
+==
+filling::of_two
+--
+automation.rs
+==
+        if deed == Deed::Fill && !comes(pauses, || waits.rest()) {
+==
+        if deed == Deed::Press && !comes(pauses, || waits.rest()) {
+==
+filling::in_the_app
+--
+automation.rs
+==
+        is_used(self.0, &front_process(), seconds_since_press())
+==
+        is_used(self.0, &front_process().map(|_| Some(self.0)), seconds_since_press())
+==
+filling::a_text_goes_in
+--
+automation.rs
+==
+        let replaces = !pages.is_empty() && field.replaces(patience)?;
+==
+        let replaces = field.replaces(patience)?;
+==
+filling::a_text_goes_in filling::the_app_s
+--
+automation.rs
+==
+        windows.push(self.window.clone());
+==
+        windows.truncate(9);
+==
+filling::a_text_goes_in filling::the_app_s filling::above_a_letter
+--
+ffi/input.rs
+==
+    const PRESSES: [u32; 4] = [10, 1, 3, 25];
+==
+    const PRESSES: [u32; 4] = [11, 1, 3, 25];
+==
+filling::in_the_app
+--
+ffi/element.rs
+==
+        Ok([named("AXFocusedWindow")?, named("AXFocusedUIElement")?])
+==
+        Ok([named("AXFocusedWindow")?, named("AXFocusedUIElement")?.filter(|_| false)])
+==
+filling::
+--
+ffi/element.rs
+==
+        Ok([named("AXFocusedWindow")?, named("AXFocusedUIElement")?])
+==
+        Ok([named("AXFocusedWindow")?.filter(|_| false), named("AXFocusedUIElement")?])
+==
+filling::
+--
+ffi/element.rs
+==
+("AXReplacementRange", range(part))
+==
+("AXReplacedRange", range(part))
+==
+filling::a_page
+--
+ffi/element.rs
+==
+            Search::Fields => "AXTextFieldSearchKey",
+==
+            Search::Fields => "AXButtonSearchKey",
+==
+filling::a_page filling::nothing_goes
+--
+ffi/element.rs
+==
+            Search::All => "AXKeyboardFocusableSearchKey",
+==
+            Search::All => "AXButtonSearchKey",
+==
+filling::
+--
+ffi/element.rs
+==
+Ok(is_line && is_text(text) && !is_text(page_identifier))
+==
+Ok(is_line && is_text(text))
+==
+filling::
+--
+ffi/element.rs
+==
+Order::Hold(Held::Number(value)) => ("AXValue", number(*value)),
+==
+Order::Hold(Held::Number(value)) => ("AXValue", number(*value + 1.0)),
+==
+filling::a_slider
+--
+ffi/element.rs
+==
+            count: count.and_then(Value::integer),
+==
+            count: count.and_then(Value::integer).map(|count| count + 1),
+==
+filling::
+--
+ffi/element.rs
+==
+            subrole: subrole.and_then(Value::text).unwrap_or_default(),
+==
+            subrole: subrole.and_then(Value::text).filter(|_| false).unwrap_or_default(),
+==
+filling::nothing_goes
+--
+apps.rs
+==
+        if listing::asks_for_the_person(&ffi::on_screen()?, ffi::program) {
+==
+        if listing::asks_for_the_person(&ffi::on_screen()?, |_| None) {
+==
+opening::nothing_opens
+--
+apps.rs
+==
+        let id = Some(app.id.as_str()).filter(|id| id != folder);
+==
+        let id = Some(app.id.as_str());
+==
+opening::an_app_is_opened
+--
+grounding.rs
+==
+        let places = listing::places(&ffi::marks(unnamed));
+==
+        let places = listing::places(&ffi::marks(unnamed.filter(|_| false)));
+==
+a_window_that_was what_the_user_has_put
+--
+listing.rs
+==
+    const HIDDEN: u64 = 1 << 39;
+==
+    const HIDDEN: u64 = 1 << 38;
+==
+what_the_user_has_put
+--
+listing.rs
+==
+    const MINIMIZED: u64 = 1 << 60;
+==
+    const MINIMIZED: u64 = 1 << 59;
+==
+what_the_user_has_put

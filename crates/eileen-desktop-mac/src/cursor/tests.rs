@@ -5,20 +5,24 @@ use std::time::Duration;
 use eileen_platform::PlatformError;
 
 use super::made_up::{Did, Happens, Kind, Odd, One, Way, World};
-use super::{Back, Cursor, Loan, Marked, is_line};
+use super::{Back, Cursor, Had, Loan, Marked, is_line};
 use crate::ffi::Silence;
 use crate::filling::Search;
 use crate::patience::Patience;
 use crate::within::Deed;
 
-use One::{Address, Field, Link, Mine, Next, Page};
+use One::{Address, Field, Link, Mine, Next};
 
 const WAITS: Duration = Duration::from_secs(2);
 
 /// Has the field take the cursor and give it back, and says what came of both, and all that was asked
 /// for between them.
 fn lend(world: &World) -> (Result<(), PlatformError>, Back, Vec<(One, Did)>) {
-    let patience = Patience::until(&world.clock, WAITS).briefly();
+    lend_for(world, WAITS)
+}
+
+fn lend_for(world: &World, all: Duration) -> (Result<(), PlatformError>, Back, Vec<(One, Did)>) {
+    let patience = Patience::until(&world.clock, all).briefly();
     let place = world.place();
     let loan = Loan::of(world, &place, &patience).unwrap();
     assert_eq!(world.did(), [], "to find out who has it changes nothing");
@@ -48,9 +52,8 @@ fn the_user_has_the_cursor_back_with_what_they_had_marked() {
         (Kind::WebKit, None, None, vec![TAKE, LEAVE]),
         (Kind::WebKit, None, Some(Address), of(&[&[TAKE, LEAVE], &address])),
         (Kind::WebKit, Some(Link), None, vec![TAKE, (Link, Did::Take)]),
-        // A letter below its subject, once in a field of its page and once in the page itself.
+        // A letter below its subject.
         (Kind::Letter, Some(Mine), None, of(&[&[TAKE], &MINE])),
-        (Kind::Letter, None, None, vec![TAKE, (Page, Did::Take)]),
     ] {
         let world = World::new(kind, cursor);
         let world = world.with(|inside| inside.window = typing.or(inside.window));
@@ -65,6 +68,7 @@ fn the_user_has_the_cursor_back_with_what_they_had_marked() {
 fn a_window_that_the_user_does_not_type_in_has_its_own_cursor_back() {
     for (kind, typing) in [
         (Kind::Own, None),
+        (Kind::Letter, None),
         (Kind::WebKit, None),
         (Kind::Chromium, None),
         (Kind::WebKit, Some(Address)),
@@ -192,6 +196,61 @@ fn an_app_that_says_nothing_is_asked_for_the_cursor_all_the_same() {
     assert_eq!(world.did(), []);
 }
 
+/// An app that keeps the cursor for itself can use up the time in which that is asked back.
+#[test]
+fn there_is_time_left_to_see_where_the_cursor_is() {
+    let keeps = |all| {
+        let world = World::new(Kind::Own, Some(Mine)).with(|inside| inside.way = Way::Clings);
+        lend_for(&world, Duration::from_millis(all)).1
+    };
+    assert_eq!([2_000, 300, 200].map(keeps), [Back::Kept; 3]);
+}
+
+/// The page keeps its cursor until no time is left for a look at anything.
+#[test]
+fn the_typing_goes_back_when_there_is_no_time_to_look_for_it() {
+    let world = World::new(Kind::WebKit, Some(Mine)).with(|inside| {
+        (inside.way, inside.window) = (Way::Clings, Some(Address));
+    });
+    let (taken, back, did) = lend_for(&world, Duration::from_millis(300));
+    assert_eq!((taken, back), (Ok(()), Back::Kept));
+    assert!(did.ends_with(&[(Address, Did::Take), (Address, Did::Mark(2, 3))]), "{did:?}");
+    assert_eq!(world.cursor_of_all(), (Some(Field), Some(Address), Some((2, 3))));
+}
+
+/// With a part of their text marked, the next letter that the user types takes the place of that.
+#[test]
+fn after_a_letter_of_the_user_s_nothing_is_marked() {
+    let part = |start, length| Some(Marked { start, length });
+    let says = |is_here, marked, count| {
+        let (is_here, count) = (Some(is_here), Some(count));
+        Cursor { is_here, marked, count, ..Cursor::default() }
+    };
+    let had = |marked| Had { one: Mine, cursor: says(true, marked, 17), is_in_a_page: false };
+    let left = |count| says(false, None, count);
+    // The app marks all of it as the cursor comes back.
+    let all = |count: usize| says(true, part(0, count), i64::try_from(count).unwrap());
+    assert_eq!(had(part(5, 4)).marked([&left(17), &all(17)]), part(5, 4));
+    // The letter took the place of what was marked, or of all of it.
+    assert_eq!(had(part(5, 4)).marked([&left(14), &all(14)]), part(6, 0));
+    assert_eq!(had(part(5, 0)).marked([&left(18), &all(18)]), part(6, 0));
+    assert_eq!(had(part(17, 0)).marked([&left(18), &all(18)]), part(18, 0));
+    assert_eq!(had(part(5, 0)).marked([&left(16), &all(16)]), part(4, 0));
+    for marked in [part(5, 4), part(17, 0), part(0, 17), None] {
+        assert_eq!(had(marked).marked([&left(1), &all(1)]), part(1, 0), "{marked:?}");
+    }
+    // The user has gone back there and on, also since that was read.
+    let theirs = says(true, part(6, 0), 14);
+    assert_eq!(had(part(5, 4)).marked([&theirs, &all(14)]), part(6, 0));
+    assert_eq!(had(part(5, 4)).marked([&theirs, &all(15)]), part(7, 0));
+    // Or somewhere else in it.
+    let theirs = says(true, part(2, 0), 14);
+    assert_eq!(had(part(5, 4)).marked([&theirs, &all(14)]), part(2, 0));
+    // An app that does not say how long its text is has the last word.
+    let unsaid = Cursor { count: None, ..all(14) };
+    assert_eq!(had(part(5, 4)).marked([&left(17), &unsaid]), None);
+}
+
 #[test]
 fn a_text_is_counted_as_apps_count_it() {
     assert_eq!(Marked::all("Zoë 👩‍🚀"), Marked { start: 0, length: 9 });
@@ -217,18 +276,17 @@ fn a_page_that_sends_the_cursor_on_gives_it_back() {
 #[test]
 fn a_page_that_sends_the_cursor_on_later_gives_it_back_too() {
     let back_at = |nth| {
-        let world = World::new(Kind::WebKit, Some(Mine)).at(nth, Happens::Click);
+        let world = World::new(Kind::WebKit, Some(Mine)).at(nth, Happens::Click(Next));
         let (_, back, did) = lend(&world);
         (back, did.len(), world.cursor_of_all())
     };
     let whole = World::new(Kind::WebKit, Some(Mine));
     let before = whole.cursor_of_all();
     assert_eq!(lend(&whole).2, [&[TAKE][..], &MINE].concat());
-    // Once it is back the page can send it on, and with the last two questions it is looked at.
+    // The page can send it on right after that, and with the last two questions it is looked at.
     let looks = whole.asked.get() - 2;
     let again: Vec<_> = (0..looks).map(back_at).filter(|(_, did, _)| *did > 3).collect();
-    let is_there = |back: &(Back, usize, _)| *back == (Back::There, 5, before);
-    assert!(again.len() > 1 && again.iter().all(is_there), "{again:?}");
+    assert_eq!(again, [(Back::There, 5, before)]);
     for nth in looks..looks + 2 {
         assert_eq!(back_at(nth).0, Back::Elsewhere, "{nth}");
     }

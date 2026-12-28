@@ -109,6 +109,52 @@ async fn the_answer_says_what_a_field_holds_once_it_was_set() {
     }
 }
 
+/// The cursor goes there and back for a text, and a page can check a while later what it was given.
+#[tokio::test(start_paused = true)]
+async fn an_app_has_longer_for_a_text_than_for_a_press() {
+    let desktop = with_fields();
+    *lock(&desktop.screen.takes) = Duration::from_millis(2_900);
+    let answer = desktop.set_in(2, "Item", "eggs").await;
+    assert_eq!(text(&answer), "Set Edit \"Item\" in hwnd 2. It holds that now.\n");
+    let answer = desktop.press_in(&SOMEBODY, 2, "Add").await;
+    assert!(text(&answer).contains("nobody knows what came of the change"), "{}", text(&answer));
+}
+
+/// The user's cursor can be elsewhere than they left it, and a text of theirs can be gone.
+#[tokio::test(start_paused = true)]
+async fn the_answer_says_what_else_has_changed() {
+    let gone = " What it held before is gone.";
+    let (here, moved) = (" The cursor is in it now.", " The user's cursor is not where it was.");
+    let kept = "It did not take that, and holds what it held before.";
+    for (kind, now, also, told) in [
+        ("holds", json!("eggs"), json!(["replaced"]), format!("It holds that now.{gone}")),
+        ("holds", json!("Eggs"), json!(["here"]), format!("It holds \"Eggs\" now.{here}")),
+        ("holds", json!("eggs"), json!(["replaced", "moved"]), {
+            format!("It holds that now.{gone}{moved}")
+        }),
+        ("kept", json!("a note"), json!(["here"]), format!("{kept}{here}")),
+        (
+            "begun",
+            Value::Null,
+            json!(["moved"]),
+            format!("Its app is not done with that yet.{moved}"),
+        ),
+        // What nobody here knows is left out.
+        ("holds", json!("eggs"), json!(["saved", 1]), "It holds that now.".to_owned()),
+        ("holds", json!("eggs"), json!("here"), "It holds that now.".to_owned()),
+    ] {
+        let desktop = with_fields();
+        let saw = json!({"now": now, "also": also});
+        *lock(&desktop.screen.inside.verification) = Some(found(kind, saw));
+        let answer = desktop.set_in(2, "Item", "eggs").await;
+        assert_eq!(text(&answer), format!("Set Edit \"Item\" in hwnd 2. {told}\n"));
+        let is_it = told.starts_with("It holds that now");
+        let seen = if kind == "holds" { now } else { Value::Null };
+        assert_eq!(checked(&answer), Some((kind, &seen)), "{told}");
+        assert_eq!(output::<SetValueOutput>(answer).verified, is_it, "{told}");
+    }
+}
+
 /// What nobody would see in a question about it does not go in either.
 #[tokio::test(start_paused = true)]
 async fn a_text_goes_in_as_it_can_be_shown_and_no_longer_than_that() {

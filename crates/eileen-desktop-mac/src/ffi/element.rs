@@ -17,6 +17,7 @@ use crate::roles::{Can, Holder, LIST, SHEET, is_written_in};
 // HIServices/AXUIElement.h.
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
+    fn AXUIElementCopyAttributeValue(element: Ref, name: Ref, value: *mut Ref) -> i32;
     fn AXUIElementGetAttributeValueCount(element: Ref, name: Ref, count: *mut isize) -> i32;
     fn AXUIElementCopyActionNames(element: Ref, names: *mut Ref) -> i32;
     fn AXUIElementCopyParameterizedAttributeNames(element: Ref, names: *mut Ref) -> i32;
@@ -331,7 +332,7 @@ impl Element {
     }
 
     /// Whether it takes a text for a part of its own, wherever the cursor is, as the fields in a page of
-    /// `WebKit`'s do. Those of `AppKit` name the question too, and do nothing.
+    /// `WebKit`'s do. Those of `AppKit` and Chromium name the question too, and do nothing.
     pub(crate) fn replaces(&self, patience: &Patience<'_>) -> Result<bool, Silence> {
         self.can_say(REPLACE, patience)
     }
@@ -406,11 +407,18 @@ impl Element {
         patience: &Patience<'_>,
     ) -> Result<[Option<Self>; 2], Silence> {
         let Some(app) = app(pid) else { return Ok([None, None]) };
-        let names = ["AXFocusedWindow", "AXFocusedUIElement"];
-        let Some(answer) = ask(app.value(), &names, patience)? else { return Ok([None, None]) };
-        Ok(answers(&answer).map(|value: Option<Value<'_>>| {
-            value.filter(|value| is_element(*value)).and_then(Value::keep).map(Self)
-        }))
+        let named = |name: &str| {
+            let (Some(name), mut named) = (string(name), ptr::null()) else { return Ok(None) };
+            // When it is asked for more than one thing at a time, an app has an error for an element in a
+            // page, which is in another process.
+            put(app.value(), patience, |app| {
+                // SAFETY: an element, a text that lives until this is over, and room for the answer,
+                // which is the caller's.
+                unsafe { AXUIElementCopyAttributeValue(app, name.value().as_ptr(), &raw mut named) }
+            })?;
+            Ok(Owned::new(named).filter(|named| is_element(named.value())).map(Self))
+        };
+        Ok([named("AXFocusedWindow")?, named("AXFocusedUIElement")?])
     }
 
     /// The text that it shows.

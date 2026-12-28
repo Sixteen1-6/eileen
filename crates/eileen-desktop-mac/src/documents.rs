@@ -25,7 +25,7 @@ pub(crate) fn has_documents(
 
 /// Whether a program can read in this folder without a question to the user. macOS asks them about most of
 /// what is in a home folder, and about other disks.
-fn is_open_to_all(folder: &str) -> bool {
+pub(crate) fn is_open_to_all(folder: &str) -> bool {
     let mut parts = folder.split('/').skip(1);
     match parts.next() {
         Some("Users") => parts.nth(1) == Some("Applications"),

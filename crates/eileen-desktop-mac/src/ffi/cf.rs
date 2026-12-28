@@ -245,6 +245,7 @@ pub(super) fn string(text: &str) -> Option<Owned> {
     Owned::new(unsafe { CFStringCreateWithCharacters(ptr::null(), units.as_ptr(), count) })
 }
 
+/// A whole number, such as the one of a window.
 pub(super) fn number(number: f64) -> Option<Owned> {
     let value = (&raw const number).cast();
     // SAFETY: a number of the type that this names, which the object copies.
@@ -276,8 +277,11 @@ pub(super) fn dictionary(entries: &[(&str, Option<Owned>)]) -> Option<Owned> {
 
 /// An array of these texts.
 pub(super) fn strings(texts: &[&str]) -> Option<Owned> {
-    let texts = texts.iter().map(|text| string(text)).collect::<Option<Vec<_>>>()?;
-    let values: Vec<Ref> = texts.iter().map(|text| text.value().as_ptr()).collect();
+    array(&texts.iter().map(|text| string(text)).collect::<Option<Vec<_>>>()?)
+}
+
+pub(super) fn array(objects: &[Owned]) -> Option<Owned> {
+    let values: Vec<Ref> = objects.iter().map(|object| object.value().as_ptr()).collect();
     let count = isize::try_from(values.len()).ok()?;
     let calls = &raw const kCFTypeArrayCallBacks;
     // SAFETY: `count` objects, each of which the array keeps by the calls that are made for that.
@@ -286,7 +290,7 @@ pub(super) fn strings(texts: &[&str]) -> Option<Owned> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Owned, Value, dictionary, flag, integer, number, string, strings};
+    use super::{Owned, Value, array, dictionary, flag, integer, number, string, strings};
 
     fn text_of(text: &str) -> Owned {
         string(text).unwrap()
@@ -328,8 +332,9 @@ mod tests {
         let half = number(-0.5).unwrap();
         assert_eq!((half.value().number(), half.value().text()), (Some(-0.5), None));
         assert_eq!(number(30.0).unwrap().value().integer(), Some(30));
-        let whole = integer(1 << 40).unwrap();
-        assert_eq!(whole.value().integer(), Some(1 << 40));
+        let whole = array(&[integer(-7).unwrap(), integer(1 << 40).unwrap()]).unwrap();
+        let whole: Vec<_> = whole.value().items().filter_map(Value::integer).collect();
+        assert_eq!(whole, [-7, 1 << 40]);
     }
 
     #[test]

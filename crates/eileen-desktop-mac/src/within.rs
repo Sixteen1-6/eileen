@@ -36,7 +36,7 @@ pub(crate) const COVERED: &str =
 pub(crate) const TAKEN: &str = "its app is not done with another change yet, so nothing was done";
 
 /// The letters that the user types would go where the text goes.
-pub(crate) const TYPING: &str = "the user is typing in its app, so nothing was done";
+pub(crate) const USED: &str = "the user is typing or clicking in its app, so nothing was done";
 
 /// How long the user has to have pressed no key before the cursor is taken from them. Between the letters
 /// of a word it is less.
@@ -100,15 +100,16 @@ pub(crate) fn comes(is_so: impl Fn() -> bool, rest: impl Fn() -> bool) -> bool {
     }
 }
 
-/// Whether the user can be in the middle of a word in the app that a process is, by the process in front,
-/// if anybody knows it, and the seconds since their last key.
-pub(crate) fn is_typing(
+/// Whether the user can be in the middle of a word in the app that a process is, or has just clicked on
+/// something there: by the process in front, if anybody knows it, and the seconds since they last pressed
+/// a key or a mouse button.
+pub(crate) fn is_used(
     pid: u32,
     front: &Result<Option<u32>, PlatformError>,
-    seconds_since_key: f64,
+    seconds_since_press: f64,
 ) -> bool {
     let is_in_front = front.as_ref().map_or(true, |front| *front == Some(pid));
-    is_in_front && seconds_since_key < PAUSED.as_secs_f64()
+    is_in_front && seconds_since_press < PAUSED.as_secs_f64()
 }
 
 /// The apps in which something is done now, by their processes.
@@ -233,19 +234,23 @@ mod tests {
     use eileen_platform::PlatformError;
 
     use super::{
-        Busy, Deed, Inside, comes, has_to_wait, is_covered, is_typing, once_it_answers, way_up,
+        Busy, Deed, Inside, comes, has_to_wait, is_covered, is_used, once_it_answers, way_up,
     };
     use crate::ffi::Silence;
 
     /// Whoever hears that nothing was done can try again.
     #[test]
     fn an_app_that_says_nothing_beforehand_is_named_as_the_reason() {
-        for silence in [Silence::Late, Silence::Unasked] {
-            let error = Deed::Press.undone(silence);
-            assert_eq!(
-                error.to_string(),
-                "pressing it was refused: its app did not answer in time, so nothing was done"
-            );
+        let deeds = [Deed::Press, Deed::Choose, Deed::Fill];
+        for (deed, what) in deeds.into_iter().zip(["pressing it", "choosing it", "filling it in"]) {
+            for silence in [Silence::Late, Silence::Unasked] {
+                assert_eq!(
+                    deed.undone(silence).to_string(),
+                    format!(
+                        "{what} was refused: its app did not answer in time, so nothing was done"
+                    )
+                );
+            }
         }
         let forbidden = Deed::Press.undone(Silence::Forbidden);
         assert!(matches!(forbidden, PlatformError::Refused { what: "asking its app", .. }));
@@ -288,6 +293,8 @@ mod tests {
         assert!(busy.turn(1, || false).is_none());
         drop(second);
         assert!(busy.turn(1, never).is_some());
+        assert!(busy.turn(2, || false).is_none(), "that one is not over with it");
+        assert!(busy.turn(2, || false).is_none(), "that app's turn goes on");
     }
 
     #[test]
@@ -310,7 +317,7 @@ mod tests {
     /// Nobody waits for the user to have done with another app. When nobody can tell which one is in front,
     /// it can be this one.
     #[test]
-    fn the_user_types_in_an_app_when_that_is_in_front_and_the_last_key_was_just_now() {
+    fn the_user_is_at_something_in_the_app_in_front_when_they_pressed_a_key_just_now() {
         let unknown = Err(PlatformError::Unavailable { what: "which app is in front" });
         for (front, seconds, is) in [
             (Ok(Some(1)), 0.0, true),
@@ -321,7 +328,7 @@ mod tests {
             (unknown.clone(), 0.3, true),
             (unknown, 0.6, false),
         ] {
-            assert_eq!(is_typing(1, &front, seconds), is, "{front:?} {seconds}");
+            assert_eq!(is_used(1, &front, seconds), is, "{front:?} {seconds}");
         }
     }
 

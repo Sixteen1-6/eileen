@@ -17,7 +17,7 @@ use crate::cursor::{Cursor, Place};
 use crate::documents::has_documents;
 use crate::elements::Said;
 use crate::ffi::{
-    Element, Silence, bundle_id, edits_documents, folder, front_process, seconds_since_key,
+    Element, Silence, bundle_id, edits_documents, folder, front_process, seconds_since_press,
 };
 use crate::filling::{App, Held, Order, Room, Search, Written, fill};
 use crate::grounding::not_yet;
@@ -28,8 +28,8 @@ use crate::pressing::{Pressed, Shows, State, Way, press, way};
 use crate::reading::{Found, Read, read};
 use crate::roles::{PAGE, SHEET};
 use crate::within::{
-    Busy, CHANGED, COVERED, Deed, Inside, MISSING, TAKEN, TYPING, Turn, comes, has_to_wait,
-    is_covered, is_typing, way_up,
+    Busy, CHANGED, COVERED, Deed, Inside, MISSING, TAKEN, Turn, USED, comes, has_to_wait,
+    is_covered, is_used, way_up,
 };
 
 const READING: &str = "reading that window";
@@ -106,9 +106,9 @@ impl MacAutomation {
         // What is looked at from here on has to be so when the change is made.
         let waits = patience.half();
         let turn = self.busy.turn(pid, || waits.rest()).ok_or_else(|| deed.refused(TAKEN))?;
-        let pauses = || !is_typing(pid, &front_process(), seconds_since_key());
+        let pauses = || !Asked(pid).is_used();
         if deed == Deed::Fill && !comes(pauses, || waits.rest()) {
-            return Err(deed.refused(TYPING));
+            return Err(deed.refused(USED));
         }
         let window = Element::from(target.window);
         let up = way_up(&element, |it| *it == window, |it| it.around(patience));
@@ -257,6 +257,10 @@ impl App for Asked {
         patience: &Patience<'_>,
     ) -> Result<i32, Silence> {
         one.does(order, patience)
+    }
+
+    fn is_used(&self) -> bool {
+        is_used(self.0, &front_process(), seconds_since_press())
     }
 
     fn rest(&self, patience: &Patience<'_>) -> bool {

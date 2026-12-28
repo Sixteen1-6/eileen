@@ -407,6 +407,32 @@ async fn what_a_change_that_was_under_way_leads_to_is_not_put_back() {
     }
 }
 
+/// An app can take longer than any other change to show its window, and that comes to the front.
+#[tokio::test(start_paused = true)]
+async fn the_window_of_an_app_that_starts_is_not_put_back() {
+    let desktop = with_buttons();
+    desktop.screen.apps.set_index(vec![app("cut", "Resolve")]);
+    let args = desktop.aim(&SOMEBODY, 2, "Play").await;
+    // The first process that is started has the same number as that of the notes.
+    let cut = WindowInfo { pid: 1_001, ..window(3, "resolve", "Two hours") };
+    let (notes, film) = (window(1, "notepad.exe", "Notes"), window(2, "film.exe", "Film"));
+    desktop.screen.upon("press", move |screen, _| {
+        screen.show(&[cut.clone(), notes.clone(), film.clone()]);
+        screen.apps.set_window(cut.pid, reference_to(&cut));
+    });
+    let launch = json!({ "name": "resolve", "wait_main_window_ms": 20_000 });
+    let launch = desktop.call_as(CallOrigin::Core, "desktop_launch_app", launch);
+    let press = async {
+        sleep(LONGEST + Duration::from_secs(10)).await;
+        desktop.press(&SOMEBODY, &args, None).await
+    };
+    let (opened, pressed) = tokio::join!(launch, press);
+    assert_eq!(text(&pressed), "Pressed Button \"Play\" in hwnd 2. In front now: hwnd 3.\n");
+    let told = "\"Resolve\" is open now. Its window is hwnd 3, in front.\n";
+    assert_eq!(text(&opened), told);
+    assert_eq!(desktop.screen.changes(), ["launch", "press"]);
+}
+
 /// What comes after another change can have come of that one, so it is not waited for.
 #[tokio::test(start_paused = true)]
 async fn nobody_waits_for_what_comes_once_something_else_is_changed() {

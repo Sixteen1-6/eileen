@@ -1,4 +1,4 @@
-# Tries on the hosted Macs whether a letter keeps its cursor. It never merges.
+# Tries on the hosted Macs filling in fields, opening apps and telling windows from pictures. It never merges.
 name: Trial
 on:
   push:
@@ -9,13 +9,15 @@ jobs:
   look:
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
         include:
-          - { image: macos-15, part: letters crate tests }
-          - { image: xcode-27, part: letters crate tests }
+          - { image: xcode-27, part: crate looks }
+          - { image: macos-15, part: crate looks chrome }
+          - { image: macos-26, part: crate looks }
+          - { image: macos-26, part: mistakes }
     runs-on: ${{ matrix.image }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

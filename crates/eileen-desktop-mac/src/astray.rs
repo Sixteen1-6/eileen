@@ -8,6 +8,7 @@ use crate::cursor::{Marked, Place};
 use crate::ffi::Silence;
 use crate::filling::{App, Held, Order, Search};
 use crate::patience::Patience;
+use crate::within::once_it_answers;
 
 /// What the other fields of a page hold.
 pub(crate) struct Others<One>(Vec<(One, String)>);
@@ -45,11 +46,12 @@ impl<One: Clone + PartialEq> Others<One> {
     ) -> Option<bool> {
         let Held::Text(text) = text else { return None };
         self.0.iter().find_map(|(one, before)| {
-            let Ok(Some(Held::Text(now))) = app.held(one, patience) else { return None };
+            let holds = || once_it_answers(|| app.held(one, patience));
+            let Ok(Some(Held::Text(now))) = holds() else { return None };
             let (part, lost) = astray(text, before, &now)?;
             // Only this part, because a letter keeps its other words in italics and in colour then.
             let _late = app.does(one, Order::Replace(part, lost), patience);
-            Some(app.held(one, patience) == Ok(Some(Held::Text(before.clone()))))
+            Some(holds() == Ok(Some(Held::Text(before.clone()))))
         })
     }
 }
@@ -72,7 +74,7 @@ mod tests {
     use std::time::Duration;
 
     use super::{Held, Marked, Others, astray};
-    use crate::cursor::made_up::{Did, Kind, One, World};
+    use crate::cursor::made_up::{Did, Happens, Kind, One, World};
     use crate::patience::Patience;
 
     use One::{Field, Mine, Next};
@@ -118,7 +120,7 @@ mod tests {
         let world =
             world.with(|inside| inside.parts.get_mut(&Mine).unwrap().text = "12".to_owned());
         let asked = world.asked.get();
-        let world = world.at(asked + 1, crate::cursor::made_up::Happens::Silent(10_000));
+        let world = world.at(asked + 1, Happens::Silent(10_000));
         let clock = Patience::until(&world.clock, Duration::from_millis(500));
         assert_eq!(others.mend(&world, &text("12"), &clock), Some(false));
         // What is in no page goes nowhere else.
@@ -126,6 +128,25 @@ mod tests {
         let clock = Patience::until(&own.clock, Duration::from_millis(500));
         let others = Others::of(&own, &own.place(), &clock).unwrap();
         assert_eq!((others.mend(&own, &text("12"), &clock), own.asked.get()), (None, 0));
+        assert_eq!(others.mend(&own, &Held::Number(12.0), &clock), None);
+    }
+
+    /// Nobody else says that the user's own field holds something wrong.
+    #[test]
+    fn a_text_is_looked_for_until_the_page_answers() {
+        for nth in 0..3 {
+            let world = World::new(Kind::WebKit, Some(Mine)).field("");
+            let patience = Patience::until(&world.clock, Duration::from_secs(2)).briefly();
+            let others = Others::of(&world, &world.place(), &patience).unwrap();
+            let world = world.with(|inside| {
+                inside.parts.get_mut(&Mine).unwrap().text = "what 12ve begun".to_owned();
+            });
+            let nth = world.asked.get() + nth;
+            let world = world.at(nth, Happens::Silent(800));
+            let patience = Patience::until(&world.clock, Duration::from_secs(2)).briefly();
+            assert_eq!(others.mend(&world, &text("12"), &patience), Some(true), "{nth}");
+            assert_eq!(world.text(Mine).as_deref(), Some("what I have begun"));
+        }
     }
 
     #[test]
@@ -144,5 +165,7 @@ mod tests {
         let of = astray("Zoë", "👩‍🚀 Ada", "👩‍🚀 Zoë");
         assert_eq!(of, Some((part(6, 3), "Ada")));
         assert_eq!(astray("a", "aab", "aaab"), Some((part(0, 1), "")));
+        // It stood there before.
+        assert_eq!(astray("I", "what I have begun", "what I have begun"), None);
     }
 }

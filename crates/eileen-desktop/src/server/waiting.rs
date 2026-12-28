@@ -181,7 +181,7 @@ impl Looks {
 }
 
 /// What a look brought, if another one can bring more than its failure.
-fn may_come_back<T>(look: Result<T, Failure>) -> Result<Result<T, Failure>, Failure> {
+pub(super) fn may_come_back<T>(look: Result<T, Failure>) -> Result<Result<T, Failure>, Failure> {
     let failure = match look {
         Ok(look) => return Ok(Ok(look)),
         Err(failure) => failure,

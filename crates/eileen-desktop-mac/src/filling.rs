@@ -6,7 +6,8 @@
 //! - **Then whoever had the cursor has it back** (`cursor`). With that the app is done with the field, as
 //!   when the user goes on to the next one. No Return is pressed: that can send.
 //! - **What its app does not take goes back.** An app can keep the cursor in a field until the text there
-//!   suits it, such as a number. So the old text goes back in, and the cursor to the user.
+//!   suits it, such as a number, or fetch it back there. So the old text goes back in, and the cursor to
+//!   the user, unless they went to the field themselves.
 //! - **What the user has written stays theirs.** A field of several lines is filled in only while it is
 //!   empty, or still holds what was put there the last time. One of a single line is filled in all the
 //!   same, and the answer says that something of the user's is gone.
@@ -31,6 +32,9 @@ use crate::within::{Deed, MISSING, once_it_answers};
 
 /// The most fields that are known for what was put into them.
 const MOST: usize = 64;
+
+/// What stands in a text for something else, such as a picture, or a name that the app knows.
+const OBJECT: char = '\u{fffc}';
 
 /// How much time is left at least when a text goes in, when the cursor goes back after that, and when
 /// the field is looked at in the end.
@@ -70,6 +74,10 @@ impl Held {
     /// and what takes its place would leave that there.
     pub(crate) fn read(text: String, most: usize) -> Self {
         if Marked::all(&text).length < most { Self::Text(text) } else { Self::Untold }
+    }
+
+    fn has_objects(&self) -> bool {
+        matches!(self, Self::Text(text) if text.contains(OBJECT))
     }
 }
 
@@ -124,6 +132,8 @@ pub(crate) trait App {
         order: Order<'_>,
         patience: &Patience<'_>,
     ) -> Result<i32, Silence>;
+    /// Whether the user has pressed a key or a mouse button in it a moment ago.
+    fn is_used(&self) -> bool;
     /// Waits a moment before another look, or answers `false` when there is no time for one.
     fn rest(&self, patience: &Patience<'_>) -> bool;
 }
@@ -192,16 +202,18 @@ pub(crate) fn fill<A: App>(
     patience: &Patience<'_>,
 ) -> Result<Verification, PlatformError> {
     let filling = Filling { app, place, room, wanted: room.takes(text)?, written, patience };
-    let early = patience.but(TO_PUT);
+    // A number needs no cursor, so nothing has to be given back after it.
+    let is_text = room != Room::Scale;
+    let early = if is_text { patience.but(TO_PUT) } else { *patience };
     let first = filling.may_go(&early)?;
     if first == filling.wanted {
         return Ok(seen(Shown::Holds, first, &[]));
     }
-    if room != Room::Scale {
+    if is_text {
         let loan = Loan::of(app, place, &early)?;
         return filling.with_the_cursor(&loan, &first);
     }
-    let put = filling.put([&first, &filling.wanted], &patience.but(TO_LOOK));
+    let put = filling.put([&first, &filling.wanted], patience);
     put.map_err(|silence| Deed::Fill.undone(silence))?;
     let (shown, now) = filling.settled([&first, &first]);
     Ok(seen(shown, now, &[]))
@@ -232,19 +244,21 @@ impl<A: App> Filling<'_, A> {
 
     /// What the field holds, if something else may go there.
     fn may_go(&self, patience: &Patience<'_>) -> Result<Held, PlatformError> {
-        let held = self.app.held(&self.place.field, patience);
+        let held = once_it_answers(|| self.app.held(&self.place.field, patience));
         let held = held.map_err(|silence| Deed::Fill.undone(silence))?.ok_or(MISSING)?;
         if self.room == Room::Lines && held != self.wanted && !self.is_ours(&held) {
             return Err(Deed::Fill.refused("the user can have written what is in it"));
         }
-        if self.place.replaces && !matches!(held, Held::Text(_)) {
-            return Err(Deed::Fill.refused("its page does not tell what is in it"));
+        let is_text = matches!(held, Held::Text(_));
+        if held.has_objects() || (self.place.replaces && !is_text) {
+            return Err(Deed::Fill.refused("its app does not tell what is in it"));
         }
         Ok(held)
     }
 
-    /// Has the field hold the second instead of the first.
-    fn put(&self, [now, next]: [&Held; 2], patience: &Patience<'_>) -> Result<(), Silence> {
+    /// Has the field hold the second instead of the first, and answers whether its app has said anything to
+    /// that.
+    fn put(&self, [now, next]: [&Held; 2], patience: &Patience<'_>) -> Result<bool, Silence> {
         let order = match (now, next) {
             (Held::Text(now), Held::Text(next)) if self.place.replaces => {
                 Order::Replace(Marked::all(now), next)
@@ -254,7 +268,8 @@ impl<A: App> Filling<'_, A> {
         // An app can call a text an error and take it all the same, and one that is late does it as soon
         // as it goes on. So what counts is the look at the field afterwards.
         match self.app.does(&self.place.field, order, patience) {
-            Ok(_) | Err(Silence::Late) => Ok(()),
+            Ok(_) => Ok(true),
+            Err(Silence::Late) => Ok(false),
             Err(silence) => Err(silence),
         }
     }
@@ -268,13 +283,29 @@ impl<A: App> Filling<'_, A> {
         let goes_in = self.goes_in(loan);
         let back = loan.give_back(&self.patience.but(TO_LOOK));
         let before = goes_in.map_err(|error| unless_moved(error, back))?;
-        if back == Back::Kept {
-            return self.taken_out([first, &before], loan);
+        let olds = [first, &before];
+        if back != Back::Kept {
+            let now = self.settled(olds);
+            // An app can send the cursor on a moment later, or fetch it back. The user can have gone to the
+            // field as well.
+            let back = self.in_the_end(loan, back);
+            if back != Back::Kept || self.app.is_used() {
+                return Ok(self.told(now, (first, back)));
+            }
         }
-        let (shown, now) = self.settled([first, &before]);
-        // An app can send the cursor on a moment later.
-        let back = Some(loan.at(self.patience)).filter(|at| *at != Back::Unknown).unwrap_or(back);
-        Ok(self.told((shown, now), (first, back)))
+        let late = self.patience.but(TO_GIVE_BACK);
+        match once_it_answers(|| self.app.held(&self.place.field, &late)) {
+            // It stays when nobody can read it, or when there is no time to give the cursor back once more.
+            Err(_) | Ok(Some(Held::Untold)) => {
+                Ok(self.told(self.settled(olds), (first, Back::Kept)))
+            }
+            Ok(now) => self.taken_out(now, olds, loan),
+        }
+    }
+
+    /// Where the cursor is in the end. An app can send it on a moment later.
+    fn in_the_end(&self, loan: &Loan<'_, A>, back: Back) -> Back {
+        Some(loan.at(self.patience)).filter(|at| *at != Back::Unknown).unwrap_or(back)
     }
 
     /// Puts the text into the field while that has the cursor, and gives what it held right before.
@@ -286,7 +317,7 @@ impl<A: App> Filling<'_, A> {
         let before = self.may_go(&early)?;
         let is_empty = before == Held::Text(String::new());
         let others = if self.place.replaces && is_empty {
-            Others::of(self.app, self.place, &early).map_err(undone)?
+            once_it_answers(|| Others::of(self.app, self.place, &early)).map_err(undone)?
         } else {
             Others::none()
         };
@@ -305,28 +336,36 @@ impl<A: App> Filling<'_, A> {
         }
     }
 
-    /// Puts back what the field held, whose app keeps the cursor there for what it holds now.
+    /// Puts back what the field held, whose app keeps the cursor there for what it holds now. One that is
+    /// gone by now holds nothing.
     fn taken_out(
         &self,
+        now: Option<Held>,
         olds: [&Held; 2],
         loan: &Loan<'_, A>,
     ) -> Result<Verification, PlatformError> {
-        let patience = self.patience.but(TO_LOOK);
-        let now = self.app.held(&self.place.field, &patience).ok().flatten();
+        let late = self.patience.but(TO_GIVE_BACK);
+        let is_late = now.as_ref().is_some_and(|now| self.put([now, olds[1]], &late) == Ok(false));
+        let back = loan.give_back(&self.patience.but(TO_LOOK));
         let now = now.unwrap_or(Held::Untold);
-        let _late = self.put([&now, olds[1]], &patience);
-        let back = loan.give_back(&patience);
         let (shown, now) = self.settled([&now, &now]);
-        let shown = match (olds.contains(&&now), back) {
-            (true, Back::There) => {
-                let error = "its app does not take that there, so nothing has changed";
-                return Err(Deed::Fill.refused(error));
-            }
-            (true, _) => Shown::Kept,
-            (false, _) if shown == Shown::Kept => Shown::Holds,
-            (false, _) => shown,
+        let back = self.in_the_end(loan, back);
+        let is_out = olds.contains(&&now);
+        if is_out && back == Back::There {
+            let error = "its app does not take that there, so nothing has changed";
+            return Err(Deed::Fill.refused(error));
+        }
+        let now = if is_out {
+            (Shown::Kept, now)
+        } else if shown != Shown::Kept {
+            (shown, now)
+        } else if is_late {
+            // It can still take it out a moment later.
+            (Shown::Begun, Held::Untold)
+        } else {
+            (Shown::Holds, now)
         };
-        Ok(self.told((shown, now), (olds[0], back)))
+        Ok(self.told(now, (olds[0], back)))
     }
 
     /// What the field shows once its app has taken what was put there instead of one of `olds`, or has
@@ -346,7 +385,9 @@ impl<A: App> Filling<'_, A> {
         match look() {
             Err(_) => (Shown::Begun, Held::Untold),
             Ok(None) => (Shown::Gone, Held::Untold),
-            Ok(Some(Held::Untold)) => (Shown::Untold, Held::Untold),
+            Ok(Some(now)) if now == Held::Untold || now.has_objects() => {
+                (Shown::Untold, Held::Untold)
+            }
             Ok(Some(now)) => (if is_old(&now) { Shown::Kept } else { Shown::Holds }, now),
         }
     }
@@ -436,5 +477,7 @@ fn in_short(text: &str) -> u64 {
     short.finish()
 }
 
+#[cfg(test)]
+mod slider;
 #[cfg(test)]
 mod tests;
