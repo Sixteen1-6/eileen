@@ -12,14 +12,16 @@
 //! 2. it is what the labels display, one after the other, that the app names the object after
 //!    (`labelled-by`);
 //! 3. it is made of the names that are told in it, one after the other;
-//! 4. it is the name told of what the object is right in, as of the button in a `GtkMenuButton`;
+//! 4. it is the name of what the object is right in, and told of that, as the name of the button in a
+//!    `GtkMenuButton` is;
 //! 5. it is its author's word: the object's role is one that GTK 4 never names from what is in it
 //!    ([`AUTHORS`]), its app names it after nothing, and its name is the same once that is known.
 //!
 //! In 1 to 4 the name is text that is told or displayed elsewhere, spaces aside, so it says nothing
 //! more, whatever was read first. In any other case what is told in its place is `Description`, which
-//! GTK 4 makes of descriptions and tooltips alone. A window's title is told by 1, 2 and 5 or not at
-//! all. `docs/wp/WP10-linux/desktop-tree.md` has GTK's steps, each with what covers it, and the cost.
+//! GTK 4 makes of descriptions and tooltips alone, but nothing where something else in the object can
+//! have the focus: then it can be the tooltip of that. A window's title is told by 1, 2 and 5 or not
+//! at all. `docs/wp/WP10-linux/desktop-tree.md` has GTK's steps, what covers each, and the cost.
 //!
 //! In every app, an object that hides its text and has no text field's role has no name, and neither
 //! has anything that is in one that hides its text. A row of one mask character is told as a single
@@ -36,7 +38,8 @@ use super::proxies::{self, AccessibleProxy, ActionProxy, ApplicationProxy, Refer
 use super::search::answer;
 use super::walk::Walk;
 use super::{
-    Accessible, Atspi, Interfaces, MASKS, NAME_CHARS, OBJECT, ObjectRef, ROOT, Role, object_failure,
+    Accessible, Atspi, Interfaces, MASKS, NAME_CHARS, OBJECT, ObjectRef, ROOT, Role, State,
+    object_failure,
 };
 use crate::controls;
 use crate::toplevel::{AT_ONCE, side_by_side};
@@ -95,14 +98,6 @@ impl Element {
         self.accessible.name = nothing();
         self.unproven = None;
     }
-
-    /// Ends the question whether its name can be told: where nothing proved it, and `is_told` says that
-    /// what is around it does not either, what is told in its place is its name.
-    fn settle(&mut self, is_told: bool) {
-        if let Some(instead) = self.unproven.take().filter(|_| !is_told) {
-            self.accessible.name = instead;
-        }
-    }
 }
 
 impl Atspi {
@@ -156,9 +151,10 @@ impl Atspi {
             let top = over.filter(|over| over.accessible.name == *name);
             let top = top.unwrap_or_else(|| element.clone());
             let walk = self.walk_from(top, CONTENTS, true, until).await;
-            let read = walk.nodes.into_iter().map(|node| node.element.accessible);
-            let is_told = read.into_iter().any(|read| read.object == *object && read.name == *name);
-            element.settle(is_told);
+            let mut read = walk.nodes.into_iter().map(|node| node.element.accessible);
+            let told = read.find(|read| read.object == *object).map(|read| read.name);
+            element.hide_name();
+            element.accessible.name = told.unwrap_or_else(nothing);
         }
         Ok(element)
     }
@@ -388,27 +384,37 @@ pub(super) fn hide_names(walk: &mut Walk) {
             }
         }
     }
+    let own: Vec<_> =
+        elements.iter().map(|element| back_to_front(&element.accessible.name)).collect();
     // The names told in each object, one after the other, and back to front, since the last object
-    // comes first here.
-    let mut names = vec![String::new(); elements.len()];
-    for (at, element) in elements.iter_mut().enumerate().rev() {
-        let mut within = names.get_mut(at).map(std::mem::take).unwrap_or_default();
-        let own = back_to_front(&element.accessible.name);
-        if own == within {
+    // comes first here. With them, whether something else in it can have the focus: what goes by the
+    // same name is the same thing.
+    let mut within = vec![(String::new(), false); elements.len()];
+    for ((at, element), own_name) in elements.iter_mut().enumerate().zip(&own).rev() {
+        let (mut names, holds) = within.get_mut(at).map(std::mem::take).unwrap_or_default();
+        if *own_name == names {
             element.unproven = None;
+        } else if holds {
+            element.unproven = element.unproven.take().map(|_| nothing());
         }
-        if element.unproven.is_none() && !own.is_empty() {
-            within = own;
+        if element.unproven.is_none() && !own_name.is_empty() {
+            names.clone_from(own_name);
         }
         let parent = parents.get(at).copied().flatten();
-        if let Some(names) = parent.and_then(|parent| names.get_mut(parent)) {
-            names.push_str(&within);
+        let is_other = element.accessible.states.contains(State::FOCUSABLE)
+            && parent.and_then(|parent| own.get(parent)) != Some(own_name);
+        if let Some(over) = parent.and_then(|parent| within.get_mut(parent)) {
+            over.0.push_str(&names);
+            over.1 |= holds || is_other;
         }
     }
     let mut told: Vec<Untrusted<String>> = Vec::with_capacity(elements.len());
-    for (element, parent) in elements.into_iter().zip(parents) {
-        let over = parent.and_then(|parent| told.get(parent));
-        element.settle(over == Some(&element.accessible.name));
+    for ((element, parent), own_name) in elements.into_iter().zip(parents).zip(&own) {
+        if let Some(instead) = element.unproven.take() {
+            let over = parent.filter(|parent| own.get(*parent) == Some(own_name));
+            let over = over.and_then(|parent| told.get(parent)).cloned();
+            element.accessible.name = over.unwrap_or(instead);
+        }
         told.push(element.accessible.name.clone());
     }
 }

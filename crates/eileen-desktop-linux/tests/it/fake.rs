@@ -38,6 +38,8 @@ pub(crate) const ENABLED: u32 = 8;
 pub(crate) const EXPANDABLE: u32 = 9;
 /// `ATSPI_STATE_EXPANDED`.
 pub(crate) const EXPANDED: u32 = 10;
+/// `ATSPI_STATE_FOCUSABLE`.
+pub(crate) const FOCUSABLE: u32 = 11;
 /// `ATSPI_STATE_FOCUSED`.
 pub(crate) const FOCUSED: u32 = 12;
 /// `ATSPI_STATE_ICONIFIED`.

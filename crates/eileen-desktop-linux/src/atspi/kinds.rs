@@ -63,6 +63,8 @@ impl State {
     pub const EXPANDABLE: Self = Self(9);
     /// It is open.
     pub const EXPANDED: Self = Self(10);
+    /// It can have the keyboard focus.
+    pub const FOCUSABLE: Self = Self(11);
     /// It has the keyboard focus.
     pub const FOCUSED: Self = Self(12);
     /// Its window is minimized.

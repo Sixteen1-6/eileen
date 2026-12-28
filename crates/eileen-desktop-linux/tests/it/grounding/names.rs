@@ -10,7 +10,9 @@ use eileen_platform::{Automation, Deadline, Grounding, PlatformError};
 
 use super::tree::{LIMITS, USABLE, app, look, made_with, node, password};
 use super::{DIALOG, FRAME, TEXT, World, root, window};
-use crate::fake::{NO_REPLY, NOT_SUPPORTED, Node, ROOT, SENSITIVE, SHOWING, VISIBLE, words};
+use crate::fake::{
+    FOCUSABLE, NO_REPLY, NOT_SUPPORTED, Node, ROOT, SENSITIVE, SHOWING, VISIBLE, words,
+};
 
 /// What a password field holds, or held.
 const SECRET: &str = "1234";
@@ -19,6 +21,7 @@ const COLUMN_HEADER: u32 = 20;
 const IMAGE: u32 = 27;
 const LABEL: u32 = 29;
 const LIST_ITEM: u32 = 32;
+const MENU_ITEM: u32 = 35;
 const PANEL: u32 = 39;
 const PASSWORD_TEXT: u32 = 40;
 const BUTTON: u32 = 43;
@@ -59,11 +62,14 @@ fn says(path: &str, app: &crate::fake::App) -> Node {
         "/close" => described("Close the window"),
         "/said" => described("Open a file"),
         "/more_toggle" => described("More"),
+        "/view" | "/view_toggle" => described("View options"),
+        // GTK 4 puts what is in an object before its own tooltip, an open menu's items included.
+        "/opened" | "/opened_toggle" => described("Cut"),
         _ => Node::default(),
     }
 }
 
-const ROWS: [Row; 56] = [
+const ROWS: [Row; 62] = [
     ("/empty", "a label without text, over a field", LABEL, SECRET, &["/empty_popover"], ""),
     ("/empty_popover", "its popover", PANEL, "", &["/empty_field"], ""),
     ("/empty_field", "the field", PASSWORD_TEXT, "", &[], ""),
@@ -77,7 +83,7 @@ const ROWS: [Row; 56] = [
     ("/menu", "a menu button, whose popover had the field", BUTTON, SECRET, &["/toggle"], ""),
     ("/toggle", "the button in it, which goes by it", TOGGLE_BUTTON, SECRET, &[], ""),
     ("/more", "one that somebody gave a word", BUTTON, "More", &["/more_toggle"], ""),
-    ("/more_toggle", "the button in it, with a description", TOGGLE_BUTTON, "More", &[], "More"),
+    ("/more_toggle", "the button in it, which is told as that is", TOGGLE_BUTTON, "More", &[], ""),
     (
         "/drop",
         "a drop-down with its author's word",
@@ -90,7 +96,27 @@ const ROWS: [Row; 56] = [
     ("/red", "what is chosen", LABEL, "Red", &[], "Red"),
     ("/find", "a toggle button by itself", TOGGLE_BUTTON, "Search", &[], "Search"),
     ("/word", "one named after a label", TOGGLE_BUTTON, "Mail", &[], "Mail"),
-    ("/close", "a button with a description", BUTTON, SECRET, &[], "Close the window"),
+    (
+        "/view",
+        "a menu button with a description",
+        BUTTON,
+        SECRET,
+        &["/view_toggle"],
+        "View options",
+    ),
+    ("/view_toggle", "the button in it, with the same", TOGGLE_BUTTON, SECRET, &[], "View options"),
+    (
+        "/opened",
+        "one whose menu is open, described by what is in that",
+        BUTTON,
+        SECRET,
+        &["/opened_toggle", "/cut"],
+        "",
+    ),
+    ("/opened_toggle", "the button in it, with the same", TOGGLE_BUTTON, SECRET, &[], ""),
+    ("/cut", "that item, which cannot be used now", MENU_ITEM, "", &[], ""),
+    ("/close", "a button with a description", BUTTON, SECRET, &["/cross"], "Close the window"),
+    ("/cross", "its icon", IMAGE, "", &[], ""),
     ("/said", "one whose name is that", BUTTON, "Open a file", &[], "Open a file"),
     ("/mail", "a label", LABEL, "Mail", &[], "Mail"),
     ("/two_lines", "one of two lines", LABEL, "Two lines", &[], "Two lines"),
@@ -145,7 +171,12 @@ fn a_gtk_name_is_told_only_with_a_proof() {
     let mut world = World::new();
     app(&mut world, top, |app| {
         let nodes = rows.iter().map(|&&(path, _, role, name, held, _)| {
-            let states = if path == "/tip" { vec![VISIBLE, SENSITIVE] } else { USABLE.to_vec() };
+            let states = match path {
+                "/tip" => vec![VISIBLE, SENSITIVE],
+                "/cut" => vec![SHOWING, FOCUSABLE],
+                "/view_toggle" | "/opened_toggle" => vec![SHOWING, SENSITIVE, FOCUSABLE],
+                _ => USABLE.to_vec(),
+            };
             let Node { child_count, children, .. } = Node::showing("", app.references(held));
             let own = node(role, name, &states);
             let says = says(path, app);
