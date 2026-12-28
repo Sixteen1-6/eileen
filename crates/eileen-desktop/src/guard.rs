@@ -45,8 +45,8 @@ const CLAUDE: &str = "claude";
 const ASK_FOR_THE_PERSON: [&str; 6] =
     ["consent", "credentialuibroker", "logonui", "securityagent", "coreautha", "loginwindow"];
 
-/// The same on Linux: the agents that ask for polkit, the prompts for the keys of GnuPG, of SSH and of
-/// a keyring, KDE's wallet and its lock screen.
+/// The same on Linux: polkit's agents, the prompts for the passphrase of a key or a keyring, and KDE's
+/// wallet and lock screen.
 ///
 /// GNOME's own questions are a part of `gnome-shell`, which must not be here. Its one window is there
 /// for as long as the session is, and nothing is pressed while a window of one of these shows. It is
