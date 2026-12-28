@@ -16,6 +16,8 @@ impl Role {
     pub const CHECK_BOX: Self = Self(7);
     /// A menu's item that is ticked or not.
     pub const CHECK_MENU_ITEM: Self = Self(8);
+    /// A field whose text can be chosen from a list, or a list of which one is chosen.
+    pub const COMBO_BOX: Self = Self(11);
     /// A dialog box.
     pub const DIALOG: Self = Self(16);
     /// A top-level window with a frame, as most apps' main windows are.

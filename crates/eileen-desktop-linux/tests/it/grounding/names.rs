@@ -3,15 +3,17 @@
 //! name of another object's text (`docs/wp/WP10-linux/desktop-tree.md`) has a row here.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
+use eileen_contracts::desktop::ElementInfo;
 use eileen_desktop_linux::{LinuxDesktopSettings, handle_of};
 use eileen_platform::{Automation, Deadline, Grounding, PlatformError};
 
 use super::tree::{LIMITS, USABLE, app, look, made_with, node, password};
-use super::{DIALOG, FRAME, TEXT, World, root, window};
+use super::{ACTIVE, DIALOG, FRAME, TEXT, World, root, window};
 use crate::fake::{
-    FOCUSABLE, NO_REPLY, NOT_SUPPORTED, Node, ROOT, SENSITIVE, SHOWING, VISIBLE, words,
+    App, FOCUSABLE, FOCUSED, NO_REPLY, NOT_SUPPORTED, Node, ROOT, SENSITIVE, SHOWING, VISIBLE,
+    words,
 };
 
 /// What a password field holds, or held.
@@ -20,6 +22,7 @@ const SECRET: &str = "1234";
 const COLUMN_HEADER: u32 = 20;
 const IMAGE: u32 = 27;
 const LABEL: u32 = 29;
+const LIST: u32 = 31;
 const LIST_ITEM: u32 = 32;
 const MENU_ITEM: u32 = 35;
 const PANEL: u32 = 39;
@@ -30,6 +33,7 @@ const SPIN_BUTTON: u32 = 52;
 const TABLE_CELL: u32 = 56;
 const TOGGLE_BUTTON: u32 = 62;
 const COMBO_BOX: u32 = 11;
+const ENTRY: u32 = 79;
 const HEADING: u32 = 83;
 
 /// An object of a GTK 4 app: its path, what it is like, its role, its name, what is in it, and what is
@@ -37,7 +41,7 @@ const HEADING: u32 = 83;
 type Row = (&'static str, &'static str, u32, &'static str, &'static [&'static str], &'static str);
 
 /// What each object says beside its [`Row`].
-fn says(path: &str, app: &crate::fake::App) -> Node {
+fn says(path: &str, app: &App) -> Node {
     let after = |paths: &[&str]| Node { labelled_by: app.references(paths), ..Node::default() };
     let displays = |text: &str| Node { text: Some(text.to_owned()), ..Node::default() };
     let described = |description| Node { description: Some(description), ..Node::default() };
@@ -51,6 +55,9 @@ fn says(path: &str, app: &crate::fake::App) -> Node {
         "/of_mail" | "/of_less" | "/word" | "/filed" | "/amount_name" => after(&["/mail"]),
         "/of_both" => after(&["/mail", "/title"]),
         "/of_field" => after(&["/seen"]),
+        "/of_entry" => after(&["/entry"]),
+        "/entry" => displays(SECRET),
+        "/hidden_entry" => Node { shown: Some("\u{25CF}".repeat(4)), ..displays(SECRET) },
         "/of_box" => after(&["/seen_box"]),
         "/of_slider" => after(&["/slider"]),
         "/of_row" => after(&["/entry_row"]),
@@ -68,7 +75,7 @@ fn says(path: &str, app: &crate::fake::App) -> Node {
     }
 }
 
-const ROWS: [Row; 63] = [
+const ROWS: [Row; 66] = [
     ("/empty", "a label without text, over a field", LABEL, SECRET, &["/empty_popover"], ""),
     ("/empty_popover", "its popover", PANEL, "", &["/empty_field"], ""),
     ("/empty_field", "the field", PASSWORD_TEXT, "", &[], ""),
@@ -128,6 +135,9 @@ const ROWS: [Row; 63] = [
     ("/of_row", "a field named after that", TEXT, SECRET, &[], ""),
     ("/of_field", "one named after a field", TEXT, SECRET, &[], ""),
     ("/seen", "that field, which displays its text", TEXT, "", &[], ""),
+    ("/of_entry", "one named after a field that lets nobody type", TEXT, SECRET, &[], ""),
+    ("/entry", "that field, by its role", ENTRY, "", &[], ""),
+    ("/hidden_entry", "one that hides its text, with its author's word", ENTRY, "Pin", &[], "Pin"),
     ("/of_gone", "one named after what is gone by now", TEXT, SECRET, &[], ""),
     ("/worded", "a field with its author's word", TEXT, "Address", &[], "Address"),
     ("/pin", "a field whose role tells nothing of its name", PASSWORD_TEXT, SECRET, &[], ""),
@@ -206,9 +216,9 @@ fn a_gtk_name_is_told_only_with_a_proof() {
 #[test]
 fn a_gtk_windows_title_is_told_only_with_a_proof() {
     for (toolkit, expected) in [
-        (Some("GTK"), ["Form", "Mail", "", "", ""]),
-        (None, ["Form", "Mail", "", "", ""]),
-        (Some("gtk"), ["Form", "Mail", SECRET, SECRET, SECRET]),
+        (Some("GTK"), ["Form", "Mail", "", "", "", "", ""]),
+        (None, ["Form", "Mail", "", "", "", "", ""]),
+        (Some("gtk"), ["Form", "Mail", SECRET, SECRET, SECRET, SECRET, SECRET]),
     ] {
         let mut world = World::new();
         world.serve(|app| {
@@ -216,7 +226,12 @@ fn a_gtk_windows_title_is_told_only_with_a_proof() {
                 labelled_by: app.references(after),
                 ..window(FRAME, name, &[])
             };
-            let paths = ["/form", "/of_label", "/of_box", "/of_gone", "/unsure"];
+            let paths =
+                ["/form", "/of_label", "/of_box", "/of_gone", "/unsure", "/turns", "/loses"];
+            let mut turns = window(FRAME, SECRET, &[]);
+            let asked = Arc::clone(&turns.asked_after);
+            turns.later = Some((asked, "Form".to_owned(), words(&[SHOWING])));
+            let loses = Node { loses_name: true, ..window(FRAME, SECRET, &[]) };
             let gone = Node { label_gone: true, ..window(DIALOG, SECRET, &[]) };
             let unsure = Node { relation_error: Some(NOT_SUPPORTED), ..window(FRAME, SECRET, &[]) };
             let nodes = [
@@ -226,6 +241,8 @@ fn a_gtk_windows_title_is_told_only_with_a_proof() {
                 ("/of_box", titled(&["/box"], SECRET)),
                 ("/of_gone", gone),
                 ("/unsure", unsure),
+                ("/turns", turns),
+                ("/loses", loses),
                 ("/mail", node(LABEL, "Mail", &[SHOWING])),
                 ("/box", Node { role: PANEL, ..Node::showing("", app.references(&["/field"])) }),
                 ("/field", password("Pin")),
@@ -248,24 +265,148 @@ fn a_gtk_windows_title_is_told_only_with_a_proof() {
     assert_eq!(windows, Err(PlatformError::DeadlineExceeded { call: "desktop windows" }));
 }
 
-/// A name that changes between two reads is made of something that can change.
+/// A name that changes between two reads, or is not there at the second, is made of something that can
+/// change.
 #[test]
 fn an_authors_word_is_one_that_stays() {
-    let read = Arc::new(AtomicBool::new(false));
     let mut world = World::new();
-    app(&mut world, 1, |_| {
-        let field = node(TEXT, SECRET, &USABLE);
-        let later = Some((Arc::clone(&read), "Address".to_owned(), words(&USABLE)));
-        vec![("/field", Node { later, asked_after: Arc::clone(&read), ..field })]
+    app(&mut world, 2, |_| {
+        let field = || node(TEXT, SECRET, &USABLE);
+        let mut turns = field();
+        let asked = Arc::clone(&turns.asked_after);
+        turns.later = Some((asked, "Address".to_owned(), words(&USABLE)));
+        vec![("/turns", turns), ("/loses", Node { loses_name: true, ..field() })]
     });
-    made_with(&world, Some("GTK"));
     let (desktop, window) = look(&mut world);
     let tree = desktop.tree(window.hwnd, LIMITS, Deadline::UIA).unwrap();
-    assert_eq!(
-        tree.nodes[1].info.name.get(),
-        "",
-        "it was named after a field, and is not any more"
-    );
+    let names: Vec<_> = tree.nodes.iter().map(|node| node.info.name.get().as_str()).collect();
+    assert_eq!(names, ["Form", "", ""], "each was named after a field, and is not any more");
+}
+
+/// The name of the first of `nodes`, in the tree, by itself and with the focus. It is right in the
+/// window of an app that is made with `toolkit`.
+fn told_of(
+    toolkit: Option<&'static str>,
+    nodes: impl FnOnce(&App) -> Vec<(&'static str, Node)>,
+) -> [String; 3] {
+    let mut world = World::new();
+    let mut asked_after = Arc::default();
+    world.serve(|app| {
+        let mut nodes = nodes(app);
+        asked_after = Arc::clone(&nodes[0].1.asked_after);
+        nodes[0].1.states = words(&[SHOWING, SENSITIVE, FOCUSED]);
+        let held = Node::showing("", app.references(&[nodes[0].0]));
+        let Node { child_count, children, .. } = held;
+        let front = Node { child_count, children, ..window(FRAME, "Form", &[ACTIVE]) };
+        let root = Node { toolkit, ..root(app, &["/window"]) };
+        let own = [(ROOT, root), ("/window", front)];
+        own.into_iter().chain(nodes).map(|(path, node)| (path.to_owned(), node)).collect()
+    });
+    // Each of the three finds the name that it has at first.
+    let name = |info: &ElementInfo| {
+        asked_after.store(false, Ordering::SeqCst);
+        info.name.get().clone()
+    };
+    let (desktop, window) = look(&mut world);
+    asked_after.store(false, Ordering::SeqCst);
+    // One that does not say all that is in it cannot be told to have the focus.
+    let focused = desktop.focused_element(Deadline::UIA);
+    let focused = focused.map_or_else(|_| String::new(), |found| name(&found.unwrap()));
+    let tree = desktop.tree(window.hwnd, LIMITS, Deadline::UIA).unwrap();
+    let read = name(&tree.nodes[1].info);
+    let again = desktop.refresh(&[tree.nodes[1].handle.clone()], Deadline::UIA).unwrap().remove(0);
+    [read, name(&again.unwrap()), focused]
+}
+
+/// What a combo box holds: its parts, each at its path.
+type Parts = Vec<(&'static str, Node)>;
+
+/// Qt and GTK 3 name a combo box by the text in it, a field's too that hides it.
+#[test]
+fn a_combo_box_has_the_text_of_a_field_only_while_that_displays_it() {
+    let field = |text: &str| Node { text: Some(text.to_owned()), ..node(TEXT, "", &USABLE) };
+    let list = || ("/list", node(LIST, "", &[]));
+    let with = |part: Node| vec![list(), ("/field", part)];
+    let editable = vec!["org.a11y.atspi.EditableText".to_owned()];
+    let unknown = Node { role: PANEL, interfaces: editable, ..password("") };
+    let named = |name: &str| node(COMBO_BOX, name, &[]);
+    let counts = Node { child_count: 1, ..named(SECRET) };
+    let listing = |error| Node { listing_error: Some(error), ..named(SECRET) };
+    let mut turns = named(SECRET);
+    turns.later = Some((Arc::clone(&turns.asked_after), "Red".to_owned(), words(&USABLE)));
+    let crowd = |n| (&*format!("/p{n}").leak(), node(PANEL, "", &[SHOWING]));
+    let described = Node { description: Some("Where to"), ..named(SECRET) };
+    let rows: [(&str, Node, Parts, &str); 14] = [
+        ("a password field", named(SECRET), with(node(PASSWORD_TEXT, "", &USABLE)), ""),
+        ("a field that hides its text", named("hunter2"), with(password("")), ""),
+        ("one by what it can do", named("hunter2"), with(unknown), ""),
+        ("a field with another text by now", named(SECRET), with(field("Berlin")), ""),
+        ("a field without a text by now", named(SECRET), with(field("")), ""),
+        ("a field that displays it", named("Berlin"), with(field("Berlin")), "Berlin"),
+        ("no field, and what is chosen", named("Red"), vec![list()], "Red"),
+        ("no field any more", turns, vec![list()], ""),
+        ("what it does not say", listing(NOT_SUPPORTED), vec![list()], ""),
+        ("nothing, and says that there is something", counts, vec![], ""),
+        ("more than a combo box has", named(SECRET), (0..9).map(crowd).collect(), ""),
+        (
+            "a part that is not told",
+            named(SECRET),
+            vec![("/x", Node { error_name: Some(NOT_SUPPORTED), ..node(PANEL, "", &[SHOWING]) })],
+            "",
+        ),
+        ("nothing", named(""), with(password("")), ""),
+        ("what describes it", described, with(password("")), "Where to"),
+    ];
+    for toolkit in [Some("Qt"), Some("gtk"), Some("Toolkit of its own"), None] {
+        for (case, combo, parts, expected) in rows.clone() {
+            let told = told_of(toolkit, |app| {
+                let held: Vec<_> = parts.iter().map(|(path, _)| *path).collect();
+                let Node { child_count, children, .. } = Node::showing("", app.references(&held));
+                let child_count = combo.child_count.max(child_count);
+                let combo = Node { child_count, children, ..combo };
+                std::iter::once(("/combo", combo)).chain(parts).collect()
+            });
+            assert_eq!(told, [expected; 3], "{toolkit:?}, {case}");
+        }
+    }
+    // A page's combo box has the name that its author gave it.
+    for toolkit in ["Chromium", "Gecko", "WebKitGTK"] {
+        let told = told_of(Some(toolkit), |app| {
+            let combo = Node::showing("Town", app.references(&["/field"]));
+            vec![("/combo", Node { role: COMBO_BOX, ..combo }), ("/field", password(""))]
+        });
+        assert_eq!(told, ["Town"; 3], "{toolkit}");
+    }
+}
+
+/// `LibreOffice` names a field of its own by what it holds, where no label does.
+#[test]
+fn a_field_is_not_named_by_what_it_hides() {
+    let after = |app: &App, field: Node| {
+        let label = ("/label", node(LABEL, "Password", &[SHOWING]));
+        vec![("/field", Node { labelled_by: app.references(&["/label"]), ..field }), label]
+    };
+    let turns = || {
+        let mut field = node(TEXT, SECRET, &USABLE);
+        field.later = Some((Arc::clone(&field.asked_after), "Town".to_owned(), words(&USABLE)));
+        field
+    };
+    let by_role = || node(PASSWORD_TEXT, SECRET, &USABLE);
+    for toolkit in [Some("gtk"), Some("Toolkit of its own"), None] {
+        let told = |field: Node| told_of(toolkit, |_| vec![("/field", field)]);
+        assert_eq!(told(by_role()), [""; 3], "{toolkit:?}, by its role");
+        assert_eq!(told(password("hunter2")), [""; 3], "{toolkit:?}, by its dots");
+        assert_eq!(told(node(TEXT, "Town", &USABLE)), ["Town"; 3], "{toolkit:?}, it hides nothing");
+        assert_eq!(told(turns()), [""; 3], "{toolkit:?}, it hid that before");
+        let labelled = told_of(toolkit, |app| after(app, password("Password")));
+        assert_eq!(labelled, ["Password"; 3], "{toolkit:?}, by its label");
+        let other = told_of(toolkit, |app| after(app, password("hunter2")));
+        assert_eq!(other, [""; 3], "{toolkit:?}, by more than that");
+    }
+    for toolkit in ["Qt", "Chromium", "Gecko", "WebKitGTK"] {
+        let told = told_of(Some(toolkit), |_| vec![("/field", password("Password"))]);
+        assert_eq!(told, ["Password"; 3], "{toolkit}: its names of fields are their authors'");
+    }
 }
 
 /// An object that a look through what goes by its name does not come to has no name.

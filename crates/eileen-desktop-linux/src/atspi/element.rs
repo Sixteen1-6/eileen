@@ -17,11 +17,18 @@
 //! 5. it is its author's word: the object's role is one that GTK 4 never names from what is in it
 //!    ([`AUTHORS`]), its app names it after nothing, and its name is the same once that is known.
 //!
-//! In 1 to 4 the name is text that is told or displayed elsewhere, spaces aside, so it says nothing
-//! more, whatever was read first. In any other case what is told in its place is `Description`, which
-//! GTK 4 makes of descriptions and tooltips alone, but nothing where something else in the object can
-//! have the focus: then it can be the tooltip of that. A window's title is told by 1, 2 and 5 or not
-//! at all. `docs/wp/WP10-linux/desktop-tree.md` has GTK's steps, what covers each, and the cost.
+//! The other toolkits put the text of a field into the names of two roles alone ([`Toolkit`]): Qt and
+//! GTK 3 into that of the combo box that it is in, and `LibreOffice` into its own. There 1 to 4 count, and
+//!
+//! 6. the field that is right in the combo box displays it. Where a combo box has no field in it, or a
+//!    text field hides nothing, the name is told if it is the same once that is known.
+//!
+//! In 1 to 4, and by the field of 6, the name is text that is told or displayed elsewhere, spaces
+//! aside, so it says nothing more, whatever was read first. In any other case what is told in its place
+//! is `Description`, which is made of descriptions and tooltips alone, but nothing where something else
+//! in the object can have the focus: then it can be the tooltip of that. A window's title is told by 1,
+//! 2 and 5 or not at all. `docs/wp/WP10-linux/desktop-tree.md` has the toolkits' steps, what covers
+//! each, and the cost.
 //!
 //! In every app, an object that hides its text and has no text field's role has no name, and neither
 //! has anything that is in one that hides its text. A row of one mask character is told as a single
@@ -57,6 +64,9 @@ const AUTHORS: [u32; 29] = [
 ];
 /// The roles of a text field.
 const FIELDS: [Role; 3] = [Role::PASSWORD_TEXT, Role::TEXT, Role::ENTRY];
+/// The most parts of a combo box that are looked at. A toolkit gives it one or two: its list, and the
+/// field in it.
+const PARTS: u32 = 8;
 /// How much of an object that is read by itself is looked through for what its name is made of.
 const CONTENTS: TreeLimits = TreeLimits { max_depth: 16, max_nodes: 64 };
 /// How far above an object that is read by itself a field that hides its text is looked for. No
@@ -69,6 +79,37 @@ const LABELS: usize = 4;
 /// The most of an object's actions that are asked for their names. The ones that press come first in
 /// every toolkit, and GTK 4 gives a text field all that its menu can do.
 const ACTIONS: i32 = 8;
+
+/// What an app is made with, by what can stand in its names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Toolkit {
+    /// What is in any object, or what that is named after.
+    Gtk4,
+    /// The text of a combo box (`QAccessibleComboBox::text` in `complexwidgets.cpp`, 5.15.2 to 6.10.1).
+    Qt,
+    /// What a page's author wrote and what is in an object, of a hidden field the dots alone: Chromium,
+    /// Firefox and `WebKitGTK`.
+    Web,
+    /// The text of a combo box, as in GTK 3 (`gtkcomboboxaccessible.c`, 3.24.49), and that of a field,
+    /// as in `LibreOffice`, whose own fields go by it where no label names them
+    /// (`Window::getDefaultAccessibleName` in `vcl/source/window/accessibility.cxx`). Both say `gtk`,
+    /// and nothing is known of one with another name.
+    Other,
+    /// All of that: the app does not say what it is made with.
+    Unsaid,
+}
+
+impl Toolkit {
+    /// Whether the name of an object of `role` is told only with a proof of what it is.
+    fn asks_a_proof(self, role: Role) -> bool {
+        match self {
+            Self::Gtk4 | Self::Unsaid => true,
+            Self::Qt => role == Role::COMBO_BOX,
+            Self::Web => false,
+            Self::Other => is_of_its_text(role),
+        }
+    }
+}
 
 /// One object as it may be told.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,18 +143,18 @@ impl Element {
 
 impl Atspi {
     /// `accessible` with the rest of what is told of it. Where its app does not answer one of the
-    /// questions, that is the error, so that nothing is told for unknown. `is_gtk_4` is what
-    /// [`Self::is_gtk_4`] says of its app: then the name may still have to be proven by [`hide_names`].
+    /// questions, that is the error, so that nothing is told for unknown. By the `toolkit` of its app
+    /// the name may still have to be proven by [`hide_names`].
     pub(super) async fn element(
         &self,
         accessible: Accessible,
-        is_gtk_4: bool,
+        toolkit: Toolkit,
     ) -> Result<Element, DbusError> {
         let (id, is_password, presses, is_proven) = tokio::join!(
             self.accessible_id(&accessible.object),
             self.is_password(&accessible),
             self.presses(&accessible),
-            async { Ok(!is_gtk_4 || self.is_proven(&accessible).await?) },
+            self.is_proven(&accessible, toolkit),
         );
         let (id, presses, is_proven) = (id?, presses?, is_proven?);
         let unproven = if is_proven { None } else { Some(self.described(&accessible).await?) };
@@ -133,9 +174,13 @@ impl Atspi {
         accessible: Accessible,
         until: Instant,
     ) -> Result<Element, DbusError> {
-        let is_gtk_4 =
-            !accessible.name.get().is_empty() && self.is_gtk_4(&accessible.object, until).await;
-        let mut element = self.element(accessible, is_gtk_4).await?;
+        // What has no name needs no proof of it.
+        let toolkit = if accessible.name.get().is_empty() {
+            Toolkit::Web
+        } else {
+            self.toolkit(&accessible.object, until).await
+        };
+        let mut element = self.element(accessible, toolkit).await?;
         let Accessible { object, name, .. } = &element.accessible;
         if name.get().is_empty() {
             return Ok(element);
@@ -145,12 +190,12 @@ impl Atspi {
         } else if element.unproven.is_some() {
             let over = async {
                 let Some(over) = self.over(object).await? else { return Ok(None) };
-                self.element(self.accessible(&over).await?, true).await.map(Some)
+                self.element(self.accessible(&over).await?, toolkit).await.map(Some)
             };
             let over = answered(over.await)?.flatten();
             let top = over.filter(|over| over.accessible.name == *name);
             let top = top.unwrap_or_else(|| element.clone());
-            let walk = self.walk_from(top, CONTENTS, true, until).await;
+            let walk = self.walk_from(top, CONTENTS, toolkit, until).await;
             let mut read = walk.nodes.into_iter().map(|node| node.element.accessible);
             let told = read.find(|read| read.object == *object).map(|read| read.name);
             element.hide_name();
@@ -167,13 +212,13 @@ impl Atspi {
         windows: &mut [Accessible],
         until: Instant,
     ) -> Result<(), DbusError> {
-        if windows.iter().all(|window| window.name.get().is_empty())
-            || !self.is_gtk_4(root, until).await
-        {
+        if windows.iter().all(|window| window.name.get().is_empty()) {
             return Ok(());
         }
+        let toolkit = self.toolkit(root, until).await;
         for some in windows.chunks_mut(AT_ONCE) {
-            let proofs = side_by_side(some.iter().map(|window| self.is_proven(window))).await;
+            let proofs = some.iter().map(|window| self.is_proven(window, toolkit));
+            let proofs = side_by_side(proofs).await;
             for (window, is_proven) in some.iter_mut().zip(proofs) {
                 if !is_proven? {
                     window.name = nothing();
@@ -183,28 +228,70 @@ impl Atspi {
         Ok(())
     }
 
-    /// Whether the name of `element`, one of a GTK 4 app, is proven without what is around it: by 1, 2
-    /// or 5 of the module's doc. Only an app that does not answer is an error.
-    async fn is_proven(&self, element: &Accessible) -> Result<bool, DbusError> {
+    /// Whether the name of `element` needs no proof in an app of `toolkit`, or has one without what is
+    /// around it: 1, 2, 5 or 6 of the module's doc. Only an app that does not answer is an error.
+    async fn is_proven(&self, element: &Accessible, toolkit: Toolkit) -> Result<bool, DbusError> {
+        if !toolkit.asks_a_proof(element.role) {
+            return Ok(true);
+        }
         let name = back_to_front(&element.name);
         if name.is_empty() || self.displayed(element).await?.is_some_and(|text| text == name) {
             return Ok(true);
         }
-        let Some(after) = self.named_after(&element.object).await? else {
-            return self.is_authors_word(element).await;
-        };
-        if after.len() > LABELS {
-            return Ok(false);
+        let after = self.named_after(&element.object).await?;
+        if let Some(after) = &after
+            && self.displayed_by(after, &element.object).await?.is_some_and(|text| text == name)
+        {
+            return Ok(true);
+        }
+        if toolkit != Toolkit::Gtk4 && is_of_its_text(element.role) {
+            return Ok(self.hides_nothing(element, &name).await? && self.keeps_name(element).await?);
+        }
+        Ok(after.is_none() && self.is_authors_word(element).await?)
+    }
+
+    /// What `labels`, which the app of `object` names it after, display one after the other, as
+    /// [`back_to_front`] gives it, and `None` where one of them is no label of that app, or gone.
+    async fn displayed_by(
+        &self,
+        labels: &[Reference],
+        object: &ObjectRef,
+    ) -> Result<Option<String>, DbusError> {
+        if labels.len() > LABELS {
+            return Ok(None);
         }
         let mut texts = String::new();
-        for (bus, path) in after.iter().rev() {
-            let label = ObjectRef::new(bus, path).filter(|label| label.bus == element.object.bus);
-            let Some(label) = label else { return Ok(false) };
-            let Some(label) = answered(self.accessible(&label).await)? else { return Ok(false) };
-            let Some(text) = self.displayed(&label).await? else { return Ok(false) };
+        for (bus, path) in labels.iter().rev() {
+            let label = ObjectRef::new(bus, path).filter(|label| label.bus == object.bus);
+            let Some(label) = label else { return Ok(None) };
+            let Some(label) = answered(self.accessible(&label).await)? else { return Ok(None) };
+            let Some(text) = self.displayed(&label).await? else { return Ok(None) };
             texts.push_str(&text);
         }
-        Ok(texts == name)
+        Ok(Some(texts))
+    }
+
+    /// Whether `name`, that of a combo box or a text field, is not what a field hides: the field that is
+    /// right in the combo box, if there is one, displays the same now, and the text field hides nothing.
+    async fn hides_nothing(&self, element: &Accessible, name: &str) -> Result<bool, DbusError> {
+        if element.role != Role::COMBO_BOX {
+            return Ok(!self.is_password(element).await);
+        }
+        let Some(parts) = answered(self.all_children(element, PARTS).await)? else {
+            return Ok(false);
+        };
+        let listed = u32::try_from(parts.len()).unwrap_or(PARTS);
+        if listed < element.child_count || listed >= PARTS {
+            return Ok(false);
+        }
+        for part in parts {
+            let Some(part) = answered(self.accessible(&part).await)? else { return Ok(false) };
+            if FIELDS.contains(&part.role) || part.interfaces.contains(Interfaces::EDITABLE_TEXT) {
+                let text = answered(self.text(&part.object, NAME_CHARS).await)?;
+                return Ok(text.is_some_and(|text| back_to_front(&text) == name));
+            }
+        }
+        Ok(true)
     }
 
     /// The text that `element` displays, as [`back_to_front`] gives it, where it is one that shows its
@@ -248,9 +335,11 @@ impl Atspi {
             let Some(over) = answered(over.await)?.flatten() else { return Ok(false) };
             role = over;
         }
-        if !AUTHORS.contains(&role.0) {
-            return Ok(false);
-        }
+        Ok(AUTHORS.contains(&role.0) && self.keeps_name(element).await?)
+    }
+
+    /// Whether `element` has the same name now.
+    async fn keeps_name(&self, element: &Accessible) -> Result<bool, DbusError> {
         let again = async {
             let proxy: AccessibleProxy<'_> = proxies::of(&self.conn, &element.object).await?;
             proxy.name().await
@@ -348,22 +437,30 @@ impl Atspi {
         said(value.await)
     }
 
-    /// Whether the app of `object` is one of GTK 4, or does not say what it is of. GTK 4 calls itself
-    /// `GTK` (`gtk/a11y/gtkatspiroot.c`). GTK 3 is `gtk`, and makes its names from labels alone
-    /// (`gtk/a11y/gtkaccessibility.c` and `gtk*accessible.c`, 3.24.49).
-    pub(super) async fn is_gtk_4(&self, object: &ObjectRef, until: Instant) -> bool {
-        let Some(root) =
-            ObjectRef::new(object.bus.as_str(), &ObjectPath::from_static_str_unchecked(ROOT))
-        else {
-            return true;
-        };
+    /// What the app of `object` says that it is made with, in time. GTK 4 calls itself `GTK`
+    /// (`gtk/a11y/gtkatspiroot.c`) and GTK 3 `gtk` (`gtk/a11y/gtkaccessibility.c`).
+    pub(super) async fn toolkit(&self, object: &ObjectRef, until: Instant) -> Toolkit {
+        let root = ObjectPath::from_static_str_unchecked(ROOT);
+        let Some(root) = ObjectRef::new(object.bus.as_str(), &root) else { return Toolkit::Unsaid };
         let named = async {
             let app: ApplicationProxy<'_> = proxies::of(&self.conn, &root).await?;
             app.toolkit_name().await
         };
-        let named = answer(Some(until), named).await;
-        named.is_none_or(|name: String| name != "gtk" && name.eq_ignore_ascii_case("gtk"))
+        let named: Option<String> = answer(Some(until), named).await;
+        match named.as_deref() {
+            None => Toolkit::Unsaid,
+            Some("gtk") => Toolkit::Other,
+            Some(name) if name.eq_ignore_ascii_case("gtk") => Toolkit::Gtk4,
+            Some("Qt") => Toolkit::Qt,
+            Some("Chromium" | "Gecko" | "WebKitGTK") => Toolkit::Web,
+            Some(_) => Toolkit::Other,
+        }
     }
+}
+
+/// Whether some toolkit gives an object of `role` the text in it for a name.
+fn is_of_its_text(role: Role) -> bool {
+    role == Role::COMBO_BOX || FIELDS.contains(&role)
 }
 
 /// Takes the names out of `walk` that may tell what a field hides, as the module's doc says: 3 and 4 of
