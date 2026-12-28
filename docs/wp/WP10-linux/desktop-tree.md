@@ -220,7 +220,7 @@ once its checks pass; not an owner decision, and open to the owner's word.
   there. With the rule for hidden text switched off, no name in zenity held the text either: that GTK 4
   puts it into names was read in its source, and seen with the fake app and in the windows made for it.
 - With 24 busy loops on the machine the tests of the tree and the client passed 3 times of 3, before the
-  rule for names; that was not done again with it. The crate's 125 tests take 6 s.
+  rule for names; that was not done again with it. The crate's 126 tests take 6 s.
 - Not seen on a GNOME 50 desktop: any of it. So not checked are how much of Ubuntu's own apps, of
   Firefox, Chrome and Qt apps comes within the limits and the time, what their controls call their
   actions, and how they mark what is out of sight.

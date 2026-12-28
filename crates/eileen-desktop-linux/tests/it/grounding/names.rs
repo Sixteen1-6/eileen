@@ -286,6 +286,23 @@ fn what_is_not_reached_is_not_named() {
     assert_eq!(read.name.get(), "");
 }
 
+/// A toolkit names a label by its text, one that hides it too.
+#[test]
+fn a_label_that_hides_its_text_has_no_name_in_any_app() {
+    for toolkit in ["GTK", "gtk", "Chromium"] {
+        let mut world = World::new();
+        app(&mut world, 1, |_| vec![("/label", Node { role: LABEL, ..password(SECRET) })]);
+        made_with(&world, Some(toolkit));
+        let (desktop, window) = look(&mut world);
+        let tree = desktop.tree(window.hwnd, LIMITS, Deadline::UIA).unwrap();
+        let label = &tree.nodes[1];
+        let again =
+            desktop.refresh(std::slice::from_ref(&label.handle), Deadline::UIA).unwrap().remove(0);
+        let told = [label.info.name.get().as_str(), again.as_ref().unwrap().name.get()];
+        assert_eq!(told, ["", ""], "{toolkit}");
+    }
+}
+
 /// What an object of another app displays is not what this one named its own after.
 #[test]
 fn a_label_of_another_app_proves_no_name() {
