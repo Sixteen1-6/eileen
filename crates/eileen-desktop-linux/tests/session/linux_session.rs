@@ -29,13 +29,14 @@ async fn call(tool: &str, args: &str) -> Result<String, String> {
     let spec = ChildSpec { raw_stderr: true, ..spec.class(ChildClass::Tool) };
     let mut child = spawn(&spec).unwrap();
     let (mut out, mut err) = (child.take_stdout().unwrap(), child.take_stderr().unwrap());
-    let (mut said, mut wrong) = (String::new(), String::new());
+    let (mut answer, mut complaint) = (String::new(), String::new());
     let read = async {
-        tokio::try_join!(out.read_to_string(&mut said), err.read_to_string(&mut wrong)).unwrap()
+        tokio::try_join!(out.read_to_string(&mut answer), err.read_to_string(&mut complaint))
+            .unwrap()
     };
     timeout(HANG, read).await.expect("a hang");
     let status = timeout(HANG, child.wait()).await.expect("a hang").unwrap();
-    if status.success() { Ok(said) } else { Err(wrong) }
+    if status.success() { Ok(answer) } else { Err(complaint) }
 }
 
 /// Whether the window is in front is the compositor's word, which this does not check.
@@ -46,21 +47,22 @@ async fn the_program_lists_the_window_of_an_app_and_sees_it_close() {
     let app =
         ChildSpec::new("zenity", "zenity").args(["--info", "--title", &title, "--text", text]);
     let app = spawn(&app.class(ChildClass::Tool)).unwrap();
-    let mut last = Err(String::new());
+    let mut found = Err(String::new());
     let listed = async {
         loop {
-            last = call("desktop_windows", "{}").await;
-            let line = last.iter().flat_map(|list| list.lines()).find(|line| line.contains(&title));
+            found = call("desktop_windows", "{}").await;
+            let line =
+                found.iter().flat_map(|list| list.lines()).find(|line| line.contains(&title));
             if let Some(line) = line {
                 break line.to_owned();
             }
         }
     };
-    let line = timeout(HANG, listed).await.unwrap_or_else(|_| panic!("not listed: {last:?}"));
+    let line = timeout(HANG, listed).await.unwrap_or_else(|_| panic!("not listed: {found:?}"));
     let number = line.split(' ').nth(2).unwrap();
     let line = line.strip_suffix(", in front").unwrap_or(&line);
     assert_eq!(line, format!(" hwnd {number} zenity \"{title}\""), "no place and no screen");
-    let list = last.unwrap();
+    let list = found.unwrap();
     assert!(list.contains("Not known right now: monitors.\n"), "{list}");
     assert!(list.contains("Windows, in no particular order:\n"), "{list}");
 
