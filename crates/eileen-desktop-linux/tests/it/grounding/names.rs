@@ -413,7 +413,7 @@ fn a_field_is_not_named_by_what_it_hides() {
     let label = |name: &str| Some(node(LABEL, name, &[SHOWING]));
     let silent = |name: &str| Some(Node { text: None, ..node(LABEL, name, &[SHOWING]) });
     let hidden_label = Some(Node { role: LABEL, ..password(SECRET) });
-    let rows: [(&str, Node, Option<Node>, &str); 16] = [
+    let rows = vec![
         ("by what it hides, by its role", by_role(SECRET), None, ""),
         ("by what it hides, by its dots", password("hunter2"), None, ""),
         ("by that, and described", described, None, "Once more"),
