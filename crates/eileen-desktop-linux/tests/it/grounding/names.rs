@@ -48,12 +48,11 @@ fn says(path: &str, app: &crate::fake::App) -> Node {
         "/two_lines" => displays("Two\nlines"),
         "/title" => displays("Sign in"),
         "/of_empty" => after(&["/empty"]),
-        "/of_mail" | "/of_less" | "/word" => after(&["/mail"]),
+        "/of_mail" | "/of_less" | "/word" | "/filed" | "/amount_name" => after(&["/mail"]),
         "/of_both" => after(&["/mail", "/title"]),
         "/of_field" => after(&["/seen"]),
         "/of_box" => after(&["/seen_box"]),
         "/of_slider" => after(&["/slider"]),
-        "/filed" | "/amount_name" => after(&["/mail"]),
         "/of_row" => after(&["/entry_row"]),
         "/seen" | "/entry_row" => {
             Node { interfaces: vec!["org.a11y.atspi.EditableText".to_owned()], ..displays(SECRET) }
@@ -183,7 +182,7 @@ fn a_gtk_name_is_told_only_with_a_proof() {
             let says = says(path, app);
             let text = says.text.clone().or(own.text);
             let (name, role, states) = (own.name, own.role, own.states);
-            (path, Node { name, role, states, text, child_count, children, ..says })
+            (path, Node { name, role, states, child_count, children, text, ..says })
         });
         nodes.collect()
     });
