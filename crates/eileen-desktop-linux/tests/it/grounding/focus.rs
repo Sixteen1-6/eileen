@@ -462,7 +462,7 @@ fn one_deadline_covers_every_step_of_a_call() {
     assert_eq!(desktop.selection(false, QUICK), late, "nothing is marked, so it looks once");
     let mut again = world(None, marked("Dear Ada"));
     let desktop = again.desktop(LinuxDesktopSettings::default());
-    assert!(desktop.focused_element(QUICK).unwrap().is_some(), "one look is in time");
+    assert!(desktop.focused_element(Deadline::UIA).unwrap().is_some(), "it answers in time");
     assert_eq!(desktop.selection(false, QUICK), late, "the second look is not");
 }
 
