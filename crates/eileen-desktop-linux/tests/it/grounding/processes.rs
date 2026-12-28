@@ -3,6 +3,7 @@
 //! that has the focus, in which [`MARKED`] is marked.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_dbus_linux::testing::PrivateBus;
@@ -113,7 +114,7 @@ fn a_copy_serves_its_app() {
                 (node.children, node.child_count) = (app.references(&["/field"]), 1);
             }
             if let Some((name, later)) = node.name.clone().split_once('\t') {
-                node.later = Some((field.read.clone(), later.to_owned(), node.states.clone()));
+                node.later = Some((Arc::clone(&field.read), later.to_owned(), node.states.clone()));
                 node.name = name.to_owned();
             }
             app.add(&path, node).await;

@@ -1,6 +1,8 @@
 //! The marked text of the element with the focus: whose it is, how much of it is told, and when it
 //! is not. That a field which hides its text gives none is in `focus`.
 
+use std::sync::Arc;
+
 use eileen_contracts::desktop::{Selection, SelectionSource};
 use eileen_contracts::ids::Untrusted;
 use eileen_desktop_linux::LinuxDesktopSettings;
@@ -73,8 +75,9 @@ fn it_is_told_only_while_the_same_window_is_in_front() {
     for is_same_app in [None, Some(true), Some(false)] {
         let mut world = World::new();
         let field = marked("Dear Ada");
-        let read = field.read.clone();
-        let becomes = |states: &[u32]| Some((read.clone(), "Then".to_owned(), states.to_vec()));
+        let read = Arc::clone(&field.read);
+        let becomes =
+            |states: &[u32]| Some((Arc::clone(&read), "Then".to_owned(), states.to_vec()));
         let other =
             Node { later: becomes(&words(&[SHOWING, ACTIVE])), ..window(FRAME, "Other", &[]) };
         let mut front = window(FRAME, "Front", &[ACTIVE]);

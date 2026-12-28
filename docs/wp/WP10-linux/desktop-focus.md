@@ -50,7 +50,7 @@ What the two calls say:
 - **What "no way to tell" is** (WP5). `Grounding`'s docs name no error for an element that has no
   marked text to give, nor the 4,000 characters, which are in the contract's `Selection`. Linux
   answers `Unavailable`, which `PlatformError` has for that.
-- **macOS has no table of names yet** (WP11). `docs/MACOS.md` states the rule of `Edit` and
+- **macOS has no table of names yet** (WP13). `docs/MACOS.md` states the rule of `Edit` and
   `Document`, and `eileen-desktop-mac` has no code for either; `controls.rs` can serve as a pattern.
 
 ## Surprises
