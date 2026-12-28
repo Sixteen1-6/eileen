@@ -26,6 +26,8 @@ pub(crate) const NULL: &str = "/org/a11y/atspi/null";
 pub(crate) const ACTIVE: u32 = 1;
 /// `ATSPI_STATE_DEFUNCT`.
 pub(crate) const DEFUNCT: u32 = 6;
+/// `ATSPI_STATE_EDITABLE`.
+pub(crate) const EDITABLE: u32 = 7;
 /// `ATSPI_STATE_FOCUSED`.
 pub(crate) const FOCUSED: u32 = 12;
 /// `ATSPI_STATE_ICONIFIED`.
@@ -181,6 +183,8 @@ pub(crate) struct Calls {
     pub(crate) count_reads: Arc<AtomicU32>,
     /// How many calls its `Text` received, of any of its members.
     pub(crate) text_uses: Arc<AtomicU32>,
+    /// How many of those asked what is marked.
+    pub(crate) marked_reads: Arc<AtomicU32>,
 }
 
 /// What a fake object answers. The default has no name, role 0, no states and no children.
@@ -220,6 +224,14 @@ pub(crate) struct Node {
     /// The text it holds, which `Text.GetText` and `GetCharacterAtOffset` answer from; `None`
     /// serves no `Text`.
     pub(crate) text: Option<String>,
+    /// The marked ranges of it.
+    pub(crate) marked: Vec<(i32, i32)>,
+    /// `AccessibleId`; `None` answers as an app from before it does.
+    pub(crate) id: Option<String>,
+    /// Set once `GetText` has answered.
+    pub(crate) read: Arc<AtomicBool>,
+    /// The name and the states it has once another node's `read` is set.
+    pub(crate) later: Option<(Arc<AtomicBool>, String, Vec<u32>)>,
     /// `GetText` answers its whole text whatever range is asked for, so the bound a test sees is
     /// the client's own.
     pub(crate) any_range: bool,
@@ -245,6 +257,14 @@ impl Node {
             child_count,
             children,
             ..Self::default()
+        }
+    }
+
+    /// The name and the states it has now.
+    fn now(&self) -> (&String, &Vec<u32>) {
+        match &self.later {
+            Some((read, name, states)) if read.load(Ordering::SeqCst) => (name, states),
+            _ => (&self.name, &self.states),
         }
     }
 
@@ -281,12 +301,17 @@ struct Object(Node);
 impl Object {
     #[zbus(property)]
     fn name(&self) -> fdo::Result<String> {
-        self.0.property().map(|()| self.0.name.clone())
+        self.0.property().map(|()| self.0.now().0.clone())
     }
 
     #[zbus(property)]
     fn child_count(&self) -> fdo::Result<i32> {
         self.0.property().map(|()| self.0.child_count)
+    }
+
+    #[zbus(property)]
+    fn accessible_id(&self) -> fdo::Result<String> {
+        self.0.id.clone().ok_or_else(|| fdo::Error::UnknownProperty("AccessibleId".to_owned()))
     }
 
     async fn get_role(&self, #[zbus(connection)] conn: &zbus::Connection) -> Result<u32, Failure> {
@@ -301,7 +326,7 @@ impl Object {
     }
 
     fn get_state(&self) -> Result<Vec<u32>, Failure> {
-        self.0.read().map(|()| self.0.states.clone())
+        self.0.read().map(|()| self.0.now().1.clone())
     }
 
     fn get_interfaces(&self) -> Result<Vec<String>, Failure> {
@@ -352,6 +377,7 @@ impl Text {
     fn get_text(&self, start_offset: i32, end_offset: i32) -> String {
         self.0.calls.text_reads.lock().unwrap().push((start_offset, end_offset));
         let text = self.text();
+        self.0.read.store(true, Ordering::SeqCst);
         if self.0.any_range {
             return text.to_owned();
         }
@@ -393,6 +419,17 @@ impl Text {
         };
         let end = i32::try_from(found.chars().count()).unwrap();
         Ok((found, offset, offset + end))
+    }
+
+    fn get_n_selections(&self) -> i32 {
+        self.0.calls.marked_reads.fetch_add(1, Ordering::SeqCst);
+        i32::try_from(self.0.marked.len()).unwrap()
+    }
+
+    fn get_selection(&self, selection_num: i32) -> Result<(i32, i32), Failure> {
+        self.0.calls.marked_reads.fetch_add(1, Ordering::SeqCst);
+        let range = usize::try_from(selection_num).ok().and_then(|n| self.0.marked.get(n));
+        range.copied().ok_or(Failure(INVALID_ARGS))
     }
 }
 
@@ -453,13 +490,15 @@ impl App {
         ObjectRef { bus, path: OwnedObjectPath::try_from(path).unwrap() }
     }
 
-    /// Serves `node` at `path`, and its `Text` when it has text; the calls it will receive.
-    pub(crate) async fn add(&self, path: &str, node: Node) -> Calls {
+    /// Serves `node` at `path`, and its `Text`, which it then names among its interfaces, when it has
+    /// text; the calls it will receive.
+    pub(crate) async fn add(&self, path: &str, mut node: Node) -> Calls {
         let calls = node.calls.clone();
         let server = self.conn.object_server();
         if node.text.is_some() {
             let text = Text(node.clone());
             assert!(server.at(path, text).await.unwrap().is_none(), "Text is served at {path}");
+            node.interfaces.push("org.a11y.atspi.Text".to_owned());
         }
         assert!(server.at(path, Object(node)).await.unwrap().is_none(), "{path} is served");
         calls

@@ -25,6 +25,8 @@ pub(crate) struct Listing {
     pub(crate) windows: Vec<WindowInfo>,
     /// Whether it is known which window is in front, if any.
     pub(crate) front_known: bool,
+    /// The object of the window in front, the first of `windows`.
+    pub(crate) front: Option<ObjectRef>,
 }
 
 /// The windows of each app, by its root, as the latest listing that could read them found them.
@@ -84,8 +86,10 @@ impl Known {
                 shell_has_keyboard |= read.iter().any(is_active);
                 continue;
             }
-            if let Some(first) = read.iter().position(is_active) {
-                active.get_or_insert(windows.len() + first);
+            if let Some((first, window)) =
+                read.iter().enumerate().find(|(_, window)| is_active(window))
+            {
+                active.get_or_insert_with(|| (windows.len() + first, window.object.clone()));
             }
             let read: Vec<_> = read
                 .into_iter()
@@ -101,14 +105,15 @@ impl Known {
         }
         let front_known = shell_has_keyboard || all_answered;
         let front = active.filter(|_| all_answered && !shell_has_keyboard);
-        if let Some(before) = front.and_then(|front| windows.get_mut(..=front)) {
+        if let Some(before) = front.as_ref().and_then(|(front, _)| windows.get_mut(..=*front)) {
             before.rotate_right(1);
         }
         for (window, z) in windows.iter_mut().zip(0..) {
             window.z_order = z;
             window.is_foreground = z == 0 && front.is_some();
         }
-        all_known.then_some(Listing { windows, front_known })
+        let front = front.map(|(_, object)| object);
+        all_known.then_some(Listing { windows, front_known, front })
     }
 }
 

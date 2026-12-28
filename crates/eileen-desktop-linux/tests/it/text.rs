@@ -1,6 +1,6 @@
 //! `Atspi::text` against fake fields: what refuses a field that hides its text (its mask, or
-//! nothing displayed), what does not (a visible text that starts with a mask character, an app
-//! that does not say what it displays), and how much is asked for: no more than the text's count,
+//! nothing displayed, or an app that does not say what it displays), what does not (a visible text
+//! that starts with a mask character), and how much is asked for: no more than the text's count,
 //! again when it shrinks, and as much as the caller allows when the count is unknown. The refusal
 //! by role is `atspi::password_text_is_refused_without_asking_for_it`.
 
@@ -178,7 +178,7 @@ async fn visible_text_that_starts_with_a_mask_character_is_read() {
 }
 
 #[tokio::test]
-async fn an_app_that_does_not_say_what_it_displays_is_read_by_its_role() {
+async fn an_app_that_does_not_say_what_it_displays_is_refused() {
     let a11y = PrivateBus::start();
     let app = App::start(&a11y).await;
     let atspi = Atspi::new(&a11y.connect().await);
@@ -186,9 +186,10 @@ async fn an_app_that_does_not_say_what_it_displays_is_read_by_its_role() {
     let unserved = [UNKNOWN_METHOD, UNKNOWN_OBJECT, UNKNOWN_INTERFACE, NOT_SUPPORTED];
     for (index, error) in unserved.into_iter().enumerate() {
         let path = format!("/plain{index}");
-        app.add(&path, Node { string_error: Some(error), ..field("hello") }).await;
-        let read = atspi.text(&app.object(&path), 100).await.unwrap();
-        assert_eq!(read.get(), "hello", "GetStringAtOffset answers {error}");
+        let plain = Node { string_error: Some(error), ..field("hello") };
+        let calls = app.add(&path, plain).await;
+        assert_eq!(atspi.text(&app.object(&path), 100).await, Err(refused()), "{error}");
+        assert_eq!(*calls.text_reads.lock().unwrap(), [], "{error}: its text is not asked for");
     }
 }
 

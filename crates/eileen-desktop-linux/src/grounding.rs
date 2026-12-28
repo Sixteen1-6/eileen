@@ -1,20 +1,46 @@
-//! `eileen-platform`'s `Grounding` for [`LinuxDesktop`]: the windows and which one is in front, from
-//! AT-SPI2. The rest is `PlatformError::Unavailable`, each method's doc saying why.
+//! `eileen-platform`'s `Grounding` for [`LinuxDesktop`]: the windows, which one is in front, what has
+//! the focus in it and what is marked there, from AT-SPI2. The rest is `PlatformError::Unavailable`,
+//! each method's doc saying why.
 //!
 //! Each error means what the desktop server takes it for (`eileen-desktop`'s `server`):
 //! `Unavailable` that there is nothing to ask, so asking again is no use, and `DeadlineExceeded`
-//! that an app did not say, so the same call can bring more later. None of them stands for a
-//! change that may have been made, since nothing here changes anything.
+//! that an app did not say, so the same call can bring more later. `Refused` is for a field that
+//! hides its text, and `NotFound` for a window or an element that went while it was read. None of
+//! them stands for a change that may have been made, since nothing here changes anything.
 
 use eileen_contracts::desktop::{
-    DesktopChange, ElementInfo, Monitor, Point, PresentationState, Selection, WindowInfo, WindowRef,
+    DesktopChange, ElementInfo, Monitor, Point, PresentationState, Rect, Selection,
+    SelectionSource, WindowInfo, WindowRef,
 };
-use eileen_platform::{Deadline, Grounding, PlatformError, Subscription};
+use eileen_platform::{Deadline, Grounding, PlatformError, Subscription, TreeLimits};
+use tokio::time::Instant;
 
 use crate::LinuxDesktop;
+use crate::atspi::{Accessible, Atspi, FOCUS, ObjectRef};
+use crate::controls::{control_type, patterns};
+
+/// What errors of the marked text's calls name.
+const SELECTION: &str = "marked text";
+/// The most characters of the marked text, as `Selection::text` has it.
+const SELECTION_CHARS: usize = 4_000;
+/// How much of a window is read to find what has the focus. A page nests its elements deeply.
+const FOCUS_LIMITS: TreeLimits = TreeLimits { max_depth: 64, max_nodes: 2_000 };
 
 const fn unavailable<T>(what: &'static str) -> Result<T, PlatformError> {
     Err(PlatformError::Unavailable { what })
+}
+
+/// `element` as the shared rules know it, in `window`.
+async fn element_info(atspi: &Atspi, element: Accessible, window: WindowRef) -> ElementInfo {
+    ElementInfo {
+        control_type: control_type(&element).to_owned(),
+        patterns: patterns(&element).into_iter().map(str::to_owned).collect(),
+        is_password: atspi.is_password(&element).await,
+        automation_id: atspi.accessible_id(&element.object).await,
+        name: element.name,
+        rect: Rect::default(),
+        window,
+    }
 }
 
 impl Grounding for LinuxDesktop {
@@ -42,7 +68,7 @@ impl Grounding for LinuxDesktop {
     /// around X11 apps' windows. An app whose tree is not on the bus is not listed either:
     /// Qt, Chromium, Electron and Firefox wait for the person to turn accessibility on.
     fn windows(&self, include_minimized: bool) -> Result<Vec<WindowInfo>, PlatformError> {
-        let mut windows = self.list("desktop windows")?.windows;
+        let mut windows = self.list("desktop windows", self.deadline())?.windows;
         windows.retain(|window| include_minimized || !window.is_minimized);
         Ok(windows)
     }
@@ -50,13 +76,8 @@ impl Grounding for LinuxDesktop {
     /// The window that [`Self::windows`] marks as the one in front. It is `DeadlineExceeded` while
     /// nobody knows, because an app did not answer that may have it.
     fn foreground(&self) -> Result<Option<WindowRef>, PlatformError> {
-        const CALL: &str = "foreground window";
-        let listing = self.list(CALL)?;
-        if !listing.front_known {
-            return Err(PlatformError::DeadlineExceeded { call: CALL });
-        }
-        let front = listing.windows.first().filter(|window| window.is_foreground);
-        Ok(front.map(|window| WindowRef { hwnd: window.hwnd, pid: window.pid }))
+        let front = self.front("foreground window", self.deadline())?;
+        Ok(front.map(|(_, window)| WindowRef { hwnd: window.hwnd, pid: window.pid }))
     }
 
     /// Nobody could say which screen a window is on, whose place is not known.
@@ -78,18 +99,70 @@ impl Grounding for LinuxDesktop {
         unavailable("element under a point")
     }
 
-    /// Not built yet.
-    fn focused_element(&self, _deadline: Deadline) -> Result<Option<ElementInfo>, PlatformError> {
-        unavailable("focused element")
+    /// The element with the focus in the window in front, as [`Atspi::focused`] finds it.
+    ///
+    /// - `None` when no window is in front, which is so while GNOME Shell has the keyboard, and when
+    ///   nothing in that window has the focus. Where nobody knows, it is an error.
+    /// - `control_type` and `patterns` are UI Automation's names (`src/controls.rs`). How an element
+    ///   can be pressed is not among them, since that takes the names of its actions.
+    /// - `rect` is empty, as a window's is. The app can say where the element is in its window, but
+    ///   that would be read as a place on the screen.
+    /// - `is_password` is true too for a field that does not say whether it hides its text, and false
+    ///   for an empty one without the role, as [`Atspi::is_password`] says.
+    /// - `automation_id` is `AccessibleId`, which a page sets as it likes in a browser.
+    fn focused_element(&self, deadline: Deadline) -> Result<Option<ElementInfo>, PlatformError> {
+        let ends = self.ends(deadline);
+        let Some((window, WindowInfo { hwnd, pid, .. })) = self.front(FOCUS, deadline)? else {
+            return Ok(None);
+        };
+        self.ask(FOCUS, ends, move |atspi| async move {
+            let Some(element) = atspi.focused(&window, FOCUS_LIMITS).await? else {
+                return Ok(None);
+            };
+            Ok(Some(element_info(&atspi, element, WindowRef { hwnd, pid }).await))
+        })
     }
 
-    /// Not built yet.
+    /// What is marked in the element with the focus, at most 4,000 characters.
+    ///
+    /// It is told only when the same window is in front before and after it is read, and that window
+    /// is no private one either time: the user may have been in another one for a moment, and the
+    /// answer does not say whose text it is. Otherwise it is `None`, as it is when nothing is marked.
+    /// Which other windows are left alone is for the desktop server to say, and it does not ask then.
+    ///
+    /// - An element that does not serve AT-SPI's `Text` is `Unavailable`: it may show marked text that
+    ///   it has no way to tell. A field that hides its text, or does not say whether it does, is
+    ///   `Refused` before it is asked what is marked.
+    /// - The clipboard is not read, since it does not say whether what it holds is private. So with
+    ///   `allow_clipboard` no marked text is `Unavailable` too.
     fn selection(
         &self,
-        _allow_clipboard: bool,
-        _deadline: Deadline,
+        allow_clipboard: bool,
+        deadline: Deadline,
     ) -> Result<Option<Selection>, PlatformError> {
-        unavailable("selection")
+        let ends = self.ends(deadline);
+        let front = || -> Result<Option<ObjectRef>, PlatformError> {
+            let left = ends.saturating_duration_since(Instant::now());
+            let front = self.front(SELECTION, Deadline::after(left))?;
+            Ok(front.filter(|(_, window)| !window.is_private).map(|(object, _)| object))
+        };
+        let mut marked = None;
+        if let Some(window) = front()? {
+            let at = window.clone();
+            let read = self.ask(SELECTION, ends, move |atspi| async move {
+                match atspi.focused(&at, FOCUS_LIMITS).await? {
+                    Some(element) => atspi.selection(&element, SELECTION_CHARS).await,
+                    None => Ok(None),
+                }
+            })?;
+            if read.is_some() && front()? == Some(window) {
+                marked = read;
+            }
+        }
+        if marked.is_none() && allow_clipboard {
+            return unavailable("the clipboard");
+        }
+        Ok(marked.map(|text| Selection { text, source: SelectionSource::TextPattern }))
     }
 
     /// GNOME tells a program neither whether a window fills the screen nor whether somebody

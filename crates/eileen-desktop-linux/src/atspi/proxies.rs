@@ -50,6 +50,9 @@ pub(super) trait Accessible {
     /// How many children it says it has.
     #[zbus(property)]
     fn child_count(&self) -> zbus::Result<i32>;
+    /// The id its app gives it for automation, empty when it has none.
+    #[zbus(property)]
+    fn accessible_id(&self) -> zbus::Result<String>;
     /// Its role's number.
     fn get_role(&self) -> zbus::Result<u32>;
     /// Its states, in two words.
@@ -79,6 +82,10 @@ pub(super) trait Text {
         offset: i32,
         granularity: u32,
     ) -> zbus::Result<(String, i32, i32)>;
+    /// How many ranges of the text are selected.
+    fn get_n_selections(&self) -> zbus::Result<i32>;
+    /// Where selected range `selection_num` starts, and the character after its last.
+    fn get_selection(&self, selection_num: i32) -> zbus::Result<(i32, i32)>;
 }
 
 /// The proxy `P` of `object`, at its app's unique name and its path.

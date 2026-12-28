@@ -1,18 +1,19 @@
 //! [`LinuxDesktop`]: the desktop process's platform traits on Linux over `eileen-dbus-linux`'s
 //! [`Bridge`]. `Grounding` is in `src/grounding.rs`, and what refuses for now in `src/refusals.rs`.
 //!
-//! A listing is one job on the bridge's thread. The job takes the session bus there, asks
+//! Each question is one job on the bridge's thread. The job takes the session bus there, asks
 //! `org.a11y.Bus` for the accessibility bus, connects to it for itself alone and answers plain
 //! data, so that connection is made, used and dropped on the bridge's thread.
 
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE};
+use eileen_contracts::desktop::WindowInfo;
+use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE, DbusError};
 use eileen_platform::{Deadline, PlatformError};
 use tokio::time::Instant;
 
-use crate::atspi::{Atspi, CALL_TIMEOUT, accessibility_bus};
+use crate::atspi::{Atspi, CALL_TIMEOUT, ObjectRef, accessibility_bus};
 use crate::input::LinuxInput;
 use crate::known::{Known, Listing};
 use crate::process::Process;
@@ -21,7 +22,8 @@ use crate::toplevel::read_apps;
 /// How long a [`LinuxDesktop`] waits. The product takes the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinuxDesktopSettings {
-    /// How long a call that takes no `Deadline` may take: [`DEFAULT_DEADLINE`].
+    /// How long a call that takes no `Deadline` may take, and the longest that one that takes one
+    /// uses: [`DEFAULT_DEADLINE`].
     pub deadline: Deadline,
     /// How long each app has for all it is asked in a listing, and each call on the accessibility
     /// bus: [`CALL_TIMEOUT`].
@@ -61,23 +63,69 @@ impl LinuxDesktop {
         Self { bridge, settings, known: Mutex::default() }
     }
 
-    /// Every window of every app the registry lists, minimized ones included; errors name `call`.
+    /// When a call that begins now and has `deadline` ends.
+    pub(crate) fn ends(&self, deadline: Deadline) -> Instant {
+        Instant::now() + deadline.budget().min(self.settings.deadline.budget())
+    }
+
+    /// Asks the accessibility bus `question`, until `ends`; errors of a late answer name `call`.
+    pub(crate) fn ask<T, F, Fut>(
+        &self,
+        call: &'static str,
+        ends: Instant,
+        question: F,
+    ) -> Result<T, PlatformError>
+    where
+        T: Send + 'static,
+        F: FnOnce(Atspi) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T, DbusError>> + 'static,
+    {
+        let patience = self.settings.patience;
+        let left = Deadline::after(ends.saturating_duration_since(Instant::now()));
+        self.bridge.call(call, left, move |buses| async move {
+            let session = buses.session().await?;
+            Ok(question(accessibility_bus(&session, patience).await?).await?)
+        })
+    }
+
+    /// Every window of every app the registry lists, minimized ones included, within `deadline`;
+    /// errors name `call`.
     ///
     /// The apps have until four fifths of the deadline at most, so that what is known of the silent
     /// ones is still told within it. The processes are named here, on the caller's thread, so the
     /// bridge's thread reads no file.
-    pub(crate) fn list(&self, call: &'static str) -> Result<Listing, PlatformError> {
-        let LinuxDesktopSettings { deadline, patience } = self.settings;
-        let asked = Instant::now();
-        let last = asked + deadline.budget() * 4 / 5;
-        let apps = self.bridge.call(call, deadline, move |buses| async move {
-            let session = buses.session().await?;
-            let atspi: Atspi = accessibility_bus(&session, patience).await?;
-            Ok(read_apps(&atspi, patience, last).await?)
-        })?;
+    pub(crate) fn list(
+        &self,
+        call: &'static str,
+        deadline: Deadline,
+    ) -> Result<Listing, PlatformError> {
+        let patience = self.settings.patience;
+        let (asked, ends) = (Instant::now(), self.ends(deadline));
+        let last = asked + ends.duration_since(asked) * 4 / 5;
+        let apps = self
+            .ask(call, ends, move |atspi| async move { read_apps(&atspi, patience, last).await })?;
         // A listing is taken in whole or, when a thread panicked in it, in a part that the next one
         // replaces, so a poisoned lock is used as it is.
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         known.take(asked, apps, Process::of).ok_or(PlatformError::DeadlineExceeded { call })
+    }
+
+    /// The window in front, and its object. It is `DeadlineExceeded` while nobody knows, because an
+    /// app did not answer that may have it.
+    pub(crate) fn front(
+        &self,
+        call: &'static str,
+        deadline: Deadline,
+    ) -> Result<Option<(ObjectRef, WindowInfo)>, PlatformError> {
+        let Listing { windows, front_known, front } = self.list(call, deadline)?;
+        if !front_known {
+            return Err(PlatformError::DeadlineExceeded { call });
+        }
+        Ok(front.zip(windows.into_iter().next()))
+    }
+
+    /// How long a call that takes no `Deadline` may take.
+    pub(crate) const fn deadline(&self) -> Deadline {
+        self.settings.deadline
     }
 }

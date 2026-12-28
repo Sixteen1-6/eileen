@@ -8,7 +8,9 @@
 //!   `/org/a11y/atspi/accessible/root`, each an app's root object ([`Atspi::applications`]).
 //! - Each object, reached at its app's unique name and its path ([`ObjectRef`]): its name, role,
 //!   states and interfaces ([`Atspi::accessible`]), its children ([`Atspi::children`]), its text
-//!   ([`Atspi::text`]) and a bounded walk of its tree ([`Atspi::walk`]).
+//!   and what is marked of it ([`Atspi::text`], [`Atspi::selection`]), whether it hides that
+//!   ([`Atspi::is_password`]), and a bounded walk of its tree ([`Atspi::walk`]).
+//! - The object of a window that has the keyboard focus ([`Atspi::focused`]).
 //! - Each app's process, as the bus's daemon knows it ([`Atspi::pid`]).
 //!
 //! An app's text is untrusted: it is sanitized and bounded before it leaves this module, and
@@ -18,6 +20,7 @@
 //! [`DbusError::DeadlineExceeded`].
 
 mod bus;
+mod focus;
 mod kinds;
 mod proxies;
 mod walk;
@@ -35,6 +38,7 @@ use zbus::proxy::CacheProperties;
 use zbus::{ObjectPath, OwnedObjectPath};
 
 pub use self::bus::{accessibility_bus, toolkit_accessibility};
+pub(crate) use self::focus::FOCUS;
 pub use self::kinds::{Interfaces, Role, State, StateSet};
 use self::proxies::{AccessibleProxy, Reference, TextProxy};
 pub use self::walk::{Walk, WalkNode};
@@ -74,6 +78,10 @@ const REGISTRY_CALL: &str = "accessibility registry";
 const OBJECT: &str = "accessible object";
 /// What errors of a text read name.
 const TEXT: &str = "accessible text";
+/// What errors of a read of the marked text name.
+const MARKED: &str = "marked text";
+/// The most marked ranges of a text that are read. Most toolkits have one at most.
+const RANGES: i32 = 64;
 
 /// What errors of a process id's read name.
 const PROCESS: &str = "app process";
@@ -228,9 +236,9 @@ impl Atspi {
     ///
     /// It refuses a password field, as Windows refuses an element whose `IsPassword` is set
     /// (BUILD.md section 2.6): one of role `password text` before any `Text` call, and one that
-    /// displays a mask, or nothing, for its text before `GetText`. An app that does not say what it
-    /// displays, or that displays a mask character GTK does not use, is known by its role alone. So
-    /// is a field whose user shows its text: a libadwaita password row with its text shown is read.
+    /// displays a mask, or nothing, for its text before `GetText`. So it does a field whose app does
+    /// not say what it displays, as Qt's before 6.5. A field that displays a mask character GTK does
+    /// not use is known by its role alone, and so is one whose user shows its text.
     ///
     /// It asks for no more characters than `CharacterCount` says there are, since Firefox and Qt
     /// answer a range that ends past their text with nothing. An app whose count is negative or
@@ -270,6 +278,81 @@ impl Atspi {
         Ok(sanitize(&read, max_chars))
     }
 
+    /// Whether `element` is a password field: by its role, or, when it serves `Text`, by hiding what
+    /// it holds, as [`Self::text`] finds that, whatever its role. One whose app does not answer, or
+    /// answers with an error, counts as one too, since what reads this keeps away from such a field.
+    /// An empty text shows nothing of that, so an empty field is known by its role alone: libadwaita's
+    /// password row, whose role is `text` on GTK 4.14, is no password field until it holds something.
+    pub async fn is_password(&self, element: &Accessible) -> bool {
+        if element.role == Role::PASSWORD_TEXT {
+            return true;
+        }
+        element.interfaces.contains(Interfaces::TEXT)
+            && !matches!(self.hides_its_text(&element.object).await, Ok(false))
+    }
+
+    async fn hides_its_text(&self, object: &ObjectRef) -> Result<bool, DbusError> {
+        let failed = |error: zbus::Error| object_failure(TEXT, &error);
+        let text: TextProxy<'_> = proxies::of(&self.conn, object).await.map_err(failed)?;
+        let count = text.character_count().await.map_err(failed)?;
+        Ok(count != 0 && self.hides_text(object, usize::try_from(count).ok()).await?)
+    }
+
+    /// The marked text of `element`, sanitized: the first `max_chars` characters of its marked
+    /// ranges, each on a line of its own, and `None` when it has none. Nothing is cut while there is
+    /// room, so a text of `max_chars` characters is one that may go on.
+    ///
+    /// An element without `Text` is [`DbusError::Unavailable`]: it cannot say what is marked. One that
+    /// [`Self::is_password`] is [`DbusError::Refused`] before anything is asked of its marked text.
+    pub async fn selection(
+        &self,
+        element: &Accessible,
+        max_chars: usize,
+    ) -> Result<Option<Untrusted<String>>, DbusError> {
+        let failed = |error: zbus::Error| object_failure(MARKED, &error);
+        if self.is_password(element).await {
+            let reason = "the field hides its text, or does not say whether it does";
+            return Err(DbusError::Refused { what: MARKED, reason });
+        }
+        if !element.interfaces.contains(Interfaces::TEXT) {
+            return Err(DbusError::Unavailable { what: MARKED });
+        }
+        let text: TextProxy<'_> = proxies::of(&self.conn, &element.object).await.map_err(failed)?;
+        let ranges = text.get_n_selections().await.map_err(failed)?;
+        let piece = i32::try_from(max_chars).unwrap_or(i32::MAX);
+        let mut marked = String::new();
+        for range in 0..ranges.min(RANGES) {
+            let (mut from, end) = text.get_selection(range).await.map_err(failed)?;
+            if from < 0 || end <= from {
+                continue;
+            }
+            if !marked.is_empty() {
+                marked.push('\n');
+            }
+            // What `sanitize` takes out makes room for more.
+            while from < end {
+                let to = end.min(from.saturating_add(piece));
+                let read = text.get_text(from, to).await.map_err(failed)?;
+                marked.extend(read.chars().take(max_chars));
+                marked = sanitize(&marked, max_chars).into_inner();
+                if marked.chars().count() >= max_chars {
+                    return Ok(Some(Untrusted::new(marked)));
+                }
+                from = if read.is_empty() { end } else { to };
+            }
+        }
+        Ok((!marked.is_empty()).then(|| Untrusted::new(marked)))
+    }
+
+    /// The id that `object`'s app gives it for automation, sanitized and kept to 1,000 characters.
+    /// It is `None` when it is empty, and when it cannot be read: an app from before `AccessibleId`
+    /// answers with an error, and the id is only a hint.
+    pub async fn accessible_id(&self, object: &ObjectRef) -> Option<Untrusted<String>> {
+        let proxy: AccessibleProxy<'_> = proxies::of(&self.conn, object).await.ok()?;
+        let id = sanitize(&proxy.accessible_id().await.ok()?, NAME_CHARS);
+        (!id.get().is_empty()).then_some(id)
+    }
+
     /// Whether `object`, whose text holds `count` characters (`None` when its app does not say),
     /// hides them.
     ///
@@ -286,8 +369,9 @@ impl Atspi {
     /// - nothing for the first character, unless that ends a paragraph: GTK's text view displays
     ///   nothing for a blank first line.
     ///
-    /// An app that does not serve `GetStringAtOffset`, as Qt before 6.5, does not tell, and its
-    /// text does not count as hidden. Any other failure is the answer's.
+    /// An app that has a text and does not serve `GetStringAtOffset`, as Qt before 6.5, does not tell,
+    /// so its text counts as hidden. One that gives no count either has no `Text` at all, which is
+    /// [`DbusError::NotFound`]. Any other failure is the answer's.
     ///
     /// A field whose user shows its text, as a password row's button does, displays what it holds,
     /// so with the role `text` it reads as any other text field. Nor does this see a hidden field:
@@ -306,8 +390,8 @@ impl Atspi {
         let text: TextProxy<'_> = proxies::of(&self.conn, object).await.map_err(failed)?;
         let displayed = match text.get_string_at_offset(0, CHARACTER).await {
             Ok((displayed, _, _)) => displayed,
-            // Whether the object has gone, or has no Text, is for the text's own read to say.
-            Err(error) if not_served(&error) => return Ok(false),
+            Err(error) if not_served(&error) && count.is_some() => return Ok(true),
+            Err(error) if not_served(&error) => return Err(DbusError::NotFound { what: TEXT }),
             Err(error) => return Err(failed(error)),
         };
         match displayed.chars().next() {
@@ -354,22 +438,13 @@ impl Atspi {
         let failed = |error: zbus::Error| object_failure(OBJECT, &error);
         let proxy: AccessibleProxy<'_> =
             proxies::of(&self.conn, &parent.object).await.map_err(failed)?;
-        let room = usize::try_from(at_most).unwrap_or(usize::MAX);
-        let crowded =
-            parent.child_count > at_most || parent.states.contains(State::MANAGES_DESCENDANTS);
-        if !crowded {
-            match proxy.get_children().await {
-                Ok(children) => {
-                    let mut refs = references(&children);
-                    let cut = refs.len() > room;
-                    refs.truncate(room);
-                    return Ok(Listing { refs, cut, failed: None });
-                }
-                // The app has no GetChildren: read by index. Any other failure, an object or
-                // an app gone since its read included, is the listing's.
-                Err(error) if unknown_method(&error) => {}
-                Err(error) => return Err(failed(error)),
-            }
+        if !is_crowded(parent, at_most)
+            && let Some(mut refs) = listed_at_once(&proxy).await.map_err(failed)?
+        {
+            let room = usize::try_from(at_most).unwrap_or(usize::MAX);
+            let cut = refs.len() > room;
+            refs.truncate(room);
+            return Ok(Listing { refs, cut, failed: None });
         }
         let mut refs = Vec::new();
         for index in 0..parent.child_count.min(at_most) {
@@ -387,6 +462,22 @@ impl Atspi {
             }
         }
         Ok(Listing { refs, cut: parent.child_count > at_most, failed: None })
+    }
+}
+
+/// Whether `parent`'s children are read by index and never all at once: it says it has more than
+/// `at_most`, or manages its descendants.
+const fn is_crowded(parent: &Accessible, at_most: u32) -> bool {
+    parent.child_count > at_most || parent.states.contains(State::MANAGES_DESCENDANTS)
+}
+
+/// All children of the object at `proxy`, or `None` when its app has no `GetChildren`. Any other
+/// failure, an object or an app gone since it was read included, is the listing's.
+async fn listed_at_once(proxy: &AccessibleProxy<'_>) -> zbus::Result<Option<Vec<ObjectRef>>> {
+    match proxy.get_children().await {
+        Ok(children) => Ok(Some(references(&children))),
+        Err(error) if unknown_method(&error) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 

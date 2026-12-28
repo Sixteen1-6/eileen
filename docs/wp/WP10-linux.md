@@ -1609,7 +1609,9 @@ Since 2026-10-28, one line per pull request, each added by the pull request itse
   for a range that ends past their text: it now asks for no more than `CharacterCount`, and once
   more when the text shrank in between. Nothing in the product calls it yet. The draft #112 does
   (`set_value`'s read back); #94's `Atspi::selection` and `is_password` went by the role
-  alone, were cut from it since, and take `Atspi::hides_text` when they come. The tests are `eileen-desktop-linux::it::text`, on the
+  alone, were cut from it since, and take `Atspi::hides_text` since `wp10/desktop-focus`, which also
+  counts a text as hidden when its app does not serve `GetStringAtOffset`
+  ([its record](WP10-linux/desktop-focus.md)). The tests are `eileen-desktop-linux::it::text`, on the
   fake; what the toolkits answer is read in their source (GTK 4.14.5, libadwaita 1.5.0, Qt 6.4.2 and
   Firefox's `accessible/atk`), not from a live desktop. The fake app now waits for its object server
   to listen, since zbus drops a call that comes before, and its caller then waits for good.
@@ -2518,7 +2520,8 @@ tests named run in `logic-linux` too, and passed in `main`'s run 50722164280 at 
 
 Linux against Windows on `main` at 9c12b35 with WP10's #624, #625, #629, #623, #626 and #622
 (their lines above) merged after it, on 2026-12-20, recounted from the code, with the default
-endpoints of `wp10/audio-endpoints-defaults` and #94's window list added since: which of section
+endpoints of `wp10/audio-endpoints-defaults`, #94's window list and the focus and marked text of
+`wp10/desktop-focus` added since: which of section
 3.4's trait methods each OS answers. A method counts for an OS when the implementation
 `main` has there answers something other than `PlatformError::Unavailable` where the service it
 reads runs, whether or not anything composes it (nothing did then, on either OS; since #641
@@ -2543,11 +2546,11 @@ streams, and `Unavailable` to opting back in (`eileen-audio-linux`'s `endpoints.
 | `Apps` (6) | 0 | 5: all but `main_window` (#66, #528, #538) |
 | `MediaSessions` (3) | 0 | 3, `LinuxMedia` (#65) |
 | `RecentSources` (3) | 0 | 3, `LinuxRecent` (#66, #453, #459) |
-| `Grounding` (10) | 0 | 2, `LinuxDesktop`: `windows` and `foreground` (#94) |
+| `Grounding` (10) | 0 | 4, `LinuxDesktop`: `windows` and `foreground` (#94), `focused_element` and `selection` (`wp10/desktop-focus`) |
 | `SecretStore` (3), `SystemVolume` (2), `Automation` (4), `Capture` (1), `TextInsertion` (1), `AppHost` (2), `HudSurface` (2) | 0 | 0: `SecretStore` and `Automation` are the drafts #111 and #112, `LinuxDesktop` refuses `Automation` and `SystemVolume` (#94), and there is no Linux `AppHost` type, nor an `eileen-hud-linux` crate |
-| All (67) | 7 | 38 |
+| All (67) | 7 | 40 |
 
-Linux answers every method Windows answers, and 31 more. Each trait it serves but `Input` and
+Linux answers every method Windows answers, and 33 more. Each trait it serves but `Input` and
 `Grounding` runs its conformance suite in CI's `logic-linux` (Acceptance records); `Input` is
 tested against a fake idle monitor (`eileen-desktop-linux::it::input`) and `Grounding` against
 fake apps (`eileen-desktop-linux::it::grounding`); Windows' crates run no conformance
@@ -2638,7 +2641,8 @@ merged, merged after it in that order (their lines above).
     with it. #94 was cut to the window list on 2026-12-27, and starts its test's program through
     `eileen_supervisor::spawn`, which clears its two `lint-repo` check 14 problems
     ([its record](WP10-linux/desktop-grounding.md)). The focus and the selection that it had come
-    in a pull request of their own, then the trees, then presses from #112.
+    in `wp10/desktop-focus`, on #94's branch ([its record](WP10-linux/desktop-focus.md)), then the
+    trees, then presses from #112.
   - #111 (`wp10/shell-secret-service`, draft, into `main`, which it conflicts with in LINUX.md):
     WP10's proposal, `SecretStore` over the Secret Service with a client of Eileen's own, on zbus
     6 since 2026-12-17: it merged `main` at 6abe75b, moved its client and fake to zbus 6 in
@@ -3511,7 +3515,8 @@ below).
     has not passed on any OS (WP2's acceptance 1);
     LINUX.md section 7 has the steps of its live run on Ubuntu 26.04, which nobody has taken yet.
   - Advanced by: #94 (the window list and the window in front, from AT-SPI2, tested against
-    fakes, `eileen-desktop-linux::it::grounding`), `wp10/amend-desktop-server-linux` (the desktop
+    fakes, `eileen-desktop-linux::it::grounding`), `wp10/desktop-focus` (the element with the focus
+    and the marked text, tested the same way), `wp10/amend-desktop-server-linux` (the desktop
     server on Linux, whose program lists a real app's window in the desktop lane) and the draft #112 (`Automation`),
     #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
     a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
