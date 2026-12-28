@@ -21,7 +21,7 @@
 //! - Linux only: `cfg(target_os = "linux")`, an empty library elsewhere.
 //! - It never reads a text, marked or not, that its field hides, or does not say whether it hides
 //!   (BUILD.md 2.6, [`Atspi::is_password`]), nor tells a name that such text may be in, but for the
-//!   two cases that `src/atspi/element.rs` names (test `what_a_field_hides_is_nowhere_in_a_tree`).
+//!   one case that `src/atspi/element.rs` names (test `what_a_field_hides_is_nowhere_in_a_tree`).
 //! - It writes nothing: not `IsEnabled`, which would turn on every Qt, Chromium and Firefox
 //!   tree (2.6 keeps Chromium out of accessibility mode too), and no app's state. Its proxies
 //!   declare no setter (test `toolkit_accessibility_is_read_and_never_written`).

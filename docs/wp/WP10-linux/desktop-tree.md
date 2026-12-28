@@ -56,7 +56,12 @@ What names can tell of a hidden text, and the rule for each:
     or what its author calls it. One that opens, as an expander does, is not such a control. A label
     that serves the text it displays keeps its name, which is that text;
   - a button right in another one, as in every `GtkMenuButton`, has the name of that one
-    (`gtk_at_context_is_nested_button`), popover and all, so it goes by it.
+    (`gtk_at_context_is_nested_button`), popover and all, so it goes by it;
+  - a GTK 4 app can also name an object after others (`labelled-by`, which it tells by
+    `GetRelationSet`). When those are not all labels that serve their own text, the name is told only if
+    what is in the object makes it up. libadwaita names the first button of an `AdwSplitButton` after
+    the whole of it, an open popover included (`adw_split_button_init`, 1.5.0 and 1.9.0);
+  - a child that the walk passes over, or that is missing from the list, counts as not read.
 - GTK 3 calls itself `gtk` where GTK 4 says `GTK`, and makes its names from labels alone, so they stay.
 - Chromium does the same with the dots, whose number is the length. A row of one mask character is told
   as a single one, in every name.
@@ -104,7 +109,8 @@ What names can tell of a hidden text, and the rule for each:
 - Every list, tree and table is told as one that can have more rows, also where all are there.
 - A name that a password field's text may be in is dropped whole, and not searched for the text: that
   would mean reading it. The cost is a GTK 4 button with words in it that its author gave another name,
-  a cell with a field in it, and an open menu button with an icon: they are told without a name, and
+  a cell with a field in it, an open menu button with an icon, the first button of an `AdwSplitButton`
+  with an icon, and a notebook's page, which is named after its tab: they are told without a name, and
   what is in them is told.
 - A button that lists nothing with words in it keeps its name, though GTK 4 could have made it from a
   field in a presentational widget. Nothing on the bus tells the two apart. Without this rule every
@@ -117,6 +123,12 @@ once its checks pass; not an owner decision, and open to the owner's word.
 
 ## Measured, and not yet verified
 
+- The question what an object is named after came last, and is asked only of an app of GTK 4 and of an
+  object with a name. In a fake app of 200, 1,000 and 2,000 objects, a quarter of them fields named
+  after a label, a quarter such labels and a quarter buttons, the tree takes 65 to 88, 355 to 414 and
+  745 to 964 ms with it, and 57 to 65, 299 to 315 and 530 to 606 ms without, five runs each, with a
+  download running beside it. zenity's list of 400 rows takes 92 to 98 ms with it and 86 to 94 without.
+  The times below are from before it.
 - On a WSL2 machine (Ubuntu 24.04, 12 cores), debug builds, private buses, nothing else running, on
   2026-12-28: the tree of a window of 200, 1,000 and 2,000 objects takes 47, 221 and 440 ms from the
   fake app, a quarter of them buttons and a quarter fields with text. Asked one object at a time and
@@ -140,16 +152,22 @@ once its checks pass; not an owner decision, and open to the owner's word.
   check box, a switch, a link, a tab, a label with a link and closed menu buttons are all told. The
   text of a field is nowhere. The button in a `GtkColorDialogButton` has lost its name, which the group
   around it still has.
-- With 24 busy loops on the machine the 39 tests of the tree and the client passed 3 times of 3. The
-  crate's 118 tests take 4 s.
+- A second such window, with libadwaita 1.5.0: the first button of an `AdwSplitButton` with an icon,
+  whose open popover holds a password field, was `Button "hunter2 secret"` under those rules and is
+  `Button` now, with no other change but names lost by that button in the closed one, a notebook's page
+  and a spin button that was named by its number. A field in a scrolled window, a frame, a list, rows
+  of libadwaita, a notebook, a toggle button, or hidden in a stack, a revealer or by itself comes out
+  nowhere. A menu button that was opened and closed again keeps its name.
+- With 24 busy loops on the machine the tests of the tree and the client passed 3 times of 3. The
+  crate's 120 tests take 5 s.
 - Not seen on a GNOME 50 desktop: any of it. So not checked are how much of Ubuntu's own apps, of
   Firefox, Chrome and Qt apps comes within the limits and the time, what their controls call their
   actions, and how they mark what is out of sight.
-- Known limits, read in the toolkits' sources. A field's hidden text is told as a name in two cases,
-  neither of which is known of any app. One is an object that a GTK 4 app names after (`labelled-by`)
-  something that is not in it and that is or holds such a field, when the object is of a role that takes
-  no name from its contents, as a text field, or is a button without words. The other is a field in a
-  presentational widget in a button that lists nothing with words in it (Decisions).
+- Known limits. A field's hidden text is told as a name in one case, which is known of no app: a field
+  in a presentational widget in a button that lists nothing with words in it (Decisions). It was made
+  in that window and seen there. A field whose app gives it a mask of its own (`invisible-char`) is not
+  known for one, as `Atspi::hides_text` says. Its text is in no name, but it is told without `password`,
+  and `states`, which nothing calls yet, would give its text.
 - An empty field with the role `text`, as GTK 4.14 gives a password entry, is told as no password field
   until something is typed in it. Qt drops the states of what has scrolled away, so it is not told, and
   the window says that something is out of sight.
