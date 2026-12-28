@@ -25,6 +25,7 @@ const LABEL: u32 = 29;
 const LIST: u32 = 31;
 const LIST_ITEM: u32 = 32;
 const MENU_ITEM: u32 = 35;
+const PAGE_TAB: u32 = 37;
 const PANEL: u32 = 39;
 const PASSWORD_TEXT: u32 = 40;
 const BUTTON: u32 = 43;
@@ -35,6 +36,7 @@ const TOGGLE_BUTTON: u32 = 62;
 const COMBO_BOX: u32 = 11;
 const ENTRY: u32 = 79;
 const HEADING: u32 = 83;
+const TABLE_ROW: u32 = 90;
 
 /// An object of a GTK 4 app: its path, what it is like, its role, its name, what is in it, and what is
 /// told for its name.
@@ -75,7 +77,7 @@ fn says(path: &str, app: &App) -> Node {
     }
 }
 
-const ROWS: [Row; 66] = [
+const ROWS: [Row; 76] = [
     ("/empty", "a label without text, over a field", LABEL, SECRET, &["/empty_popover"], ""),
     ("/empty_popover", "its popover", PANEL, "", &["/empty_field"], ""),
     ("/empty_field", "the field", PASSWORD_TEXT, "", &[], ""),
@@ -166,10 +168,20 @@ const ROWS: [Row; 66] = [
         "Mail",
     ),
     ("/amount_name", "the field, whose text the cell does not have", TEXT, "Mail", &[], "Mail"),
-    ("/spun", "a cell with a number in it", TABLE_CELL, "Red 5", &["/spun_word", "/spin"], ""),
+    ("/spun", "a cell with a number in it", TABLE_CELL, "Red 5", &["/spun_word", "/spin"], "Red"),
     ("/spun_word", "a word beside it", LABEL, "Red", &[], "Red"),
     ("/spin", "the number, which stands in its value", SPIN_BUTTON, "", &[], ""),
     ("/tip", "a button that is off the screen", BUTTON, SECRET, &[], ""),
+    ("/tab", "a tab with a button", PAGE_TAB, "First Close", &["/tab_box"], "First of two"),
+    ("/tab_box", "a box", PANEL, "", &["/first", "/of_two", "/shut"], ""),
+    ("/first", "what the tab is called", LABEL, "First", &[], "First"),
+    ("/of_two", "the rest of it", LABEL, "of two", &[], "of two"),
+    ("/shut", "the button, called by its tooltip", BUTTON, "Close", &[], ""),
+    ("/line", "a table's row with two cells", TABLE_ROW, "Mail 1234", &["/of", "/cell"], "Mail"),
+    ("/of", "a cell with a label", TABLE_CELL, "Mail", &["/of_name"], "Mail"),
+    ("/of_name", "that label", LABEL, "Mail", &[], "Mail"),
+    ("/cell", "a cell with a field", TABLE_CELL, SECRET, &["/cell_field"], ""),
+    ("/cell_field", "the field", PASSWORD_TEXT, "", &[], ""),
 ];
 
 #[test]
@@ -183,7 +195,7 @@ fn a_gtk_name_is_told_only_with_a_proof() {
         let nodes = rows.iter().map(|&&(path, _, role, name, held, _)| {
             let states = match path {
                 "/tip" => vec![VISIBLE, SENSITIVE],
-                "/cut" => vec![SHOWING, FOCUSABLE],
+                "/cut" | "/shut" => vec![SHOWING, FOCUSABLE],
                 "/view_toggle" | "/opened_toggle" => vec![SHOWING, SENSITIVE, FOCUSABLE],
                 _ => USABLE.to_vec(),
             };
@@ -411,6 +423,81 @@ fn a_field_is_not_named_by_what_it_hides() {
     for toolkit in ["Qt", "Chromium", "Gecko", "WebKitGTK"] {
         let told = told_of(Some(toolkit), |_| vec![("/field", password("Password"))]);
         assert_eq!(told, ["Password"; 3], "{toolkit}: its names of fields are their authors'");
+    }
+}
+
+/// `LibreOffice` can be drawn by Qt, which it then says that it is made with.
+#[test]
+fn a_password_field_of_qt_has_the_name_that_its_label_has() {
+    let label = |name: &str| Node { text: None, ..node(LABEL, name, &[SHOWING]) };
+    let hidden_label = Node { role: LABEL, ..password(SECRET) };
+    let described = Node { description: Some("Once more"), ..node(PASSWORD_TEXT, SECRET, &USABLE) };
+    let pin = || node(PASSWORD_TEXT, "Pin", &USABLE);
+    for (case, field, label, expected) in [
+        ("by its text", node(PASSWORD_TEXT, SECRET, &USABLE), None, ""),
+        ("by its text, and described", described, None, "Once more"),
+        ("by a label, which serves no text in Qt", pin(), Some(label("Pin")), "Pin"),
+        ("by one that serves it", pin(), Some(node(LABEL, "Pin", &[SHOWING])), "Pin"),
+        (
+            "by its text, beside a label",
+            node(PASSWORD_TEXT, SECRET, &USABLE),
+            Some(label("Pin")),
+            "",
+        ),
+        (
+            "by a label that hides that",
+            node(PASSWORD_TEXT, SECRET, &USABLE),
+            Some(hidden_label),
+            "",
+        ),
+        (
+            "by another field",
+            node(PASSWORD_TEXT, SECRET, &USABLE),
+            Some(node(PASSWORD_TEXT, SECRET, &USABLE)),
+            "",
+        ),
+    ] {
+        let told = told_of(Some("Qt"), |app| {
+            let after = label.as_ref().map(|_| app.reference("/label"));
+            let field = Node { labelled_by: after.into_iter().collect(), ..field };
+            let label = label.map(|label| ("/label", label));
+            [("/field", field)].into_iter().chain(label).collect()
+        });
+        assert_eq!(told, [expected; 3], "{case}");
+    }
+}
+
+/// An app that does not say what it is made with can be one of GTK 4, which names a field after a
+/// password field, too.
+#[test]
+fn a_field_of_an_app_that_does_not_say_what_it_is_of_needs_both_proofs() {
+    let field = |name| node(TEXT, name, &USABLE);
+    let combo = |name| node(COMBO_BOX, name, &USABLE);
+    for (case, first, after, expected) in [
+        ("a field after a password field", field(SECRET), "/pin", ""),
+        ("one after a box that holds it", field(SECRET), "/box", ""),
+        ("one after a label", field("Mail"), "/mail", "Mail"),
+        ("a combo box after a password field, whose list has that too", combo(SECRET), "/pin", ""),
+    ] {
+        let told = told_of(None, |app| {
+            let held = Node::showing("", app.references(&["/list"]));
+            let (child_count, children) = (held.child_count, held.children);
+            let first = Node { labelled_by: app.references(&[after]), ..first };
+            let first = match first.role {
+                COMBO_BOX => Node { child_count, children, ..first },
+                _ => first,
+            };
+            let holds = |role, path| Node { role, ..Node::showing("", app.references(&[path])) };
+            vec![
+                ("/first", first),
+                ("/list", holds(LIST, "/item")),
+                ("/item", node(LIST_ITEM, SECRET, &[])),
+                ("/box", holds(PANEL, "/pin")),
+                ("/pin", node(PASSWORD_TEXT, "", &USABLE)),
+                ("/mail", node(LABEL, "Mail", &[SHOWING])),
+            ]
+        });
+        assert_eq!(told, [expected; 3], "{case}");
     }
 }
 

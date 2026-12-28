@@ -62,6 +62,9 @@ const AUTHORS: [u32; 29] = [
     2, 11, 16, 23, 27, 31, 32, 33, 34, 38, 39, 42, 48, 50, 51, 52, 54, 55, 60, 61, 63, 65, 66, 79,
     87, 94, 98, 99, 103,
 ];
+/// The roles of what has controls of its own in it and goes by what is in it: a tab, a table's cell and
+/// its row.
+const HOLDERS: [u32; 3] = [37, 56, 90];
 /// The roles of a text field.
 const FIELDS: [Role; 3] = [Role::PASSWORD_TEXT, Role::TEXT, Role::ENTRY];
 /// The most parts of a combo box that are looked at. A toolkit gives it one or two: its list, and the
@@ -106,7 +109,7 @@ impl Toolkit {
     fn asks_a_proof(self, role: Role) -> bool {
         match self {
             Self::Gtk4 | Self::Unsaid => true,
-            Self::Qt => role == Role::COMBO_BOX,
+            Self::Qt => role == Role::COMBO_BOX || role == Role::PASSWORD_TEXT,
             Self::Web => false,
             Self::Other => is_of_its_text(role),
         }
@@ -242,12 +245,19 @@ impl Atspi {
         }
         let after = self.named_after(&element.object).await?;
         if let Some(after) = &after
-            && self.displayed_by(after, &element.object).await?.is_some_and(|text| text == name)
+            && let Some(text) = self.displayed_by(after, &element.object, toolkit).await?
+            && text == name
         {
             return Ok(true);
         }
+        // An app that does not say what it is made with can be of either kind: it needs both proofs.
+        if matches!(toolkit, Toolkit::Gtk4 | Toolkit::Unsaid)
+            && (after.is_some() || !self.is_authors_word(element).await?)
+        {
+            return Ok(false);
+        }
         if toolkit == Toolkit::Gtk4 || !is_of_its_text(element.role) {
-            return Ok(after.is_none() && self.is_authors_word(element).await?);
+            return Ok(true);
         }
         if element.role == Role::COMBO_BOX {
             return self.is_in_its_parts(element, &name).await;
@@ -256,11 +266,13 @@ impl Atspi {
     }
 
     /// What `labels`, which the app of `object` names it after, display one after the other, as
-    /// [`back_to_front`] gives it, and `None` where one of them is no label of that app, or gone.
+    /// [`back_to_front`] gives it, and `None` where one of them is no label of that app, or gone. One
+    /// that serves no text, as Qt's, displays its name, where that is told without a proof.
     async fn displayed_by(
         &self,
         labels: &[Reference],
         object: &ObjectRef,
+        toolkit: Toolkit,
     ) -> Result<Option<String>, DbusError> {
         if labels.len() > LABELS {
             return Ok(None);
@@ -270,7 +282,14 @@ impl Atspi {
             let label = ObjectRef::new(bus, path).filter(|label| label.bus == object.bus);
             let Some(label) = label else { return Ok(None) };
             let Some(label) = answered(self.accessible(&label).await)? else { return Ok(None) };
-            let Some(text) = self.displayed(&label).await? else { return Ok(None) };
+            let is_silent = !label.interfaces.contains(Interfaces::TEXT);
+            let text = match self.displayed(&label).await? {
+                None if is_silent && !toolkit.asks_a_proof(label.role) => {
+                    back_to_front(&label.name)
+                }
+                None => return Ok(None),
+                Some(text) => text,
+            };
             texts.push_str(&text);
         }
         Ok(Some(texts))
@@ -311,7 +330,7 @@ impl Atspi {
         {
             return Ok(None);
         }
-        Ok(answered(self.text(object, NAME_CHARS).await)?.map(|text| back_to_front(&text)))
+        Ok(answered(self.shown_text(object, NAME_CHARS).await)?.map(|text| back_to_front(&text)))
     }
 
     /// What the app says that it names `object` after, and `None` where it says that it is nothing.
@@ -494,25 +513,30 @@ pub(super) fn hide_names(walk: &mut Walk) {
     }
     let own: Vec<_> =
         elements.iter().map(|element| back_to_front(&element.accessible.name)).collect();
-    // The names told in each object, one after the other, and back to front, since the last object
-    // comes first here. With them, whether something else in it can have the focus: what goes by the
-    // same name is the same thing.
-    let mut within = vec![(String::new(), false); elements.len()];
+    // The names told in each object, the last first, since the last object comes first here. With them,
+    // whether something else in it can have the focus: what goes by the same name is the same thing.
+    let mut within = vec![(Vec::new(), false); elements.len()];
     for ((at, element), own_name) in elements.iter_mut().enumerate().zip(&own).rev() {
         let (mut names, holds) = within.get_mut(at).map(std::mem::take).unwrap_or_default();
-        if *own_name == names {
+        if *own_name == names.iter().map(back_to_front).collect::<String>() {
             element.unproven = None;
-        } else if holds {
-            element.unproven = element.unproven.take().map(|_| nothing());
+        } else if let Some(instead) = &mut element.unproven {
+            if holds {
+                *instead = nothing();
+            }
+            if instead.get().is_empty() && HOLDERS.contains(&element.accessible.role.0) {
+                let names: Vec<_> = names.iter().rev().map(|name| name.get().as_str()).collect();
+                *instead = sanitize(&names.join(" "), NAME_CHARS);
+            }
         }
         if element.unproven.is_none() && !own_name.is_empty() {
-            names.clone_from(own_name);
+            names = vec![element.accessible.name.clone()];
         }
         let parent = parents.get(at).copied().flatten();
         let is_other = element.accessible.states.contains(State::FOCUSABLE)
             && (own_name.is_empty() || parent.and_then(|parent| own.get(parent)) != Some(own_name));
         if let Some(over) = parent.and_then(|parent| within.get_mut(parent)) {
-            over.0.push_str(&names);
+            over.0.append(&mut names);
             over.1 |= holds || is_other;
         }
     }

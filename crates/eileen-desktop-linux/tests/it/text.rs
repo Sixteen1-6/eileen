@@ -146,6 +146,23 @@ async fn a_text_that_is_not_displayed_once_it_is_read_is_refused() {
     app.add("/elsewhere", elsewhere).await;
     let read = atspi.text(&app.object("/elsewhere"), 100).await;
     assert_eq!(read, Err(refused()), "what it displays is after all that was read");
+    // GTK gives what a field displays for its text since 4.18, and one can be hidden as it is read.
+    for (path, given) in [
+        ("/dots", "\u{25CF}\u{25CF}\u{25CF}"),
+        ("/one_dot", "\u{2022}"),
+        ("/typing", "\u{25CF}\u{25CF}2"),
+        ("/typing_first", "h\u{25CF}"),
+        ("/own_masks", "###"),
+        ("/blanks", "   "),
+    ] {
+        let turns = Some((61, given));
+        app.add(path, Node { held: Some(given), turns, ..field("hello") }).await;
+        assert_eq!(atspi.text(&app.object(path), 100).await, Err(refused()), "{path}: its length");
+        // Hidden before and shown after makes no difference.
+        let own = format!("{path}_own");
+        app.add(&own, field(given)).await;
+        assert_eq!(atspi.text(&app.object(&own), 100).await, Err(refused()), "{own}: its length");
+    }
     app.add("/own_mask", field_showing("hunter2", "xxxxxxx")).await;
     let read = atspi.text(&app.object("/own_mask"), 100).await;
     assert_eq!(read, Err(refused()), "nobody knows its mask");
@@ -197,6 +214,9 @@ async fn visible_text_that_starts_with_a_mask_character_is_read() {
         ("/ruled", "***\nTerms"),
         ("/marked", "a* to e*"),
         ("/one", "a"),
+        ("/symbol", "-"),
+        ("/number", "11"),
+        ("/blank_lines", "\n\n"),
         ("/last_alone", "Dear\nA"),
         ("/blank_end", "Dear Ada\n\n"),
     ] {

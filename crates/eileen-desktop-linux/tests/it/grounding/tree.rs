@@ -420,8 +420,9 @@ fn what_a_field_hides_is_nowhere_in_a_tree() {
     let is_password: Vec<_> = tree.nodes.iter().map(|node| node.info.is_password).collect();
     assert_eq!(
         names(&tree),
-        ["Form", "", "", "", "Sign in \u{2022}", "", "", "Old", "Password", "", "", ""],
-        "a field keeps its author's word unless its role tells nothing of that, and dots tell no length"
+        ["Form", "Password", "", "", "Sign in \u{2022}", "", "", "Old", "Password", "", "", ""],
+        "a field keeps its author's word unless its role tells nothing of that, the cell goes by what is \
+         told in it, and dots tell no length"
     );
     assert_eq!(
         is_password,
@@ -451,7 +452,7 @@ const NAMED: [Named; 32] = [
     ("/b", "an expander that lists nothing", BUTTON, &OPENS, "1234", &[], false),
     ("/c", "one that is only its label", BUTTON, &OPENS, "Pin", &["/pin2"], true),
     ("/pin2", "its label", LABEL, &USABLE, "Pin", &[], true),
-    ("/d", "the same text once more", TABLE_CELL, &USABLE, "1 1", &["/one"], false),
+    ("/d", "the same text once more", BUTTON, &USABLE, "1 1", &["/one"], false),
     ("/one", "its label", LABEL, &USABLE, "1", &[], true),
     ("/e", "a cell of two", TABLE_CELL, &USABLE, "Ada Lovelace  now", &["/ada", "/now"], true),
     ("/ada", "a box, which has no name", PANEL, &USABLE, "", &["/lady"], true),

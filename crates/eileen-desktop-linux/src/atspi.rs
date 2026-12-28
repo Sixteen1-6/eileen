@@ -245,6 +245,19 @@ impl Atspi {
         object: &ObjectRef,
         max_chars: usize,
     ) -> Result<Untrusted<String>, DbusError> {
+        let text = self.shown_text(object, max_chars).await?;
+        if is_masked(text.get()) {
+            return Err(DbusError::Refused { what: TEXT, reason: "a password field" });
+        }
+        Ok(text)
+    }
+
+    /// [`Self::text`], a row of masks too: for what is only compared.
+    async fn shown_text(
+        &self,
+        object: &ObjectRef,
+        max_chars: usize,
+    ) -> Result<Untrusted<String>, DbusError> {
         let failed = |error: zbus::Error| object_failure(TEXT, &error);
         let refused = DbusError::Refused { what: TEXT, reason: "a password field" };
         let text: TextProxy<'_> = proxies::of(&self.conn, object).await.map_err(failed)?;
@@ -367,7 +380,9 @@ impl Atspi {
             while from < end {
                 let to = end.min(from.saturating_add(piece));
                 let read = text.get_text(from, to).await.map_err(failed)?;
-                if !read.is_empty() && !self.displays(&element.object, from, &read).await? {
+                if is_masked(&read)
+                    || !read.is_empty() && !self.displays(&element.object, from, &read).await?
+                {
                     return Err(refused);
                 }
                 marked.extend(read.chars().take(max_chars));
@@ -488,6 +503,17 @@ impl Atspi {
         }
         Ok((refs, None))
     }
+}
+
+/// Whether `text` is what a field displays for a text that it hides: a row of [`MASKS`], with the
+/// character just typed among them, or of a mask that its app chose, which is taken for any row of one
+/// symbol. `GetText` gives that since GTK 4.18, and its number is the length of what is hidden.
+fn is_masked(text: &str) -> bool {
+    let others = |mask| text.chars().filter(|&shown| shown != mask).count();
+    let is_symbol = |shown: &char| !shown.is_alphanumeric() && !shown.is_control();
+    let symbol = text.chars().next().filter(is_symbol);
+    MASKS.iter().any(|&mask| text.contains(mask) && others(mask) <= 1)
+        || symbol.is_some_and(|mask| text.chars().count() > 1 && others(mask) == 0)
 }
 
 /// Whether `parent`'s children are read by index and never all at once: it says it has more than

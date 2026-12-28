@@ -44,6 +44,11 @@ fn a_marked_text_that_is_not_displayed_once_it_is_read_is_refused() {
         ),
         ("hunter2", None, "hidden at that moment"),
         ("hello", Some((PASSWORD_TEXT, "hello")), "a password field by then"),
+        (
+            "\u{25CF}\u{25CF}\u{25CF}\u{25CF}\u{25CF}",
+            Some((TEXT, "\u{25CF}\u{25CF}\u{25CF}\u{25CF}\u{25CF}")),
+            "hidden by then in GTK 4.18, which gives the dots",
+        ),
     ] {
         let told = selection(holding(Node { held: Some(held), turns, ..marked("hello") }).0);
         assert!(matches!(told, Err(PlatformError::Refused { .. })), "{why}: {told:?}");
