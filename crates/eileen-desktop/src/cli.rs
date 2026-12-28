@@ -109,7 +109,8 @@ fn call(tool: &str, args: &str) -> Result<String, CliError> {
     let mut first = [0; 4];
     getrandom::fill(&mut first).map_err(cannot_start)?;
     let setup = backend::setup(u32::from_ne_bytes(first))
-        .ok_or(CliError::NotBuilt { command: "eileen-desktop call" })?;
+        .ok_or(CliError::NotBuilt { command: "eileen-desktop call" })?
+        .map_err(cannot_start)?;
     backend::run(|| ask(setup, tool, args)).map_err(cannot_start)?
 }
 
@@ -185,7 +186,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{CliError, DesktopCli, DesktopCommand, ask, named, run};
-    use crate::backend::with;
+    use crate::backend::{setup, with};
 
     const FRAME: Rect = Rect { x: 0, y: 25, w: 800, h: 600 };
 
@@ -288,6 +289,11 @@ mod tests {
     fn what_is_not_built_says_so() {
         for command in ["eileen-desktop", "eileen-desktop doctor"] {
             assert_eq!(run(parsed(command)), Err(CliError::NotBuilt { command }));
+        }
+        if cfg!(target_os = "linux") {
+            // The call itself would read the desktop of whoever runs the tests.
+            assert!(matches!(setup(7), Some(Ok(_))), "a server for Linux");
+            return;
         }
         let call = run(parsed("eileen-desktop call desktop_state"));
         let is_mac = cfg!(all(target_os = "macos", target_arch = "aarch64"));

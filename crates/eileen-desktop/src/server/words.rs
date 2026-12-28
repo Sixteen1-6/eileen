@@ -18,7 +18,7 @@ use eileen_platform::WindowPlacement;
 
 use super::Failure;
 use super::consent::Question;
-use super::desk::Look;
+use super::desk::{Look, has_place};
 use crate::selection::MAX_SELECTION_CHARS;
 use crate::specs::BUDGET;
 use crate::state::Field;
@@ -59,7 +59,7 @@ const FOR_WINDOWS: usize = 300;
 /// The room for a line that counts what did not fit.
 const REST: usize = 20;
 
-/// A window in one line, with where it is when that is asked for.
+/// A window in one line, with where it is when that is asked for and the system says it.
 struct Line<'a> {
     window: &'a WindowInfo,
     with_place: bool,
@@ -83,7 +83,7 @@ impl Display for Line<'_> {
         if let Some(screen) = window.monitor_ordinal {
             write!(f, ", screen {screen}")?;
         }
-        if self.with_place && !window.is_minimized {
+        if self.with_place && !window.is_minimized && has_place(window) {
             write!(f, ", at {}", Place(window.frame_rect))?;
         }
         Ok(())
@@ -114,16 +114,22 @@ fn add<T>(text: &mut String, room: usize, items: &[T], line: impl Fn(&T) -> Stri
     }
 }
 
-/// Adds the windows that are not Eileen's own.
+/// Adds the windows that are not Eileen's own. A system that says of none of them where it is does not
+/// say either which covers which, as GNOME on Wayland says neither.
 fn add_windows(text: &mut String, windows: &[WindowInfo], with_place: bool) {
     let shown: Vec<_> = windows.iter().filter(|window| !window.is_eileen).collect();
     if shown.is_empty() {
         text.push_str("No other app has a window open.\n");
         return;
     }
-    text.push_str("Windows, front to back:\n");
+    let (order, rest) = if shown.iter().any(|window| has_place(window)) {
+        ("front to back", "Windows behind these")
+    } else {
+        ("in no particular order", "Windows not listed")
+    };
+    let _infallible = writeln!(text, "Windows, {order}:");
     let line = |window: &&WindowInfo| format!(" {}", Line { window, with_place });
-    add(text, ROOM, &shown, line, "Windows behind these");
+    add(text, ROOM, &shown, line, rest);
 }
 
 /// What could not be read, on a line of its own.
