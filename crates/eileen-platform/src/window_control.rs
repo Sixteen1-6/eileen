@@ -1,5 +1,5 @@
 //! What `desktop_window` does to a window, with no mouse and no keyboard (`eileen-desktop-win`,
-//! `eileen-desktop-mac`).
+//! `eileen-desktop-mac`, `eileen-desktop-linux`).
 
 use eileen_contracts::desktop::Rect;
 use eileen_contracts::tools::desktop::WindowState;

@@ -38,7 +38,7 @@ async fn call(tool: &str, args: &str) -> Result<String, String> {
     if status.success() { Ok(said) } else { Err(wrong) }
 }
 
-/// Nobody uses a keyboard in this session, so nothing says that the window is in front.
+/// Whether the window is in front is the compositor's word, which this does not check.
 #[tokio::test]
 async fn the_program_lists_the_window_of_an_app_and_sees_it_close() {
     let title = format!("Eileen's window {}", std::process::id());
@@ -58,6 +58,7 @@ async fn the_program_lists_the_window_of_an_app_and_sees_it_close() {
     };
     let line = timeout(HANG, listed).await.unwrap_or_else(|_| panic!("not listed: {last:?}"));
     let number = line.split(' ').nth(2).unwrap();
+    let line = line.strip_suffix(", in front").unwrap_or(&line);
     assert_eq!(line, format!(" hwnd {number} zenity \"{title}\""), "no place and no screen");
     let list = last.unwrap();
     assert!(list.contains("Not known right now: monitors.\n"), "{list}");
