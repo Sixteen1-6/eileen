@@ -66,9 +66,12 @@ async fn the_program_lists_the_window_of_an_app_and_sees_it_close() {
     assert!(list.contains("Not known right now: monitors.\n"), "{list}");
     assert!(list.contains("Windows, in no particular order:\n"), "{list}");
 
-    drop(app);
     let closes = format!(r#"{{ "window_closed": {{ "hwnd": {number} }} }}"#);
-    let args = format!(r#"{{ "conditions": [{closes}], "timeout_ms": 10000 }}"#);
-    let told = call("desktop_wait_for", &args).await.unwrap();
+    let within = |ms: u32| format!(r#"{{ "conditions": [{closes}], "timeout_ms": {ms} }}"#);
+    // Each call is a process of its own, and this one knows the window by the number it was given.
+    let told = call("desktop_wait_for", &within(500)).await.unwrap();
+    assert!(told.starts_with("500 ms passed, and none of it happened."), "it is open: {told}");
+    drop(app);
+    let told = call("desktop_wait_for", &within(10_000)).await.unwrap();
     assert!(told.starts_with("conditions[0] h"), "it has closed: {told}");
 }

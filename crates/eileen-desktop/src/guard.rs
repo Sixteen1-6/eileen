@@ -45,29 +45,49 @@ const CLAUDE: &str = "claude";
 const ASK_FOR_THE_PERSON: [&str; 6] =
     ["consent", "credentialuibroker", "logonui", "securityagent", "coreautha", "loginwindow"];
 
-/// The same on Linux: polkit's agents, the prompts for the passphrase of a key or a keyring, and KDE's
-/// wallet and lock screen.
+/// The same on Linux: polkit's agents, the prompts for the passphrase of a key or a keyring, for
+/// another account or for a server, and KDE's wallet and lock screen.
+///
+/// KDE's polkit agent and lock screen hide their executable, and then Linux gives only the first 15
+/// bytes of their name. So these two are here in both forms.
 ///
 /// GNOME's own questions are a part of `gnome-shell`, which must not be here. Its one window is there
 /// for as long as the session is, and nothing is pressed while a window of one of these shows. It is
 /// for the platform to list that window only while the shell has the keyboard.
-const ASK_FOR_THE_PERSON_ON_LINUX: [&str; 19] = [
+const ASK_FOR_THE_PERSON_ON_LINUX: [&str; 36] = [
+    "budgie-polkit-dialog",
+    "cvsaskpass",
+    "enlightenment_askpass",
     "gcr-prompter",
+    "gnome-flashback-polkit",
     "gnome-ssh-askpass",
     "hyprpolkitagent",
+    "kdesu",
+    "kdesvnaskpass",
+    "kscreenlocker_g",
     "kscreenlocker_greet",
     "ksecretd",
+    "ksecretprompter",
     "ksshaskpass",
     "kwalletd6",
     "lxpolkit",
     "lxqt-openssh-askpass",
     "lxqt-policykit-agent",
+    "lxqt-sudo",
+    "pinentry-efl",
     "pinentry-fltk",
     "pinentry-gtk-2",
     "pinentry-qt",
+    "pinentry-qt4",
+    "pinentry-qt5",
+    "pinentry-tqt",
+    "pinentry-x2go",
     "polkit-gnome-authentication-agent-1",
+    "polkit-kde-auth",
     "polkit-kde-authentication-agent-1",
     "polkit-mate-authentication-agent-1",
+    "polkit-ukui-authentication-agent-1",
+    "qtc-askpass",
     "ssh-askpass",
     "ssh-askpass-fullscreen",
     "xfce-polkit",

@@ -103,28 +103,46 @@ fn the_programs_that_ask_for_a_password_on_linux_take_no_input_and_gnome_shell_d
         "polkit-gnome-authentication-agent-1",
         "polkit-kde-authentication-agent-1",
         "polkit-mate-authentication-agent-1",
+        "polkit-ukui-authentication-agent-1",
+        "budgie-polkit-dialog",
+        "gnome-flashback-polkit",
         "hyprpolkitagent",
         "lxpolkit",
         "lxqt-policykit-agent",
         "xfce-polkit",
         "gcr-prompter",
+        "pinentry-efl",
         "pinentry-fltk",
         "pinentry-gtk-2",
         "pinentry-qt",
+        "pinentry-qt4",
+        "pinentry-qt5",
+        "pinentry-tqt",
+        "pinentry-x2go",
         "gnome-ssh-askpass",
         "ksshaskpass",
         "lxqt-openssh-askpass",
         "ssh-askpass",
         "ssh-askpass-fullscreen",
+        "cvsaskpass",
+        "enlightenment_askpass",
+        "kdesvnaskpass",
+        "qtc-askpass",
+        "kdesu",
+        "lxqt-sudo",
         "kwalletd6",
         "ksecretd",
+        "ksecretprompter",
         "kscreenlocker_greet",
+        // As Linux names them, since they hide their executable.
+        "kscreenlocker_g",
+        "polkit-kde-auth",
     ] {
         let asks = guard().protects(&window(1, 10, process));
         assert_eq!(asks, Some(Refusal::PersonCheck), "{process}");
     }
     // Its window is always there, so as one of these it would keep every other from being pressed.
-    for process in ["gnome-shell", "seahorse", "pinentry-qt-editor"] {
+    for process in ["gnome-shell", "gnome-flashback", "seahorse", "pinentry-qt-editor"] {
         assert_eq!(guard().protects(&window(1, 10, process)), None, "{process}");
     }
 }

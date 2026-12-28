@@ -25,7 +25,7 @@ pub(crate) fn setup(first: u32) -> Option<Result<Setup, PlatformError>> {
     Some(system().map(|(desktop, input)| {
         let desktop = Arc::new(desktop);
         let shared = || Arc::<LinuxDesktop>::clone(&desktop);
-        Setup { automation: shared(), ..with(shared(), shared(), shared(), Arc::new(input), first) }
+        with(shared(), shared(), shared(), Arc::new(input), first)
     }))
 }
 

@@ -36,7 +36,14 @@
 ## Surprises
 
 - `pinentry-gnome3` draws no window: it asks through the system prompter, which is GNOME Shell or
-  `gcr-prompter`. The terminal ones draw none either. Only the GTK 2, Qt and FLTK ones do.
+  `gcr-prompter`. The terminal ones draw none either. Of those that Ubuntu 26.04 packages, only the
+  GTK 2, Qt, FLTK and X2Go ones do. The EFL, TQt, Qt 4 and Qt 5 ones, which it does not package, do too.
+- KDE's polkit agent and lock screen make themselves non-dumpable
+  ([agent](https://invent.kde.org/plasma/polkit-kde-agent-1/-/blob/v6.6.4/main.cpp),
+  [lock screen](https://invent.kde.org/plasma/kscreenlocker/-/blob/v6.6.4/greeter/main.cpp)), so
+  `/proc/<pid>/exe` cannot be read and their name is their `comm`, cut to 15 bytes. The guard has
+  `polkit-kde-auth` and `kscreenlocker_g` for them. A rule for the first 15 bytes of every name would
+  take `gnome-flashback`, a whole desktop, for its polkit agent.
 - GTK 4 puts its windows on the accessibility bus whether or not accessibility is turned on, so the
   lane needs no setting for zenity to be listed.
 - weston's headless backend has no seat. zenity's window is listed there and not marked as in front.
@@ -50,8 +57,19 @@
   press. #94 does not list the stage, and has nothing in front while the shell has the keyboard. The
   pull request that brings presses is to list the stage only while it is active, and settle this then.
 - A program is in the guard's list only if its own source or its package in Ubuntu 26.04 shows both
-  its name and that its windows ask for a password. Left out: the X11-only prompts and lock screens,
-  and those that draw no window of their own.
+  its name and that its windows ask for a password. The package contents of 26.04 were searched for
+  names with `polkit`, `policykit`, `askpass`, `pinentry` and `prompter`. A prompt with another name
+  may be missing, and so may one that a desktop's shell draws itself. The password fields of apps are
+  not in the list. Of the prompts that the search found, these were left out:
+  - `x11-ssh-askpass`, which is for X11 alone and not on the accessibility bus;
+  - what draws no window of its own: `pinentry-gnome3`, `pinentry-curses`, `pinentry-tty`,
+    `gcr-ssh-askpass`, `gcr4-ssh-askpass`, Lomiri's polkit agent (a notification), and the prompts for a
+    disk at start;
+  - what runs as another program: the scripts `backintime-askpass`, `cockpit-askpass`,
+    `git-gui--askpass`, `kwalletaskpass`, `mew-pinentry`, `pinentry-kwallet`, `pssh-askpass` and
+    `ssh-askpass-noinput`, and `far2l_askpass`, a link to `far2l`;
+  - `evolution-user-prompter`, which asks whether to trust a certificate and not for a password.
+- Of the lock screens only KDE's is in the list. The others were not looked at one by one.
 - An app that runs in Python or gjs cannot be named by its process, so Terminator, Guake and Ubuntu's
   Software & Updates are in no category. Input to them is to be refused anyway: their app is not known
   (#94).
@@ -71,9 +89,10 @@ once its checks pass; not an owner decision, and open to the owner's word.
 
 ### The first look on a real Ubuntu desktop
 
-Reading only: nothing is pressed, typed or changed. Nobody has taken these steps. The commands were
-run on 2026-12-28 in the weston session above, where `look` was given `zenity` for the shell's name
-and only ever showed `active=0`; the apps, the browsers, the shell and the prompts were not there. The
+Reading only: nothing is pressed, typed or changed. Nobody has taken these steps. Each command was
+run as it stands here on 2026-12-28 in the weston session above, but for `pkexec true`, which was not
+run. `look.sh` found no shell there. Given `zenity` for the shell's name (`bash look.sh 3 zenity`) it
+only ever showed `active=0`. The apps, the browsers, the shell and the prompts were not there. The
 lists show window titles, so close what is private first, and keep the finding and not the list.
 
 1. Build the program, in the repository: `cargo xtask test -p eileen-desktop`.
@@ -81,7 +100,8 @@ lists show window titles, so close what is private first, and keep the finding a
    `./target/debug/eileen-desktop call desktop_windows`. Each window should be there once, with no
    place and no screen, under "Windows, in no particular order". Note which apps are missing.
 3. Open a private window in each browser and list again. No title of a private window may show.
-4. Run `./target/debug/eileen-desktop call desktop_state`. The terminal should be the one in front.
+4. Run `./target/debug/eileen-desktop call desktop_state '{"detail":"full"}'`. The terminal should be
+   the one in front.
 5. Read `gsettings get org.gnome.desktop.interface toolkit-accessibility`. If the person wants to, they
    turn Screen Reader on in Settings, under Accessibility, open the apps again, repeat steps 2 to 4,
    and turn it off. Eileen never does it.

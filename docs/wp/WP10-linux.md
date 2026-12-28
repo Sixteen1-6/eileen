@@ -2986,7 +2986,8 @@ the user's later changes, on 2026-12-13. Still open:
   it", whose "from Raw Input" is Windows' source (`wp10/shell-physical-activity`'s point in
   Findings for other packages); whether GNOME 50 lets any caller on the session bus call
   `GetIdletime` (GNOME Shell keeps some of its own interfaces to the callers it allows) is to be
-  measured on a GNOME desktop; and nothing calls it until WP5's composition.
+  measured on a GNOME desktop; and only `eileen-desktop call` reaches it, since
+  `wp10/amend-desktop-server-linux`, until the desktop server is part of `eileen run`.
 - RealtimeKit (#90, #123, #198, `wp10/rtkit-revert-policy`): a ticket's revert reads the thread
   just before its call, so a change between that read and rtkit's act is still undone, as is one
   to `SCHED_RR` or `SCHED_FIFO` at the granted priority between a grant and the read of the policy
@@ -3210,7 +3211,8 @@ Not started yet:
   (`wp10/audio-endpoints-defaults`) and the server's own event, a change of a default device
   (`wp10/audioserver-subscribe`); BUILD.md section 3.1 has the crate's row since
   `wp10/audioserver-crate-row` (Decisions to record);
-- wiring `eileen-desktop-linux` into its process, which waits for WP5's composition, and
+- the desktop server for `eileen run`, which has none on any system yet: `eileen-desktop call` has
+  `eileen-desktop-linux` since `wp10/amend-desktop-server-linux`; and wiring
   `eileen-audio`'s Linux devices, which take `eileen-audio-linux`'s streams since
   `wp10/audio-linux-host`, into `eileen run`, which has the speakers since
   `wp10/run-speakers-linux` and the microphone since `wp10/run-microphone-linux`: what is left is
