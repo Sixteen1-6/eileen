@@ -154,14 +154,16 @@ impl Atspi {
         accessible: Accessible,
         toolkit: Toolkit,
     ) -> Result<Element, DbusError> {
-        let (id, is_password, presses, is_proven) = tokio::join!(
+        let (id, is_password, presses, unproven) = tokio::join!(
             self.accessible_id(&accessible.object),
             self.is_password(&accessible),
             self.presses(&accessible),
-            self.is_proven(&accessible, toolkit),
+            self.unproven(&accessible, toolkit),
         );
-        let (id, presses, is_proven) = (id?, presses?, is_proven?);
-        let unproven = if is_proven { None } else { Some(self.described(&accessible).await?) };
+        let (id, presses, mut unproven) = (id?, presses?, unproven?);
+        if unproven.as_ref().is_some_and(|labels| labels.get().is_empty()) {
+            unproven = Some(self.described(&accessible).await?);
+        }
         let mut element = Element { accessible, id, is_password, unproven, presses };
         let name = &mut element.accessible.name;
         *name = without_masks(name);
@@ -221,10 +223,10 @@ impl Atspi {
         }
         let toolkit = self.toolkit(root, until).await;
         for some in windows.chunks_mut(AT_ONCE) {
-            let proofs = some.iter().map(|window| self.is_proven(window, toolkit));
-            let proofs = side_by_side(proofs).await;
-            for (window, is_proven) in some.iter_mut().zip(proofs) {
-                if !is_proven? {
+            let unproven = some.iter().map(|window| self.unproven(window, toolkit));
+            let unproven = side_by_side(unproven).await;
+            for (window, unproven) in some.iter_mut().zip(unproven) {
+                if unproven?.is_some() {
                     window.name = nothing();
                 }
             }
@@ -232,71 +234,77 @@ impl Atspi {
         Ok(())
     }
 
-    /// Whether the name of `element` needs no proof in an app of `toolkit`, or has one without what is
-    /// around it: 1, 2 or 5 to 7 of the module's doc. Only an app that does not answer is an error.
-    async fn is_proven(&self, element: &Accessible, toolkit: Toolkit) -> Result<bool, DbusError> {
+    /// `None` where the name of `element` needs no proof in an app of `toolkit`, or has one without what
+    /// is around it: 1, 2 or 5 to 7 of the module's doc. Else what is told in its place: the text of
+    /// the labels that the app names it after, or nothing. Only an app that does not answer is an
+    /// error.
+    async fn unproven(
+        &self,
+        element: &Accessible,
+        toolkit: Toolkit,
+    ) -> Result<Option<Untrusted<String>>, DbusError> {
         if !toolkit.asks_a_proof(element.role) {
-            return Ok(true);
+            return Ok(None);
         }
         let name = back_to_front(&element.name);
-        if name.is_empty() || self.displayed(element).await?.is_some_and(|text| text == name) {
-            return Ok(true);
+        let is_name = |text: &Untrusted<String>| back_to_front(text) == name;
+        if name.is_empty() || self.displayed(element).await?.as_ref().is_some_and(is_name) {
+            return Ok(None);
         }
         let after = self.named_after(&element.object).await?;
-        if let Some(after) = &after
-            && let Some(text) = self.displayed_by(after, &element.object, toolkit).await?
-            && text == name
-        {
-            return Ok(true);
-        }
-        // An app that does not say what it is made with can be of either kind: it needs both proofs.
-        if matches!(toolkit, Toolkit::Gtk4 | Toolkit::Unsaid)
-            && (after.is_some() || !self.is_authors_word(element).await?)
-        {
-            return Ok(false);
-        }
-        if toolkit == Toolkit::Gtk4 || !is_of_its_text(element.role) {
-            return Ok(true);
-        }
-        if element.role == Role::COMBO_BOX {
-            return self.is_in_its_parts(element, &name).await;
-        }
-        // Qt tells of a field that hides its text by the role, and before 6.5 by nothing else.
-        let hides = match toolkit {
-            Toolkit::Qt => answered(self.has_password_role(&element.object).await)?.unwrap_or(true),
-            _ => self.is_password(element).await,
+        let labels = match &after {
+            Some(after) => self.displayed_by(after, &element.object, toolkit).await?,
+            None => None,
         };
-        Ok(!hides && self.keeps_name(element).await?)
+        let is_proven = labels.as_ref().is_some_and(is_name)
+            || match toolkit {
+                Toolkit::Gtk4 => after.is_none() && self.is_authors_word(element).await?,
+                // It can be of GTK 4 or not: what is no field needs both proofs.
+                Toolkit::Unsaid if !FIELDS.contains(&element.role) => {
+                    after.is_none()
+                        && self.is_authors_word(element).await?
+                        && (element.role != Role::COMBO_BOX
+                            || self.is_in_its_parts(element, &name).await?)
+                }
+                _ if element.role == Role::COMBO_BOX => {
+                    self.is_in_its_parts(element, &name).await?
+                }
+                _ => self.is_displayed_in(&element.object, &name).await?,
+            };
+        Ok((!is_proven).then(|| labels.unwrap_or_else(nothing)))
     }
 
-    /// What `labels`, which the app of `object` names it after, display one after the other, as
-    /// [`back_to_front`] gives it, and `None` where one of them is no label of that app, or gone. One
-    /// that serves no text, as Qt's, displays its name, where that is told without a proof.
+    /// Whether the field `object` displays `name`, as [`back_to_front`] gives it.
+    async fn is_displayed_in(&self, object: &ObjectRef, name: &str) -> Result<bool, DbusError> {
+        let text = answered(self.text(object, NAME_CHARS).await)?;
+        Ok(text.is_some_and(|text| back_to_front(&text) == name))
+    }
+
+    /// What `labels`, which the app of `object` names it after, display one after the other, and `None`
+    /// where one of them is no label of that app, or gone. One that serves no text, as Qt's, displays
+    /// its name, where that is told without a proof.
     async fn displayed_by(
         &self,
         labels: &[Reference],
         object: &ObjectRef,
         toolkit: Toolkit,
-    ) -> Result<Option<String>, DbusError> {
+    ) -> Result<Option<Untrusted<String>>, DbusError> {
         if labels.len() > LABELS {
             return Ok(None);
         }
-        let mut texts = String::new();
-        for (bus, path) in labels.iter().rev() {
+        let mut texts = Vec::with_capacity(labels.len());
+        for (bus, path) in labels {
             let label = ObjectRef::new(bus, path).filter(|label| label.bus == object.bus);
             let Some(label) = label else { return Ok(None) };
             let Some(label) = answered(self.accessible(&label).await)? else { return Ok(None) };
             let is_silent = !label.interfaces.contains(Interfaces::TEXT);
-            let text = match self.displayed(&label).await? {
-                None if is_silent && !toolkit.asks_a_proof(label.role) => {
-                    back_to_front(&label.name)
-                }
+            texts.push(match self.displayed(&label).await? {
+                None if is_silent && !toolkit.asks_a_proof(label.role) => label.name,
                 None => return Ok(None),
                 Some(text) => text,
-            };
-            texts.push_str(&text);
+            });
         }
-        Ok(Some(texts))
+        Ok(Some(joined(&texts)))
     }
 
     /// Whether `name`, that of the combo box `element`, is what the field right in it displays or, where
@@ -306,8 +314,7 @@ impl Atspi {
         for part in answered(self.children(element, PARTS).await)?.unwrap_or_default() {
             let Some(part) = answered(self.accessible(&part).await)? else { return Ok(false) };
             if FIELDS.contains(&part.role) || part.interfaces.contains(Interfaces::EDITABLE_TEXT) {
-                let text = answered(self.text(&part.object, NAME_CHARS).await)?;
-                return Ok(text.is_some_and(|text| back_to_front(&text) == name));
+                return self.is_displayed_in(&part.object, name).await;
             }
             lists.push(part);
         }
@@ -324,9 +331,12 @@ impl Atspi {
         Ok(false)
     }
 
-    /// The text that `element` displays, as [`back_to_front`] gives it, where it is one that shows its
-    /// text and takes none, as every label of GTK 4: `None` for any other, a text field first of all.
-    async fn displayed(&self, element: &Accessible) -> Result<Option<String>, DbusError> {
+    /// The text that `element` displays, where it is one that shows its text and takes none, as every
+    /// label of GTK 4: `None` for any other, a text field first of all.
+    async fn displayed(
+        &self,
+        element: &Accessible,
+    ) -> Result<Option<Untrusted<String>>, DbusError> {
         let Accessible { object, role, interfaces, .. } = element;
         if !interfaces.contains(Interfaces::TEXT)
             || interfaces.contains(Interfaces::EDITABLE_TEXT)
@@ -334,7 +344,7 @@ impl Atspi {
         {
             return Ok(None);
         }
-        Ok(answered(self.shown_text(object, NAME_CHARS).await)?.map(|text| back_to_front(&text)))
+        answered(self.shown_text(object, NAME_CHARS).await)
     }
 
     /// What the app says that it names `object` after, and `None` where it says that it is nothing.
@@ -365,12 +375,8 @@ impl Atspi {
             let Some(over) = answered(over.await)?.flatten() else { return Ok(false) };
             role = over;
         }
-        Ok(AUTHORS.contains(&role.0) && self.keeps_name(element).await?)
-    }
-
-    /// Whether `element` has the same name now.
-    async fn keeps_name(&self, element: &Accessible) -> Result<bool, DbusError> {
-        Ok(self.name(&element.object).await?.is_some_and(|name| name == element.name))
+        Ok(AUTHORS.contains(&role.0)
+            && self.name(&element.object).await?.as_ref() == Some(&element.name))
     }
 
     /// What `object` is called now, and `None` where its app does not say.
@@ -529,8 +535,8 @@ pub(super) fn hide_names(walk: &mut Walk) {
                 *instead = nothing();
             }
             if instead.get().is_empty() && HOLDERS.contains(&element.accessible.role.0) {
-                let names: Vec<_> = names.iter().rev().map(|name| name.get().as_str()).collect();
-                *instead = sanitize(&names.join(" "), NAME_CHARS);
+                let names: Vec<_> = names.iter().rev().cloned().collect();
+                *instead = joined(&names);
             }
         }
         if element.unproven.is_none() && !own_name.is_empty() {
@@ -574,6 +580,12 @@ fn answered<T>(answer: Result<T, DbusError>) -> Result<Option<T>, DbusError> {
         Err(error @ DbusError::DeadlineExceeded { .. }) => Err(error),
         Err(_) => Ok(None),
     }
+}
+
+/// `names`, one after the other, as they may be told.
+fn joined(names: &[Untrusted<String>]) -> Untrusted<String> {
+    let names: Vec<_> = names.iter().map(|name| name.get().as_str()).collect();
+    without_masks(&sanitize(&names.join(" "), NAME_CHARS))
 }
 
 const fn nothing() -> Untrusted<String> {

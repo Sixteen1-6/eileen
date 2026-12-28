@@ -132,7 +132,7 @@ const ROWS: [Row; 76] = [
     ("/title", "a heading", HEADING, "Sign in", &[], "Sign in"),
     ("/of_mail", "a password field named after a label", PASSWORD_TEXT, "Mail", &[], "Mail"),
     ("/of_both", "a field named after two", TEXT, "Mail Sign in", &[], "Mail Sign in"),
-    ("/of_less", "one whose label displays less than that", TEXT, "Mail 1234", &[], ""),
+    ("/of_less", "one whose label displays less than that", TEXT, "Mail 1234", &[], "Mail"),
     ("/entry_row", "a list's row that is a field, as libadwaita's", LIST_ITEM, "", &[], ""),
     ("/of_row", "a field named after that", TEXT, SECRET, &[], ""),
     ("/of_field", "one named after a field", TEXT, SECRET, &[], ""),
@@ -396,81 +396,55 @@ fn a_combo_box_has_the_text_of_a_field_only_while_that_displays_it() {
     }
 }
 
-/// `LibreOffice` names a field of its own by what it holds, where no label does.
+/// `LibreOffice` names a field of its own by what it holds, where no label does. Drawn by Qt it says
+/// that it is made with that, whose labels serve no text.
 #[test]
 fn a_field_is_not_named_by_what_it_hides() {
-    let after = |app: &App, field: Node| {
-        let label = ("/label", node(LABEL, "Password", &[SHOWING]));
-        vec![("/field", Node { labelled_by: app.references(&["/label"]), ..field }), label]
+    let by = |name: &str, text: &str| Node {
+        text: Some(text.to_owned()),
+        interfaces: vec!["org.a11y.atspi.EditableText".to_owned()],
+        ..node(TEXT, name, &USABLE)
     };
-    let turns = || {
-        let mut field = node(TEXT, SECRET, &USABLE);
-        field.later = Some((Arc::clone(&field.asked_after), "Town".to_owned(), words(&USABLE)));
-        field
-    };
-    let by_role = || node(PASSWORD_TEXT, SECRET, &USABLE);
-    for toolkit in [Some("gtk"), Some("Toolkit of its own"), None] {
-        let told = |field: Node| told_of(toolkit, |_| vec![("/field", field)]);
-        assert_eq!(told(by_role()), [""; 3], "{toolkit:?}, by its role");
-        assert_eq!(told(password("hunter2")), [""; 3], "{toolkit:?}, by its dots");
-        assert_eq!(told(node(TEXT, "Town", &USABLE)), ["Town"; 3], "{toolkit:?}, it hides nothing");
-        assert_eq!(told(turns()), [""; 3], "{toolkit:?}, it hid that before");
-        let labelled = told_of(toolkit, |app| after(app, password("Password")));
-        assert_eq!(labelled, ["Password"; 3], "{toolkit:?}, by its label");
-        let other = told_of(toolkit, |app| after(app, password("hunter2")));
-        assert_eq!(other, [""; 3], "{toolkit:?}, by more than that");
+    let by_role = |name: &str| node(PASSWORD_TEXT, name, &USABLE);
+    let described = Node { description: Some("Once more"), ..by_role(SECRET) };
+    // It displays what it is called when it is asked for its name, and hides itself after that.
+    let hides = Node { turns: Some((PASSWORD_TEXT, "")), ..by("Berlin", "Berlin") };
+    let label = |name: &str| Some(node(LABEL, name, &[SHOWING]));
+    let silent = |name: &str| Some(Node { text: None, ..node(LABEL, name, &[SHOWING]) });
+    let hidden_label = Some(Node { role: LABEL, ..password(SECRET) });
+    let rows: [(&str, Node, Option<Node>, &str); 15] = [
+        ("by what it hides, by its role", by_role(SECRET), None, ""),
+        ("by what it hides, by its dots", password("hunter2"), None, ""),
+        ("by that, and described", described, None, "Once more"),
+        ("by what it displays", by("Berlin", "Berlin"), None, "Berlin"),
+        ("by what it hid, and displays another text", by(SECRET, "Berlin"), None, ""),
+        ("by what it hid, and is empty", by(SECRET, ""), None, ""),
+        ("by what it hides as it is read", hides, None, ""),
+        ("by its author's word, which nothing tells from that", by("Town", "Berlin"), None, ""),
+        ("by its label", by("Town", "Berlin"), label("Town"), "Town"),
+        ("by the label of one that hides its text", password("Pin"), label("Pin"), "Pin"),
+        ("by more than its label", by_role("Pin 1234"), label("Pin"), "Pin"),
+        ("by what it hides, beside a label", by_role(SECRET), label("Pin"), "Pin"),
+        ("by a label that hides that", by_role(SECRET), hidden_label, ""),
+        ("by another field", by_role(SECRET), Some(by_role(SECRET)), ""),
+        ("by a label that serves no text", by_role("Pin"), silent("Pin"), "Pin"),
+    ];
+    for toolkit in [Some("Qt"), Some("gtk"), Some("Toolkit of its own"), None] {
+        for (case, field, label, expected) in rows.clone() {
+            let told = told_of(toolkit, |app| {
+                let after = label.as_ref().map(|_| app.reference("/label"));
+                let field = Node { labelled_by: after.into_iter().collect(), ..field };
+                let label = label.map(|label| ("/label", label));
+                [("/field", field)].into_iter().chain(label).collect()
+            });
+            // Of an app that does not say what it is made with, nothing is known of such a label.
+            let is_unknown = toolkit.is_none() && case.ends_with("serves no text");
+            assert_eq!(told, [if is_unknown { "" } else { expected }; 3], "{toolkit:?}, {case}");
+        }
     }
-    for toolkit in ["Qt", "Chromium", "Gecko", "WebKitGTK"] {
+    for toolkit in ["Chromium", "Gecko", "WebKitGTK"] {
         let told = told_of(Some(toolkit), |_| vec![("/field", password("Password"))]);
-        assert_eq!(told, ["Password"; 3], "{toolkit}: its names of fields are their authors'");
-    }
-    // One of Qt's can hide its text as it is asked, or be another by then.
-    let told = |field: Node| told_of(Some("Qt"), |_| vec![("/field", field)]);
-    assert_eq!(told(turns()), [""; 3], "it is called something else by now");
-    let field = node(TEXT, SECRET, &USABLE);
-    let hides =
-        Node { read: Arc::clone(&field.asked_after), turns: Some((PASSWORD_TEXT, "")), ..field };
-    assert_eq!(told(hides), [""; 3], "it is a password field by now");
-}
-
-/// `LibreOffice` can be drawn by Qt, which it then says that it is made with.
-#[test]
-fn a_password_field_of_qt_has_the_name_that_its_label_has() {
-    let label = |name: &str| Node { text: None, ..node(LABEL, name, &[SHOWING]) };
-    let hidden_label = Node { role: LABEL, ..password(SECRET) };
-    let described = Node { description: Some("Once more"), ..node(PASSWORD_TEXT, SECRET, &USABLE) };
-    let pin = || node(PASSWORD_TEXT, "Pin", &USABLE);
-    for (case, field, label, expected) in [
-        ("by its text", node(PASSWORD_TEXT, SECRET, &USABLE), None, ""),
-        ("by its text, and described", described, None, "Once more"),
-        ("by a label, which serves no text in Qt", pin(), Some(label("Pin")), "Pin"),
-        ("by one that serves it", pin(), Some(node(LABEL, "Pin", &[SHOWING])), "Pin"),
-        (
-            "by its text, beside a label",
-            node(PASSWORD_TEXT, SECRET, &USABLE),
-            Some(label("Pin")),
-            "",
-        ),
-        (
-            "by a label that hides that",
-            node(PASSWORD_TEXT, SECRET, &USABLE),
-            Some(hidden_label),
-            "",
-        ),
-        (
-            "by another field",
-            node(PASSWORD_TEXT, SECRET, &USABLE),
-            Some(node(PASSWORD_TEXT, SECRET, &USABLE)),
-            "",
-        ),
-    ] {
-        let told = told_of(Some("Qt"), |app| {
-            let after = label.as_ref().map(|_| app.reference("/label"));
-            let field = Node { labelled_by: after.into_iter().collect(), ..field };
-            let label = label.map(|label| ("/label", label));
-            [("/field", field)].into_iter().chain(label).collect()
-        });
-        assert_eq!(told, [expected; 3], "{case}");
+        assert_eq!(told, ["Password"; 3], "{toolkit}: a page's author named it");
     }
 }
 

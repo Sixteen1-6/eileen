@@ -184,7 +184,7 @@ fn a_list_of_thousands_costs_no_more_than_the_rows_up_to_the_focus() {
                 Node { child_count: 2, children: app.references(&["/l", "/m"]), ..front() };
             let row = Node { name: "fourth".to_owned(), ..marked("") };
             let nodes = [
-                (ROOT, root(app, &["/front"])),
+                (ROOT, Node { toolkit: Some("Chromium"), ..root(app, &["/front"]) }),
                 ("/front", window),
                 ("/l", list("a", &first)),
                 ("/m", second),

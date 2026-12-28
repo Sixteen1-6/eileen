@@ -125,8 +125,8 @@ fn the_window_comes_first_and_every_element_after_the_one_it_is_in() {
         let row = Node { role: PANEL, ..Node::showing("", app.references(&["/field"])) };
         vec![("/row", row), ("/send", send), ("/field", field)]
     });
-    // Of one whose buttons say their own names.
-    made_with(&world, Some("gtk"));
+    // Of one whose names are told as they are.
+    made_with(&world, Some("Chromium"));
     let (desktop, window) = look(&mut world);
     let tree = desktop.tree(window.hwnd, LIMITS, Deadline::UIA).unwrap();
     let info = |control_type: &str, name: &str, patterns: &[&str]| ElementInfo {
