@@ -526,7 +526,7 @@ fn a_gtk_name_is_told_only_if_it_is_made_of_what_was_read() {
 fn a_gtk_name_that_is_anothers_is_told_only_if_that_is_a_label() {
     // Its path, its role, its name, what it is named after, and whether the name is told.
     type After = (&'static str, u32, &'static str, &'static [&'static str], bool);
-    const NAMES: [After; 10] = [
+    const NAMES: [After; 12] = [
         ("/action", BUTTON, "1234", &["/split"], false),
         ("/save", BUTTON, "Save", &["/split"], true),
         ("/mail", ENTRY, "Mail", &["/label"], true),
@@ -537,10 +537,12 @@ fn a_gtk_name_that_is_anothers_is_told_only_if_that_is_a_label() {
         ("/cell", TABLE_CELL, "1234", &[], false),
         ("/choice", COMBO_BOX, "1234", &["/split"], false),
         ("/arrow", TOGGLE_BUTTON, "1234", &[], false),
+        ("/toggle", TOGGLE_BUTTON, "1234", &["/split"], false),
+        ("/third", ENTRY, "Ada", &["/typed"], false),
     ];
     let label = |name: &str| Node { text: Some(name.to_owned()), ..node(LABEL, name, &[SHOWING]) };
     let serve = |world: &mut World| {
-        app(world, 8, |app| {
+        app(world, 11, |app| {
             let of = |path: &'static str, held: &[&str]| {
                 let (_, role, name, after, _) =
                     NAMES.into_iter().find(|row| row.0 == path).unwrap();
@@ -558,6 +560,9 @@ fn a_gtk_name_that_is_anothers_is_told_only_if_that_is_a_label() {
                 of("/many", &[]),
                 of("/cell", &["/inner"]),
                 of("/choice", &["/arrow"]),
+                of("/toggle", &[]),
+                of("/third", &[]),
+                ("/typed", Node { text: Some("Ada".to_owned()), ..node(TEXT, "", &USABLE) }),
                 of("/action", &[]),
                 of("/save", &["/words"]),
                 ("/words", label("Save")),
