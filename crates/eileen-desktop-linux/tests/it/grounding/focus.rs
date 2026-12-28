@@ -77,7 +77,11 @@ fn the_row_with_the_focus_in_the_window_in_front_is_told() {
         };
         let nodes = [
             (ROOT, root(app, &["/front"])),
-            ("/front", holds(front(), &["/menu", "/gone", "/pane"])),
+            // It says that it has the focus too, which counts only where nothing in it does.
+            (
+                "/front",
+                holds(window(FRAME, "Front", &[ACTIVE, FOCUSED]), &["/menu", "/gone", "/pane"]),
+            ),
             // What a closed menu or a page that is gone holds is not on the screen.
             ("/menu", holds(node(LIST, &words(&[])), &["/no"])),
             ("/gone", holds(node(LIST, &gone), &["/no"])),
