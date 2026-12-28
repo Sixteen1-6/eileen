@@ -14,7 +14,7 @@
 //! - A line gives an element's index in the read, its type, its name and the tools it answers to:
 //!   `click` for `desktop_click_element`, `set` for `desktop_set_value` and `scroll` for
 //!   `desktop_scroll`. A look at a part of the window (`subtree` or `query`) also gives its
-//!   automation id and, in screen pixels, its centre and size.
+//!   automation id and, in screen pixels, its centre and size, unless the system tells no place.
 //! - An element with no name and nothing to do, and one that only repeats the name of the element
 //!   it is in, has no line: what it holds takes its place. A query still finds it. An empty one
 //!   that takes up a good part of the window has a line with its place, because that is where an
@@ -466,7 +466,8 @@ impl<'a> Page<'a> {
         }
         // Without a name and a tool, its place is all there is to an element.
         let is_bare = line.name.is_empty() && tools(info).is_empty() && !info.is_password;
-        if is_close || is_bare {
+        // One that is all zeros says that the system tells no place.
+        if (is_close || is_bare) && info.rect != Rect::default() {
             let Rect { x, y, w, h } = info.rect;
             let centre = |edge: i32, length: u32| i64::from(edge) + i64::from(length / 2);
             write!(f, " @{},{} {w}x{h}", centre(x, w), centre(y, h))?;

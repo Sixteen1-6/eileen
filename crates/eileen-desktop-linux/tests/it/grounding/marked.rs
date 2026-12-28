@@ -10,8 +10,10 @@ use eileen_platform::{Deadline, Grounding, PlatformError};
 
 use super::focus::holding;
 use super::processes::MARKED;
-use super::{ACTIVE, FRAME, World, marked, root, window};
+use super::{ACTIVE, FRAME, TEXT, World, marked, root, window};
 use crate::fake::{Node, ROOT, SHOWING, words};
+
+const PASSWORD_TEXT: u32 = 40;
 
 fn selection(mut world: World) -> Result<Option<String>, PlatformError> {
     let marked = world.desktop(LinuxDesktopSettings::default()).selection(false, Deadline::UIA)?;
@@ -29,6 +31,32 @@ fn the_marked_text_is_told_and_no_other() {
     assert_eq!(desktop.selection(false, Deadline::UIA), Ok(Some(expected.clone())));
     assert_eq!(*calls.text_reads.lock().unwrap(), [(5, 8), (14, 17)], "nothing else is read");
     assert_eq!(desktop.selection(true, Deadline::UIA), Ok(Some(expected)), "no clipboard needed");
+}
+
+/// A field says nothing before its marked text is read of what it is when it is read.
+#[test]
+fn a_marked_text_that_is_not_displayed_once_it_is_read_is_refused() {
+    for (held, turns, why) in [
+        (
+            "hunter2",
+            Some((TEXT, "\u{25CF}\u{25CF}\u{25CF}\u{25CF}\u{25CF}")),
+            "hidden from then on",
+        ),
+        ("hunter2", None, "hidden at that moment"),
+        ("hello", Some((PASSWORD_TEXT, "hello")), "a password field by then"),
+        (
+            "\u{25CF}\u{25CF}\u{25CF}\u{25CF}\u{25CF}",
+            Some((TEXT, "\u{25CF}\u{25CF}\u{25CF}\u{25CF}\u{25CF}")),
+            "hidden by then in GTK 4.18, which gives the dots",
+        ),
+    ] {
+        let told = selection(holding(Node { held: Some(held), turns, ..marked("hello") }).0);
+        assert!(matches!(told, Err(PlatformError::Refused { .. })), "{why}: {told:?}");
+    }
+    // Lines of a text, one of them alone and one from its middle on.
+    let marks = vec![(0, 5), (5, 8), (6, 12), (11, 12)];
+    let letter = Node { marked: marks, ..marked("Dear\nAda,\nhi") };
+    assert_eq!(selection(holding(letter).0), Ok(Some("Dear\n\nAda\nda,\nhi\ni".to_owned())));
 }
 
 /// An app can say that it has any number of marked ranges, and each costs a call or two.

@@ -9,7 +9,8 @@
 //! - Each object, reached at its app's unique name and its path ([`ObjectRef`]): its name, role,
 //!   states and interfaces ([`Atspi::accessible`]), its children ([`Atspi::children`]), its text
 //!   and what is marked of it ([`Atspi::text`], [`Atspi::selection`]), whether it hides that
-//!   ([`Atspi::is_password`]), and a bounded walk of its tree ([`Atspi::walk`]).
+//!   ([`Atspi::is_password`]), and a bounded walk of its tree, each with its id and how it can be
+//!   pressed ([`Atspi::walk`], [`Element`]).
 //! - The object of a window that has the keyboard focus ([`Atspi::focused`]).
 //! - Each app's process, as the bus's daemon knows it ([`Atspi::pid`]).
 //!
@@ -20,9 +21,11 @@
 //! [`DbusError::DeadlineExceeded`].
 
 mod bus;
+mod element;
 mod focus;
 mod kinds;
 mod proxies;
+mod search;
 mod walk;
 
 use std::time::Duration;
@@ -30,7 +33,6 @@ use std::time::Duration;
 use eileen_contracts::desktop::sanitize;
 use eileen_contracts::ids::Untrusted;
 use eileen_dbus_linux::DbusError;
-use tokio::time::Instant;
 use zbus::Connection;
 use zbus::fdo::DBusProxy;
 use zbus::names::OwnedUniqueName;
@@ -38,9 +40,11 @@ use zbus::proxy::CacheProperties;
 use zbus::{ObjectPath, OwnedObjectPath};
 
 pub use self::bus::{accessibility_bus, toolkit_accessibility};
+pub use self::element::Element;
 pub(crate) use self::focus::FOCUS;
 pub use self::kinds::{Interfaces, Role, State, StateSet};
 use self::proxies::{AccessibleProxy, Reference, TextProxy};
+pub(crate) use self::walk::is_shown;
 pub use self::walk::{Walk, WalkNode};
 
 /// The call timeout of the accessibility bus's connection: 800 ms, libatspi 2.52's
@@ -136,14 +140,6 @@ pub struct Atspi {
     conn: Connection,
 }
 
-/// Some of an object's children, and whether it has more than were read.
-struct Listing {
-    refs: Vec<ObjectRef>,
-    cut: bool,
-    /// Why no more were read, when an index read failed after the first.
-    failed: Option<DbusError>,
-}
-
 impl Atspi {
     /// The client of the accessibility bus `conn` is connected to.
     #[must_use]
@@ -203,7 +199,7 @@ impl Atspi {
         parent: &Accessible,
         at_most: u32,
     ) -> Result<Vec<ObjectRef>, DbusError> {
-        self.list(parent, at_most, None).await.map(|listing| listing.refs)
+        self.list(parent, at_most).await.map(|(refs, _)| refs)
     }
 
     /// [`Self::children`], for a caller to whom a child that is not listed is one that has gone: an
@@ -213,7 +209,7 @@ impl Atspi {
         parent: &Accessible,
         at_most: u32,
     ) -> Result<Vec<ObjectRef>, DbusError> {
-        let Listing { refs, failed, .. } = self.list(parent, at_most, None).await?;
+        let (refs, failed) = self.list(parent, at_most).await?;
         failed.map_or(Ok(refs), Err)
     }
 
@@ -237,8 +233,9 @@ impl Atspi {
     /// It refuses a password field, as Windows refuses an element whose `IsPassword` is set
     /// (BUILD.md section 2.6): one of role `password text` before any `Text` call, and one that
     /// displays a mask, or nothing, for its text before `GetText`. So it does a field whose app does
-    /// not say what it displays, as Qt's before 6.5. A field that displays a mask character GTK does
-    /// not use is known by its role alone, and so is one whose user shows its text.
+    /// not say what it displays, as Qt's before 6.5. A field can turn into one before `GetText`
+    /// answers, so what that gave is told only if the field displays it then, and never if it is a row
+    /// of masks: GTK gives the dots themselves since 4.18, and their number is a length.
     ///
     /// It asks for no more characters than `CharacterCount` says there are, since Firefox and Qt
     /// answer a range that ends past their text with nothing. An app whose count is negative or
@@ -248,22 +245,33 @@ impl Atspi {
         object: &ObjectRef,
         max_chars: usize,
     ) -> Result<Untrusted<String>, DbusError> {
+        let text = self.shown_text(object, max_chars).await?;
+        if is_masked(text.get()) {
+            return Err(DbusError::Refused { what: TEXT, reason: "a password field" });
+        }
+        Ok(text)
+    }
+
+    /// [`Self::text`], a row of masks too: for what is only compared.
+    async fn shown_text(
+        &self,
+        object: &ObjectRef,
+        max_chars: usize,
+    ) -> Result<Untrusted<String>, DbusError> {
         let failed = |error: zbus::Error| object_failure(TEXT, &error);
         let refused = DbusError::Refused { what: TEXT, reason: "a password field" };
-        let accessible: AccessibleProxy<'_> =
-            proxies::of(&self.conn, object).await.map_err(failed)?;
-        if Role(accessible.get_role().await.map_err(failed)?) == Role::PASSWORD_TEXT {
-            return Err(refused);
-        }
         let text: TextProxy<'_> = proxies::of(&self.conn, object).await.map_err(failed)?;
         let mut read = String::new();
-        // A text that shrinks after its count is read can answer with nothing: it is read once
-        // more, count and check included, as what it displays may have changed too.
+        // A text that shrinks after its count is read can answer with nothing, and one can change
+        // before it is looked at: it is read once more, checks included.
         for _ in 0..2 {
+            if self.has_password_role(object).await? {
+                return Err(refused);
+            }
             let count = text.character_count().await.ok();
             let count = count.and_then(|count| usize::try_from(count).ok());
             if count == Some(0) {
-                break;
+                return Ok(Untrusted::new(String::new()));
             }
             if self.hides_text(object, count).await? {
                 return Err(refused);
@@ -271,11 +279,48 @@ impl Atspi {
             let end = count.map_or(max_chars, |count| count.min(max_chars));
             let end = i32::try_from(end).unwrap_or(i32::MAX);
             read = text.get_text(0, end).await.map_err(failed)?;
-            if !read.is_empty() {
-                break;
+            if !read.is_empty()
+                && self.displays(object, 0, &read).await?
+                && !self.has_password_role(object).await?
+            {
+                return Ok(sanitize(&read, max_chars));
             }
         }
-        Ok(sanitize(&read, max_chars))
+        if read.is_empty() { Ok(Untrusted::new(read)) } else { Err(refused) }
+    }
+
+    async fn has_password_role(&self, object: &ObjectRef) -> Result<bool, DbusError> {
+        let role = async {
+            let accessible: AccessibleProxy<'_> = proxies::of(&self.conn, object).await?;
+            accessible.get_role().await
+        };
+        let role = role.await.map_err(|error| object_failure(TEXT, &error))?;
+        Ok(Role(role) == Role::PASSWORD_TEXT)
+    }
+
+    /// Whether `object` displays the end of `read` now, which `GetText` gave for its text from `from`
+    /// on: what is of it in the line that its last character is in. That is all of it in any field that
+    /// can hide its text, which has one line in every toolkit.
+    async fn displays(&self, object: &ObjectRef, from: i32, read: &str) -> Result<bool, DbusError> {
+        let failed = |error: zbus::Error| object_failure(TEXT, &error);
+        let text: TextProxy<'_> = proxies::of(&self.conn, object).await.map_err(failed)?;
+        let length = i32::try_from(read.chars().count()).unwrap_or(i32::MAX);
+        let last = from.saturating_add(length).saturating_sub(1);
+        let between = |from: i32, to: i32| usize::try_from(to.saturating_sub(from)).unwrap_or(0);
+        // GTK 4 gives the line before for the first character of one that goes on from it.
+        for at in [last, last.saturating_add(1)] {
+            let (line, start, _) = match text.get_string_at_offset(at, LINE).await.map_err(failed) {
+                Ok(line) => line,
+                Err(error @ DbusError::DeadlineExceeded { .. }) => return Err(error),
+                Err(_) => continue,
+            };
+            let read: String = read.chars().skip(between(from, start)).collect();
+            let line: String = line.chars().skip(between(start, from)).collect();
+            if start <= last && line.starts_with(read.trim_end_matches(PARAGRAPH_ENDS)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether `element` is a password field: by its role, or, when it serves `Text`, by hiding what
@@ -303,16 +348,18 @@ impl Atspi {
     /// room, so a text of `max_chars` characters is one that may go on.
     ///
     /// An element without `Text` is [`DbusError::Unavailable`]: it cannot say what is marked. One that
-    /// [`Self::is_password`] is [`DbusError::Refused`] before anything is asked of its marked text.
+    /// [`Self::is_password`] is [`DbusError::Refused`] before anything is asked of its marked text, and
+    /// so is one that does not display what it gave, or is a password field by then.
     pub async fn selection(
         &self,
         element: &Accessible,
         max_chars: usize,
     ) -> Result<Option<Untrusted<String>>, DbusError> {
         let failed = |error: zbus::Error| object_failure(MARKED, &error);
+        let reason = "the field hides its text, or does not say whether it does";
+        let refused = DbusError::Refused { what: MARKED, reason };
         if self.is_password(element).await {
-            let reason = "the field hides its text, or does not say whether it does";
-            return Err(DbusError::Refused { what: MARKED, reason });
+            return Err(refused);
         }
         if !element.interfaces.contains(Interfaces::TEXT) {
             return Err(DbusError::Unavailable { what: MARKED });
@@ -321,7 +368,7 @@ impl Atspi {
         let ranges = text.get_n_selections().await.map_err(failed)?;
         let piece = i32::try_from(max_chars).unwrap_or(i32::MAX);
         let mut marked = String::new();
-        for range in 0..ranges.min(RANGES) {
+        'ranges: for range in 0..ranges.min(RANGES) {
             let (mut from, end) = text.get_selection(range).await.map_err(failed)?;
             if from < 0 || end <= from {
                 continue;
@@ -333,24 +380,23 @@ impl Atspi {
             while from < end {
                 let to = end.min(from.saturating_add(piece));
                 let read = text.get_text(from, to).await.map_err(failed)?;
+                if is_masked(&read)
+                    || !read.is_empty() && !self.displays(&element.object, from, &read).await?
+                {
+                    return Err(refused);
+                }
                 marked.extend(read.chars().take(max_chars));
                 marked = sanitize(&marked, max_chars).into_inner();
                 if marked.chars().count() >= max_chars {
-                    return Ok(Some(Untrusted::new(marked)));
+                    break 'ranges;
                 }
                 from = if read.is_empty() { end } else { to };
             }
         }
+        if self.has_password_role(&element.object).await? {
+            return Err(refused);
+        }
         Ok((!marked.is_empty()).then(|| Untrusted::new(marked)))
-    }
-
-    /// The id that `object`'s app gives it for automation, sanitized and kept to 1,000 characters.
-    /// It is `None` when it is empty, and when it cannot be read: an app from before `AccessibleId`
-    /// answers with an error, and the id is only a hint.
-    pub async fn accessible_id(&self, object: &ObjectRef) -> Option<Untrusted<String>> {
-        let proxy: AccessibleProxy<'_> = proxies::of(&self.conn, object).await.ok()?;
-        let id = sanitize(&proxy.accessible_id().await.ok()?, NAME_CHARS);
-        (!id.get().is_empty()).then_some(id)
     }
 
     /// Whether `object`, whose text holds `count` characters (`None` when its app does not say),
@@ -381,6 +427,11 @@ impl Atspi {
     /// - that displays a character just typed (GTK does only when `gtk-entry-password-hint-timeout`
     ///   is set, 0 by default) or what an input method composes, when its first two characters do
     ///   not tell: it holds one character, its mask is one of the two, or several are composed.
+    ///
+    /// Such a field is told as one that hides nothing. Its text is not told, as it does not display that
+    /// ([`Self::displays`]). GTK gives what it displays for its text since 4.18: that is not told either
+    /// where [`is_masked`] knows it, which leaves a row of a letter or a digit, and one of the app's own
+    /// mask beside a character just typed.
     pub(crate) async fn hides_text(
         &self,
         object: &ObjectRef,
@@ -426,43 +477,45 @@ impl Atspi {
         Ok(character(held) != Some(second))
     }
 
-    /// [`Self::children`], with `cut` set when `parent` has more children than were read, or an
-    /// index read failed after the first. With `until`, no index is read once it has passed, and
-    /// the listing is cut there.
+    /// At most `at_most` of `parent`'s children, and why no more were read when an index read failed
+    /// after the first.
     async fn list(
         &self,
         parent: &Accessible,
         at_most: u32,
-        until: Option<Instant>,
-    ) -> Result<Listing, DbusError> {
+    ) -> Result<(Vec<ObjectRef>, Option<DbusError>), DbusError> {
         let failed = |error: zbus::Error| object_failure(OBJECT, &error);
         let proxy: AccessibleProxy<'_> =
             proxies::of(&self.conn, &parent.object).await.map_err(failed)?;
         if !is_crowded(parent, at_most)
             && let Some(mut refs) = listed_at_once(&proxy).await.map_err(failed)?
         {
-            let room = usize::try_from(at_most).unwrap_or(usize::MAX);
-            let cut = refs.len() > room;
-            refs.truncate(room);
-            return Ok(Listing { refs, cut, failed: None });
+            refs.truncate(usize::try_from(at_most).unwrap_or(usize::MAX));
+            return Ok((refs, None));
         }
         let mut refs = Vec::new();
         for index in 0..parent.child_count.min(at_most) {
-            if until.is_some_and(|until| Instant::now() >= until) {
-                return Ok(Listing { refs, cut: true, failed: None });
-            }
             let Ok(index) = i32::try_from(index) else { break };
             match proxy.get_child_at_index(index).await {
                 Ok((bus, path)) => refs.extend(ObjectRef::new(&bus, &path)),
                 // A count that says too many, or a child gone since: what was read is kept.
-                Err(error) if index > 0 => {
-                    return Ok(Listing { refs, cut: true, failed: Some(failed(error)) });
-                }
+                Err(error) if index > 0 => return Ok((refs, Some(failed(error)))),
                 Err(error) => return Err(failed(error)),
             }
         }
-        Ok(Listing { refs, cut: parent.child_count > at_most, failed: None })
+        Ok((refs, None))
     }
+}
+
+/// Whether `text` is what a field displays for a text that it hides: a row of [`MASKS`], with the
+/// character just typed among them, or of a mask that its app chose, which is taken for any row of one
+/// symbol. `GetText` gives that since GTK 4.18, and its number is the length of what is hidden.
+fn is_masked(text: &str) -> bool {
+    let others = |mask| text.chars().filter(|&shown| shown != mask).count();
+    let is_symbol = |shown: &char| !shown.is_alphanumeric() && !shown.is_control();
+    let symbol = text.chars().next().filter(is_symbol);
+    MASKS.iter().any(|&mask| text.contains(mask) && others(mask) <= 1)
+        || symbol.is_some_and(|mask| text.chars().count() > 1 && others(mask) == 0)
 }
 
 /// Whether `parent`'s children are read by index and never all at once: it says it has more than

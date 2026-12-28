@@ -16,7 +16,7 @@ use eileen_platform::{Deadline, Grounding, PlatformError, Subscription, TreeLimi
 use tokio::time::Instant;
 
 use crate::LinuxDesktop;
-use crate::atspi::{Accessible, Atspi, FOCUS, ObjectRef};
+use crate::atspi::{Element, FOCUS, ObjectRef};
 use crate::controls::{control_type, patterns};
 
 /// What errors of the marked text's calls name.
@@ -30,14 +30,21 @@ const fn unavailable<T>(what: &'static str) -> Result<T, PlatformError> {
     Err(PlatformError::Unavailable { what })
 }
 
-/// `element` as the shared rules know it, in `window`.
-async fn element_info(atspi: &Atspi, element: Accessible, window: WindowRef) -> ElementInfo {
+/// `element` as the shared rules know it, in `window`, with `also` as one more of its patterns.
+pub(crate) fn element_info(
+    element: Element,
+    window: WindowRef,
+    also: Option<&'static str>,
+) -> ElementInfo {
+    let Element { accessible, id, is_password, presses, unproven: _ } = element;
+    let mut patterns = [presses, patterns(&accessible)].concat();
+    patterns.extend(also.filter(|also| !patterns.contains(also)));
     ElementInfo {
-        control_type: control_type(&element).to_owned(),
-        patterns: patterns(&element).into_iter().map(str::to_owned).collect(),
-        is_password: atspi.is_password(&element).await,
-        automation_id: atspi.accessible_id(&element.object).await,
-        name: element.name,
+        control_type: control_type(&accessible).to_owned(),
+        patterns: patterns.into_iter().map(str::to_owned).collect(),
+        is_password,
+        automation_id: id,
+        name: accessible.name,
         rect: Rect::default(),
         window,
     }
@@ -58,6 +65,8 @@ impl Grounding for LinuxDesktop {
     ///   one, which only Firefox's, Chrome's and Chromium's can, and for one whose app is not known.
     /// - `is_minimized` is true only where the toolkit says so. GTK does not on Wayland, which tells
     ///   an app nothing of it, so such a window is listed as any other.
+    /// - `title` is empty for a GTK 4 window whose title may be of another object's text
+    ///   (`src/atspi/element.rs`).
     /// - `is_cloaked` is never true, `url_host` and `exe_version` are `None`: nothing says.
     ///
     /// An app that does not answer in time is listed as it was, with empty titles, and then nobody
@@ -99,16 +108,17 @@ impl Grounding for LinuxDesktop {
         unavailable("element under a point")
     }
 
-    /// The element with the focus in the window in front, as [`Atspi::focused`] finds it.
+    /// The element with the focus in the window in front, as
+    /// [`Atspi::focused`](crate::Atspi::focused) finds it.
     ///
     /// - `None` when no window is in front, which is so while GNOME Shell has the keyboard, and when
     ///   nothing in that window has the focus. Where nobody knows, it is an error.
-    /// - `control_type` and `patterns` are UI Automation's names (`src/controls.rs`). How an element
-    ///   can be pressed is not among them, since that takes the names of its actions.
+    /// - It is told as [`Automation::tree`](eileen_platform::Automation::tree) tells it, by UI
+    ///   Automation's names (`src/controls.rs`).
     /// - `rect` is empty, as a window's is. The app can say where the element is in its window, but
     ///   that would be read as a place on the screen.
     /// - `is_password` is true too for a field that does not say whether it hides its text, and false
-    ///   for an empty one without the role, as [`Atspi::is_password`] says.
+    ///   for an empty one without the role, as [`Atspi::is_password`](crate::Atspi::is_password) says.
     /// - `automation_id` is `AccessibleId`, which a page sets as it likes in a browser.
     fn focused_element(&self, deadline: Deadline) -> Result<Option<ElementInfo>, PlatformError> {
         let ends = self.ends(deadline);
@@ -119,7 +129,8 @@ impl Grounding for LinuxDesktop {
             let Some(element) = atspi.focused(&window, FOCUS_LIMITS).await? else {
                 return Ok(None);
             };
-            Ok(Some(element_info(&atspi, element, WindowRef { hwnd, pid }).await))
+            let element = atspi.element_alone(element, ends).await?;
+            Ok(Some(element_info(element, WindowRef { hwnd, pid }, None)))
         })
     }
 

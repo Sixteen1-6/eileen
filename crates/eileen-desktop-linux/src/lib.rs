@@ -1,10 +1,10 @@
 //! The desktop process's platform implementations on Linux, as `eileen-desktop-win`'s on Windows
-//! (BUILD.md 2.6 and 3.4; docs/LINUX.md 3 and 4): windows, focus, marked text and idle time.
+//! (BUILD.md 2.6 and 3.4; docs/LINUX.md 3 and 4): windows, what is in them, and idle time.
 //!
 //! # Owns
 //!
-//! - [`LinuxDesktop`]: `Grounding`'s windows, focus and marked text. The rest of it, `Automation`,
-//!   `WindowControl` and `SystemVolume` refuse, each method saying why.
+//! - [`LinuxDesktop`]: `Grounding`'s windows, focus and marked text, and `Automation`'s reads. The
+//!   rest of the two, `WindowControl` and `SystemVolume` refuse, each method saying why.
 //! - [`LinuxInput`]: `Input` on the bridge, so far its `user_idle_ms`, from GNOME's idle monitor.
 //! - [`Atspi`], Eileen's own client of the accessibility bus ([`accessibility_bus`]) on zbus: the
 //!   apps and their processes, each object ([`Accessible`], [`handle_of`]), its children and text,
@@ -19,9 +19,9 @@
 //! # Invariants
 //!
 //! - Linux only: `cfg(target_os = "linux")`, an empty library elsewhere.
-//! - It never reads a text, marked or not, that its field hides, or does not say whether it hides
-//!   (BUILD.md 2.6, [`Atspi::is_password`]). Role `password text` is refused before any `Text`
-//!   call, one that displays a mask, or nothing, before its text is (`hidden_text_is_refused`).
+//! - It never tells a text, marked or not, that its field hides or does not say it displays (BUILD.md
+//!   2.6, [`Atspi::is_password`]). GTK 4 can put that in any name or title, others in a field's or a
+//!   combo box's: these need a proof (`a_gtk_name_is_told_only_with_a_proof`). A web page's do not.
 //! - It writes nothing: not `IsEnabled`, which would turn on every Qt, Chromium and Firefox
 //!   tree (2.6 keeps Chromium out of accessibility mode too), and no app's state. Its proxies
 //!   declare no setter (test `toolkit_accessibility_is_read_and_never_written`).
@@ -29,8 +29,8 @@
 //!   never carry it, nor an error name an app chose. A role, a state or an interface means only
 //!   what this crate's tables say.
 //! - What nobody knows is not told as known: a window's place, that it is not private
-//!   (`src/browsers.rs`), that it closed or is in front while an app is silent (`src/known.rs`), or
-//!   that nothing has the focus.
+//!   (`src/browsers.rs`), that it closed or is in front while an app is silent (`src/known.rs`),
+//!   that nothing has the focus, that a tree is whole, or what an unknown action does.
 //! - Every call is bounded by its connection's call timeout, and so is the connect, its handshake
 //!   and `Hello` included, and a walk by its `TreeLimits` and its budget, checked between reads.
 //!   A listing asks its apps side by side, all of them within one call timeout.
@@ -84,6 +84,7 @@
 
 mod adapter;
 mod atspi;
+mod automation;
 mod browsers;
 mod controls;
 mod grounding;
@@ -96,8 +97,8 @@ mod toplevel;
 
 pub use adapter::{LinuxDesktop, LinuxDesktopSettings, system};
 pub use atspi::{
-    Accessible, Atspi, CALL_TIMEOUT, Interfaces, ObjectRef, Role, State, StateSet, Walk, WalkNode,
-    accessibility_bus, toolkit_accessibility,
+    Accessible, Atspi, CALL_TIMEOUT, Element, Interfaces, ObjectRef, Role, State, StateSet, Walk,
+    WalkNode, accessibility_bus, toolkit_accessibility,
 };
 pub use eileen_dbus_linux::DbusError;
 pub use handle::{handle_of, object_of};

@@ -12,16 +12,38 @@ use std::ops::BitOr;
 pub struct Role(pub u32);
 
 impl Role {
+    /// A box that is ticked or not.
+    pub const CHECK_BOX: Self = Self(7);
+    /// A menu's item that is ticked or not.
+    pub const CHECK_MENU_ITEM: Self = Self(8);
+    /// A field whose text can be chosen from a list, or a list of which one is chosen.
+    pub const COMBO_BOX: Self = Self(11);
     /// A dialog box.
     pub const DIALOG: Self = Self(16);
     /// A top-level window with a frame, as most apps' main windows are.
     pub const FRAME: Self = Self(23);
+    /// A text that is only shown, as the label of a field.
+    pub const LABEL: Self = Self(29);
     /// A text field that hides its text: a password field, whose text is never read.
     pub const PASSWORD_TEXT: Self = Self(40);
+    /// A button, and what a button opens in GTK 4: an expander, and a menu button.
+    pub const BUTTON: Self = Self(43);
+    /// One of several, of which one is chosen.
+    pub const RADIO_BUTTON: Self = Self(44);
+    /// A menu's item that is one of several, of which one is chosen.
+    pub const RADIO_MENU_ITEM: Self = Self(45);
+    /// Text, one line of it or many.
+    pub const TEXT: Self = Self(61);
+    /// A button that stays pressed.
+    pub const TOGGLE_BUTTON: Self = Self(62);
     /// A top-level window without a frame.
     pub const WINDOW: Self = Self(69);
     /// An app's root object, whose children are its windows.
     pub const APPLICATION: Self = Self(75);
+    /// A field of a form.
+    pub const ENTRY: Self = Self(79);
+    /// A switch, on or off.
+    pub const SWITCH: Self = Self(130);
 }
 
 /// One state an object can be in: its number in `AtspiStateType`.
@@ -31,19 +53,43 @@ pub struct State(pub u32);
 impl State {
     /// Its window is the active one.
     pub const ACTIVE: Self = Self(1);
+    /// It is ticked.
+    pub const CHECKED: Self = Self(4);
     /// It is gone: the app no longer backs it.
     pub const DEFUNCT: Self = Self(6);
     /// Its text can be edited.
     pub const EDITABLE: Self = Self(7);
+    /// It can be used. GTK 4 never says so, and says [`Self::SENSITIVE`] alone.
+    pub const ENABLED: Self = Self(8);
+    /// It opens and closes.
+    pub const EXPANDABLE: Self = Self(9);
+    /// It is open.
+    pub const EXPANDED: Self = Self(10);
+    /// It can have the keyboard focus.
+    pub const FOCUSABLE: Self = Self(11);
     /// It has the keyboard focus.
     pub const FOCUSED: Self = Self(12);
     /// Its window is minimized.
     pub const ICONIFIED: Self = Self(15);
+    /// It is held down, or on.
+    pub const PRESSED: Self = Self(20);
+    /// It can be chosen.
+    pub const SELECTABLE: Self = Self(22);
+    /// It is chosen.
+    pub const SELECTED: Self = Self(23);
+    /// The user can use it.
+    pub const SENSITIVE: Self = Self(24);
     /// It and every object above it are shown: it is on screen unless something covers it.
     pub const SHOWING: Self = Self(25);
+    /// Its app wants it shown, though it may be scrolled away or on a page that is behind another.
+    pub const VISIBLE: Self = Self(30);
     /// It has many children, built on demand, as a big table has: they are read by index, never
     /// all at once.
     pub const MANAGES_DESCENDANTS: Self = Self(31);
+    /// It is neither on nor off, such as a box that stands for several.
+    pub const INDETERMINATE: Self = Self(32);
+    /// It can be ticked.
+    pub const CHECKABLE: Self = Self(41);
     /// Its value cannot be changed.
     pub const READ_ONLY: Self = Self(43);
 }

@@ -178,10 +178,11 @@ mod tests {
     use std::sync::Arc;
 
     use clap::Parser as _;
-    use eileen_contracts::desktop::{Rect, WindowInfo};
+    use eileen_contracts::desktop::{Rect, Selector, WindowInfo};
     use eileen_contracts::ids::Untrusted;
     use eileen_platform::{
-        FakeGrounding, FakeInput, FakeSystemVolume, FakeWindow, FakeWindowControl, VolumeState,
+        Deadline, FakeGrounding, FakeInput, FakeSystemVolume, FakeWindow, FakeWindowControl,
+        PlatformError, VolumeState,
     };
     use serde_json::{Value, json};
 
@@ -292,7 +293,14 @@ mod tests {
         }
         if cfg!(target_os = "linux") {
             // The call itself would read the desktop of whoever runs the tests.
-            assert!(matches!(setup(7), Some(Ok(_))), "a server for Linux");
+            let Some(Ok(setup)) = setup(7) else { panic!("no server for Linux") };
+            // Nor does it ask a desktop for this, which says whose part looks into a window.
+            let nothing: Selector = serde_json::from_value(json!({ "process": "" })).unwrap();
+            let refused = setup.automation.find(12, &nothing, Deadline::UIA).unwrap_err();
+            assert_eq!(
+                refused,
+                PlatformError::Unavailable { what: "searching a window for a control" }
+            );
             return;
         }
         let call = run(parsed("eileen-desktop call desktop_state"));

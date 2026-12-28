@@ -3,7 +3,8 @@
 //! apps on it (`fake`). The test's thread calls the desktop as the desktop server does, blocking;
 //! the fakes run on a runtime of their own. An app is a connection of the test's own process, or a
 //! program with a name of its own (`processes`) where that name matters. What has the focus is in
-//! `focus`, and what is marked there in `marked`.
+//! `focus`, what is marked there in `marked`, what is in a window in `tree`, and which names of it are
+//! told in `names`.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -14,8 +15,8 @@ use eileen_dbus_linux::testing::PrivateBus;
 use eileen_dbus_linux::{Bridge, Names, owner_changes};
 use eileen_desktop_linux::{CALL_TIMEOUT, LinuxDesktop, LinuxDesktopSettings};
 use eileen_platform::{
-    Automation, Deadline, ElementHandle, Grounding, PlatformError, SystemVolume, TreeLimits,
-    VolumeState, WindowControl,
+    Automation, Deadline, ElementHandle, Grounding, PlatformError, SystemVolume, VolumeState,
+    WindowControl,
 };
 use tokio::time::Instant;
 
@@ -27,7 +28,9 @@ use crate::fake::{
 
 mod focus;
 mod marked;
+mod names;
 mod processes;
+mod tree;
 use processes::Program;
 
 /// AT-SPI2's role numbers the tests use, written out.
@@ -615,7 +618,6 @@ fn what_is_not_served_refuses_before_it_asks_anything() {
         LinuxDesktop::new(Bridge::on_private_bus(&bus).unwrap(), LinuxDesktopSettings::default());
     let (point, by, id) = (Point { x: 1, y: 1 }, Deadline::UIA, 7);
     let element = ElementHandle { hwnd: id, runtime_id: vec![1] };
-    let limits = TreeLimits { max_depth: 1, max_nodes: 1 };
     let volume = VolumeState { percent: 50, muted: false };
     let unavailable = [
         desktop.monitors().unwrap_err(),
@@ -624,7 +626,6 @@ fn what_is_not_served_refuses_before_it_asks_anything() {
         desktop.presentation_state().unwrap_err(),
         desktop.mic_in_use_elsewhere().unwrap_err(),
         desktop.subscribe(Box::new(|_change| {})).unwrap_err(),
-        desktop.tree(id, limits, by).unwrap_err(),
         desktop.invoke(&element, by).unwrap_err(),
         desktop.set_value(&element, "x", by).unwrap_err(),
         desktop.close(id, by).unwrap_err(),

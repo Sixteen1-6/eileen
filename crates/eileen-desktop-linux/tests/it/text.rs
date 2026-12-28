@@ -1,8 +1,9 @@
 //! `Atspi::text` against fake fields: what refuses a field that hides its text (its mask, or
 //! nothing displayed, or an app that does not say what it displays), what does not (a visible text
 //! that starts with a mask character), and how much is asked for: no more than the text's count,
-//! again when it shrinks, and as much as the caller allows when the count is unknown. The refusal
-//! by role is `atspi::password_text_is_refused_without_asking_for_it`.
+//! again when it shrinks, and as much as the caller allows when the count is unknown. What comes is told
+//! only if the field displays it then. The refusal by role is
+//! `atspi::password_text_is_refused_without_asking_for_it`.
 
 use eileen_dbus_linux::testing::{PrivateBus, round_trip};
 use eileen_desktop_linux::{Atspi, DbusError};
@@ -125,6 +126,48 @@ async fn a_field_that_displays_nothing_of_its_text_is_refused() {
     assert_eq!(*blank.text_reads.lock().unwrap(), [], "its text is never asked for");
 }
 
+/// What a field was before its text is read says nothing of the moment when it is.
+#[tokio::test]
+async fn a_text_that_is_not_displayed_once_it_is_read_is_refused() {
+    let a11y = PrivateBus::start();
+    let app = App::start(&a11y).await;
+    let atspi = Atspi::new(&a11y.connect().await);
+    let dots = "\u{25CF}\u{25CF}\u{25CF}\u{25CF}\u{25CF}\u{25CF}\u{25CF}";
+    for (path, held, turns, why) in [
+        ("/turns", "hunter2", Some((61, dots)), "it hides its text from then on"),
+        ("/blinks", "hunter2", None, "it hid another one at that moment"),
+        ("/goes_on", "hello2", None, "that one starts with what it displays"),
+        ("/role", "hello", Some((40, "hello")), "it is a password field by then"),
+    ] {
+        app.add(path, Node { held: Some(held), turns, ..field("hello") }).await;
+        assert_eq!(atspi.text(&app.object(path), 100).await, Err(refused()), "{path}: {why}");
+    }
+    let elsewhere = Node { held: Some("hunter2"), line_start: Some(9), ..field("hello") };
+    app.add("/elsewhere", elsewhere).await;
+    let read = atspi.text(&app.object("/elsewhere"), 100).await;
+    assert_eq!(read, Err(refused()), "what it displays is after all that was read");
+    // GTK gives what a field displays for its text since 4.18, and one can be hidden as it is read.
+    for (path, given) in [
+        ("/dots", "\u{25CF}\u{25CF}\u{25CF}"),
+        ("/one_dot", "\u{2022}"),
+        ("/typing", "\u{25CF}\u{25CF}2"),
+        ("/typing_first", "h\u{25CF}"),
+        ("/own_masks", "###"),
+        ("/blanks", "   "),
+    ] {
+        let turns = Some((61, given));
+        app.add(path, Node { held: Some(given), turns, ..field("hello") }).await;
+        assert_eq!(atspi.text(&app.object(path), 100).await, Err(refused()), "{path}: its length");
+        // Hidden before and shown after makes no difference.
+        let own = format!("{path}_own");
+        app.add(&own, field(given)).await;
+        assert_eq!(atspi.text(&app.object(&own), 100).await, Err(refused()), "{own}: its length");
+    }
+    app.add("/own_mask", field_showing("hunter2", "xxxxxxx")).await;
+    let read = atspi.text(&app.object("/own_mask"), 100).await;
+    assert_eq!(read, Err(refused()), "nobody knows its mask");
+}
+
 #[tokio::test]
 async fn a_text_whose_first_line_is_blank_is_read() {
     let a11y = PrivateBus::start();
@@ -140,9 +183,10 @@ async fn a_text_whose_first_line_is_blank_is_read() {
         let whole = i32::try_from(text.chars().count()).unwrap();
         assert_eq!(*letter.text_reads.lock().unwrap(), [(0, whole)], "{end:?}: it is asked for");
     }
-    app.add("/shows_nothing", field_showing("\nDear Ada", "")).await;
-    let read = atspi.text(&app.object("/shows_nothing"), 100).await.unwrap();
-    assert_eq!(read.get(), "\nDear Ada", "the first line is blank, not hidden");
+    let shows_nothing = app.add("/shows_nothing", field_showing("\nDear Ada", "")).await;
+    let read = atspi.text(&app.object("/shows_nothing"), 100).await;
+    assert_eq!(read, Err(refused()), "the first line is blank, and the second is not displayed");
+    assert_ne!(*shows_nothing.text_reads.lock().unwrap(), [], "which shows once it is asked for");
 }
 
 #[tokio::test]
@@ -170,6 +214,11 @@ async fn visible_text_that_starts_with_a_mask_character_is_read() {
         ("/ruled", "***\nTerms"),
         ("/marked", "a* to e*"),
         ("/one", "a"),
+        ("/symbol", "-"),
+        ("/number", "11"),
+        ("/blank_lines", "\n\n"),
+        ("/last_alone", "Dear\nA"),
+        ("/blank_end", "Dear Ada\n\n"),
     ] {
         app.add(path, field(text)).await;
         let read = atspi.text(&app.object(path), 100).await.unwrap();
@@ -225,9 +274,10 @@ async fn a_text_that_shrinks_as_it_is_read_is_read_again() {
     let read = Atspi::new(&client).text(&app.object("/shrinks"), 100).await.unwrap();
     assert_eq!(read.get(), "hello", "nine characters, then five by the time they are asked for");
     round_trip(&client, Some(&app.name())).await;
-    let once = ["Get", "GetStringAtOffset", "GetStringAtOffset", "GetText"];
-    let expected = [&["GetRole"][..], &once, &once, &["Ping"]].concat();
-    assert_eq!(members(&mut calls), expected, "each read follows a count and a check of its own");
+    let once = ["GetRole", "Get", "GetStringAtOffset", "GetStringAtOffset", "GetText"];
+    let after = ["GetStringAtOffset", "GetRole", "Ping"];
+    let expected = [&once[..], &once, &after].concat();
+    assert_eq!(members(&mut calls), expected, "each read is between two checks of its own");
 }
 
 #[tokio::test]

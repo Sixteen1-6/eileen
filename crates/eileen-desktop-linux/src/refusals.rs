@@ -1,13 +1,11 @@
-//! What the desktop server asks of a computer beside `Grounding` and `Input`, and [`LinuxDesktop`]
+//! What the desktop server asks of a computer beside `Grounding`, `Automation` and `Input`, and [`LinuxDesktop`]
 //! does not do, so that the server has something to ask. Every refusal comes before anything is
 //! changed: `Refused` where the desktop does not allow it, with the reason in words for the user,
 //! and `Unavailable` where nothing of it is built.
 
-use eileen_contracts::core_io::Verification;
-use eileen_contracts::desktop::{Rect, Selector};
+use eileen_contracts::desktop::Rect;
 use eileen_platform::{
-    Automation, Deadline, ElementCandidate, ElementHandle, ElementTree, PlatformError,
-    SystemVolume, TreeLimits, VolumeState, WindowControl, WindowPlacement,
+    Deadline, PlatformError, SystemVolume, VolumeState, WindowControl, WindowPlacement,
 };
 
 use crate::LinuxDesktop;
@@ -23,47 +21,6 @@ const STATE: PlatformError = PlatformError::Refused {
     what: "minimizing or maximizing a window",
     reason: "GNOME tells no program how another app's window stands",
 };
-
-impl Automation for LinuxDesktop {
-    /// Not built yet.
-    fn tree(
-        &self,
-        _hwnd: i64,
-        _limits: TreeLimits,
-        _deadline: Deadline,
-    ) -> Result<ElementTree, PlatformError> {
-        Err(PlatformError::Unavailable { what: "what is in a window" })
-    }
-
-    /// Not built yet.
-    fn invoke(
-        &self,
-        _element: &ElementHandle,
-        _deadline: Deadline,
-    ) -> Result<Verification, PlatformError> {
-        Err(PlatformError::Unavailable { what: "pressing a control" })
-    }
-
-    /// The desktop server has no tool that sets a field, on any system.
-    fn set_value(
-        &self,
-        _element: &ElementHandle,
-        _value: &str,
-        _deadline: Deadline,
-    ) -> Result<Verification, PlatformError> {
-        Err(PlatformError::Unavailable { what: "setting a control's value" })
-    }
-
-    /// The desktop server searches the tree for itself.
-    fn find(
-        &self,
-        _hwnd: i64,
-        _selector: &Selector,
-        _deadline: Deadline,
-    ) -> Result<Vec<ElementCandidate>, PlatformError> {
-        Err(PlatformError::Unavailable { what: "searching a window for a control" })
-    }
-}
 
 impl WindowControl for LinuxDesktop {
     /// The server asks this before it moves, minimizes, maximizes or restores a window, so this

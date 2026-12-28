@@ -1,28 +1,35 @@
 //! [`Atspi::walk`]: an object's tree, breadth first, within the platform's `TreeLimits` and a
 //! time budget, as `Automation::tree` reads a window's on Windows.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use eileen_dbus_linux::DbusError;
 use eileen_platform::TreeLimits;
 use tokio::time::Instant;
 
+use super::element::{Element, Toolkit, hide_names};
+use super::search::{Child, Crowded, Missed, Search, answer};
 use super::{Accessible, Atspi, ObjectRef, State, StateSet};
+use crate::controls;
+use crate::toplevel::{AT_ONCE, side_by_side};
 
 /// An object's tree as a walk read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Walk {
     /// The objects read, breadth first: the root first, parents before their children.
     pub nodes: Vec<WalkNode>,
-    /// True when a limit, the time budget or a failed read left part of the tree out.
+    /// True when a limit, the time budget or a failed read left part of the tree out, and when a name
+    /// was cut.
     pub truncated: bool,
+    /// True when something is out of sight that was not read for that.
+    pub out_of_sight: bool,
 }
 
 /// One object of a [`Walk`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WalkNode {
     /// What it is.
-    pub accessible: Accessible,
+    pub element: Element,
     /// The index of its parent in the walk's nodes; `None` for the root.
     pub parent: Option<u32>,
     /// Its level: the root's is 0.
@@ -35,19 +42,21 @@ impl Atspi {
     /// - The root is read whatever the budget, and its failure is the walk's error, as
     ///   [`Atspi::accessible`] gives it: [`DbusError::NotFound`] when its app has gone. It is
     ///   entered whatever its states, since an app's root reports none.
-    /// - Below the root, an object is read but not entered when it is not `SHOWING` or is
-    ///   `DEFUNCT`: hidden menus and pages, and what an app has let go, stay out.
-    /// - No object at `limits.max_depth` is entered.
-    /// - An object's children are listed as [`Atspi::children`] lists them, within the room the
-    ///   node limit leaves. An object the walk already holds is not read again, so a tree that
-    ///   loops still ends.
-    /// - A descendant whose read fails (gone, unknown, past its call timeout) is left out with
-    ///   its subtree, and the walk goes on.
-    /// - Once `until` has passed, no read starts. That is a check between reads, not a timer
-    ///   around a call, so the walk ends at most one call timeout after `until`.
+    /// - The rest is read eight objects at a time, as [`Atspi::focused`] reads them: the children of a
+    ///   long list, or of one that manages its descendants, come last and by index, eight of each list
+    ///   in turn.
+    /// - An object that is `DEFUNCT` is left out. So is one that is neither `SHOWING` nor `VISIBLE`,
+    ///   which its app does not show, or has scrolled away in Qt. One that is `VISIBLE` alone is
+    ///   told and not entered: it is a page behind another, a closed menu, or scrolled away. Within a
+    ///   document it is entered, since that holds only what is on the page, scrolled away or not.
+    /// - No object at `limits.max_depth` is entered, nor one of another connection, whose process the
+    ///   root's is not. An object the walk already holds is not read again, so a tree that loops still
+    ///   ends.
+    /// - A descendant of which any part does not come (gone, unknown, past its call timeout) is left
+    ///   out with its subtree, and the walk goes on.
+    /// - Once `until` has passed, no read starts and none is waited for.
     ///
-    /// The walk is `truncated` when a limit, the budget or a failed read left out part of the
-    /// tree; an object that is not showing or is defunct leaves out nothing on screen.
+    /// Every name is what may be told, as the doc of `src/atspi/element.rs` says.
     pub async fn walk(
         &self,
         root: &ObjectRef,
@@ -55,56 +64,126 @@ impl Atspi {
         until: Instant,
     ) -> Result<Walk, DbusError> {
         if limits.max_nodes == 0 {
-            return Ok(Walk { nodes: Vec::new(), truncated: true });
+            return Ok(Walk { nodes: Vec::new(), truncated: true, out_of_sight: false });
         }
-        let first = WalkNode { accessible: self.accessible(root).await?, parent: None, depth: 0 };
-        let mut walk = Walk { nodes: vec![first], truncated: false };
-        let mut seen = HashSet::from([root.clone()]);
-        let mut next = 0;
-        while let Some(node) = walk.nodes.get(next) {
-            let Ok(parent) = u32::try_from(next) else { break };
-            next += 1;
-            let (object, depth) = (&node.accessible, node.depth);
-            if object.child_count == 0 || (depth > 0 && !enterable(object.states)) {
-                continue;
-            }
-            if depth >= limits.max_depth {
-                walk.truncated = true;
-                continue;
-            }
-            let held = u32::try_from(walk.nodes.len()).unwrap_or(u32::MAX);
-            let left = limits.max_nodes.saturating_sub(held);
-            if left == 0 || Instant::now() >= until {
-                walk.truncated = true;
-                break;
-            }
-            let Ok(listing) = self.list(object, left, Some(until)).await else {
-                walk.truncated = true;
-                continue;
-            };
-            walk.truncated |= listing.cut;
-            for child in listing.refs {
-                if !seen.insert(child.clone()) {
-                    continue;
-                }
-                if Instant::now() >= until {
-                    walk.truncated = true;
-                    return Ok(walk);
-                }
-                match self.accessible(&child).await {
-                    Ok(accessible) => {
-                        let depth = depth + 1;
-                        walk.nodes.push(WalkNode { accessible, parent: Some(parent), depth });
-                    }
-                    Err(_) => walk.truncated = true,
-                }
-            }
-        }
-        Ok(walk)
+        // Asked first, so that a read that ends by its time knows it.
+        let (root, toolkit) =
+            tokio::try_join!(self.accessible(root), async { Ok(self.toolkit(root, until).await) })?;
+        Ok(self.walk_from(self.element(root, toolkit).await?, limits, toolkit, until).await)
+    }
+
+    /// [`Self::walk`] from `root`, which was read already and is the first node. `toolkit` is its
+    /// app's.
+    pub(super) async fn walk_from(
+        &self,
+        root: Element,
+        limits: TreeLimits,
+        toolkit: Toolkit,
+        until: Instant,
+    ) -> Walk {
+        let top = root.accessible.clone();
+        let search = Search {
+            atspi: self,
+            limits,
+            until: Some(until),
+            seen: HashSet::from([top.object.clone()]),
+            missed: Missed::default(),
+        };
+        let mut reading = Reading {
+            search,
+            toolkit,
+            walk: Walk { nodes: Vec::new(), truncated: false, out_of_sight: false },
+            held: HashMap::new(),
+        };
+        reading.hold(root, None, 0, false);
+        reading.read_below(top).await;
+        let Reading { search: Search { missed, .. }, mut walk, .. } = reading;
+        walk.truncated |= missed.unanswered || missed.left_out;
+        hide_names(&mut walk);
+        walk
     }
 }
 
-/// Whether a walk enters an object in `states`: it is on screen and still there.
-const fn enterable(states: StateSet) -> bool {
-    states.contains(State::SHOWING) && !states.contains(State::DEFUNCT)
+/// A walk under way.
+struct Reading<'a> {
+    search: Search<'a>,
+    toolkit: Toolkit,
+    walk: Walk,
+    /// Where each object is among the nodes, and whether what it holds is a document's.
+    held: HashMap<ObjectRef, (u32, bool)>,
+}
+
+impl Reading<'_> {
+    async fn read_below(&mut self, top: Accessible) {
+        let mut crowded: VecDeque<Crowded> = VecDeque::new();
+        let (mut level, mut depth) = (vec![top], 0);
+        loop {
+            let mut next = Vec::new();
+            if level.is_empty() {
+                let Some(mut list) = crowded.pop_front() else { return };
+                depth = list.depth;
+                let children = self.search.next_children(&mut list).await;
+                if !list.is_read() {
+                    // The other lists have their turn first.
+                    crowded.push_back(list);
+                }
+                self.add(&children, depth, &mut next).await;
+            } else if depth >= self.search.limits.max_depth {
+                self.search.missed.left_out |= level.iter().any(|object| object.child_count > 0);
+            } else {
+                for some in level.chunks(AT_ONCE) {
+                    let children = self.search.children(some, depth, &mut crowded).await;
+                    self.add(&children, depth, &mut next).await;
+                }
+            }
+            depth = depth.saturating_add(1);
+            level = next;
+        }
+    }
+
+    /// Reads `children`, whose parents are at level `depth`, [`AT_ONCE`] at a time, and adds those to
+    /// `next` that are to be entered.
+    async fn add(&mut self, children: &[Child], depth: u16, next: &mut Vec<Accessible>) {
+        let (atspi, until, toolkit) = (self.search.atspi, self.search.until, self.toolkit);
+        for some in children.chunks(AT_ONCE) {
+            let asked = some.iter().map(|child| {
+                answer(until, async {
+                    atspi.element(atspi.accessible(&child.object).await?, toolkit).await
+                })
+            });
+            for (child, read) in some.iter().zip(side_by_side(asked).await) {
+                let Some(element) = read else {
+                    self.search.missed.unanswered = true;
+                    continue;
+                };
+                let states = element.accessible.states;
+                let is_defunct = states.contains(State::DEFUNCT);
+                if is_defunct || !is_shown(states) {
+                    self.walk.out_of_sight |= !is_defunct;
+                    continue;
+                }
+                let (parent, in_page) = self.held.get(&child.parent).copied().unwrap_or_default();
+                if states.contains(State::SHOWING) || in_page {
+                    next.push(element.accessible.clone());
+                } else if element.accessible.child_count > 0 {
+                    self.walk.out_of_sight = true;
+                }
+                self.hold(element, Some(parent), depth.saturating_add(1), in_page);
+            }
+        }
+    }
+
+    /// Adds `element` to the nodes. `in_page` is whether it is in a document.
+    fn hold(&mut self, element: Element, parent: Option<u32>, depth: u16, in_page: bool) {
+        let Ok(at) = u32::try_from(self.walk.nodes.len()) else { return };
+        let in_page = in_page || controls::is_document(&element.accessible);
+        self.held.insert(element.accessible.object.clone(), (at, in_page));
+        self.walk.truncated |= element.is_cut();
+        self.walk.nodes.push(WalkNode { element, parent, depth });
+    }
+}
+
+/// Whether an app shows an object in `states`, though it may be scrolled away.
+pub(crate) const fn is_shown(states: StateSet) -> bool {
+    states.contains(State::SHOWING) || states.contains(State::VISIBLE)
 }
