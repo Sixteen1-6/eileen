@@ -18,17 +18,23 @@
 //!    ([`AUTHORS`]), its app names it after nothing, and its name is the same once that is known.
 //!
 //! The other toolkits put the text of a field into the names of two roles alone ([`Toolkit`]): Qt and
-//! GTK 3 into that of the combo box that it is in, and `LibreOffice` into its own. There 1 to 4 count, and
+//! GTK 3 into that of the combo box that it is in, and `LibreOffice`, which says that it is made with one
+//! of them, into its own. There 1 and 2 count, and
 //!
 //! 6. the field that is right in the combo box displays it or, where there is none, an item in its list
 //!    is called so;
-//! 7. the text field hides nothing, and its name is the same once that is known.
+//! 7. the text field displays it.
 //!
-//! In 1 to 4 and 6 the name is text that is told or displayed elsewhere, spaces aside, so it says
-//! nothing more, whatever was read first. In any other case what is told in its place is `Description`,
-//! which is made of descriptions and tooltips alone, but nothing where something else in the object can
-//! have the focus: then it can be the tooltip of that. A window's title is told by 1, 2 and 5 or not at
-//! all. `docs/wp/WP10-linux/desktop-tree.md` has the toolkits' steps, what covers each, and the cost.
+//! In every one but 5 the name is text that is told or displayed elsewhere, spaces aside, so it says
+//! nothing more, whatever was read first. What is told in place of any other is, the first that there
+//! is: what the labels of 2 display; `Description`, which is made of descriptions and tooltips alone, but
+//! not where something else in the object can have the focus, as it can be the tooltip of that; and for
+//! one of [`HOLDERS`] the names that are told in it. A window's title is told by 1, 2 and 5 or not at all.
+//! `docs/wp/WP10-linux/desktop-tree.md` has the toolkits' steps, what covers each, and the cost.
+//!
+//! A page's names are told as they are. Of a hidden field they have the dots, but Chromium takes the text
+//! itself of a password field that it does not draw, and nothing on the bus tells such a name from that
+//! of a check box with a label. That is a known limit.
 //!
 //! In every app, an object that hides its text and has no text field's role has no name, and neither
 //! has anything that is in one that hides its text. A row of one mask character is told as a single
@@ -90,10 +96,12 @@ const ACTIONS: i32 = 8;
 pub(super) enum Toolkit {
     /// What is in any object, or what that is named after.
     Gtk4,
-    /// The text of a combo box (`QAccessibleComboBox::text` in `complexwidgets.cpp`, 5.15.2 to 6.10.1).
+    /// The text of a combo box (`QAccessibleComboBox::text` in `complexwidgets.cpp`, 5.15.2 to 6.10.1),
+    /// and that of a field of `LibreOffice` where Qt draws it, as under [`Self::Other`].
     Qt,
-    /// What a page's author wrote and what is in an object, of a hidden field the dots alone: Chromium,
-    /// Firefox and `WebKitGTK`.
+    /// What a page's author wrote and what is in an object: Chromium, Firefox and `WebKitGTK`. Of a
+    /// hidden field that is the dots, and in Chromium the text itself of a password field that is not
+    /// drawn (`AXNodeObject::GetValueForControl`, 140).
     Web,
     /// The text of a combo box, as in GTK 3 (`gtkcomboboxaccessible.c`, 3.24.49), and that of a field,
     /// as in `LibreOffice`, whose own fields go by it where no label names them
@@ -256,20 +264,17 @@ impl Atspi {
             Some(after) => self.displayed_by(after, &element.object, toolkit).await?,
             None => None,
         };
+        // An app that does not say what it is made with can be of GTK 4 or not: what is no field of it
+        // needs both proofs.
+        let is_gtk = matches!(toolkit, Toolkit::Gtk4 | Toolkit::Unsaid);
         let is_proven = labels.as_ref().is_some_and(is_name)
-            || match toolkit {
-                Toolkit::Gtk4 => after.is_none() && self.is_authors_word(element).await?,
-                // It can be of GTK 4 or not: what is no field needs both proofs.
-                Toolkit::Unsaid if !FIELDS.contains(&element.role) => {
-                    after.is_none()
-                        && self.is_authors_word(element).await?
-                        && (element.role != Role::COMBO_BOX
-                            || self.is_in_its_parts(element, &name).await?)
-                }
-                _ if element.role == Role::COMBO_BOX => {
-                    self.is_in_its_parts(element, &name).await?
-                }
-                _ => self.is_displayed_in(&element.object, &name).await?,
+            || if toolkit != Toolkit::Gtk4 && FIELDS.contains(&element.role) {
+                self.is_displayed_in(&element.object, &name).await?
+            } else {
+                (!is_gtk || after.is_none() && self.is_authors_word(element).await?)
+                    && (toolkit == Toolkit::Gtk4
+                        || element.role != Role::COMBO_BOX
+                        || self.is_in_its_parts(element, &name).await?)
             };
         Ok((!is_proven).then(|| labels.unwrap_or_else(nothing)))
     }

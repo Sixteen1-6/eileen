@@ -234,8 +234,8 @@ impl Atspi {
     /// (BUILD.md section 2.6): one of role `password text` before any `Text` call, and one that
     /// displays a mask, or nothing, for its text before `GetText`. So it does a field whose app does
     /// not say what it displays, as Qt's before 6.5. A field can turn into one before `GetText`
-    /// answers, so what that gave is told only if the field displays it then, which one with a mask
-    /// that GTK does not use never does.
+    /// answers, so what that gave is told only if the field displays it then, and never if it is a row
+    /// of masks: GTK gives the dots themselves since 4.18, and their number is a length.
     ///
     /// It asks for no more characters than `CharacterCount` says there are, since Firefox and Qt
     /// answer a range that ends past their text with nothing. An app whose count is negative or
@@ -429,7 +429,9 @@ impl Atspi {
     ///   not tell: it holds one character, its mask is one of the two, or several are composed.
     ///
     /// Such a field is told as one that hides nothing. Its text is not told, as it does not display that
-    /// ([`Self::displays`]).
+    /// ([`Self::displays`]). GTK gives what it displays for its text since 4.18: that is not told either
+    /// where [`is_masked`] knows it, which leaves a row of a letter or a digit, and one of the app's own
+    /// mask beside a character just typed.
     pub(crate) async fn hides_text(
         &self,
         object: &ObjectRef,

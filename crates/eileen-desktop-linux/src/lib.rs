@@ -20,8 +20,8 @@
 //!
 //! - Linux only: `cfg(target_os = "linux")`, an empty library elsewhere.
 //! - It never tells a text, marked or not, that its field hides or does not say it displays (BUILD.md
-//!   2.6, [`Atspi::is_password`]). GTK 4 can put that in any name or title, others in a combo box's or
-//!   a field's: these need a proof (`src/atspi/element.rs`, `a_gtk_name_is_told_only_with_a_proof`).
+//!   2.6, [`Atspi::is_password`]). GTK 4 can put that in any name or title, others in a field's or a
+//!   combo box's: these need a proof (`a_gtk_name_is_told_only_with_a_proof`). A web page's do not.
 //! - It writes nothing: not `IsEnabled`, which would turn on every Qt, Chromium and Firefox
 //!   tree (2.6 keeps Chromium out of accessibility mode too), and no app's state. Its proxies
 //!   declare no setter (test `toolkit_accessibility_is_read_and_never_written`).
