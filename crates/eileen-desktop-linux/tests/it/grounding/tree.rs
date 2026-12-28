@@ -34,6 +34,7 @@ const TABLE_CELL: u32 = 56;
 const TOGGLE_BUTTON: u32 = 62;
 const FILLER: u32 = 20;
 const LINK: u32 = 88;
+const IMAGE: u32 = 27;
 const DOCUMENT_WEB: u32 = 95;
 
 const LIMITS: TreeLimits = TreeLimits { max_depth: 64, max_nodes: 2_000 };
@@ -389,7 +390,9 @@ fn what_a_field_hides_is_nowhere_in_a_tree() {
                     ..password("Password")
                 },
             ),
-            ("/part", node(LABEL, HIDDEN, &[SHOWING])),
+            ("/part", Node { text: Some(HIDDEN.to_owned()), ..holds(LABEL, HIDDEN, "/line") }),
+            ("/line", holds(PANEL, HIDDEN, "/run")),
+            ("/run", Node { value: Some(2.0), ..node(LABEL, HIDDEN, &[SHOWING]) }),
         ]
     });
     let (desktop, window) = look(&mut world);
@@ -397,12 +400,12 @@ fn what_a_field_hides_is_nowhere_in_a_tree() {
     let is_password: Vec<_> = tree.nodes.iter().map(|node| node.info.is_password).collect();
     assert_eq!(
         names(&tree),
-        ["Form", "", "Pin", "", "Sign in \u{2022}", "", "", "Old", "Password", ""],
+        ["Form", "", "Pin", "", "Sign in \u{2022}", "", "", "Old", "Password", "", "", ""],
         "a field keeps its label, and dots tell no length"
     );
     assert_eq!(
         is_password,
-        [false, false, true, true, false, false, false, true, true, false],
+        [false, false, true, true, false, false, false, true, true, false, false, false],
         "one that does not say whether it hides its text counts too"
     );
     let handles: Vec<_> = tree.nodes.iter().map(|node| node.handle.clone()).collect();
@@ -414,14 +417,139 @@ fn what_a_field_hides_is_nowhere_in_a_tree() {
     assert!(states.iter().flatten().all(|state| state.value.is_none()), "{states:?}");
 }
 
-/// Only GTK's names come from the field's own text, and a list of thousands is never read whole.
+/// What an object of a GTK 4 app is like, its role, its states, its name, its children, and whether
+/// the name is told.
+type Named = (&'static str, u32, &'static [u32], &'static str, &'static [&'static str], bool);
+
+/// GTK 4 leaves a presentational widget out of the children of what it is in, with all that is in it,
+/// and not out of its name.
+#[test]
+fn a_gtk_name_is_told_only_if_it_is_made_of_what_was_read() {
+    const OPENS: [u32; 3] = [SHOWING, SENSITIVE, EXPANDABLE];
+    let rows: [Named; 26] = [
+        ("an expander over a field nobody lists", BUTTON, &OPENS, "Pin 1234", &["/pin"], false),
+        ("its label", LABEL, &USABLE, "Pin", &[], true),
+        ("an expander that lists nothing", BUTTON, &OPENS, "1234", &[], false),
+        ("one that is only its label", BUTTON, &OPENS, "Pin", &["/pin2"], true),
+        ("its label", LABEL, &USABLE, "Pin", &[], true),
+        ("the same text once more", TABLE_CELL, &USABLE, "1 1", &["/one"], false),
+        ("its label", LABEL, &USABLE, "1", &[], true),
+        ("a cell of two", TABLE_CELL, &USABLE, "Ada Lovelace  now", &["/ada", "/now"], true),
+        ("a box, which has no name", PANEL, &USABLE, "", &["/lady"], true),
+        ("the second", LABEL, &USABLE, "now", &[], true),
+        ("the first", LABEL, &USABLE, "Ada\nLovelace", &[], true),
+        ("a cell that lists nothing", TABLE_CELL, &USABLE, "1234", &[], false),
+        ("what holds one that is not told", TABLE_CELL, &USABLE, "Pin", &["/odd"], false),
+        ("that one", FILLER, &USABLE, "1234", &["/pin3"], false),
+        ("its label", LABEL, &USABLE, "Pin", &[], true),
+        ("a button with a tooltip", BUTTON, &USABLE, "Close", &["/icon"], true),
+        ("its icon", IMAGE, &USABLE, "", &[], true),
+        ("a menu button beside a field", BUTTON, &OPENS, "1234", &["/arrow", "/popover"], false),
+        ("the button in it, named as it is", TOGGLE_BUTTON, &USABLE, "1234", &[], false),
+        ("its popover", PANEL, &USABLE, "", &["/hidden"], true),
+        ("one over a field nobody lists", BUTTON, &OPENS, "1234", &["/arrow3", "/popover3"], false),
+        ("the button in it", TOGGLE_BUTTON, &USABLE, "1234", &[], false),
+        ("its popover", PANEL, &USABLE, "", &[], true),
+        ("a menu button with a tooltip", BUTTON, &USABLE, "Menu", &["/arrow2"], true),
+        ("the button in it", TOGGLE_BUTTON, &USABLE, "Menu", &["/icon2"], true),
+        ("its icon", IMAGE, &USABLE, "", &[], true),
+    ];
+    let paths = [
+        "/a",
+        "/pin",
+        "/b",
+        "/c",
+        "/pin2",
+        "/d",
+        "/one",
+        "/e",
+        "/ada",
+        "/now",
+        "/lady",
+        "/f",
+        "/g",
+        "/odd",
+        "/pin3",
+        "/h",
+        "/icon",
+        "/i",
+        "/arrow",
+        "/popover",
+        "/k",
+        "/arrow3",
+        "/popover3",
+        "/j",
+        "/arrow2",
+        "/icon2",
+    ];
+    let top = ["/a", "/b", "/c", "/d", "/e", "/f", "/g", "/h", "/i", "/k", "/j", "/cell", "/link"];
+    let mut world = World::new();
+    app(&mut world, top.len(), |app| {
+        let served = |&(_, role, states, name, children, _): &Named| {
+            let held = Node::showing(name, app.references(children));
+            Node { role, states: words(states), ..held }
+        };
+        let holds = |role, name: &str, children: &[&str]| Node {
+            role,
+            ..Node::showing(name, app.references(children))
+        };
+        let nodes: Vec<_> = paths.into_iter().zip(rows.iter().map(served)).collect();
+        // The window holds the first of these, and the rest are in them.
+        let (mut nodes, within): (Vec<_>, Vec<_>) =
+            nodes.into_iter().partition(|(path, _)| top.contains(path));
+        nodes.extend([
+            ("/cell", holds(TABLE_CELL, &format!("Show {HIDDEN}"), &["/show", "/beside"])),
+            (
+                "/link",
+                Node {
+                    text: Some("Read the terms".to_owned()),
+                    ..holds(LABEL, "Read the terms", &["/terms"])
+                },
+            ),
+        ]);
+        nodes.extend(within);
+        nodes.extend([
+            ("/show", node(BUTTON, "Show", &USABLE)),
+            ("/beside", password("")),
+            ("/terms", node(LINK, "terms", &USABLE)),
+            ("/hidden", password("")),
+        ]);
+        nodes
+    });
+    let (desktop, window) = look(&mut world);
+    let tree = desktop.tree(window.hwnd, LIMITS, Deadline::UIA).unwrap();
+    assert!(!tree.truncated, "nothing says that something is missing");
+    let handle = |path: &str| handle_of(window.hwnd, &world.apps[0].object(path));
+    let expected = rows.iter().zip(paths).map(|(&(case, _, _, name, _, is_told), path)| {
+        (case, path, if is_told { name } else { "" })
+    });
+    let others = [
+        ("a cell with a field", "/cell", ""),
+        ("a button beside the field", "/show", "Show"),
+        ("a text with a link in it, which it displays itself", "/link", "Read the terms"),
+        ("the link", "/terms", "terms"),
+    ];
+    for (case, path, name) in expected.chain(others) {
+        let handle = handle(path);
+        let told = tree.nodes.iter().find(|node| node.handle == handle).unwrap();
+        assert_eq!(*told.info.name.get(), name, "{path}: {case}");
+        let again = desktop.refresh(&[handle], Deadline::UIA).unwrap().remove(0).unwrap();
+        assert_eq!(*again.name.get(), name, "{path}: {case}, by itself");
+    }
+}
+
+/// Only GTK 4's names come from the field's own text, and a list of thousands is never read whole.
 #[test]
 fn a_name_is_kept_where_no_field_can_have_given_it() {
-    for (toolkit, expected) in [(Some("Chromium"), "Buy"), (Some("GTK"), ""), (None, "")] {
+    for (toolkit, expected) in
+        [(Some("Chromium"), "Buy"), (Some("gtk"), "Buy"), (Some("GTK"), ""), (None, "")]
+    {
         let mut world = World::new();
         app(&mut world, 1, |app| {
             let button = node(BUTTON, "Buy", &USABLE);
-            vec![("/buy", Node { child_count: 1, children: app.references(&["/x"]), ..button })]
+            let silent = Node { silent: true, ..node(LABEL, "Buy", &[SHOWING]) };
+            let held = Node { child_count: 1, children: app.references(&["/x"]), ..button };
+            vec![("/buy", held), ("/x", silent)]
         });
         world.runtime.block_on(async {
             let app = &world.apps[0];
@@ -429,10 +557,14 @@ fn a_name_is_kept_where_no_field_can_have_given_it() {
             app.remove(ROOT).await;
             app.add(ROOT, root).await;
         });
-        let (desktop, window) = look(&mut world);
+        let patience = Duration::from_secs(9);
+        let desktop = world.desktop(LinuxDesktopSettings { patience, ..Default::default() });
+        let hwnd = desktop.windows(true).unwrap()[0].hwnd;
         let limits = TreeLimits { max_depth: 1, ..LIMITS };
-        let tree = desktop.tree(window.hwnd, limits, Deadline::UIA).unwrap();
+        let tree = desktop.tree(hwnd, limits, Deadline::UIA).unwrap();
         assert_eq!(names(&tree), ["Form", expected], "{toolkit:?}, whose button was not entered");
+        let tree = desktop.tree(hwnd, LIMITS, Deadline::after(Duration::from_secs(1))).unwrap();
+        assert_eq!(names(&tree), ["Form", expected], "{toolkit:?}, whose time was up in it");
     }
 }
 
@@ -479,7 +611,11 @@ fn elements_are_read_again_as_they_are_now() {
 #[test]
 fn an_element_that_is_gone_and_one_that_does_not_answer_are_told_apart() {
     let mut world = World::new();
-    app(&mut world, 4, |_| {
+    app(&mut world, 6, |app| {
+        let text = |name: &str| Node {
+            text: Some("Dear Ada,".to_owned()),
+            ..node(LABEL, name, &[SHOWING])
+        };
         let silent =
             Node { silent_actions: true, actions: vec!["click"], ..node(BUTTON, "", &USABLE) };
         vec![
@@ -487,6 +623,9 @@ fn an_element_that_is_gone_and_one_that_does_not_answer_are_told_apart() {
             ("/hung", Node { no_reply: true, ..Node::default() }),
             ("/half", silent),
             ("/idless", Node { id_silent: true, ..node(LABEL, "", &[SHOWING]) }),
+            ("/row", Node { role: PANEL, ..Node::showing("", app.references(&["/send"])) }),
+            ("/orphan", Node { orphan: true, ..text("Orphan") }),
+            ("/send", text("Send")),
         ]
     });
     let other = world.app(&[(false, "Other")]);
@@ -496,6 +635,15 @@ fn an_element_that_is_gone_and_one_that_does_not_answer_are_told_apart() {
     let refresh = |handles: &[ElementHandle]| desktop.refresh(handles, Deadline::UIA);
     let found = refresh(&[of("/ok"), of("/never")]).unwrap();
     assert_eq!(found.iter().map(Option::is_some).collect::<Vec<_>>(), [true, false]);
+    // What an element is in can go before it, or not be said. That it is in no field is then unknown.
+    world.runtime.block_on(world.apps[0].remove("/row"));
+    for path in ["/send", "/orphan"] {
+        let found = refresh(&[of("/ok"), of(path)]).unwrap();
+        let names = found.iter().map(|info| info.as_ref().unwrap().name.get().as_str());
+        assert_eq!(names.collect::<Vec<_>>(), ["OK", ""], "{path}");
+        let states = desktop.states(&[of(path)], 10, Deadline::UIA).unwrap();
+        assert_eq!(states[0].as_ref().unwrap().value, None, "{path}");
+    }
     for path in ["/hung", "/half", "/idless"] {
         assert_eq!(refresh(&[of("/ok"), of(path)]), Err(LATE), "{path}");
     }

@@ -250,6 +250,8 @@ pub(crate) struct Node {
     pub(crate) text: Option<String>,
     /// The marked ranges of it.
     pub(crate) marked: Vec<(i32, i32)>,
+    /// `Parent` answers with an error, as an app does that has none to tell.
+    pub(crate) orphan: bool,
     /// `AccessibleId`; `None` answers as an app from before it does.
     pub(crate) id: Option<String>,
     /// `AccessibleId` answers as an app past its timeout does.
@@ -343,10 +345,13 @@ impl Object {
     }
 
     #[zbus(property)]
-    fn parent(&self, #[zbus(header)] header: Option<Header<'_>>) -> Reference {
+    fn parent(&self, #[zbus(header)] header: Option<Header<'_>>) -> fdo::Result<Reference> {
+        if self.0.orphan {
+            return Err(fdo::Error::Failed("the app has no parent".to_owned()));
+        }
         let path = header.and_then(|header| header.path().map(ToString::to_string));
         let parent = path.and_then(|path| self.1.lock().unwrap().get(&path).cloned());
-        parent.unwrap_or_else(|| (String::new(), NULL.try_into().unwrap()))
+        Ok(parent.unwrap_or_else(|| (String::new(), NULL.try_into().unwrap())))
     }
 
     #[zbus(property)]

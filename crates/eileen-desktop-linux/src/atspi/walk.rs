@@ -7,7 +7,7 @@ use eileen_dbus_linux::DbusError;
 use eileen_platform::TreeLimits;
 use tokio::time::Instant;
 
-use super::element::Element;
+use super::element::{Element, hide_names};
 use super::search::{Child, Crowded, Missed, Search, answer};
 use super::{Accessible, Atspi, ObjectRef, State, StateSet};
 use crate::controls;
@@ -66,15 +66,20 @@ impl Atspi {
         if limits.max_nodes == 0 {
             return Ok(Walk { nodes: Vec::new(), truncated: true, out_of_sight: false });
         }
-        let root = self.element(self.accessible(root).await?).await?;
-        Ok(self.walk_from(root, limits, until).await)
+        // Asked first, so that a read that ends by its time knows it.
+        let (root, is_gtk_4) = tokio::try_join!(self.accessible(root), async {
+            Ok(self.is_gtk_4(root, until).await)
+        })?;
+        Ok(self.walk_from(self.element(root).await?, limits, is_gtk_4, until).await)
     }
 
-    /// [`Self::walk`] from `root`, which was read already and is the first node.
+    /// [`Self::walk`] from `root`, which was read already and is the first node. `is_gtk_4` is what
+    /// [`Self::is_gtk_4`] says of its app.
     pub(super) async fn walk_from(
         &self,
         root: Element,
         limits: TreeLimits,
+        is_gtk_4: bool,
         until: Instant,
     ) -> Walk {
         let top = root.accessible.clone();
@@ -94,7 +99,7 @@ impl Atspi {
         reading.read_below(top).await;
         let Reading { search: Search { missed, .. }, mut walk, .. } = reading;
         walk.truncated |= missed.unanswered || missed.left_out;
-        self.hide_names(&mut walk, |object| missed.holders.contains(object), until).await;
+        hide_names(&mut walk, is_gtk_4, |object| missed.holders.contains(object));
         walk
     }
 }

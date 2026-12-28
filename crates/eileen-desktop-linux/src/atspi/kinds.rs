@@ -22,6 +22,8 @@ impl Role {
     pub const FRAME: Self = Self(23);
     /// A text field that hides its text: a password field, whose text is never read.
     pub const PASSWORD_TEXT: Self = Self(40);
+    /// A button, and what a button opens in GTK 4: an expander, and a menu button.
+    pub const BUTTON: Self = Self(43);
     /// One of several, of which one is chosen.
     pub const RADIO_BUTTON: Self = Self(44);
     /// A menu's item that is one of several, of which one is chosen.

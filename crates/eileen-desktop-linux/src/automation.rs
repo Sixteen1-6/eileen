@@ -123,7 +123,7 @@ impl Automation for LinuxDesktop {
     /// How each element stands now, with the errors of [`Self::refresh`].
     ///
     /// - `value` is the text of one that has `Text` and the number of one that has a `Value`. It is
-    ///   `None` for a field that hides its text or does not say whether it does.
+    ///   `None` for a field that hides its text or does not say whether it does, and for what is in one.
     /// - `is_disabled` goes by `SENSITIVE`, as a press does, but a field that can only be read is not
     ///   disabled, which Chromium tells by `READ_ONLY` alone.
     fn states(
@@ -214,15 +214,18 @@ async fn value(
     element: &Accessible,
     longest: usize,
 ) -> Result<Option<Untrusted<String>>, DbusError> {
-    if element.interfaces.contains(Interfaces::TEXT) {
+    let holds = |interface| element.interfaces.contains(interface);
+    if !holds(Interfaces::TEXT) && !holds(Interfaces::VALUE)
+        || atspi.is_in_hidden(&element.object).await?
+    {
+        return Ok(None);
+    }
+    if holds(Interfaces::TEXT) {
         return match atspi.text(&element.object, longest).await {
             Ok(text) => Ok(Some(text)),
             Err(error @ DbusError::DeadlineExceeded { .. }) => Err(error),
             Err(_) => Ok(None),
         };
-    }
-    if !element.interfaces.contains(Interfaces::VALUE) {
-        return Ok(None);
     }
     let value = atspi.value(&element.object).await?;
     Ok(value.map(|value| Untrusted::new(value.to_string())))
