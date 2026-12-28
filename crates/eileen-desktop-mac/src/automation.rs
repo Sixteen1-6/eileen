@@ -13,13 +13,13 @@ use eileen_platform::{
 use eileen_stdx::clock::system;
 
 use crate::control::{GONE, Target};
-use crate::cursor::{App, Cursor, Order, Place, Search};
+use crate::cursor::{Cursor, Place};
 use crate::documents::has_documents;
 use crate::elements::Said;
 use crate::ffi::{
     Element, Silence, bundle_id, edits_documents, folder, front_process, seconds_since_key,
 };
-use crate::filling::{Held, Room, Written, fill};
+use crate::filling::{App, Held, Order, Room, Search, Written, fill};
 use crate::grounding::not_yet;
 use crate::kept::{Kept, Known, called};
 use crate::pages::{Blank, Paged, whole};

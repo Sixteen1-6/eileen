@@ -39,6 +39,20 @@ static void show(void) {
     say([NSString stringWithFormat:@"  the app names %@ in %@; focused: the page %@, the letter %@, Subject %@, the named one %@; marked: page %@ '%@' (%@ letters), letter %@, Subject %@",
         who(named), ask(window, @"AXTitle"), ask(page, @"AXFocused"), ask(letter, @"AXFocused"), ask(subject, @"AXFocused"), ask(named, @"AXFocused"), part(page), with(page, @"AXStringForTextMarkerRange", range), ask(page, @"AXNumberOfCharacters"), part(letter), part(subject)]);
 }
+// What the app answers when it is asked for its window and its element with one question.
+static void batch(void) {
+    CFArrayRef all = NULL;
+    AXError error = AXUIElementCopyMultipleAttributeValues((__bridge AXUIElementRef)app, (__bridge CFArrayRef)@[ @"AXFocusedWindow", @"AXFocusedUIElement" ], 0, &all);
+    NSArray *both = CFBridgingRelease(all);
+    NSMutableArray *says = [NSMutableArray array];
+    for (id each in both) {
+        AXError inner = 0;
+        if (CFGetTypeID((__bridge CFTypeRef)each) == AXUIElementGetTypeID()) [says addObject:who(each)];
+        else if (CFGetTypeID((__bridge CFTypeRef)each) == AXValueGetTypeID() && AXValueGetValue((__bridge AXValueRef)each, kAXValueTypeAXError, &inner)) [says addObject:[NSString stringWithFormat:@"error %d", inner]];
+        else [says addObject:[each description]];
+    }
+    say([NSString stringWithFormat:@"  both at once: %d, %@", error, [says componentsJoinedByString:@" and "]]);
+}
 int main(int count, const char **arguments) {
     @autoreleasepool {
         pid_t pid = atoi(arguments[1]);
@@ -53,6 +67,7 @@ int main(int count, const char **arguments) {
             double from = now();
             AXError error = 0;
             if (*step == '?') { show(); continue; }
+            if (*step == 'b') { batch(); continue; }
             if (*step == 'w') { usleep(60000); continue; }
             if (*step == 'W') { usleep(1000000); continue; }
             if (*step == 'S') error = put(subject, @"AXFocused", @YES);

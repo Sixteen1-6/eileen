@@ -23,7 +23,7 @@ use eileen_contracts::ids::Untrusted;
 use eileen_platform::PlatformError;
 
 use crate::astray::Others;
-use crate::cursor::{App, Back, Loan, Marked, Order, Place};
+use crate::cursor::{Back, Cursor, Loan, Marked, Place};
 use crate::elements::Said;
 use crate::ffi::Silence;
 use crate::patience::Patience;
@@ -71,6 +71,61 @@ impl Held {
     pub(crate) fn read(text: String, most: usize) -> Self {
         if Marked::all(&text).length < most { Self::Text(text) } else { Self::Untold }
     }
+}
+
+/// What an element is asked to do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Order<'a> {
+    /// To take the cursor.
+    Take,
+    /// To let go of it. Only a page does that.
+    Leave,
+    Mark(Marked),
+    /// To hold this and nothing else.
+    Hold(&'a Held),
+    /// To take the cursor and to have this instead of a part of its text, in one go.
+    Replace(Marked, &'a str),
+}
+
+/// What of a page can have the cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Search {
+    /// What the user can write in.
+    Fields,
+    /// All that the Tab key goes to.
+    All,
+}
+
+/// An app, by what it is asked for a text in one of its fields.
+pub(crate) trait App {
+    /// An element of its windows.
+    type One: Clone + PartialEq;
+
+    /// What a field holds, or nothing when it is gone.
+    fn held(&self, one: &Self::One, patience: &Patience<'_>) -> Result<Option<Held>, Silence>;
+    /// What an element says of the cursor, or nothing when it is gone.
+    fn cursor(&self, one: &Self::One, patience: &Patience<'_>) -> Result<Option<Cursor>, Silence>;
+    /// Whether a field of one line, in no page, has a part of its text marked, if only one of no length.
+    /// `AppKit` has none in a field without the cursor.
+    fn is_edited(&self, one: &Self::One, patience: &Patience<'_>) -> Result<bool, Silence>;
+    /// The window and the element that get the typing while it is in front, as far as it names them.
+    fn typed_in(&self, patience: &Patience<'_>) -> Result<[Option<Self::One>; 2], Silence>;
+    /// What a page has of this kind.
+    fn found(
+        &self,
+        page: &Self::One,
+        what: Search,
+        patience: &Patience<'_>,
+    ) -> Result<Vec<Self::One>, Silence>;
+    /// Has an element do this, and gives the error that it ended with, 0 for none.
+    fn does(
+        &self,
+        one: &Self::One,
+        order: Order<'_>,
+        patience: &Patience<'_>,
+    ) -> Result<i32, Silence>;
+    /// Waits a moment before another look, or answers `false` when there is no time for one.
+    fn rest(&self, patience: &Patience<'_>) -> bool;
 }
 
 /// What shows after something was put into a field.
@@ -138,17 +193,17 @@ pub(crate) fn fill<A: App>(
 ) -> Result<Verification, PlatformError> {
     let filling = Filling { app, place, room, wanted: room.takes(text)?, written, patience };
     let early = patience.but(TO_PUT);
-    let before = filling.may_go(&early)?;
-    if before == filling.wanted {
-        return Ok(seen(Shown::Holds, before, &[]));
+    let first = filling.may_go(&early)?;
+    if first == filling.wanted {
+        return Ok(seen(Shown::Holds, first, &[]));
     }
     if room != Room::Scale {
         let loan = Loan::of(app, place, &early)?;
-        return filling.with_the_cursor(&loan, &before);
+        return filling.with_the_cursor(&loan, &first);
     }
-    let put = filling.put([&before, &filling.wanted], &patience.but(TO_LOOK));
-    let put = put.map_err(|silence| Deed::Fill.undone(silence))?;
-    let (shown, now) = filling.settled([&before, &before], put);
+    let put = filling.put([&first, &filling.wanted], &patience.but(TO_LOOK));
+    put.map_err(|silence| Deed::Fill.undone(silence))?;
+    let (shown, now) = filling.settled([&first, &first]);
     Ok(seen(shown, now, &[]))
 }
 
@@ -188,19 +243,18 @@ impl<A: App> Filling<'_, A> {
         Ok(held)
     }
 
-    /// Has the field hold the second instead of the first, and answers whether its app is done with it.
-    fn put(&self, [now, next]: [&Held; 2], patience: &Patience<'_>) -> Result<bool, Silence> {
+    /// Has the field hold the second instead of the first.
+    fn put(&self, [now, next]: [&Held; 2], patience: &Patience<'_>) -> Result<(), Silence> {
         let order = match (now, next) {
             (Held::Text(now), Held::Text(next)) if self.place.replaces => {
                 Order::Replace(Marked::all(now), next)
             }
             _ => Order::Hold(next),
         };
-        // An app that calls a text an error can have taken it all the same. So what counts is the look
-        // at the field afterwards.
+        // An app can call a text an error and take it all the same, and one that is late does it as soon
+        // as it goes on. So what counts is the look at the field afterwards.
         match self.app.does(&self.place.field, order, patience) {
-            Ok(_) => Ok(true),
-            Err(Silence::Late) => Ok(false),
+            Ok(_) | Err(Silence::Late) => Ok(()),
             Err(silence) => Err(silence),
         }
     }
@@ -211,61 +265,44 @@ impl<A: App> Filling<'_, A> {
         loan: &Loan<'_, A>,
         first: &Held,
     ) -> Result<Verification, PlatformError> {
-        let give_back = || loan.give_back(&self.patience.but(TO_LOOK));
-        let ready = self.ready(loan, &self.patience.but(TO_PUT));
-        let (before, others) = ready.map_err(|error| unless_moved(error, give_back()))?;
-        let put = self.put([&before, &self.wanted], &self.patience.but(TO_GIVE_BACK));
-        let is_out = put.is_ok_and(|is_done| is_done).then(|| self.taken_back(&others)).flatten();
-        let back = give_back();
-        let is_done = put.map_err(|silence| unless_moved(Deed::Fill.undone(silence), back))?;
-        match is_out {
-            None if back == Back::Kept => return self.taken_out([first, &before], loan),
-            None => {}
-            Some(true) => {
-                let error = "its page took the cursor back, so nothing has changed";
-                return Err(unless_moved(Deed::Fill.refused(error), back));
-            }
-            Some(false) => {
-                let detail = "the text went into another field of its page".to_owned();
-                return Err(PlatformError::Io { what: "filling it in", detail });
-            }
+        let goes_in = self.goes_in(loan);
+        let back = loan.give_back(&self.patience.but(TO_LOOK));
+        let before = goes_in.map_err(|error| unless_moved(error, back))?;
+        if back == Back::Kept {
+            return self.taken_out([first, &before], loan);
         }
-        let (shown, now) = match back {
-            Back::Unknown => (Shown::Begun, Held::Untold),
-            Back::There | Back::Here | Back::Kept | Back::Elsewhere => {
-                self.settled([first, &before], is_done)
-            }
-        };
+        let (shown, now) = self.settled([first, &before]);
         // An app can send the cursor on a moment later.
         let back = Some(loan.at(self.patience)).filter(|at| *at != Back::Unknown).unwrap_or(back);
-        Ok(self.told(shown, now, (first, back)))
+        Ok(self.told((shown, now), (first, back)))
     }
 
-    /// Puts the cursor into the field, and gives what that holds then, and the other fields of its page
-    /// as far as the text can go there.
-    fn ready(
-        &self,
-        loan: &Loan<'_, A>,
-        patience: &Patience<'_>,
-    ) -> Result<(Held, Others<A::One>), PlatformError> {
-        loan.take(patience)?;
+    /// Puts the text into the field while that has the cursor, and gives what it held right before.
+    fn goes_in(&self, loan: &Loan<'_, A>) -> Result<Held, PlatformError> {
+        let undone = |silence| Deed::Fill.undone(silence);
+        let early = self.patience.but(TO_PUT);
+        loan.take(&early)?;
         // The user can have written there until now.
-        let before = self.may_go(patience)?;
+        let before = self.may_go(&early)?;
         let is_empty = before == Held::Text(String::new());
         let others = if self.place.replaces && is_empty {
-            let others = Others::of(self.app, self.place, patience);
-            others.map_err(|silence| Deed::Fill.undone(silence))?
+            Others::of(self.app, self.place, &early).map_err(undone)?
         } else {
             Others::none()
         };
-        loan.stays(patience)?;
-        Ok((before, others))
-    }
-
-    /// Takes the text out of another field of the page again, if it went there.
-    fn taken_back(&self, others: &Others<A::One>) -> Option<bool> {
-        let Held::Text(text) = &self.wanted else { return None };
-        others.mend(self.app, text, &self.patience.but(TO_GIVE_BACK))
+        loan.stays(&early)?;
+        let late = self.patience.but(TO_GIVE_BACK);
+        self.put([&before, &self.wanted], &late).map_err(undone)?;
+        match others.mend(self.app, &self.wanted, &late) {
+            None => Ok(before),
+            Some(true) => {
+                Err(Deed::Fill.refused("its page took the cursor back, so nothing has changed"))
+            }
+            Some(false) => {
+                let detail = "the text went into another field of its page".to_owned();
+                Err(PlatformError::Io { what: "filling it in", detail })
+            }
+        }
     }
 
     /// Puts back what the field held, whose app keeps the cursor there for what it holds now.
@@ -279,10 +316,7 @@ impl<A: App> Filling<'_, A> {
         let now = now.unwrap_or(Held::Untold);
         let _late = self.put([&now, olds[1]], &patience);
         let back = loan.give_back(&patience);
-        if back == Back::Unknown {
-            return Ok(self.told(Shown::Begun, Held::Untold, (olds[0], back)));
-        }
-        let (shown, now) = self.settled([&now, &now], true);
+        let (shown, now) = self.settled([&now, &now]);
         let shown = match (olds.contains(&&now), back) {
             (true, Back::There) => {
                 let error = "its app does not take that there, so nothing has changed";
@@ -292,32 +326,28 @@ impl<A: App> Filling<'_, A> {
             (false, _) if shown == Shown::Kept => Shown::Holds,
             (false, _) => shown,
         };
-        Ok(self.told(shown, now, (olds[0], back)))
+        Ok(self.told((shown, now), (olds[0], back)))
     }
 
     /// What the field shows once its app has taken what was put there instead of one of `olds`, or has
     /// had long enough for it. An app can write a text in another way while the cursor is there, or a
     /// moment later.
-    fn settled(&self, olds: [&Held; 2], is_done: bool) -> (Shown, Held) {
+    fn settled(&self, olds: [&Held; 2]) -> (Shown, Held) {
         let look = || once_it_answers(|| self.app.held(&self.place.field, self.patience));
-        let is_old = |now: &Held| *now != Held::Untold && olds.contains(&now);
+        let is_old = |now: &Held| olds.contains(&now);
         let rests = self.patience.but(TO_LOOK);
         let mut now = look();
         let shown = rests.up_to(SHOWN);
         while matches!(&now, Ok(Some(now)) if is_old(now)) && self.app.rest(&shown) {
             now = look();
         }
-        if matches!(&now, Ok(Some(now)) if !is_old(now)) {
-            let checked = rests.up_to(CHECKED);
-            while self.app.rest(&checked) {}
-            now = look();
-        }
-        match now {
+        let checked = rests.up_to(CHECKED);
+        while self.app.rest(&checked) {}
+        match look() {
             Err(_) => (Shown::Begun, Held::Untold),
             Ok(None) => (Shown::Gone, Held::Untold),
             Ok(Some(Held::Untold)) => (Shown::Untold, Held::Untold),
-            Ok(Some(now)) if !is_old(&now) => (Shown::Holds, now),
-            Ok(Some(now)) => (if is_done { Shown::Kept } else { Shown::Begun }, now),
+            Ok(Some(now)) => (if is_old(&now) { Shown::Kept } else { Shown::Holds }, now),
         }
     }
 
@@ -327,16 +357,17 @@ impl<A: App> Filling<'_, A> {
         let is_same = |now: &str| now.split_whitespace().eq(wanted.split_whitespace());
         let holds = match (shown, now) {
             (Shown::Holds, Held::Text(now)) if is_same(now) => now,
-            (Shown::Begun | Shown::Untold, _) => wanted,
+            (Shown::Begun, _) => wanted,
             _ => return,
         };
         self.written().note(&self.place.field, holds);
     }
 
     /// What is told of a text, by what the field held before and where the cursor is.
-    fn told(&self, shown: Shown, now: Held, (before, back): (&Held, Back)) -> Verification {
-        let is_replaced = shown == Shown::Holds && matches!(before, Held::Text(_));
-        let is_replaced = is_replaced && !self.is_ours(before);
+    fn told(&self, now: (Shown, Held), (before, back): (&Held, Back)) -> Verification {
+        // An app that does not say where the cursor is has not done yet what it was asked.
+        let (shown, now) = if back == Back::Unknown { (Shown::Begun, Held::Untold) } else { now };
+        let is_replaced = shown == Shown::Holds && !self.is_ours(before);
         let cursor = match back {
             Back::There | Back::Unknown => None,
             Back::Here | Back::Kept => Some("here"),
@@ -348,9 +379,11 @@ impl<A: App> Filling<'_, A> {
     }
 }
 
-/// The error of a text that did not go in, once the cursor was asked back.
+/// The error of a text that did not go in, once the cursor was asked back. What did go somewhere is told
+/// before anything else.
 fn unless_moved(error: PlatformError, back: Back) -> PlatformError {
     match back {
+        _ if matches!(error, PlatformError::Io { .. }) => error,
         Back::There => error,
         Back::Unknown => Silence::Late.error(Deed::Fill.call()),
         Back::Here | Back::Kept | Back::Elsewhere => {

@@ -21,8 +21,10 @@ int main(int count, const char **arguments) {
         NSTextField *subject = [NSTextField textFieldWithString:@""];
         subject.accessibilityLabel = @"Subject";
         WKWebView *page = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 500, 200)];
-        BOOL isPart = count > 2 && !strcmp(arguments[2], "part");
-        [page loadHTMLString:isPart
+        BOOL isPart = count > 2 && !strcmp(arguments[2], "part"), isRead = count > 2 && !strcmp(arguments[2], "read");
+        [page loadHTMLString:isRead
+            ? @"<body><p id=words>Dear Kim</p><p>Yours, Lee</p><script>const words = document.getElementById('words').firstChild; getSelection().setBaseAndExtent(words, 5, words, 8);</script>"
+            : isPart
             ? @"<body><p>Your letter:</p><div id=letter contenteditable aria-label=Letter><p id=words>Dear Kim</p><p>Yours, Lee</p></div><script>document.getElementById('letter').focus(); const words = document.getElementById('words').firstChild; getSelection().setBaseAndExtent(words, 5, words, 8);</script>"
             : @"<body contenteditable><p id=words>Dear Kim</p><p>Yours, Lee</p><script>document.body.focus(); const words = document.getElementById('words').firstChild; getSelection().setBaseAndExtent(words, 5, words, 8);</script>"
                      baseURL:nil];

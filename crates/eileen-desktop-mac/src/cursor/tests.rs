@@ -5,8 +5,9 @@ use std::time::Duration;
 use eileen_platform::PlatformError;
 
 use super::made_up::{Did, Happens, Kind, Odd, One, Way, World};
-use super::{Back, Loan, Marked};
+use super::{Back, Cursor, Loan, Marked, is_line};
 use crate::ffi::Silence;
+use crate::filling::Search;
 use crate::patience::Patience;
 use crate::within::Deed;
 
@@ -17,7 +18,7 @@ const WAITS: Duration = Duration::from_secs(2);
 /// Has the field take the cursor and give it back, and says what came of both, and all that was asked
 /// for between them.
 fn lend(world: &World) -> (Result<(), PlatformError>, Back, Vec<(One, Did)>) {
-    let patience = Patience::until(&world.clock, WAITS);
+    let patience = Patience::until(&world.clock, WAITS).briefly();
     let place = world.place();
     let loan = Loan::of(world, &place, &patience).unwrap();
     assert_eq!(world.did(), [], "to find out who has it changes nothing");
@@ -84,6 +85,9 @@ fn a_window_that_the_user_does_not_type_in_has_its_own_cursor_back() {
 #[test]
 fn a_cursor_that_nobody_had_stays_in_the_field_of_an_app_s_own_window() {
     let world = World::new(Kind::Own, None);
+    assert_eq!(lend(&world), (Ok(()), Back::Here, vec![TAKE]));
+    // One that does not say it is not known for it.
+    let world = World::new(Kind::Own, Some(Mine)).with(|inside| inside.odd = vec![Odd::Unsaid]);
     assert_eq!(lend(&world), (Ok(()), Back::Here, vec![TAKE]));
     // Who has it in another window is not known when several say so.
     let world = World::new(Kind::Own, Some(Mine)).with(|inside| {
@@ -207,4 +211,49 @@ fn a_page_that_sends_the_cursor_on_gives_it_back() {
         world.pass(Duration::from_millis(100));
         assert_eq!(world.cursor_of_all(), before, "{kind:?}");
     }
+}
+
+/// As from digit to digit of a code.
+#[test]
+fn a_page_that_sends_the_cursor_on_later_gives_it_back_too() {
+    let back_at = |nth| {
+        let world = World::new(Kind::WebKit, Some(Mine)).at(nth, Happens::Click);
+        let (_, back, did) = lend(&world);
+        (back, did.len(), world.cursor_of_all())
+    };
+    let whole = World::new(Kind::WebKit, Some(Mine));
+    let before = whole.cursor_of_all();
+    assert_eq!(lend(&whole).2, [&[TAKE][..], &MINE].concat());
+    // Once it is back the page can send it on, and with the last two questions it is looked at.
+    let looks = whole.asked.get() - 2;
+    let again: Vec<_> = (0..looks).map(back_at).filter(|(_, did, _)| *did > 3).collect();
+    let is_there = |back: &(Back, usize, _)| *back == (Back::There, 5, before);
+    assert!(again.len() > 1 && again.iter().all(is_there), "{again:?}");
+    for nth in looks..looks + 2 {
+        assert_eq!(back_at(nth).0, Back::Elsewhere, "{nth}");
+    }
+}
+
+/// All that the Tab key goes to can be many hundred links.
+#[test]
+fn a_page_is_asked_for_its_fields_first() {
+    for (cursor, searches) in [
+        (Some(Mine), &[Search::Fields][..]),
+        (Some(Link), &[Search::Fields, Search::All]),
+        (None, &[Search::Fields, Search::All]),
+    ] {
+        let world = World::new(Kind::WebKit, cursor);
+        assert_eq!(lend(&world).0, Ok(()));
+        assert_eq!(world.searches.take(), searches, "{cursor:?}");
+    }
+}
+
+#[test]
+fn only_what_the_user_can_write_in_has_the_cursor() {
+    let is_window = |role: &str| Cursor { role: role.to_owned(), ..Cursor::default() }.is_window();
+    for role in ["AXApplication", "AXWindow", "AXSheet"] {
+        assert!(is_window(role), "{role}");
+    }
+    assert!(!is_window("AXTextField") && !is_window("AXWebArea"));
+    assert!(is_line("AXTextField") && is_line("AXComboBox") && !is_line("AXTextArea"));
 }

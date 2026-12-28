@@ -4,9 +4,9 @@
 //! by then. But the page can fetch it back, and the user can click, in the very moment of the text. So
 //! what the other fields hold is read before, and a text that went there is taken out again.
 
-use crate::cursor::{App, Marked, Order, Place, Search};
+use crate::cursor::{Marked, Place};
 use crate::ffi::Silence;
-use crate::filling::Held;
+use crate::filling::{App, Held, Order, Search};
 use crate::patience::Patience;
 
 /// What the other fields of a page hold.
@@ -36,13 +36,14 @@ impl<One: Clone + PartialEq> Others<One> {
     }
 
     /// Takes a text out again that went into one of these, and answers whether that worked. Nothing, when
-    /// it did not go there.
+    /// it went into none of them.
     pub(crate) fn mend<A: App<One = One>>(
         &self,
         app: &A,
-        text: &str,
+        text: &Held,
         patience: &Patience<'_>,
     ) -> Option<bool> {
+        let Held::Text(text) = text else { return None };
         self.0.iter().find_map(|(one, before)| {
             let Ok(Some(Held::Text(now))) = app.held(one, patience) else { return None };
             let (part, lost) = astray(text, before, &now)?;
@@ -70,11 +71,15 @@ fn astray<'a>(text: &str, before: &'a str, now: &str) -> Option<(Marked, &'a str
 mod tests {
     use std::time::Duration;
 
-    use super::{Marked, Others, astray};
+    use super::{Held, Marked, Others, astray};
     use crate::cursor::made_up::{Did, Kind, One, World};
     use crate::patience::Patience;
 
     use One::{Field, Mine, Next};
+
+    fn text(text: &str) -> Held {
+        Held::Text(text.to_owned())
+    }
 
     /// Reads what the other fields of a page hold, has this one hold something else then, and says what
     /// became of that.
@@ -83,7 +88,7 @@ mod tests {
         let patience = Patience::until(&world.clock, Duration::from_secs(2));
         let others = Others::of(&world, &world.place(), &patience).unwrap();
         world.inside.borrow_mut().parts.get_mut(&other).unwrap().text = now.to_owned();
-        let is_mended = others.mend(&world, "12", &patience);
+        let is_mended = others.mend(&world, &text("12"), &patience);
         (is_mended, world.text(other), world.did())
     }
 
@@ -115,12 +120,12 @@ mod tests {
         let asked = world.asked.get();
         let world = world.at(asked + 1, crate::cursor::made_up::Happens::Silent(10_000));
         let clock = Patience::until(&world.clock, Duration::from_millis(500));
-        assert_eq!(others.mend(&world, "12", &clock), Some(false));
+        assert_eq!(others.mend(&world, &text("12"), &clock), Some(false));
         // What is in no page goes nowhere else.
         let own = World::new(Kind::Own, Some(Mine));
         let clock = Patience::until(&own.clock, Duration::from_millis(500));
         let others = Others::of(&own, &own.place(), &clock).unwrap();
-        assert_eq!((others.mend(&own, "12", &clock), own.asked.get()), (None, 0));
+        assert_eq!((others.mend(&own, &text("12"), &clock), own.asked.get()), (None, 0));
     }
 
     #[test]

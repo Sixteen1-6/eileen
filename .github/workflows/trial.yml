@@ -1,4 +1,4 @@
-# Tries on the hosted Macs what comes of the cursor in a letter. It never merges.
+# Tries on the hosted Macs whether a letter keeps its cursor. It never merges.
 name: Trial
 on:
   push:
@@ -12,8 +12,8 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - { image: macos-15, part: letters crate chrome }
-          - { image: xcode-27, part: letters crate chrome }
+          - { image: macos-15, part: letters crate tests }
+          - { image: xcode-27, part: letters crate tests }
     runs-on: ${{ matrix.image }}
     timeout-minutes: 25
     steps:

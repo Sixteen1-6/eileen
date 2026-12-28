@@ -10,11 +10,11 @@ use std::time::Duration;
 use eileen_contracts::ids::WallTime;
 use eileen_stdx::clock::ManualClock;
 
-use One::{Address, Field, Link, Mine, Next, Other, Page, Theirs, Window};
+use One::{Address, Field, Frame, Link, Mine, Next, Other, Page, Theirs, Window};
 
-use super::{App, Cursor, Marked, Order, Place, Search};
+use super::{Cursor, Marked, Place};
 use crate::ffi::Silence;
-use crate::filling::Held;
+use crate::filling::{App, Held, Order, Search};
 use crate::patience::Patience;
 use crate::within::NO_ELEMENT;
 
@@ -23,6 +23,8 @@ use crate::within::NO_ELEMENT;
 pub(crate) enum One {
     Window,
     Page,
+    /// The part of that which is a page of its own, with all fields in it.
+    Frame,
     /// The app's own field above the page.
     Address,
     /// The one that the user has begun.
@@ -42,6 +44,8 @@ pub(crate) enum One {
 pub(crate) enum Kind {
     /// All fields are the app's own, as `AppKit` has them.
     Own,
+    /// The same, and the one that is filled in has several lines.
+    Long,
     /// The field is the app's own, and the user writes in a page below it, as in a letter.
     Letter,
     /// The fields are in a page of `WebKit`'s, as on macOS 27.
@@ -64,6 +68,10 @@ pub(crate) enum Way {
     Clears,
     /// The app has the cursor stay for as long as it is there.
     Keeps,
+    /// It has the cursor stay, whatever is there.
+    Clings,
+    /// The same, and the text cannot be taken out again.
+    Sticks,
 }
 
 /// What happens beside all that is asked.
@@ -77,6 +85,8 @@ pub(crate) enum Happens {
     Ticks,
     /// The app says nothing for so many milliseconds.
     Silent(u64),
+    /// Nobody may ask it for anything any more.
+    Forbids,
     /// Something is taken out of the window.
     Loses(One),
     /// The user writes a letter.
@@ -133,6 +143,8 @@ pub(crate) enum Odd {
     AllEdited,
     /// Nobody hears what the field holds.
     Untold,
+    /// Nobody hears whether the user's field has the cursor.
+    Unsaid,
     /// The page fetches the cursor each time that it leaves the user's field.
     Insists,
 }
@@ -157,6 +169,9 @@ pub(crate) struct Inside {
     /// What the user's field has to hold in the end.
     pub(crate) mine: String,
     pub(crate) odd: Vec<Odd>,
+    /// How many milliseconds a page takes that does by and by what it is asked.
+    pub(crate) lag: u64,
+    is_forbidden: bool,
     silent_until: u64,
     now: u64,
     due: Vec<(u64, Due)>,
@@ -167,9 +182,9 @@ pub(crate) struct Inside {
 impl Inside {
     fn is_in_the_page(&self, one: One) -> bool {
         match one {
-            Mine | Next | Link => self.kind != Kind::Own,
+            Mine | Next | Link => !matches!(self.kind, Kind::Own | Kind::Long),
             Field => matches!(self.kind, Kind::WebKit | Kind::Chromium),
-            Window | Page | Address | Other | Theirs => false,
+            Window | Page | Frame | Address | Other | Theirs => false,
         }
     }
 
@@ -179,8 +194,13 @@ impl Inside {
 
     /// Whether the app has the cursor stay in the field for what is there.
     fn is_kept(&self) -> bool {
-        let is_wrong = self.parts.get(&Field).is_some_and(|field| field.text == "new");
-        self.way == Way::Keeps && is_wrong && self.has_it(Field)
+        let is_new = self.parts.get(&Field).is_some_and(|field| field.text == "new");
+        let is_kept = match self.way {
+            Way::Keeps => is_new,
+            Way::Clings | Way::Sticks => true,
+            Way::Takes | Way::Refuses | Way::SendsOn | Way::Writes | Way::Clears => false,
+        };
+        is_kept && self.has_it(Field)
     }
 
     /// Puts the cursor into something. `is_typed` has the typing go there too, which a page does not do
@@ -203,7 +223,7 @@ impl Inside {
             self.window = Some(Page);
         }
         if self.odd.contains(&Odd::Insists) && from == Some(Mine) && one != Mine {
-            self.due.push((self.now + 1, Due::Fetch));
+            self.due.push((self.now + 10, Due::Fetch));
         }
         if let Some(part) = self.parts.get_mut(&one) {
             part.marked = (0, part.text.len());
@@ -213,7 +233,8 @@ impl Inside {
     /// Puts a text into one instead of a part of what is there.
     fn write(&mut self, one: One, (start, length): (usize, usize), text: &str) {
         let Some(part) = self.parts.get_mut(&one) else { return };
-        if one == Field && self.way == Way::Refuses {
+        let is_stuck = self.way == Way::Sticks && part.text == "new";
+        if one == Field && (is_stuck || self.way == Way::Refuses) {
             return;
         }
         let most = part.text.len();
@@ -225,7 +246,7 @@ impl Inside {
         match self.way {
             Way::SendsOn if self.has_it(Field) => self.go_to(Next, false),
             Way::Writes | Way::Clears => self.due.push((self.now + 100, Due::Check)),
-            Way::Takes | Way::Refuses | Way::SendsOn | Way::Keeps => {}
+            Way::Takes | Way::Refuses | Way::SendsOn | Way::Keeps | Way::Clings | Way::Sticks => {}
         }
     }
 
@@ -252,7 +273,8 @@ impl Inside {
                 }
                 let has_it = self.has_it(one);
                 if let Some(part) = self.parts.get_mut(&one).filter(|_| has_it) {
-                    part.marked = (start, length);
+                    let start = start.min(part.text.len());
+                    part.marked = (start, length.min(part.text.len() - start));
                 }
             }
             Did::Hold(held) => {
@@ -288,17 +310,22 @@ impl Inside {
         0
     }
 
-    /// Asks something of the app. Chromium has the typing go to its page at once, and does the rest of
-    /// what that is asked by and by.
+    /// Asks something of the app. A page is in another process, and does by and by what it is asked while
+    /// the typing goes somewhere else. Chromium does so each time, and has the typing go there at once.
     fn order(&mut self, one: One, what: Did) -> i32 {
-        if self.kind == Kind::Chromium && self.is_in_the_page(one) {
-            if what == Did::Take {
-                self.window = Some(Page);
-            }
-            self.due.push((self.now + 30, Due::Does(one, what)));
-            return 0;
+        let is_later = match self.kind {
+            Kind::Own | Kind::Long | Kind::WebKit => false,
+            Kind::Letter => one == Page || self.is_in_the_page(one),
+            Kind::Chromium => self.is_in_the_page(one),
+        };
+        if !is_later {
+            return self.do_it(one, what);
         }
-        self.do_it(one, what)
+        if self.kind == Kind::Chromium && what == Did::Take {
+            self.window = Some(Page);
+        }
+        self.due.push((self.now + self.lag, Due::Does(one, what)));
+        0
     }
 
     /// The app says nothing for so many milliseconds.
@@ -315,6 +342,7 @@ impl Inside {
             }
             Happens::Ticks => self.run(Due::Tick),
             Happens::Silent(wait) => self.is_silent_for(wait),
+            Happens::Forbids => self.is_forbidden = true,
             Happens::Loses(one) => {
                 self.parts.remove(&one);
                 self.page = self.page.filter(|it| *it != one);
@@ -387,6 +415,8 @@ pub(crate) struct World {
     /// What happens, and at which question.
     pub(crate) happens: Option<(usize, Happens)>,
     pub(crate) asked: Cell<usize>,
+    /// What was looked for in the page.
+    pub(crate) searches: RefCell<Vec<Search>>,
     pub(crate) inside: RefCell<Inside>,
 }
 
@@ -399,7 +429,8 @@ impl World {
             (Field, part("old", (0, 0))),
             (Next, part("", (0, 0))),
         ]);
-        if kind != Kind::Own {
+        let has_a_page = !matches!(kind, Kind::Own | Kind::Long);
+        if has_a_page {
             parts.insert(Address, part("example.com", (2, 3)));
             parts.insert(Link, part("", (0, 0)));
         }
@@ -408,13 +439,15 @@ impl World {
             way: Way::Takes,
             parts,
             page: None,
-            window: (kind != Kind::Own).then_some(Page),
+            window: has_a_page.then_some(Page),
             is_typed_in: true,
             is_in_front: true,
             secret: None,
             number: None,
             mine: "what I have begun".to_owned(),
             odd: Vec::new(),
+            lag: 30,
+            is_forbidden: false,
             silent_until: 0,
             now: 0,
             due: Vec::new(),
@@ -428,7 +461,8 @@ impl World {
             }
         }
         let clock = ManualClock::new(WallTime(0));
-        Self { clock, happens: None, asked: Cell::new(0), inside: RefCell::new(inside) }
+        let searches = RefCell::new(Vec::new());
+        Self { clock, happens: None, asked: Cell::new(0), searches, inside: RefCell::new(inside) }
     }
 
     /// The same with something else about it.
@@ -448,7 +482,7 @@ impl World {
 
     pub(crate) fn place(&self) -> Place<One> {
         let inside = self.inside.borrow();
-        let pages = if inside.is_in_the_page(Field) { vec![Page] } else { Vec::new() };
+        let pages = if inside.is_in_the_page(Field) { vec![Frame, Page] } else { Vec::new() };
         let replaces = inside.kind == Kind::WebKit;
         let fields = vec![Field, Next, Mine, Address];
         Place { field: Field, windows: vec![Window], pages, fields, replaces }
@@ -489,6 +523,9 @@ impl World {
             if let Some((_, happens)) = self.happens.filter(|(at, _)| *at == nth) {
                 inside.happen(happens);
             }
+            if inside.is_forbidden {
+                return Err(Silence::Forbidden);
+            }
             inside.did.extend(order.clone());
             let silent = Duration::from_millis(inside.silent_until.saturating_sub(inside.now));
             if silent >= wait {
@@ -496,14 +533,13 @@ impl World {
                 inside.due.extend(order.map(|(one, what)| (now, Due::Asked(one, what))));
                 drop(inside);
                 self.pass(wait);
-                return None;
+                return Err(Silence::Late);
             }
             drop(inside);
             self.pass(silent + Duration::from_millis(1));
-            Some(answer(&mut self.inside.borrow_mut()))
+            Ok(answer(&mut self.inside.borrow_mut()))
         });
-        let (answer, _) = asked.ok_or(Silence::Unasked)?;
-        answer.ok_or(Silence::Late)
+        asked.map_or(Err(Silence::Unasked), |(answer, _)| answer)
     }
 }
 
@@ -531,20 +567,24 @@ impl App for World {
                     let is_here = inside.window == Some(Page) && inside.page.is_none();
                     ("AXWebArea", is_here && is_typed_in && inside.is_in_front)
                 }
+                Frame => ("AXWebArea", false),
                 Theirs => ("AXTextField", !is_typed_in),
                 Link => ("AXLink", inside.has_it(Link)),
                 Address | Mine | Field | Next => {
                     part?;
                     let is_told = is_typed_in || inside.is_in_the_page(*one);
-                    ("AXTextField", inside.has_it(*one) && is_told)
+                    let is_long = inside.kind == Kind::Long && *one == Field;
+                    let role = if is_long { "AXTextArea" } else { "AXTextField" };
+                    (role, inside.has_it(*one) && is_told)
                 }
             };
             let is_secret = inside.secret == Some(*one);
+            let is_said = *one != Mine || !inside.odd.contains(&Odd::Unsaid);
             let part = part.filter(|_| *one != Link);
             Some(Cursor {
                 role: role.to_owned(),
                 subrole: if is_secret { "AXSecureTextField" } else { "" }.to_owned(),
-                is_here: Some(is_here),
+                is_here: is_said.then_some(is_here),
                 marked: part.map(|part| part.marked).map(marked),
                 count: part.map(|part| i64::try_from(part.text.len()).unwrap()),
             })
@@ -554,7 +594,8 @@ impl App for World {
     fn is_edited(&self, one: &One, patience: &Patience<'_>) -> Result<bool, Silence> {
         self.ask(patience, None, |inside| {
             let is_edited = inside.has_it(*one) || inside.odd.contains(&Odd::AllEdited);
-            !inside.is_in_the_page(*one) && is_edited
+            let is_long = inside.kind == Kind::Long && *one == Field;
+            !inside.is_in_the_page(*one) && !is_long && is_edited
         })
     }
 
@@ -579,7 +620,8 @@ impl App for World {
         what: Search,
         patience: &Patience<'_>,
     ) -> Result<Vec<One>, Silence> {
-        assert_eq!(*page, Page);
+        assert_eq!(*page, Page, "each frame has only its own");
+        self.searches.borrow_mut().push(what);
         self.ask(patience, None, |inside| {
             let parts = inside.parts.keys().copied().filter(|one| inside.is_in_the_page(*one));
             parts.filter(|one| what == Search::All || *one != Link).collect()

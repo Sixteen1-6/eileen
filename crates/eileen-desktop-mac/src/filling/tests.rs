@@ -30,7 +30,7 @@ fn put(world: &World, room: Room, text: &str) -> Came {
 }
 
 fn put_again(world: &World, room: Room, text: &str, written: &Mutex<Written<One>>) -> Came {
-    let patience = Patience::until(&world.clock, WAITS);
+    let patience = Patience::until(&world.clock, WAITS).briefly();
     let told = fill(world, &world.place(), (room, text), written, &patience)?;
     let observed = told.observed.get();
     let now = observed.get("now").unwrap_or(observed);
@@ -237,7 +237,7 @@ struct Start {
 impl Start {
     fn all(kind: Kind) -> Vec<Self> {
         let (cursors, typings) = match kind {
-            Kind::Own => (&[Some(Mine), Some(Field), None][..], &[None][..]),
+            Kind::Own | Kind::Long => (&[Some(Mine), Some(Field), None][..], &[None][..]),
             Kind::Letter => (&[Some(Mine), None][..], &[None][..]),
             Kind::WebKit | Kind::Chromium => {
                 (&[Some(Mine), Some(Field), Some(Link), None][..], &[None, Some(Address)][..])
@@ -296,7 +296,7 @@ struct After {
 
 impl After {
     fn is_silent(&self) -> bool {
-        matches!(self.happens, Some(Happens::Silent(_)))
+        matches!(self.happens, Some(Happens::Silent(_) | Happens::Forbids))
     }
 
     fn loses(&self, one: One) -> bool {
@@ -357,14 +357,21 @@ impl After {
             && self.start.cursor != Some(Mine)
     }
 
+    /// Whether the field can tell that it has the cursor. One of several lines cannot in a window that
+    /// does not get the typing.
+    fn can_tell(&self) -> bool {
+        self.start.kind != Kind::Long || self.start.is_typed_in
+    }
+
     /// Whether anybody can know who had the cursor.
     fn is_known(&self) -> bool {
         let Start { kind, cursor, is_typed_in, is_in_front, .. } = self.start;
         let is_lost = self.loses(Field) && cursor == Some(Field);
         let is_named = match kind {
-            // A browser behind other apps names nobody, and one field cannot tell of a page.
-            Kind::Letter => is_typed_in && is_in_front,
+            // Behind other apps nobody says that the page itself has it.
+            Kind::Letter => cursor.is_some() || (is_typed_in && is_in_front),
             Kind::Own => cursor.is_some(),
+            Kind::Long => cursor.is_some_and(|cursor| self.can_tell() || cursor != Field),
             Kind::WebKit | Kind::Chromium => true,
         };
         is_named && !is_lost && !self.is_fetched()
@@ -379,18 +386,22 @@ impl After {
         let is_in_it = [page, window].contains(&Some(Field));
         // Nobody hears what an app does with it once it goes on.
         let is_later = match self.world.inside.borrow().way {
-            Way::Keeps => self.is_silent(),
+            Way::Keeps | Way::Clings | Way::Sticks => self.is_silent(),
             Way::SendsOn => self.is_silent() && cursor == Some(Field),
             Way::Takes | Way::Refuses | Way::Writes | Way::Clears => false,
         };
         let is_marked = marked == before.2 || cursor == Some(Field);
         match (self.happens, self.told()) {
             // The user has it where they want it, or it cannot go back.
-            (Some(Happens::Click | Happens::Loses(Mine)), _) => None,
+            (Some(Happens::Click | Happens::Loses(Mine)), _) | (Some(Happens::Forbids), None) => {
+                None
+            }
             // What is told was so when it was looked at last.
-            (_, Some("here")) if is_later || self.is_fetched() => None,
+            (_, Some("here")) if is_later || self.is_fetched() || !self.can_tell() => None,
             (_, Some("here")) => (!is_in_it).then_some("the cursor is not in it"),
-            (_, Some("moved")) => is_there.then_some("the cursor is where it was"),
+            (_, Some("moved")) => {
+                (is_there && self.is_known()).then_some("the cursor is where it was")
+            }
             _ if matches!(kind, Kind::WebKit | Kind::Chromium) && window != before.1 => {
                 Some("the typing is gone")
             }
@@ -404,16 +415,33 @@ impl After {
     }
 }
 
+const WAYS: [Way; 8] = [
+    Way::Takes,
+    Way::Refuses,
+    Way::SendsOn,
+    Way::Writes,
+    Way::Clears,
+    Way::Keeps,
+    Way::Clings,
+    Way::Sticks,
+];
+
 /// Whatever happens at whichever question, nothing of the user's is lost, and the answer is true.
 fn whatever_happens(kind: Kind) {
     let (mut count, mut wrong) = (0, Vec::new());
     for start in Start::all(kind) {
-        for way in [Way::Takes, Way::Refuses, Way::SendsOn, Way::Writes, Way::Clears, Way::Keeps] {
+        for way in WAYS {
             wrong.extend(start.wrong(way, None));
             let calm = start.world(way);
             let _came = put(&calm, Room::Line, "new");
             for nth in 0..calm.asked.get() {
-                let always = [Happens::Silent(300), Happens::Silent(10_000), Happens::Fetches];
+                let always = [
+                    Happens::Silent(300),
+                    Happens::Silent(800),
+                    Happens::Silent(10_000),
+                    Happens::Forbids,
+                    Happens::Fetches,
+                ];
                 let others = [
                     Happens::Insists,
                     Happens::Ticks,
@@ -438,6 +466,11 @@ fn whatever_happens(kind: Kind) {
 #[test]
 fn whatever_happens_in_an_app_s_own_window_nothing_of_the_user_s_is_lost() {
     whatever_happens(Kind::Own);
+}
+
+#[test]
+fn whatever_happens_in_a_field_of_several_lines_nothing_of_the_user_s_is_lost() {
+    whatever_happens(Kind::Long);
 }
 
 #[test]
