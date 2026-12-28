@@ -499,6 +499,23 @@ fn a_query_finds_what_is_at_the_end_of_a_long_text() {
     assert!(text.contains("\u{2026}\" @") && !text.contains("holds more"), "{text}");
 }
 
+/// As on Linux, where the desktop tells no program where a window is.
+#[test]
+fn an_element_whose_place_nobody_knows_is_told_without_one() {
+    let mut window = tree(&[
+        (None, "Window", "Files", "", &[]),
+        (Some(0), "List", "", "", &["ItemContainer"]),
+        (Some(1), "Button", "Open", "open", CLICK),
+    ]);
+    window.nodes.iter_mut().for_each(|node| node.info.rect = Rect::default());
+    let lines = "0 Window \"Files\"\n 1 List\n  2 Button \"Open\" click\n";
+    let told = answer_to(&window, &call()).text;
+    assert!(told.contains(lines), "an element with nothing else to it: {told}");
+    let query = DesktopTree { query: Some("open".to_owned()), ..call() };
+    let told = answer_to(&window, &query).text;
+    assert!(told.contains("  2 Button \"Open\" #open click\n") && !told.contains('@'), "{told}");
+}
+
 /// Files in a list without a name, of which its app gives only those in sight.
 #[test]
 fn a_list_that_can_have_rows_out_of_sight_is_named() {
