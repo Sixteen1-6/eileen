@@ -69,7 +69,7 @@ fn says(path: &str, app: &crate::fake::App) -> Node {
     }
 }
 
-const ROWS: [Row; 62] = [
+const ROWS: [Row; 63] = [
     ("/empty", "a label without text, over a field", LABEL, SECRET, &["/empty_popover"], ""),
     ("/empty_popover", "its popover", PANEL, "", &["/empty_field"], ""),
     ("/empty_field", "the field", PASSWORD_TEXT, "", &[], ""),
@@ -110,10 +110,11 @@ const ROWS: [Row; 62] = [
         "one whose menu is open, described by what is in that",
         BUTTON,
         SECRET,
-        &["/opened_toggle", "/cut"],
+        &["/opened_toggle", "/opened_menu"],
         "",
     ),
     ("/opened_toggle", "the button in it, with the same", TOGGLE_BUTTON, SECRET, &[], ""),
+    ("/opened_menu", "the menu", PANEL, "", &["/cut"], ""),
     ("/cut", "that item, which cannot be used now", MENU_ITEM, "", &[], ""),
     ("/close", "a button with a description", BUTTON, SECRET, &["/cross"], "Close the window"),
     ("/cross", "its icon", IMAGE, "", &[], ""),
@@ -266,6 +267,24 @@ fn an_authors_word_is_one_that_stays() {
         "",
         "it was named after a field, and is not any more"
     );
+}
+
+/// An object that a look through what goes by its name does not come to has no name.
+#[test]
+fn what_is_not_reached_is_not_named() {
+    let mut world = World::new();
+    let labels: Vec<&'static str> = (0..70).map(|n| &*format!("/l{n}").leak()).collect();
+    app(&mut world, 1, |app| {
+        let held = [labels.as_slice(), &["/last"]].concat();
+        let over = Node { role: BUTTON, ..Node::showing(SECRET, app.references(&held)) };
+        let mut nodes = vec![("/over", over), ("/last", node(BUTTON, SECRET, &USABLE))];
+        nodes.extend(labels.iter().map(|path| (*path, node(LABEL, "Mail", &[SHOWING]))));
+        nodes
+    });
+    let (desktop, window) = look(&mut world);
+    let last = handle_of(window.hwnd, &world.apps[0].object("/last"));
+    let read = desktop.refresh(&[last], Deadline::UIA).unwrap().remove(0).unwrap();
+    assert_eq!(read.name.get(), "");
 }
 
 /// What an object of another app displays is not what this one named its own after.

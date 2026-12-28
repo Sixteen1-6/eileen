@@ -364,7 +364,13 @@ async fn a_spent_budget_reads_the_root_alone_and_marks_the_walk_truncated() {
 async fn a_budget_spent_during_a_listing_reads_no_child() {
     let a11y = PrivateBus::start();
     let app = App::start(&a11y).await;
-    let root = Node { slow_listing: Some(SLOW), ..Node::showing("root", app.references(&["/a"])) };
+    // A frame's name is its author's word: the paused clock can end the question what the app is made
+    // with.
+    let root = Node {
+        role: 23,
+        slow_listing: Some(SLOW),
+        ..Node::showing("root", app.references(&["/a"]))
+    };
     app.add("/root", root).await;
     app.tree(&[("/a", &[])]).await;
     let atspi = Atspi::new(&a11y.connect().await);
@@ -382,6 +388,7 @@ async fn a_budget_spent_during_index_reads_ends_them() {
     let a11y = PrivateBus::start();
     let app = App::start(&a11y).await;
     let table = Node {
+        role: 55,
         states: words(&[SHOWING, MANAGES_DESCENDANTS]),
         child_count: 10_000,
         slow_listing: Some(SLOW),

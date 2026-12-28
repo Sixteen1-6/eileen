@@ -402,7 +402,7 @@ pub(super) fn hide_names(walk: &mut Walk) {
         }
         let parent = parents.get(at).copied().flatten();
         let is_other = element.accessible.states.contains(State::FOCUSABLE)
-            && parent.and_then(|parent| own.get(parent)) != Some(own_name);
+            && (own_name.is_empty() || parent.and_then(|parent| own.get(parent)) != Some(own_name));
         if let Some(over) = parent.and_then(|parent| within.get_mut(parent)) {
             over.0.push_str(&names);
             over.1 |= holds || is_other;
