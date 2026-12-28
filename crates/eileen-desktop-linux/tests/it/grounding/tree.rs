@@ -417,120 +417,90 @@ fn what_a_field_hides_is_nowhere_in_a_tree() {
     assert!(states.iter().flatten().all(|state| state.value.is_none()), "{states:?}");
 }
 
-/// What an object of a GTK 4 app is like, its role, its states, its name, its children, and whether
-/// the name is told.
-type Named = (&'static str, u32, &'static [u32], &'static str, &'static [&'static str], bool);
+/// An object of a GTK 4 app: its path, what it is like, its role, its states, its name, its children,
+/// and whether the name is told.
+type Named =
+    (&'static str, &'static str, u32, &'static [u32], &'static str, &'static [&'static str], bool);
+
+const OPENS: [u32; 3] = [SHOWING, SENSITIVE, EXPANDABLE];
+/// Each before what is in it. The field's text is 1234, and where nothing in the row says that there is
+/// a field, it is in a presentational widget.
+const NAMED: [Named; 32] = [
+    ("/a", "an expander over a field nobody lists", BUTTON, &OPENS, "Pin 1234", &["/pin"], false),
+    ("/pin", "its label", LABEL, &USABLE, "Pin", &[], true),
+    ("/b", "an expander that lists nothing", BUTTON, &OPENS, "1234", &[], false),
+    ("/c", "one that is only its label", BUTTON, &OPENS, "Pin", &["/pin2"], true),
+    ("/pin2", "its label", LABEL, &USABLE, "Pin", &[], true),
+    ("/d", "the same text once more", TABLE_CELL, &USABLE, "1 1", &["/one"], false),
+    ("/one", "its label", LABEL, &USABLE, "1", &[], true),
+    ("/e", "a cell of two", TABLE_CELL, &USABLE, "Ada Lovelace  now", &["/ada", "/now"], true),
+    ("/ada", "a box, which has no name", PANEL, &USABLE, "", &["/lady"], true),
+    ("/now", "the second", LABEL, &USABLE, "now", &[], true),
+    ("/lady", "the first", LABEL, &USABLE, "Ada\nLovelace", &[], true),
+    ("/f", "a cell that lists nothing", TABLE_CELL, &USABLE, "1234", &[], false),
+    ("/g", "what holds one that is not told", TABLE_CELL, &USABLE, "Pin", &["/odd"], false),
+    ("/odd", "that one", FILLER, &USABLE, "1234", &["/pin3"], false),
+    ("/pin3", "its label", LABEL, &USABLE, "Pin", &[], true),
+    ("/h", "a button with a tooltip", BUTTON, &USABLE, "Close", &["/icon"], true),
+    ("/icon", "its icon", IMAGE, &USABLE, "", &[], true),
+    ("/i", "a menu button beside a field", BUTTON, &OPENS, "1234", &["/arrow", "/popover"], false),
+    ("/arrow", "the button in it, named as it is", TOGGLE_BUTTON, &USABLE, "1234", &[], false),
+    ("/popover", "its popover", PANEL, &USABLE, "", &["/hidden"], true),
+    (
+        "/k",
+        "one over a field nobody lists",
+        BUTTON,
+        &OPENS,
+        "1234",
+        &["/arrow3", "/popover3"],
+        false,
+    ),
+    ("/arrow3", "the button in it", TOGGLE_BUTTON, &USABLE, "1234", &[], false),
+    ("/popover3", "its popover", PANEL, &USABLE, "", &[], true),
+    ("/j", "a menu button with a tooltip", BUTTON, &USABLE, "Menu", &["/arrow2"], true),
+    ("/arrow2", "the button in it", TOGGLE_BUTTON, &USABLE, "Menu", &["/icon2"], true),
+    ("/icon2", "its icon", IMAGE, &USABLE, "", &[], true),
+    ("/hidden", "the field", PASSWORD_TEXT, &USABLE, "", &[], true),
+    (
+        "/cell",
+        "a cell with a field",
+        TABLE_CELL,
+        &USABLE,
+        "Show 1234",
+        &["/show", "/beside"],
+        false,
+    ),
+    ("/show", "a button beside the field", BUTTON, &USABLE, "Show", &[], true),
+    ("/beside", "the field", PASSWORD_TEXT, &USABLE, "", &[], true),
+    ("/link", "a label with a link in it", LABEL, &USABLE, "Read the terms", &["/terms"], true),
+    ("/terms", "the link", LINK, &USABLE, "terms", &[], true),
+];
 
 /// GTK 4 leaves a presentational widget out of the children of what it is in, with all that is in it,
 /// and not out of its name.
 #[test]
 fn a_gtk_name_is_told_only_if_it_is_made_of_what_was_read() {
-    const OPENS: [u32; 3] = [SHOWING, SENSITIVE, EXPANDABLE];
-    let rows: [Named; 26] = [
-        ("an expander over a field nobody lists", BUTTON, &OPENS, "Pin 1234", &["/pin"], false),
-        ("its label", LABEL, &USABLE, "Pin", &[], true),
-        ("an expander that lists nothing", BUTTON, &OPENS, "1234", &[], false),
-        ("one that is only its label", BUTTON, &OPENS, "Pin", &["/pin2"], true),
-        ("its label", LABEL, &USABLE, "Pin", &[], true),
-        ("the same text once more", TABLE_CELL, &USABLE, "1 1", &["/one"], false),
-        ("its label", LABEL, &USABLE, "1", &[], true),
-        ("a cell of two", TABLE_CELL, &USABLE, "Ada Lovelace  now", &["/ada", "/now"], true),
-        ("a box, which has no name", PANEL, &USABLE, "", &["/lady"], true),
-        ("the second", LABEL, &USABLE, "now", &[], true),
-        ("the first", LABEL, &USABLE, "Ada\nLovelace", &[], true),
-        ("a cell that lists nothing", TABLE_CELL, &USABLE, "1234", &[], false),
-        ("what holds one that is not told", TABLE_CELL, &USABLE, "Pin", &["/odd"], false),
-        ("that one", FILLER, &USABLE, "1234", &["/pin3"], false),
-        ("its label", LABEL, &USABLE, "Pin", &[], true),
-        ("a button with a tooltip", BUTTON, &USABLE, "Close", &["/icon"], true),
-        ("its icon", IMAGE, &USABLE, "", &[], true),
-        ("a menu button beside a field", BUTTON, &OPENS, "1234", &["/arrow", "/popover"], false),
-        ("the button in it, named as it is", TOGGLE_BUTTON, &USABLE, "1234", &[], false),
-        ("its popover", PANEL, &USABLE, "", &["/hidden"], true),
-        ("one over a field nobody lists", BUTTON, &OPENS, "1234", &["/arrow3", "/popover3"], false),
-        ("the button in it", TOGGLE_BUTTON, &USABLE, "1234", &[], false),
-        ("its popover", PANEL, &USABLE, "", &[], true),
-        ("a menu button with a tooltip", BUTTON, &USABLE, "Menu", &["/arrow2"], true),
-        ("the button in it", TOGGLE_BUTTON, &USABLE, "Menu", &["/icon2"], true),
-        ("its icon", IMAGE, &USABLE, "", &[], true),
-    ];
-    let paths = [
-        "/a",
-        "/pin",
-        "/b",
-        "/c",
-        "/pin2",
-        "/d",
-        "/one",
-        "/e",
-        "/ada",
-        "/now",
-        "/lady",
-        "/f",
-        "/g",
-        "/odd",
-        "/pin3",
-        "/h",
-        "/icon",
-        "/i",
-        "/arrow",
-        "/popover",
-        "/k",
-        "/arrow3",
-        "/popover3",
-        "/j",
-        "/arrow2",
-        "/icon2",
-    ];
-    let top = ["/a", "/b", "/c", "/d", "/e", "/f", "/g", "/h", "/i", "/k", "/j", "/cell", "/link"];
+    let is_in_another = |path: &str| NAMED.iter().any(|(.., held, _)| held.contains(&path));
+    // The window holds those that are in no other.
+    let (within, mut rows): (Vec<_>, Vec<_>) = NAMED.iter().partition(|row| is_in_another(row.0));
+    let top = rows.len();
+    rows.extend(within);
     let mut world = World::new();
-    app(&mut world, top.len(), |app| {
-        let served = |&(_, role, states, name, children, _): &Named| {
-            let held = Node::showing(name, app.references(children));
-            Node { role, states: words(states), ..held }
-        };
-        let holds = |role, name: &str, children: &[&str]| Node {
-            role,
-            ..Node::showing(name, app.references(children))
-        };
-        let nodes: Vec<_> = paths.into_iter().zip(rows.iter().map(served)).collect();
-        // The window holds the first of these, and the rest are in them.
-        let (mut nodes, within): (Vec<_>, Vec<_>) =
-            nodes.into_iter().partition(|(path, _)| top.contains(path));
-        nodes.extend([
-            ("/cell", holds(TABLE_CELL, &format!("Show {HIDDEN}"), &["/show", "/beside"])),
-            (
-                "/link",
-                Node {
-                    text: Some("Read the terms".to_owned()),
-                    ..holds(LABEL, "Read the terms", &["/terms"])
-                },
-            ),
-        ]);
-        nodes.extend(within);
-        nodes.extend([
-            ("/show", node(BUTTON, "Show", &USABLE)),
-            ("/beside", password("")),
-            ("/terms", node(LINK, "terms", &USABLE)),
-            ("/hidden", password("")),
-        ]);
-        nodes
+    app(&mut world, top, |app| {
+        let nodes = rows.iter().map(|&&(path, _, role, states, name, held, _)| {
+            // A label serves the text that it displays.
+            let text = (path == "/link").then(|| name.to_owned());
+            let held = Node::showing(name, app.references(held));
+            (path, Node { role, states: words(states), text, ..held })
+        });
+        nodes.collect()
     });
     let (desktop, window) = look(&mut world);
     let tree = desktop.tree(window.hwnd, LIMITS, Deadline::UIA).unwrap();
     assert!(!tree.truncated, "nothing says that something is missing");
-    let handle = |path: &str| handle_of(window.hwnd, &world.apps[0].object(path));
-    let expected = rows.iter().zip(paths).map(|(&(case, _, _, name, _, is_told), path)| {
-        (case, path, if is_told { name } else { "" })
-    });
-    let others = [
-        ("a cell with a field", "/cell", ""),
-        ("a button beside the field", "/show", "Show"),
-        ("a text with a link in it, which it displays itself", "/link", "Read the terms"),
-        ("the link", "/terms", "terms"),
-    ];
-    for (case, path, name) in expected.chain(others) {
-        let handle = handle(path);
+    for (path, case, _, _, name, _, is_told) in NAMED {
+        let name = if is_told { name } else { "" };
+        let handle = handle_of(window.hwnd, &world.apps[0].object(path));
         let told = tree.nodes.iter().find(|node| node.handle == handle).unwrap();
         assert_eq!(*told.info.name.get(), name, "{path}: {case}");
         let again = desktop.refresh(&[handle], Deadline::UIA).unwrap().remove(0).unwrap();
