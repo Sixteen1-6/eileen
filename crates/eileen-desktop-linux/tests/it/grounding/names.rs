@@ -45,13 +45,14 @@ fn says(path: &str, app: &crate::fake::App) -> Node {
         "/two_lines" => displays("Two\nlines"),
         "/title" => displays("Sign in"),
         "/of_empty" => after(&["/empty"]),
-        "/of_mail" | "/word" => after(&["/mail"]),
+        "/of_mail" | "/of_less" | "/word" => after(&["/mail"]),
         "/of_both" => after(&["/mail", "/title"]),
         "/of_field" => after(&["/seen"]),
         "/of_box" => after(&["/seen_box"]),
         "/of_slider" => after(&["/slider"]),
         "/filed" | "/amount_name" => after(&["/mail"]),
-        "/seen" => {
+        "/of_row" => after(&["/entry_row"]),
+        "/seen" | "/entry_row" => {
             Node { interfaces: vec!["org.a11y.atspi.EditableText".to_owned()], ..displays(SECRET) }
         }
         "/of_gone" => Node { label_gone: true, ..Node::default() },
@@ -62,7 +63,7 @@ fn says(path: &str, app: &crate::fake::App) -> Node {
     }
 }
 
-const ROWS: [Row; 53] = [
+const ROWS: [Row; 56] = [
     ("/empty", "a label without text, over a field", LABEL, SECRET, &["/empty_popover"], ""),
     ("/empty_popover", "its popover", PANEL, "", &["/empty_field"], ""),
     ("/empty_field", "the field", PASSWORD_TEXT, "", &[], ""),
@@ -96,6 +97,9 @@ const ROWS: [Row; 53] = [
     ("/title", "a heading", HEADING, "Sign in", &[], "Sign in"),
     ("/of_mail", "a password field named after a label", PASSWORD_TEXT, "Mail", &[], "Mail"),
     ("/of_both", "a field named after two", TEXT, "Mail Sign in", &[], "Mail Sign in"),
+    ("/of_less", "one whose label displays less than that", TEXT, "Mail 1234", &[], ""),
+    ("/entry_row", "a list's row that is a field, as libadwaita's", LIST_ITEM, "", &[], ""),
+    ("/of_row", "a field named after that", TEXT, SECRET, &[], ""),
     ("/of_field", "one named after a field", TEXT, SECRET, &[], ""),
     ("/seen", "that field, which displays its text", TEXT, "", &[], ""),
     ("/of_gone", "one named after what is gone by now", TEXT, SECRET, &[], ""),
