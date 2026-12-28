@@ -165,30 +165,52 @@ mod tests {
         assert_eq!(name(82, EDITABLE), "Custom", "a page can call any of its elements that");
     }
 
-    /// Each by its number in at-spi2-core's header.
+    /// Every role that is not `Custom`, each by its number in at-spi2-core's header, as an element
+    /// has it whose text cannot be changed.
     #[test]
     fn a_role_has_the_name_that_the_shared_rules_look_for() {
-        for (role, named) in [
-            (43, "Button"),
-            (7, "CheckBox"),
-            (130, "CheckBox"),
-            (88, "Hyperlink"),
-            (32, "ListItem"),
-            (56, "DataItem"),
-            (91, "TreeItem"),
-            (37, "TabItem"),
-            (35, "MenuItem"),
-            (57, "HeaderItem"),
-            (11, "ComboBox"),
-            (29, "Text"),
-            (23, "Window"),
-            (95, "Document"),
-        ] {
-            assert_eq!(name(role, [0, 0]), named, "role {role}");
+        let named: [(&str, &[u32]); 34] = [
+            ("Button", &[43, 62, 129]),
+            ("Calendar", &[5]),
+            ("CheckBox", &[7, 130]),
+            ("ComboBox", &[11]),
+            ("DataGrid", &[66]),
+            ("DataItem", &[56, 90]),
+            ("Document", &[92, 93, 94, 95, 96]),
+            ("Group", &[20, 39, 71, 72, 85, 87, 99, 105, 109, 110]),
+            ("HeaderItem", &[10, 47, 57, 58]),
+            ("Hyperlink", &[88]),
+            ("Image", &[26, 27, 100]),
+            ("List", &[31, 98]),
+            ("ListItem", &[32]),
+            ("Menu", &[33, 41]),
+            ("MenuBar", &[34]),
+            ("MenuItem", &[8, 35, 45, 59]),
+            ("Pane", &[28, 30, 46, 49, 53, 68]),
+            ("ProgressBar", &[42, 103]),
+            ("RadioButton", &[44]),
+            ("ScrollBar", &[48]),
+            ("Separator", &[50]),
+            ("Slider", &[15, 51]),
+            ("Spinner", &[52]),
+            ("StatusBar", &[54]),
+            ("Tab", &[38]),
+            ("TabItem", &[37]),
+            ("Table", &[55]),
+            ("Text", &[29, 40, 61, 73, 79, 81, 83, 116]),
+            ("TitleBar", &[104]),
+            ("ToolBar", &[63]),
+            ("ToolTip", &[64]),
+            ("Tree", &[65]),
+            ("TreeItem", &[91]),
+            ("Window", &[9, 16, 19, 22, 23, 69]),
+        ];
+        for (named, with) in named {
+            assert_eq!(roles(named, [0, 0]), with, "{named}");
         }
-        for unknown in [0, 60, 67, 75, 131, u32::MAX] {
-            assert_eq!(name(unknown, EDITABLE), "Custom", "role {unknown}");
-        }
+        let known: usize = named.iter().map(|(_, roles)| roles.len()).sum();
+        assert_eq!(roles("Custom", [0, 0]).len(), 200 - known, "no other role has a name");
+        assert_eq!(name(u32::MAX, EDITABLE), "Custom");
     }
 
     #[test]

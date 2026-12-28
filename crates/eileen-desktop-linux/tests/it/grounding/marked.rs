@@ -31,6 +31,16 @@ fn the_marked_text_is_told_and_no_other() {
     assert_eq!(desktop.selection(true, Deadline::UIA), Ok(Some(expected)), "no clipboard needed");
 }
 
+/// An app can say that it has any number of marked ranges, and each costs a call or two.
+#[test]
+fn no_more_than_64_marked_ranges_are_read() {
+    let field = Node { marked: vec![(0, 1); 65], ..marked("x") };
+    let (world, calls) = holding(field);
+    let lines = selection(world).unwrap().unwrap();
+    assert_eq!(lines.split('\n').count(), 64);
+    assert_eq!(calls.text_reads.lock().unwrap().len(), 64, "the last is not asked for");
+}
+
 #[test]
 fn without_marked_text_there_is_none() {
     for ranges in [vec![], vec![(-1, -1)], vec![(5, 5)], vec![(-1, 5)]] {

@@ -437,22 +437,13 @@ impl Atspi {
         let failed = |error: zbus::Error| object_failure(OBJECT, &error);
         let proxy: AccessibleProxy<'_> =
             proxies::of(&self.conn, &parent.object).await.map_err(failed)?;
-        let room = usize::try_from(at_most).unwrap_or(usize::MAX);
-        let crowded =
-            parent.child_count > at_most || parent.states.contains(State::MANAGES_DESCENDANTS);
-        if !crowded {
-            match proxy.get_children().await {
-                Ok(children) => {
-                    let mut refs = references(&children);
-                    let cut = refs.len() > room;
-                    refs.truncate(room);
-                    return Ok(Listing { refs, cut, failed: None });
-                }
-                // The app has no GetChildren: read by index. Any other failure, an object or
-                // an app gone since its read included, is the listing's.
-                Err(error) if unknown_method(&error) => {}
-                Err(error) => return Err(failed(error)),
-            }
+        if !is_crowded(parent, at_most)
+            && let Some(mut refs) = listed_at_once(&proxy).await.map_err(failed)?
+        {
+            let room = usize::try_from(at_most).unwrap_or(usize::MAX);
+            let cut = refs.len() > room;
+            refs.truncate(room);
+            return Ok(Listing { refs, cut, failed: None });
         }
         let mut refs = Vec::new();
         for index in 0..parent.child_count.min(at_most) {
@@ -470,6 +461,22 @@ impl Atspi {
             }
         }
         Ok(Listing { refs, cut: parent.child_count > at_most, failed: None })
+    }
+}
+
+/// Whether `parent`'s children are read by index and never all at once: it says it has more than
+/// `at_most`, or manages its descendants.
+const fn is_crowded(parent: &Accessible, at_most: u32) -> bool {
+    parent.child_count > at_most || parent.states.contains(State::MANAGES_DESCENDANTS)
+}
+
+/// All children of the object at `proxy`, or `None` when its app has no `GetChildren`. Any other
+/// failure, an object or an app gone since it was read included, is the listing's.
+async fn listed_at_once(proxy: &AccessibleProxy<'_>) -> zbus::Result<Option<Vec<ObjectRef>>> {
+    match proxy.get_children().await {
+        Ok(children) => Ok(Some(references(&children))),
+        Err(error) if unknown_method(&error) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
