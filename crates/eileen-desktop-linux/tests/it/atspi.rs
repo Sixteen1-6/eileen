@@ -19,7 +19,7 @@ use zbus::OwnedObjectPath;
 
 use crate::fake::{
     App, DEFUNCT, FOCUSED, MANAGES_DESCENDANTS, NO_REPLY, NULL, Node, READ_ONLY, ROOT, SHOWING,
-    Session, UNKNOWN_OBJECT, count, pause_clock, registry, registry_root, words,
+    Session, UNKNOWN_OBJECT, VISIBLE, count, pause_clock, registry, registry_root, words,
 };
 
 /// A budget no test reaches.
@@ -48,7 +48,7 @@ pub(crate) fn members(stream: &mut zbus::MessageStream) -> Vec<String> {
 fn shape(walk: &Walk) -> Vec<(&str, Option<u32>, u16)> {
     walk.nodes
         .iter()
-        .map(|node| (node.accessible.name.get().as_str(), node.parent, node.depth))
+        .map(|node| (node.element.accessible.name.get().as_str(), node.parent, node.depth))
         .collect()
 }
 
@@ -329,8 +329,12 @@ async fn the_walk_reads_parents_before_children_within_the_limits() {
     assert_eq!(shallow.nodes, whole.nodes[..6], "a1 is read at depth 2 but not entered");
     assert!(shallow.truncated, "the depth limit left a1x out");
     let small = atspi.walk(&root, limits(12, 4), later()).await.unwrap();
-    assert_eq!(small.nodes, whole.nodes[..4], "four nodes");
-    assert!(small.truncated, "the node limit left a2 and b1 out");
+    assert_eq!(
+        shape(&small),
+        [("root", None, 0), ("a", Some(0), 1), ("b", Some(0), 1), ("b1", Some(2), 2)],
+        "four nodes: a has more children than there is room for, so it comes last"
+    );
+    assert!(small.truncated, "the node limit left a1 and a2 out");
     let root_only = atspi.walk(&root, limits(0, 500), later()).await.unwrap();
     assert_eq!((root_only.nodes.len(), root_only.truncated), (1, true), "the root at depth 0");
     let none = atspi.walk(&root, limits(12, 0), later()).await.unwrap();
@@ -388,7 +392,8 @@ async fn a_budget_spent_during_index_reads_ends_them() {
     pause_clock();
     let until = Instant::now() + BUDGET;
     let walk = atspi.walk(&app.object("/table"), TreeLimits::default(), until).await.unwrap();
-    assert_eq!(count(&table.index_reads), 1, "no index read starts once the budget has passed");
+    let asked = count(&table.index_reads);
+    assert!(asked <= 8, "no index read starts once the budget has passed: {asked}");
     assert_eq!(shape(&walk), [("table", None, 0)], "nor a read of the child it found");
     assert!(walk.truncated, "the budget cut the walk");
 }
@@ -467,35 +472,50 @@ async fn a_listing_that_fails_costs_the_subtree_not_the_walk() {
 }
 
 #[tokio::test]
-async fn a_node_that_is_not_showing_is_read_but_not_entered() {
+async fn what_is_out_of_sight_is_not_entered_and_what_is_not_shown_is_not_told() {
     let a11y = PrivateBus::start();
     let app = App::start(&a11y).await;
     // An app's root reports no states, and is entered all the same.
-    let root = app.references(&["/hidden", "/gone", "/shown"]);
-    app.add("/root", Node { child_count: 3, children: root, ..Node::default() }).await;
-    let hidden = Node { states: Vec::new(), ..Node::showing("hidden", app.references(&["/h1"])) };
-    let hidden = app.add("/hidden", hidden).await;
+    let root = app.references(&["/hidden", "/gone", "/page", "/shown"]);
+    app.add("/root", Node { child_count: 4, children: root, ..Node::default() }).await;
+    let holds = |name: &str, child: &str, states: &[u32]| Node {
+        states: words(states),
+        ..Node::showing(name, app.references(&[child]))
+    };
+    let hidden = app.add("/hidden", holds("hidden", "/h1", &[])).await;
+    // The second page of a notebook, or a closed menu.
+    let page = app.add("/page", holds("page", "/p1", &[VISIBLE])).await;
     let gone = Node {
         states: words(&[SHOWING, DEFUNCT]),
         ..Node::showing("gone", app.references(&["/g1"]))
     };
     let gone = app.add("/gone", gone).await;
-    app.tree(&[("/shown", &["/s1"]), ("/s1", &[]), ("/h1", &[]), ("/g1", &[])]).await;
+    app.tree(&[("/shown", &["/s1", "/doc"]), ("/s1", &[]), ("/h1", &[]), ("/g1", &[])]).await;
+    // A web page, of which a part is scrolled away.
+    let doc = Node { role: 95, ..Node::showing("doc", app.references(&["/part"])) };
+    app.add("/doc", doc).await;
+    app.add("/part", holds("part", "/line", &[VISIBLE])).await;
+    app.add("/line", Node { child_count: 0, ..holds("line", "/p1", &[VISIBLE]) }).await;
     let atspi = Atspi::new(&a11y.connect().await);
     let walk = atspi.walk(&app.object("/root"), TreeLimits::default(), later()).await.unwrap();
     assert_eq!(
         shape(&walk),
         [
             ("", None, 0),
-            ("hidden", Some(0), 1),
-            ("gone", Some(0), 1),
+            ("page", Some(0), 1),
             ("shown", Some(0), 1),
-            ("s1", Some(3), 2)
+            ("s1", Some(2), 2),
+            ("doc", Some(2), 2),
+            ("part", Some(4), 3),
+            ("line", Some(5), 4),
         ],
-        "the hidden and the defunct object are read, and only the shown one is entered"
+        "of a document all is told, and elsewhere nothing of what is out of sight"
     );
-    assert!(!walk.truncated, "what is not on screen is not a cut");
-    assert_eq!((count(&hidden.listings), count(&gone.listings)), (0, 0), "neither is listed");
+    assert!(!walk.truncated && walk.out_of_sight, "it is not a cut, and it is said");
+    let listed = [&hidden, &gone, &page].map(|calls| count(&calls.listings));
+    assert_eq!(listed, [0, 0, 0], "none of these is asked for its children");
+    let shown = atspi.walk(&app.object("/shown"), TreeLimits::default(), later()).await.unwrap();
+    assert_eq!((shown.nodes.len(), shown.out_of_sight), (5, false), "nothing there is left out");
 }
 
 #[tokio::test]
@@ -550,10 +570,10 @@ async fn a_count_that_says_too_many_keeps_the_children_read() {
     assert_eq!(
         shape(&walk),
         [("table", None, 0), ("c0", Some(0), 1), ("c1", Some(0), 1), ("c2", Some(0), 1)],
-        "the three children read before index 3 failed are kept"
+        "the three children that are there are kept"
     );
     assert!(walk.truncated, "the count said there were more");
-    assert_eq!(count(&table.index_reads), 4, "no read after the one that failed");
+    assert_eq!(count(&table.index_reads), 8, "eight are asked for at once, and there are no more");
     let read = atspi.accessible(&app.object("/empty")).await.unwrap();
     assert_eq!(
         atspi.children(&read, 10).await.unwrap_err(),

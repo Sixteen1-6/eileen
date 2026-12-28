@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use eileen_contracts::desktop::{Rect, WindowInfo};
+use eileen_contracts::desktop::{Rect, WindowInfo, WindowRef};
 use eileen_contracts::ids::Untrusted;
 use tokio::time::Instant;
 
@@ -115,6 +115,26 @@ impl Known {
         let front = front.map(|(_, object)| object);
         all_known.then_some(Listing { windows, front_known, front })
     }
+
+    /// Where the window `hwnd` is, if a listing found it. So it is none of GNOME Shell's stage and the
+    /// title bars, which no listing keeps.
+    pub(crate) fn place(&self, hwnd: i64) -> Option<Place> {
+        self.apps.iter().find_map(|(app, App { windows, .. })| {
+            let (object, info) = windows.iter().find(|(_, info)| info.hwnd == hwnd)?;
+            let window = WindowRef { hwnd, pid: info.pid };
+            Some(Place { app: app.clone(), object: object.clone(), window })
+        })
+    }
+}
+
+/// Where a window is on the accessibility bus.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Place {
+    /// Its app's root.
+    pub(crate) app: ObjectRef,
+    /// Its object.
+    pub(crate) object: ObjectRef,
+    pub(crate) window: WindowRef,
 }
 
 /// A window as `Grounding` gives it, not in front.

@@ -1,8 +1,8 @@
 //! The D-Bus interfaces the client calls, as zbus proxies, with the members it uses and no
 //! others: the session bus's `org.a11y.Bus` and `org.a11y.Status`, which at-spi-bus-launcher
-//! serves at `/org/a11y/bus`, and each accessible object's `org.a11y.atspi.Accessible` and
-//! `org.a11y.atspi.Text` (at-spi2-core 2.52's introspection). No property has a setter, so
-//! `IsEnabled` cannot be written through them.
+//! serves at `/org/a11y/bus`, and each accessible object's `org.a11y.atspi.Accessible`, `Action`,
+//! `Application`, `Text` and `Value` (at-spi2-core 2.52's introspection). No property has a setter,
+//! so neither `IsEnabled` nor a slider can be written through them, and no action can be done.
 //!
 //! Every proxy is built with `CacheProperties::No`, so building one makes no call and none
 //! subscribes to a property's changes or its service's owner (test
@@ -50,6 +50,9 @@ pub(super) trait Accessible {
     /// How many children it says it has.
     #[zbus(property)]
     fn child_count(&self) -> zbus::Result<i32>;
+    /// What it is in.
+    #[zbus(property)]
+    fn parent(&self) -> zbus::Result<Reference>;
     /// The id its app gives it for automation, empty when it has none.
     #[zbus(property)]
     fn accessible_id(&self) -> zbus::Result<String>;
@@ -63,6 +66,33 @@ pub(super) trait Accessible {
     fn get_children(&self) -> zbus::Result<Vec<Reference>>;
     /// Its child at `index`.
     fn get_child_at_index(&self, index: i32) -> zbus::Result<Reference>;
+}
+
+/// An object's `org.a11y.atspi.Action`. Not `GetActions`: GTK 4 answers it with translated names,
+/// without the actions that are off, so its places are not those of the other calls.
+#[zbus::proxy(interface = "org.a11y.atspi.Action")]
+pub(super) trait Action {
+    /// How many actions it has.
+    #[zbus(property, name = "NActions")]
+    fn n_actions(&self) -> zbus::Result<i32>;
+    /// The name of its action at `index`, which no toolkit translates.
+    fn get_name(&self, index: i32) -> zbus::Result<String>;
+}
+
+/// `org.a11y.atspi.Application`, which an app's root has.
+#[zbus::proxy(interface = "org.a11y.atspi.Application")]
+pub(super) trait Application {
+    /// The toolkit that the app's objects are of.
+    #[zbus(property)]
+    fn toolkit_name(&self) -> zbus::Result<String>;
+}
+
+/// An object's `org.a11y.atspi.Value`.
+#[zbus::proxy(interface = "org.a11y.atspi.Value")]
+pub(super) trait Value {
+    /// Where it stands.
+    #[zbus(property)]
+    fn current_value(&self) -> zbus::Result<f64>;
 }
 
 /// An object's `org.a11y.atspi.Text`.

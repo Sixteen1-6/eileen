@@ -7,30 +7,12 @@ use std::collections::{HashSet, VecDeque};
 use eileen_dbus_linux::DbusError;
 use eileen_platform::TreeLimits;
 
-use super::proxies::{self, AccessibleProxy};
-use super::{Accessible, Atspi, ObjectRef, State, is_crowded, listed_at_once};
+use super::search::{Child, Crowded, Missed, Search};
+use super::{Accessible, Atspi, ObjectRef, State};
 use crate::toplevel::{AT_ONCE, side_by_side};
 
 /// What errors of the search name.
 pub(crate) const FOCUS: &str = "focused element";
-
-/// What a search leaves unread of what it looks through.
-#[derive(Default)]
-struct Missed {
-    /// The app did not say what it was asked, so asking again can bring it.
-    unanswered: bool,
-    /// Something is past a limit, or is an object of another app's connection.
-    left_out: bool,
-}
-
-/// An object whose children are read by index, a few at a time.
-struct Crowded {
-    parent: Accessible,
-    /// Its level in the window.
-    depth: u16,
-    /// The index of the child to read next.
-    next: u32,
-}
 
 impl Atspi {
     /// The object of `window` that has the focus. A list and its row can both be `FOCUSED`, and Qt
@@ -61,7 +43,8 @@ impl Atspi {
         let top = self.accessible(window).await?;
         let mut found = has_focus(&top).then(|| top.clone());
         let seen = HashSet::from([window.clone()]);
-        let mut search = Search { atspi: self, limits, seen, missed: Missed::default() };
+        let missed = Missed::default();
+        let mut search = Search { atspi: self, limits, until: None, seen, missed };
         let mut within = Some((top, 0));
         while let Some((object, depth)) = within {
             within = search.first_within(object, depth).await;
@@ -79,29 +62,19 @@ impl Atspi {
     }
 }
 
-/// One search of a window.
-struct Search<'a> {
-    atspi: &'a Atspi,
-    limits: TreeLimits,
-    /// Every object found so far.
-    seen: HashSet<ObjectRef>,
-    /// What was not read of the last object that was searched.
-    missed: Missed,
-}
-
 impl Search<'_> {
     /// The first `FOCUSED` object found in `top`, which is at level `depth`, and its own level.
     async fn first_within(&mut self, top: Accessible, depth: u16) -> Option<(Accessible, u16)> {
         self.missed = Missed::default();
-        let mut crowded = VecDeque::new();
+        let mut crowded: VecDeque<Crowded> = VecDeque::new();
         let (mut level, mut depth) = (vec![top], depth);
         loop {
             let mut next = Vec::new();
             if level.is_empty() {
-                let mut list: Crowded = crowded.pop_front()?;
+                let mut list = crowded.pop_front()?;
                 depth = list.depth;
                 let children = self.next_children(&mut list).await;
-                if list.next < list.parent.child_count {
+                if !list.is_read() {
                     // The other lists have their turn first.
                     crowded.push_back(list);
                 }
@@ -128,98 +101,12 @@ impl Search<'_> {
         }
     }
 
-    /// The children of `parents`, at most [`AT_ONCE`] of them at level `depth`, that were not found
-    /// before. Those of an object that has too many for one answer are left to `crowded`.
-    async fn children(
-        &mut self,
-        parents: &[Accessible],
-        depth: u16,
-        crowded: &mut VecDeque<Crowded>,
-    ) -> Vec<ObjectRef> {
-        let (atspi, room) = (self.atspi, self.room());
-        let mut by_index = |parent: &Accessible| {
-            crowded.push_back(Crowded { parent: parent.clone(), depth, next: 0 });
-        };
-        let mut asked = Vec::new();
-        for parent in parents.iter().filter(|parent| parent.child_count > 0) {
-            if is_crowded(parent, room) {
-                by_index(parent);
-            } else {
-                asked.push(async move {
-                    let proxy: AccessibleProxy<'_> =
-                        proxies::of(&atspi.conn, &parent.object).await?;
-                    Ok::<_, zbus::Error>((parent, listed_at_once(&proxy).await?))
-                });
-            }
-        }
-        let mut children = Vec::new();
-        for listing in side_by_side(asked.into_iter()).await {
-            match listing {
-                Ok((parent, Some(listed))) => self.keep_new(parent, listed, &mut children),
-                Ok((parent, None)) => by_index(parent),
-                Err(_) => self.missed.unanswered = true,
-            }
-        }
-        children
-    }
-
-    /// The next [`AT_ONCE`] children of `list` that were not found before. Where no more of it can be
-    /// read, `list` is at its end.
-    async fn next_children(&mut self, list: &mut Crowded) -> Vec<ObjectRef> {
-        let (parent, first) = (&list.parent, list.next);
-        let most = self.room().min(u32::try_from(AT_ONCE).unwrap_or(u32::MAX));
-        // An app can answer each index with the same child, which takes no room.
-        let end = first.saturating_add(most).min(parent.child_count).min(self.limits.max_nodes);
-        if end == first {
-            self.missed.left_out = true;
-            list.next = parent.child_count;
-            return Vec::new();
-        }
-        list.next = end;
-        let mut children = Vec::new();
-        let conn = &self.atspi.conn;
-        let read = match proxies::of::<AccessibleProxy<'_>>(conn, &parent.object).await {
-            Ok(proxy) => {
-                let proxy = &proxy;
-                let indexes = (first..end).filter_map(|index| i32::try_from(index).ok());
-                side_by_side(indexes.map(|index| proxy.get_child_at_index(index))).await
-            }
-            Err(error) => vec![Err(error)],
-        };
-        if read.iter().any(Result::is_err) {
-            // The rest of the list is not asked for, as one that has fewer than it says answers so.
-            self.missed.unanswered = true;
-            list.next = parent.child_count;
-        }
-        let found = read.iter().flatten().filter_map(|(bus, path)| ObjectRef::new(bus, path));
-        self.keep_new(parent, found, &mut children);
-        children
-    }
-
-    /// Adds to `children` those of `parent`'s `listed` that were not found before, that are its own
-    /// app's, and that there is room for.
-    fn keep_new(
-        &mut self,
-        parent: &Accessible,
-        listed: impl IntoIterator<Item = ObjectRef>,
-        children: &mut Vec<ObjectRef>,
-    ) {
-        for child in listed {
-            if child.bus != parent.object.bus {
-                self.missed.left_out = true;
-            } else if self.room() == 0 {
-                self.missed.left_out |= !self.seen.contains(&child);
-            } else if self.seen.insert(child.clone()) {
-                children.push(child);
-            }
-        }
-    }
-
     /// Reads `children`, [`AT_ONCE`] at a time, and adds them to `read` up to the first that has the
     /// focus, which is then the last.
-    async fn read(&mut self, children: &[ObjectRef], read: &mut Vec<Accessible>) {
+    async fn read(&mut self, children: &[Child], read: &mut Vec<Accessible>) {
         for some in children.chunks(AT_ONCE) {
-            for child in side_by_side(some.iter().map(|child| self.atspi.accessible(child))).await {
+            let asked = some.iter().map(|child| self.atspi.accessible(&child.object));
+            for child in side_by_side(asked).await {
                 match child {
                     Ok(child) => read.push(child),
                     Err(_) => self.missed.unanswered = true,
@@ -229,12 +116,6 @@ impl Search<'_> {
                 }
             }
         }
-    }
-
-    /// How many more objects the limits leave room for.
-    fn room(&self) -> u32 {
-        let found = u32::try_from(self.seen.len()).unwrap_or(u32::MAX);
-        self.limits.max_nodes.saturating_sub(found)
     }
 }
 

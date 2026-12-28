@@ -1,5 +1,6 @@
 //! [`LinuxDesktop`]: the desktop process's platform traits on Linux over `eileen-dbus-linux`'s
-//! [`Bridge`]. `Grounding` is in `src/grounding.rs`, and what refuses for now in `src/refusals.rs`.
+//! [`Bridge`]. `Grounding` is in `src/grounding.rs`, `Automation` in `src/automation.rs`, and what
+//! refuses for now in `src/refusals.rs`.
 //!
 //! Each question is one job on the bridge's thread. The job takes the session bus there, asks
 //! `org.a11y.Bus` for the accessibility bus, connects to it for itself alone and answers plain
@@ -15,7 +16,7 @@ use tokio::time::Instant;
 
 use crate::atspi::{Atspi, CALL_TIMEOUT, ObjectRef, accessibility_bus};
 use crate::input::LinuxInput;
-use crate::known::{Known, Listing};
+use crate::known::{Known, Listing, Place};
 use crate::process::Process;
 use crate::toplevel::read_apps;
 
@@ -122,6 +123,22 @@ impl LinuxDesktop {
             return Err(PlatformError::DeadlineExceeded { call });
         }
         Ok(front.zip(windows.into_iter().next()))
+    }
+
+    /// Where the window `hwnd` is, from the listings so far or else from a new one, until `ends`.
+    /// Whether it is still there, a job asks its app ([`crate::toplevel::still_there`]).
+    pub(crate) fn window(
+        &self,
+        call: &'static str,
+        hwnd: i64,
+        ends: Instant,
+    ) -> Result<Place, PlatformError> {
+        let known = || self.known.lock().unwrap_or_else(PoisonError::into_inner).place(hwnd);
+        if let Some(place) = known() {
+            return Ok(place);
+        }
+        self.list(call, Deadline::after(ends.saturating_duration_since(Instant::now())))?;
+        known().ok_or(PlatformError::NotFound { what: "window" })
     }
 
     /// How long a call that takes no `Deadline` may take.

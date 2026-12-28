@@ -12,6 +12,7 @@ use eileen_dbus_linux::DbusError;
 use tokio::time::{Instant, timeout_at};
 
 use crate::atspi::{Accessible, Atspi, ObjectRef, State};
+use crate::known::Place;
 
 /// The most windows of one app that a listing reads.
 const WINDOWS_PER_APP: u32 = 64;
@@ -71,7 +72,7 @@ async fn read_app(atspi: &Atspi, root: ObjectRef, until: Instant) -> Option<AppR
 /// those that closed since the app listed them. Any other window that cannot be read fails the
 /// whole app: a list without it would say that it has closed. An object of another connection is
 /// no window of this app, whose process is not that object's.
-async fn windows(atspi: &Atspi, root: &ObjectRef) -> Result<Vec<Accessible>, DbusError> {
+pub(crate) async fn windows(atspi: &Atspi, root: &ObjectRef) -> Result<Vec<Accessible>, DbusError> {
     let app = atspi.accessible(root).await?;
     let mut seen = HashSet::new();
     let mut objects = atspi.all_children(&app, WINDOWS_PER_APP).await?;
@@ -87,6 +88,16 @@ async fn windows(atspi: &Atspi, root: &ObjectRef) -> Result<Vec<Accessible>, Dbu
         }
     }
     Ok(windows)
+}
+
+/// Whether the window at `place` is still among its app's, which is the error when it is not.
+pub(crate) async fn still_there(atspi: &Atspi, place: &Place) -> Result<(), DbusError> {
+    let gone = DbusError::NotFound { what: "window" };
+    match windows(atspi, &place.app).await {
+        Ok(windows) if windows.iter().any(|window| window.object == place.object) => Ok(()),
+        Ok(_) | Err(DbusError::NotFound { .. }) => Err(gone),
+        Err(error) => Err(error),
+    }
 }
 
 /// What each of `questions` answers, in their order, all asked at once. They end with this

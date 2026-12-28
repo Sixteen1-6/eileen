@@ -9,7 +9,8 @@
 //! - Each object, reached at its app's unique name and its path ([`ObjectRef`]): its name, role,
 //!   states and interfaces ([`Atspi::accessible`]), its children ([`Atspi::children`]), its text
 //!   and what is marked of it ([`Atspi::text`], [`Atspi::selection`]), whether it hides that
-//!   ([`Atspi::is_password`]), and a bounded walk of its tree ([`Atspi::walk`]).
+//!   ([`Atspi::is_password`]), and a bounded walk of its tree, each with its id and how it can be
+//!   pressed ([`Atspi::walk`], [`Element`]).
 //! - The object of a window that has the keyboard focus ([`Atspi::focused`]).
 //! - Each app's process, as the bus's daemon knows it ([`Atspi::pid`]).
 //!
@@ -20,9 +21,11 @@
 //! [`DbusError::DeadlineExceeded`].
 
 mod bus;
+mod element;
 mod focus;
 mod kinds;
 mod proxies;
+mod search;
 mod walk;
 
 use std::time::Duration;
@@ -30,7 +33,6 @@ use std::time::Duration;
 use eileen_contracts::desktop::sanitize;
 use eileen_contracts::ids::Untrusted;
 use eileen_dbus_linux::DbusError;
-use tokio::time::Instant;
 use zbus::Connection;
 use zbus::fdo::DBusProxy;
 use zbus::names::OwnedUniqueName;
@@ -38,9 +40,11 @@ use zbus::proxy::CacheProperties;
 use zbus::{ObjectPath, OwnedObjectPath};
 
 pub use self::bus::{accessibility_bus, toolkit_accessibility};
+pub use self::element::Element;
 pub(crate) use self::focus::FOCUS;
 pub use self::kinds::{Interfaces, Role, State, StateSet};
 use self::proxies::{AccessibleProxy, Reference, TextProxy};
+pub(crate) use self::walk::is_shown;
 pub use self::walk::{Walk, WalkNode};
 
 /// The call timeout of the accessibility bus's connection: 800 ms, libatspi 2.52's
@@ -136,14 +140,6 @@ pub struct Atspi {
     conn: Connection,
 }
 
-/// Some of an object's children, and whether it has more than were read.
-struct Listing {
-    refs: Vec<ObjectRef>,
-    cut: bool,
-    /// Why no more were read, when an index read failed after the first.
-    failed: Option<DbusError>,
-}
-
 impl Atspi {
     /// The client of the accessibility bus `conn` is connected to.
     #[must_use]
@@ -203,7 +199,7 @@ impl Atspi {
         parent: &Accessible,
         at_most: u32,
     ) -> Result<Vec<ObjectRef>, DbusError> {
-        self.list(parent, at_most, None).await.map(|listing| listing.refs)
+        self.list(parent, at_most).await.map(|(refs, _)| refs)
     }
 
     /// [`Self::children`], for a caller to whom a child that is not listed is one that has gone: an
@@ -213,7 +209,7 @@ impl Atspi {
         parent: &Accessible,
         at_most: u32,
     ) -> Result<Vec<ObjectRef>, DbusError> {
-        let Listing { refs, failed, .. } = self.list(parent, at_most, None).await?;
+        let (refs, failed) = self.list(parent, at_most).await?;
         failed.map_or(Ok(refs), Err)
     }
 
@@ -344,15 +340,6 @@ impl Atspi {
         Ok((!marked.is_empty()).then(|| Untrusted::new(marked)))
     }
 
-    /// The id that `object`'s app gives it for automation, sanitized and kept to 1,000 characters.
-    /// It is `None` when it is empty, and when it cannot be read: an app from before `AccessibleId`
-    /// answers with an error, and the id is only a hint.
-    pub async fn accessible_id(&self, object: &ObjectRef) -> Option<Untrusted<String>> {
-        let proxy: AccessibleProxy<'_> = proxies::of(&self.conn, object).await.ok()?;
-        let id = sanitize(&proxy.accessible_id().await.ok()?, NAME_CHARS);
-        (!id.get().is_empty()).then_some(id)
-    }
-
     /// Whether `object`, whose text holds `count` characters (`None` when its app does not say),
     /// hides them.
     ///
@@ -426,42 +413,33 @@ impl Atspi {
         Ok(character(held) != Some(second))
     }
 
-    /// [`Self::children`], with `cut` set when `parent` has more children than were read, or an
-    /// index read failed after the first. With `until`, no index is read once it has passed, and
-    /// the listing is cut there.
+    /// At most `at_most` of `parent`'s children, and why no more were read when an index read failed
+    /// after the first.
     async fn list(
         &self,
         parent: &Accessible,
         at_most: u32,
-        until: Option<Instant>,
-    ) -> Result<Listing, DbusError> {
+    ) -> Result<(Vec<ObjectRef>, Option<DbusError>), DbusError> {
         let failed = |error: zbus::Error| object_failure(OBJECT, &error);
         let proxy: AccessibleProxy<'_> =
             proxies::of(&self.conn, &parent.object).await.map_err(failed)?;
         if !is_crowded(parent, at_most)
             && let Some(mut refs) = listed_at_once(&proxy).await.map_err(failed)?
         {
-            let room = usize::try_from(at_most).unwrap_or(usize::MAX);
-            let cut = refs.len() > room;
-            refs.truncate(room);
-            return Ok(Listing { refs, cut, failed: None });
+            refs.truncate(usize::try_from(at_most).unwrap_or(usize::MAX));
+            return Ok((refs, None));
         }
         let mut refs = Vec::new();
         for index in 0..parent.child_count.min(at_most) {
-            if until.is_some_and(|until| Instant::now() >= until) {
-                return Ok(Listing { refs, cut: true, failed: None });
-            }
             let Ok(index) = i32::try_from(index) else { break };
             match proxy.get_child_at_index(index).await {
                 Ok((bus, path)) => refs.extend(ObjectRef::new(&bus, &path)),
                 // A count that says too many, or a child gone since: what was read is kept.
-                Err(error) if index > 0 => {
-                    return Ok(Listing { refs, cut: true, failed: Some(failed(error)) });
-                }
+                Err(error) if index > 0 => return Ok((refs, Some(failed(error)))),
                 Err(error) => return Err(failed(error)),
             }
         }
-        Ok(Listing { refs, cut: parent.child_count > at_most, failed: None })
+        Ok((refs, None))
     }
 }
 

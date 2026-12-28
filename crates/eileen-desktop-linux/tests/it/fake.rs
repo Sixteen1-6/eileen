@@ -1,9 +1,10 @@
 //! Fake AT-SPI2 services: on a session bus, the launcher's `org.a11y.Bus` and `org.a11y.Status`
 //! ([`Session`]); on an accessibility bus, a registry ([`registry`]) and apps ([`App`]), each of
-//! whose objects is a [`Node`] that serves `org.a11y.atspi.Accessible`, and
-//! `org.a11y.atspi.Text` when it has text. The numbers here are AT-SPI2's own, written out, so
-//! the tests do not read the crate's tables to check them.
+//! whose objects is a [`Node`] that serves `org.a11y.atspi.Accessible`, and `Text`, `Action`, `Value`
+//! and `Application` when it has text, actions, a value and a toolkit. The numbers here are AT-SPI2's
+//! own, written out, so the tests do not read the crate's tables to check them.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,6 +13,7 @@ use eileen_dbus_linux::testing::{PrivateBus, serve};
 use eileen_desktop_linux::ObjectRef;
 use zbus::OwnedObjectPath;
 use zbus::fdo;
+use zbus::message::Header;
 
 /// The launcher's object on the session bus.
 const LAUNCHER: &str = "/org/a11y/bus";
@@ -24,19 +26,39 @@ pub(crate) const NULL: &str = "/org/a11y/atspi/null";
 
 /// `ATSPI_STATE_ACTIVE`.
 pub(crate) const ACTIVE: u32 = 1;
+/// `ATSPI_STATE_CHECKED`.
+pub(crate) const CHECKED: u32 = 4;
 /// `ATSPI_STATE_DEFUNCT`.
 pub(crate) const DEFUNCT: u32 = 6;
 /// `ATSPI_STATE_EDITABLE`.
 pub(crate) const EDITABLE: u32 = 7;
+/// `ATSPI_STATE_ENABLED`.
+pub(crate) const ENABLED: u32 = 8;
+/// `ATSPI_STATE_EXPANDABLE`.
+pub(crate) const EXPANDABLE: u32 = 9;
+/// `ATSPI_STATE_EXPANDED`.
+pub(crate) const EXPANDED: u32 = 10;
 /// `ATSPI_STATE_FOCUSED`.
 pub(crate) const FOCUSED: u32 = 12;
 /// `ATSPI_STATE_ICONIFIED`.
 pub(crate) const ICONIFIED: u32 = 15;
+/// `ATSPI_STATE_PRESSED`.
+pub(crate) const PRESSED: u32 = 20;
+/// `ATSPI_STATE_SELECTABLE`.
+pub(crate) const SELECTABLE: u32 = 22;
+/// `ATSPI_STATE_SELECTED`.
+pub(crate) const SELECTED: u32 = 23;
+/// `ATSPI_STATE_SENSITIVE`.
+pub(crate) const SENSITIVE: u32 = 24;
 /// `ATSPI_STATE_SHOWING`.
 pub(crate) const SHOWING: u32 = 25;
+/// `ATSPI_STATE_VISIBLE`.
+pub(crate) const VISIBLE: u32 = 30;
 /// `ATSPI_STATE_MANAGES_DESCENDANTS`.
 pub(crate) const MANAGES_DESCENDANTS: u32 = 31;
-/// `ATSPI_STATE_READ_ONLY`, in the second word.
+/// `ATSPI_STATE_INDETERMINATE`, in the second word.
+pub(crate) const INDETERMINATE: u32 = 32;
+/// `ATSPI_STATE_READ_ONLY`.
 pub(crate) const READ_ONLY: u32 = 43;
 
 /// The bus's error for a call its callee let pass its timeout.
@@ -69,7 +91,7 @@ pub(crate) type Reference = (String, OwnedObjectPath);
 struct Failure(&'static str);
 
 impl zbus::DBusError for Failure {
-    fn create_reply(&self, msg: &zbus::message::Header<'_>) -> zbus::Result<zbus::Message> {
+    fn create_reply(&self, msg: &Header<'_>) -> zbus::Result<zbus::Message> {
         zbus::Message::error(msg, self.0).build(&())
     }
 
@@ -183,7 +205,9 @@ pub(crate) struct Calls {
     pub(crate) count_reads: Arc<AtomicU32>,
     /// How many calls its `Text` received, of any of its members.
     pub(crate) text_uses: Arc<AtomicU32>,
-    /// How many of those asked what is marked.
+    /// How many `Action.GetName` calls came.
+    pub(crate) action_names: Arc<AtomicU32>,
+    /// How many of `text_uses` asked what is marked.
     pub(crate) marked_reads: Arc<AtomicU32>,
 }
 
@@ -228,6 +252,8 @@ pub(crate) struct Node {
     pub(crate) marked: Vec<(i32, i32)>,
     /// `AccessibleId`; `None` answers as an app from before it does.
     pub(crate) id: Option<String>,
+    /// `AccessibleId` answers as an app past its timeout does.
+    pub(crate) id_silent: bool,
     /// Set once `GetText` has answered.
     pub(crate) read: Arc<AtomicBool>,
     /// The name and the states it has once another node's `read` is set.
@@ -243,6 +269,15 @@ pub(crate) struct Node {
     /// What `CharacterCount` answers, one a read, before the text's own length: `None` fails
     /// that read.
     pub(crate) counts: Vec<Option<i32>>,
+    /// What its actions are called, as `GetName` gives it: an empty one answers with an error, as
+    /// GTK 4 does for a widget that cannot be used. With none it serves no `Action`.
+    pub(crate) actions: Vec<&'static str>,
+    /// `Action` never answers.
+    pub(crate) silent_actions: bool,
+    /// `Value.CurrentValue`; `None` serves no `Value`.
+    pub(crate) value: Option<f64>,
+    /// `Application.ToolkitName`; `None` serves no `Application`.
+    pub(crate) toolkit: Option<&'static str>,
     /// The calls it receives.
     pub(crate) calls: Calls,
 }
@@ -295,7 +330,10 @@ impl Node {
 }
 
 /// A fake object's `org.a11y.atspi.Accessible`.
-struct Object(Node);
+struct Object(Node, Parents);
+
+/// What each object of an app is in, by its path, as the objects that hold others were served.
+type Parents = Arc<Mutex<HashMap<String, Reference>>>;
 
 #[zbus::interface(name = "org.a11y.atspi.Accessible")]
 impl Object {
@@ -305,12 +343,22 @@ impl Object {
     }
 
     #[zbus(property)]
+    fn parent(&self, #[zbus(header)] header: Option<Header<'_>>) -> Reference {
+        let path = header.and_then(|header| header.path().map(ToString::to_string));
+        let parent = path.and_then(|path| self.1.lock().unwrap().get(&path).cloned());
+        parent.unwrap_or_else(|| (String::new(), NULL.try_into().unwrap()))
+    }
+
+    #[zbus(property)]
     fn child_count(&self) -> fdo::Result<i32> {
         self.0.property().map(|()| self.0.child_count)
     }
 
     #[zbus(property)]
     fn accessible_id(&self) -> fdo::Result<String> {
+        if self.0.id_silent {
+            return Err(fdo::Error::NoReply("the app did not answer".to_owned()));
+        }
         self.0.id.clone().ok_or_else(|| fdo::Error::UnknownProperty("AccessibleId".to_owned()))
     }
 
@@ -433,6 +481,49 @@ impl Text {
     }
 }
 
+/// A fake object's `org.a11y.atspi.Action`. It has `GetName` and not the `GetActions` of the real
+/// one, whose names are translated and leave out what is off.
+struct Action(Node);
+
+#[zbus::interface(name = "org.a11y.atspi.Action")]
+impl Action {
+    #[zbus(property, name = "NActions")]
+    async fn n_actions(&self) -> i32 {
+        if self.0.silent_actions {
+            std::future::pending::<()>().await;
+        }
+        i32::try_from(self.0.actions.len()).unwrap()
+    }
+
+    fn get_name(&self, index: i32) -> Result<String, Failure> {
+        self.0.calls.action_names.fetch_add(1, Ordering::SeqCst);
+        let name = usize::try_from(index).ok().and_then(|index| self.0.actions.get(index));
+        name.filter(|name| !name.is_empty()).map(|&name| name.into()).ok_or(Failure(INVALID_ARGS))
+    }
+}
+
+/// A fake object's `org.a11y.atspi.Value`.
+struct Value(f64);
+
+#[zbus::interface(name = "org.a11y.atspi.Value")]
+impl Value {
+    #[zbus(property)]
+    const fn current_value(&self) -> f64 {
+        self.0
+    }
+}
+
+/// A fake app's `org.a11y.atspi.Application`.
+struct Application(&'static str);
+
+#[zbus::interface(name = "org.a11y.atspi.Application")]
+impl Application {
+    #[zbus(property)]
+    const fn toolkit_name(&self) -> &str {
+        self.0
+    }
+}
+
 /// What a fake app serves from its start, for its connection to take calls from then on. zbus drops
 /// a call that comes before its object server has begun to listen, which takes a round trip to
 /// the bus; a connection built with an object waits for it, and `Connection::object_server` does
@@ -445,6 +536,7 @@ impl Started {}
 /// A fake app on an accessibility bus: a connection that serves the objects a test adds.
 pub(crate) struct App {
     conn: zbus::Connection,
+    parents: Parents,
 }
 
 impl App {
@@ -456,7 +548,8 @@ impl App {
     /// An app with no objects yet on the bus at `address`, as another process reaches it.
     pub(crate) async fn at(address: &str) -> Self {
         let builder = zbus::connection::Builder::address(address);
-        Self { conn: builder.serve_at("/started", Started).build().await.unwrap() }
+        let conn = builder.serve_at("/started", Started).build().await.unwrap();
+        Self { conn, parents: Parents::default() }
     }
 
     /// The unique name of the app's connection.
@@ -490,8 +583,8 @@ impl App {
         ObjectRef { bus, path: OwnedObjectPath::try_from(path).unwrap() }
     }
 
-    /// Serves `node` at `path`, and its `Text`, which it then names among its interfaces, when it has
-    /// text; the calls it will receive.
+    /// Serves `node` at `path`, and its `Text`, `Action`, `Value` and `Application`, which it then names
+    /// among its interfaces, when it has them; the calls it will receive.
     pub(crate) async fn add(&self, path: &str, mut node: Node) -> Calls {
         let calls = node.calls.clone();
         let server = self.conn.object_server();
@@ -500,14 +593,40 @@ impl App {
             assert!(server.at(path, text).await.unwrap().is_none(), "Text is served at {path}");
             node.interfaces.push("org.a11y.atspi.Text".to_owned());
         }
-        assert!(server.at(path, Object(node)).await.unwrap().is_none(), "{path} is served");
+        if !node.actions.is_empty() {
+            assert!(
+                server.at(path, Action(node.clone())).await.unwrap().is_none(),
+                "Action is served"
+            );
+            node.interfaces.push("org.a11y.atspi.Action".to_owned());
+        }
+        if let Some(value) = node.value {
+            assert!(server.at(path, Value(value)).await.unwrap().is_none(), "Value is served");
+            node.interfaces.push("org.a11y.atspi.Value".to_owned());
+        }
+        if let Some(toolkit) = node.toolkit {
+            assert!(
+                server.at(path, Application(toolkit)).await.unwrap().is_none(),
+                "Application is served"
+            );
+            node.interfaces.push("org.a11y.atspi.Application".to_owned());
+        }
+        for (_, child) in &node.children {
+            self.parents.lock().unwrap().insert(child.to_string(), self.reference(path));
+        }
+        let object = Object(node, Arc::clone(&self.parents));
+        assert!(server.at(path, object).await.unwrap().is_none(), "{path} is served");
         calls
     }
 
     /// Serves the object at `path` no longer: a call to it is `UnknownObject` from then on, from an
     /// app that is still there.
     pub(crate) async fn remove(&self, path: &str) {
-        assert!(self.conn.object_server().remove::<Object, _>(path).await.unwrap(), "{path}");
+        let server = self.conn.object_server();
+        // An object without one of these answers with an error, and the last one takes the path away.
+        let _ignored = server.remove::<Application, _>(path).await;
+        let _ignored = server.remove::<Action, _>(path).await;
+        assert!(server.remove::<Object, _>(path).await.unwrap(), "{path}");
     }
 
     /// Serves a showing object at each path, with the children each lists by path.
@@ -526,5 +645,5 @@ pub(crate) async fn registry(bus: &PrivateBus, apps: Vec<Reference>) -> zbus::Co
 
 /// Serves the registry on `bus`, whose root is `root`.
 pub(crate) async fn registry_root(bus: &PrivateBus, root: Node) -> zbus::Connection {
-    serve(bus, REGISTRY, ROOT, Object(root)).await
+    serve(bus, REGISTRY, ROOT, Object(root, Parents::default())).await
 }
