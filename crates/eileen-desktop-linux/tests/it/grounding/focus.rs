@@ -138,6 +138,13 @@ fn what_nobody_knows_is_an_error_and_not_nothing() {
     let mut none = World::new();
     none.app(&[(false, "Behind")]);
     assert_eq!(focused(none), Ok(None), "no window is in front");
+    let mut itself = World::new();
+    itself.serve(|app| {
+        let front = window(FRAME, "Front", &[ACTIVE, FOCUSED]);
+        vec![(ROOT.to_owned(), root(app, &["/front"])), ("/front".to_owned(), front)]
+    });
+    let window = focused(itself).unwrap().map(|window| window.control_type);
+    assert_eq!(window.as_deref(), Some("Window"), "nothing in it says that it has the focus");
     let silent = Node { no_reply: true, ..Node::default() };
     assert_eq!(focused(holding(silent).0), Err(LATE), "an object did not answer");
     let unlisted = Node { child_count: 1, listing_error: Some(NO_REPLY), ..front() };
@@ -176,6 +183,14 @@ async fn a_search_reads_no_more_than_its_limits() {
     assert_eq!(search(2, 23).await, left_out, "it is one level further down");
     assert_eq!(search(3, 22).await, left_out, "it is one object more");
     assert_eq!(search(3, 5).await, left_out, "the first level alone is more");
+    // Two lists that each have room for theirs, and not for both.
+    app.tree(&[("/two", &["/l", "/r"]), ("/l", &["/l1", "/l2"]), ("/r", &["/r1", "/r2"])]).await;
+    app.tree(&[("/l1", &[]), ("/l2", &[]), ("/r1", &[]), ("/r2", &[])]).await;
+    let search = async |max_nodes| {
+        atspi.focused(&app.object("/two"), TreeLimits { max_depth: 3, max_nodes }).await
+    };
+    assert_eq!(search(7).await, Ok(None));
+    assert_eq!(search(6).await, Err(DbusError::Unavailable { what: "focused element" }));
 
     // A handle finds the element again from another connection, without anything kept.
     let handle = handle_of(7, &field);
